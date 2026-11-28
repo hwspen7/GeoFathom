@@ -73,12 +73,12 @@ def score(dataset_path,protocol_path,bundles,output,device):
         if any(not np.array_equal(base["valid"],value[0]["valid"]) for value in external.values()):
             raise ValueError("Holdout validity mismatch.")
         for mode,recipe in plan["modes"].items():
-            metrics,ids,fields,diag=evaluate(recipe,base,external,row)
+            metrics,ids,prediction_fields,diag=evaluate(recipe,base,external,row)
             partition=None
             if "instances" in row["paths"]:
                 with rasterio.open(row["paths"]["instances"]) as ref_ds, rasterio.open(row["paths"]["labels"]) as label_ds:
                     truth=ref_ds.read(1)
-                    valid=fields["valid"] & (label_ds.read_masks(1)>0)
+                    valid=prediction_fields["valid"] & (label_ds.read_masks(1)>0)
                 partition=instance_disagreement(np.where(valid,truth,0),np.where(valid,ids,0),valid)
             records[mode].append({"sample_id":row["id"],"region":row["region"],"group":row["group"],
                                   "metrics":metrics,"diagnostics":diag,"reference_partition_disagreement":partition})
