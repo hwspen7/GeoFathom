@@ -720,3 +720,14 @@ def test_paired_gate_rejects_mismatched_reference_object_support():
                for key in ("objects_50","objects_75")}}}
     with pytest.raises(ValueError,match="reference object counts"):
         paired_gate([row(1)],[row(2)])
+
+
+def test_guarded_router_abstains_with_small_development_support():
+    from vision.building_router import guarded_router,STRUCTURE_FEATURES
+    rows=[{"sample_id":str(i),"group":str(i),"region":"a","split":"validation",
+           "structure_features":[.5]*len(STRUCTURE_FEATURES),"fast_score":.9,"precision_score":.8}
+          for i in range(12)]
+    result=guarded_router(rows)
+    assert not result["evaluated"] and result["fast_selected"]==0
+    assert result["recommended_mode"]=="precision"
+    assert result["group_macro_selected_score"]==result["group_macro_precision_score"]

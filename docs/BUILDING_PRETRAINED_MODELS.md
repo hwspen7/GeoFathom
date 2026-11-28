@@ -216,3 +216,18 @@ compares corroborated Research, legacy Consensus and a separate shape
 candidate alongside fixed Fast, Precision, SAM and baseline. Freeze a fresh
 protocol before scoring an untouched holdout; do not refreeze to tune on
 previously observed test outcomes.
+
+
+### Guarded routing and structural object risk
+
+The original five-feature router and scalar calibration remain as diagnostic
+controls. The guarded router adds multiscale texture, observed intensity tails
+and directional structure. It requires at least 20 source groups and three
+regions; nested inner group crossfit must show a positive lower bootstrap
+gain and >= 0.01 mean gain before an outer region may use Fast. Insufficient
+evidence retains Precision. A positive development result is not deployment
+qualification. Structural risk compares scalar and multivariate regularized
+logistic models on identical held-out source groups, using object morphology,
+boundary/context support and model agreement. It separately measures IoU50
+and IoU75 correctness, Brier, pooled AUC and risk/coverage. This is a
+post-inference quality diagnostic, not a model-selection shortcut.

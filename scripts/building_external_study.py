@@ -21,9 +21,9 @@ from vision.building_external import (CATALOG,read_prediction,polygon_fields,
 from vision.building_prediction import predict_image
 from vision.building_ensemble_study import ensemble_fields
 from vision.building_study import aggregate,balanced_validation_score,score_fields,_identity
-from vision.building_router import image_features,crossfit_router
+from vision.building_router import image_features,crossfit_router,structure_features,guarded_router
 from vision.building_shape_consensus import refined_corroboration
-from vision.building_object_risk import object_examples,calibrate
+from vision.building_object_risk import object_examples,calibrate,structural_examples,structural_calibration
 from scripts.building_advanced_study import BASELINE,code_identity,select
 
 
@@ -179,7 +179,7 @@ def run(dataset_path,baseline,bundles,output,device):
             raise ValueError("Duplicate external candidate.")
         upstream[name]=manifest;fields[name]=results
     grid=recipes(upstream)
-    records=[[] for _ in grid];cached=[];risk_rows=[]
+    records=[[] for _ in grid];cached=[];risk_rows=[];structural_rows=[]
     code=canonical_sha({"core":code_identity(),"study":file_sha256(Path(__file__)),
                         "router":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_router.py"),
                         "object_risk":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_object_risk.py")})
@@ -202,9 +202,14 @@ def run(dataset_path,baseline,bundles,output,device):
                         truth=ref.read(1);valid=field["valid"]&(labels.read_masks(1)>0)
                     risk_rows.extend({**e,"group":row["group"],"split":row["split"]}
                                      for e in object_examples(instance,truth,field["probability"],valid))
+                    if "pix2poly" in external and "sampolybuild" in external:
+                        structural_rows.extend({**e,"group":row["group"],"split":row["split"]}
+                            for e in structural_examples(instance,truth,field["probability"],valid,
+                                                         external["pix2poly"][1],external["sampolybuild"][1]))
                 records[j].append({"sample_id":row["id"],"region":row["region"],"group":row["group"],
                     "metrics":metrics,"external_diagnostics":diag})
         router={"evaluated":False,"reason":"Both fixed Fast and Precision candidates are required.","qualified":False}
+        guarded={"evaluated":False,"qualified":False,"reason":"Missing fixed candidates."}
         fast_recipe={"name":"unibuild","kind":"semantic","baseline_weight":0.,
                      "probability_threshold":.5,"instance_mode":"graph","seed_distance":6}
         precision_recipe={"name":"pix2poly","kind":"native_instances","support":None}
@@ -218,9 +223,11 @@ def run(dataset_path,baseline,bundles,output,device):
                 valid=~np.ma.getmaskarray(rgb).any(0)
                 evidence.append({"sample_id":row["id"],"group":row["group"],"region":row["region"],
                     "split":row["split"],"features":image_features(np.moveaxis(rgb.data,0,-1),valid),
+                    "structure_features":structure_features(np.moveaxis(rgb.data,0,-1),valid),
                     "fast_score":balanced_validation_score([a])["balanced_f1"],
                     "precision_score":balanced_validation_score([b])["balanced_f1"]})
             router=crossfit_router(evidence)
+            guarded=guarded_router(evidence)
         winner=select(records,grid,0)
         folds=[];crossfit=[]
         for group in sorted({r["group"] for r in rows}):
@@ -250,6 +257,9 @@ def run(dataset_path,baseline,bundles,output,device):
                 "validation":[{"recipe":r,"aggregate":public_aggregate(v,r),"balanced":balanced_validation_score(v)}
                               for r,v in zip(grid,records)],
                 "baseline_records":records[0],"candidate_records":records[winner],"adaptive_router":router,"object_risk_calibration":calibrate(risk_rows),
+                "guarded_router":guarded,"structural_object_risk":{
+                    "iou50":structural_calibration(structural_rows),
+                    "iou75":structural_calibration(structural_rows,"correct75")},
                 "crossfit":{"folds":folds,"aggregate":public_aggregate(crossfit,{"kind":"mixed"}) if crossfit else None},
                 "note":"INRIA may overlap upstream training. Validation ranking is not independent generalization. Binary vector support is not probability calibration. No automatic promotion or holdout run."}
         for name,obj in (("selection.json",plan),("report.json",report)):

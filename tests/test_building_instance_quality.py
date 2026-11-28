@@ -60,3 +60,17 @@ def test_object_risk_unique_matching_and_grouped_calibration():
     assert r["evaluated"] and not r["qualified"] and len(r["risk_coverage"])==4
     with pytest.raises(ValueError,match="validation only"):
         calibrate([{**rows[0],"split":"test"},*rows[1:]])
+
+
+def test_structural_risk_reports_two_distinct_iou_targets():
+    from vision.building_object_risk import structural_examples,structural_calibration
+    truth=np.zeros((20,24),np.int32);truth[2:12,2:12]=1
+    pred=np.zeros_like(truth);pred[2:12,2:9]=1
+    valid=np.ones_like(truth,bool);p=np.full(truth.shape,.8,np.float32)
+    examples=structural_examples(pred,truth,p,valid,truth,truth)
+    assert len(examples)==1 and examples[0]["correct"]==1 and examples[0]["correct75"]==0
+    rows=[{"features":[.8,.1,3.,.8,.7,.2,float(c),float(c)],"correct":c,
+           "correct75":c,"group":str(g),"split":"validation"} for g in range(4) for c in (0,1)]
+    result=structural_calibration(rows)
+    assert result["evaluated"] and result["structural_pooled_auc"]==1.
+    assert result["structural_group_macro_brier"]<result["baseline_group_macro_brier"]

@@ -91,3 +91,106 @@ def crossfit_router(rows):
             "group_macro_fast_score":macro(fast),"group_macro_oracle_score":macro(np.maximum(fast,precision)),
             "decisions":decisions,"profile":_fit(x,fast-precision,groups),
             "margin":MARGIN,"scope":"Validation-only experiment, not independently qualified or deployed."}
+
+
+STRUCTURE_FEATURES=FEATURES+("dark_fraction","bright_fraction","gradient_4px","gradient_8px",
+                            "local_block_contrast","gradient_anisotropy")
+ROUTER_MIN_GROUPS=20
+ROUTER_MIN_REGIONS=3
+
+
+def structure_features(rgb,valid):
+    base=image_features(rgb,valid)
+    gray=rgb.astype(np.float32).mean(axis=2)/255
+    def lag_gradient(lag):
+        values=[]
+        for axis in (0,1):
+            if gray.shape[axis]<=lag:
+                continue
+            a,b=(gray[lag:],gray[:-lag]) if axis==0 else (gray[:,lag:],gray[:,:-lag])
+            va,vb=(valid[lag:],valid[:-lag]) if axis==0 else (valid[:,lag:],valid[:,:-lag])
+            if (va&vb).any():
+                values.append(float(np.abs(a-b)[va&vb].mean()))
+        return float(np.mean(values)) if values else 0.
+    # Local observed blocks, no imputed or unknown pixels.
+    local=[]
+    for y in range(0,gray.shape[0],16):
+        for x in range(0,gray.shape[1],16):
+            v=valid[y:y+16,x:x+16]
+            if v.sum()>=8:
+                local.append(float(gray[y:y+16,x:x+16][v].std()))
+    return base+[float((gray[valid]<.2).mean()),float((gray[valid]>.8).mean()),
+                 lag_gradient(4),lag_gradient(8),float(np.mean(local)) if local else 0.,
+                 abs(base[3]-base[4])/max(base[3]+base[4],1e-6)]
+
+
+def guarded_router(rows):
+    """Nested region-held-out routing with a fail-closed development gate.
+
+    No outer fold outcomes enter its fitted model or inner gate. Only a
+    future independent holdout can qualify a learned deployment policy.
+    """
+    if not rows or any(r["split"]!="validation" for r in rows):
+        raise ValueError("Guarded routing is validation only.")
+    if len({r["sample_id"] for r in rows})!=len(rows):
+        raise ValueError("Duplicate router sample.")
+    groups=np.asarray([r["group"] for r in rows]);regions=np.asarray([r["region"] for r in rows])
+    if any(len(set(regions[groups==g]))!=1 for g in set(groups)):
+        raise ValueError("Router groups cannot cross regions.")
+    x=np.asarray([r["structure_features"] for r in rows],float)
+    fast=np.asarray([r["fast_score"] for r in rows],float)
+    precision=np.asarray([r["precision_score"] for r in rows],float)
+    if (x.shape!=(len(rows),len(STRUCTURE_FEATURES)) or not np.isfinite(x).all()
+            or not np.isfinite(fast).all() or not np.isfinite(precision).all()
+            or np.any((fast<0)|(fast>1)|(precision<0)|(precision>1))):
+        raise ValueError("Invalid guarded router evidence.")
+    delta=fast-precision
+    def macro(values,mask):
+        return float(np.mean([values[mask&(groups==g)].mean() for g in sorted(set(groups[mask]))]))
+    all_rows=np.ones(len(rows),bool)
+    fallback={"qualified":False,"features":list(STRUCTURE_FEATURES),
+              "groups":len(set(groups)),"regions":len(set(regions)),"samples":len(rows),
+              "group_macro_precision_score":macro(precision,all_rows),
+              "group_macro_fast_score":macro(fast,all_rows),
+              "group_macro_oracle_score":macro(np.maximum(fast,precision),all_rows),
+              "minimum_groups":ROUTER_MIN_GROUPS,"minimum_regions":ROUTER_MIN_REGIONS}
+    if len(set(groups))<ROUTER_MIN_GROUPS or len(set(regions))<ROUTER_MIN_REGIONS:
+        return {**fallback,"evaluated":False,"reason":"Insufficient independent development groups or regions.",
+                "recommended_mode":"precision","fast_selected":0,
+                "group_macro_selected_score":fallback["group_macro_precision_score"]}
+    def predict(profile,mask):
+        xx=x[mask];lo=np.asarray(profile["minimum"]);hi=np.asarray(profile["maximum"])
+        inside=np.all((xx>=lo-1e-8)&(xx<=hi+1e-8),axis=1)
+        z=np.column_stack((np.ones(len(xx)),(xx-np.asarray(profile["mean"]))/np.asarray(profile["scale"])))
+        return inside&((z@np.asarray(profile["beta"]))>MARGIN)
+    def gate(mask):
+        # Inner grouped crossfit restricted to outer training data.
+        inner=np.zeros(len(rows),bool)
+        for g in sorted(set(groups[mask])):
+            train=mask&(groups!=g);test=mask&(groups==g)
+            if len(set(groups[train]))<2:
+                return False,None
+            inner[test]=predict(_fit(x[train],delta[train],groups[train]),test)
+        gains=np.asarray([np.where(inner,delta,0.)[mask&(groups==g)].mean()
+                          for g in sorted(set(groups[mask]))])
+        rng=np.random.default_rng(731)
+        bootstrap=gains[rng.integers(0,len(gains),size=(1000,len(gains)))].mean(axis=1)
+        lower=float(np.quantile(bootstrap,.025))
+        return bool(gains.mean()>=.01 and lower>0),lower
+    chosen=np.zeros(len(rows),bool);folds=[]
+    for region in sorted(set(regions)):
+        train=regions!=region;test=~train
+        allowed,lower=gate(train)
+        if allowed:
+            chosen[test]=predict(_fit(x[train],delta[train],groups[train]),test)
+        folds.append({"region":str(region),"inner_gate":allowed,"inner_lower_gain":lower,
+                      "fast_selected":int(chosen[test].sum())})
+    selected=np.where(chosen,fast,precision)
+    gain=macro(selected-precision,all_rows)
+    allowed,lower=gate(all_rows)
+    return {**fallback,"evaluated":True,"fast_selected":int(chosen.sum()),"folds":folds,
+            "group_macro_selected_score":macro(selected,all_rows),"gain_vs_precision":gain,
+            "recommended_mode":"experimental_router" if allowed and gain>0 else "precision",
+            "full_development_inner_lower_gain":lower,
+            "profile":_fit(x,delta,groups) if allowed and gain>0 else None,
+            "scope":"Nested development crossfit only; no automatic deployment."}
