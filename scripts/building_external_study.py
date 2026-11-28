@@ -182,7 +182,8 @@ def run(dataset_path,baseline,bundles,output,device):
     records=[[] for _ in grid];cached=[];risk_rows=[];structural_rows=[]
     code=canonical_sha({"core":code_identity(),"study":file_sha256(Path(__file__)),
                         "router":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_router.py"),
-                        "object_risk":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_object_risk.py")})
+                        "object_risk":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_object_risk.py"),
+                        "shape_consensus":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_shape_consensus.py")})
     output.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(prefix=".external-study-",dir=output.parent) as temp:
         stage=Path(temp)/"result";stage.mkdir()
@@ -242,7 +243,8 @@ def run(dataset_path,baseline,bundles,output,device):
         if ([_identity(m) for m in baseline]!=ids or load_dataset(dataset_path,verify_pixels=False)["fingerprint"]!=dataset["fingerprint"]
                 or canonical_sha({"core":code_identity(),"study":file_sha256(Path(__file__)),
                     "router":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_router.py"),
-                    "object_risk":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_object_risk.py")})!=code):
+                    "object_risk":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_object_risk.py"),
+                    "shape_consensus":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_shape_consensus.py")})!=code):
             raise ValueError("Baseline, code or dataset changed during comparison.")
         # Receipt hashes bind the exact imported model settings/weights and predictions.
         for bundle in bundles:

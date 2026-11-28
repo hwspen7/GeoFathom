@@ -75,12 +75,19 @@ def run(source,upstream,checkpoint,output,device,authorized,mode="fast",vectors=
                         diag=stream_semantic(src.shape,predict,read,write)
             if device=="cuda":
                 torch.cuda.synchronize()
+            inference_seconds=time.monotonic()-start
+            vector_start=time.monotonic()
             geometry=export_stream_vectors(stage/"instances.tif",stage,diag["instances"]) if vectors else None
+            vector_seconds=time.monotonic()-vector_start if vectors else None
             if upstream_identity(name,root,checkpoint,authorized=authorized)!=identity or file_sha256(source)!=digest:
                 raise ValueError("Streaming source or model changed during inference.")
             report={"mode":"streaming_instances" if mode=="precision" else "streaming_semantic","model":identity,"source_sha256":digest,
                     "shape":[plan["height"],plan["width"]],"device":device,"mosaic":diag,"geometry":geometry,
                     "threshold":None if mode=="precision" else .5,"seconds":time.monotonic()-start,
+                    "runtime":{"load_inference_stitch_raster_seconds":inference_seconds,
+                               "vector_export_seconds":vector_seconds,
+                               "valid_pixels_per_second":diag["valid_pixels"]/max(inference_seconds,1e-9),
+                               "scope":"Measured operator-local wall time; includes model load and raster writes."},
                     "memory":{"scope":"in_process_pytorch_allocator" if device=="cuda" else "unavailable",
                               "peak_allocated_bytes":int(torch.cuda.max_memory_allocated()) if device=="cuda" else None,
                               "peak_reserved_bytes":int(torch.cuda.max_memory_reserved()) if device=="cuda" else None},

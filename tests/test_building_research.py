@@ -688,6 +688,9 @@ def test_fixed_holdout_receipt_and_mode_evaluation(dataset,tmp_path,monkeypatch)
     assert report["results"]["precision"]["aggregate"]["objects_50"]["f1"]==1.
     assert report["results"]["precision"]["paired_gate"]["status"]=="insufficient_evidence"
     assert report["source_audit"]["status"]=="unverified_training_overlap"
+    assert set(report["direct_paired_comparisons"])=={"research_vs_precision","shape_candidate_vs_precision",
+        "shape_candidate_vs_research","legacy_consensus_vs_precision"}
+    assert all(v["status"]=="insufficient_evidence" for v in report["direct_paired_comparisons"].values())
 
 
 def test_adaptive_router_uses_only_validation_and_abstains_outside_range():

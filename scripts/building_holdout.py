@@ -96,7 +96,14 @@ def score(dataset_path,protocol_path,bundles,output,device):
         n,m,_=read_bundle(path,dataset,split="test",protocol_sha256=plan["sha256"])
         if receipts[n]!=m["sha256"]:
             raise ValueError("Holdout receipts changed.")
-    report={"protocol_sha256":plan["sha256"],"dataset_fingerprint":dataset["fingerprint"],
+    # Compare the new recipes with the actual strong native baseline, not
+    # merely the legacy ONNX ensemble. All comparisons are predeclared.
+    direct={}
+    for candidate,reference in (("research","precision"),("shape_candidate","precision"),
+                                ("shape_candidate","research"),("legacy_consensus","precision")):
+        if candidate in records and reference in records:
+            direct[candidate+"_vs_"+reference]=paired_gate(records[reference],records[candidate])
+    report={"protocol_sha256":plan["sha256"],"direct_paired_comparisons":direct,"dataset_fingerprint":dataset["fingerprint"],
             "source_audit":plan["source_audit"],"test_evaluated":True,
             "test_used_for_selection":False,"qualification":"fixed_holdout_diagnostic",
             "external_receipts":receipts,"device":device,"results":results,"records":records,

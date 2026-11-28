@@ -231,3 +231,21 @@ logistic models on identical held-out source groups, using object morphology,
 boundary/context support and model agreement. It separately measures IoU50
 and IoU75 correctness, Brier, pooled AUC and risk/coverage. This is a
 post-inference quality diagnostic, not a model-selection shortcut.
+
+
+### Prospective paired comparison and measured streaming telemetry
+
+The holdout report includes direct, predeclared paired comparisons against
+native Precision and between the shape and corroborated candidates.
+The paired gates and bootstrap intervals are not selection scores and cannot
+justify tuning on the observed holdout. Use source-audited independent
+acquisitions, with at least two regions and ten source groups per region for
+the existing paired gate. A router development study separately requires
+three regions and twenty source groups; more may be needed for useful evidence.
+
+Streaming receipts record measured wall time for loading, inference, stitching
+and raster output, separate vector-export wall time, observed-pixel throughput
+and in-process PyTorch allocator peaks. The figures describe that exact
+operator-local run, not device-wide memory or a synthetic GPU benchmark.
+Use a fresh output directory for each run, retain the source and checkpoint
+hashes, and compare repeated runs before claiming reproducible performance.
