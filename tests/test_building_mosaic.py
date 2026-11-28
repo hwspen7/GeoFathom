@@ -157,3 +157,41 @@ def test_recommend_exposes_sam_workload_limit_without_silent_fallback():
     assert r["estimated_accuracy"] is None
     small=recommend((64,64),"comparison",sam_available=True)
     assert small["runnable"] and all(w["windows"]==1 for w in small["workloads"].values())
+
+
+@pytest.mark.parametrize("shape",[(65,73),(17,19),(32,64),(97,101)])
+def test_streaming_semantic_matches_in_memory_native_grid(shape):
+    from vision.building_stream import stream_semantic
+    rng=np.random.default_rng(731)
+    image=rng.integers(0,256,(*shape,3),dtype=np.uint8)
+    valid=np.ones(shape,bool);valid[:min(32,shape[0]),:min(32,shape[1])]=False
+    def read(y,x,h,w):
+        return image[y:y+h,x:x+w],valid[y:y+h,x:x+w]
+    def predict(rgb):
+        # Tile-position dependent output exercises overlap weighting, not just
+        # constant-field agreement.
+        return (rgb[:,:,0].astype(np.float32)/255*.7+
+                np.arange(rgb.shape[0],dtype=np.float32)[:,None]/100)
+    expected,d=semantic_mosaic(shape,predict,read,size=32,stride=24)
+    out=np.empty(shape,np.float32);support=np.zeros(shape,bool);emitted=[]
+    def write(y,p,v):
+        emitted.append((y,len(p)))
+        out[y:y+len(p)]=p;support[y:y+len(p)]=v
+    actual=stream_semantic(shape,predict,read,write,size=32,stride=24)
+    np.testing.assert_array_equal(out,expected["probability"])
+    np.testing.assert_array_equal(support,expected["valid"])
+    assert actual["predicted_tiles"]==d["predicted_tiles"]
+    assert actual["valid_pixels"]==int(valid.sum())
+    assert [y for y,_ in emitted]==list(np.cumsum([0]+[n for _,n in emitted[:-1]]))
+
+
+def test_streaming_plan_large_scene_and_budgets():
+    from vision.building_stream import stream_plan
+    from imagery.raster import RasterError
+    plan=stream_plan((8192,8192))
+    assert plan["accumulator_bytes"]==2*512*8192*4
+    assert plan["windows"]<4096
+    with pytest.raises(RasterError):
+        stream_plan((100000,100000))
+    with pytest.raises(RasterError):
+        stream_plan((4096,4096),512,1)

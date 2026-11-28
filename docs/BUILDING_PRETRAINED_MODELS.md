@@ -118,3 +118,21 @@ throughput and (for in-process CUDA modes only) PyTorch allocator peaks.
 These measurements are not total GPU memory, and SAM subprocess memory is
 explicitly unavailable. The scene-size limit is unchanged until a larger
 streaming implementation can be tested with real source imagery.
+
+
+### Large-scene semantic streaming
+
+In the isolated UniBuild environment, run:
+
+```powershell
+python scripts/building_stream.py --source $image --upstream data/upstream/UniBuild --checkpoint $uni --output data/stream-coverage --device cuda --authorized
+```
+
+The streaming path preserves the native affine transform and CRS, uses the
+same overlapping Hann weights and shifted final windows, skips all-unknown
+tiles, and writes each completed row band directly to probability.tif and
+mask.tif. Its separate limits are 268,435,456 source pixels, 4096 windows and
+128 MiB for the two float32 accumulation bands (not total memory). Actual
+effective scene size depends on all limits. No global building IDs, instance
+vectors, or browser footprint import are promised by this semantic-only path.
+Real model/GPU and large geographic scene acceptance are still required.
