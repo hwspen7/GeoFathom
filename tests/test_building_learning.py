@@ -151,3 +151,25 @@ def test_tiny_dino_training_lifecycle_and_warm_start(tmp_path,monkeypatch):
     report2=train_dino(dataset,tmp_path/"backbone",second,opt.model_copy(update={"mode":"lora","rank":4}),warm_start=first)
     assert report2["onnx_parity"]["passed"] and report2["lora_modules"] and report2["warm_start"]
     assert json.loads((second/"model.json").read_text())["training"]["warm_start"]
+
+
+def test_dino_cache_crops_release_memory_maps_before_cleanup(tmp_path,monkeypatch):
+    from vision.building_dino_training import read_cached_crop,choose_training_origin
+    path=tmp_path/"cache.npy"
+    source=np.arange(5*96*96,dtype=np.float32).reshape(5,96,96)
+    np.save(path,source)
+    original_load=np.load
+    mappings=[]
+    def tracked_load(*args,**kwargs):
+        result=original_load(*args,**kwargs)
+        if isinstance(result,np.memmap):
+            mappings.append(result._mmap)
+        return result
+    monkeypatch.setattr(np,"load",tracked_load)
+    origin=choose_training_origin(path,64,np.random.default_rng(731))
+    crop=read_cached_crop(path,origin,64)
+    y,x=origin
+    assert len(mappings)==2 and all(m.closed for m in mappings)
+    assert not isinstance(crop,np.memmap) and crop.flags.owndata
+    path.unlink()
+    np.testing.assert_array_equal(crop,source[:,y:y+64,x:x+64])

@@ -95,6 +95,32 @@ def augment_crop(x,y,t,rng,config):
     return x,joined[:5],joined[5:] if t is not None else None
 
 
+def read_cached_crop(path,origin,size):
+    """Copy only the requested crop, releasing the file mapping before return."""
+    y,x=origin
+    mapped=np.load(path,mmap_mode="r",allow_pickle=False)
+    try:
+        return np.array(mapped[:,y:y+size,x:x+size],copy=True,order="C")
+    finally:
+        # On Windows an open mapping prevents TemporaryDirectory cleanup.
+        mapped._mmap.close()
+
+
+def choose_training_origin(path,size,rng):
+    """Score crop candidates while the cache is mapped; never retain a view."""
+    mapped=np.load(path,mmap_mode="r",allow_pickle=False)
+    try:
+        candidates=[(int(rng.integers(0,mapped.shape[1]-size+1)),
+                     int(rng.integers(0,mapped.shape[2]-size+1))) for _ in range(3)]
+        def difficulty(origin):
+            y,x=origin
+            return float(mapped[4,y:y+size,x:x+size].mean()+
+                         .2*mapped[1,y:y+size,x:x+size].mean())
+        return max(candidates,key=difficulty) if rng.random()<.5 else candidates[0]
+    finally:
+        mapped._mmap.close()
+
+
 def train_dino(dataset_path,backbone,destination,options,*,teachers=(),warm_start=None,progress=None):
     import torch
     from safetensors.torch import save_file,load_file
@@ -203,8 +229,7 @@ def train_dino(dataset_path,backbone,destination,options,*,teachers=(),warm_star
         hardness=np.array([r["difficulty"] for r in train],np.float64)
         size=options.tile_size
         def read(entry,origin,training):
-            y,x=origin
-            arrays=[np.load(p,mmap_mode="r")[:,y:y+size,x:x+size] for p in entry["paths"]]
+            arrays=[read_cached_crop(p,origin,size) for p in entry["paths"]]
             a,b=arrays[:2];t=arrays[2] if len(arrays)>2 else None
             return augment_crop(a,b,t,rng,config) if training else (a,b,None)
         def batch(items,training):
@@ -240,13 +265,9 @@ def train_dino(dataset_path,backbone,destination,options,*,teachers=(),warm_star
             order=group_balanced_order([e["row"]["group"] for e in train],hardness,rng,len(train)*options.crops_per_chip)
             entries=[]
             for i in order:
-                e=train[i];arr=np.load(e["paths"][1],mmap_mode="r")
-                # Draw native crop from uniform and boundary-rich alternatives.
-                candidates=[(int(rng.integers(0,arr.shape[1]-size+1)),int(rng.integers(0,arr.shape[2]-size+1))) for _ in range(3)]
-                def difficulty(o):
-                    y,x=o
-                    return float(arr[4,y:y+size,x:x+size].mean()+.2*arr[1,y:y+size,x:x+size].mean())
-                origin=max(candidates,key=difficulty) if rng.random()<.5 else candidates[0]
+                e=train[i]
+                # Release the mapped cache before the training directory is cleaned up.
+                origin=choose_training_origin(e["paths"][1],size,rng)
                 entries.append((i,e,origin))
             epoch_loss=0.;count=0
             # Accumulate gradients normalized by actual crop count, including
