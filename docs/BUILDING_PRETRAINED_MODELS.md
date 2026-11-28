@@ -164,3 +164,22 @@ Guarded outline simplification now searches multiple tolerances but accepts
 only inward, topology-preserving candidates with identical raster support
 and the existing strict area-loss allowance. Paired qualification also rejects
 different reference object counts and groups assigned to multiple regions.
+
+
+### Disk-backed global instance raster
+
+Use the isolated Pix2Poly environment with the existing authorized checkpoint:
+
+```powershell
+python scripts/building_stream.py --mode precision --source $image --upstream data/upstream/Pix2Poly --checkpoint $pix --output data/stream-instances --device cuda --authorized
+```
+
+This path spools predicted tiles once, constructs the guarded overlap graph,
+writes disjoint ownership bands, and assigns global connected IDs with a
+second disk-backed relabel pass. The scratch estimate is capped at 4 GiB;
+the local object graph and provisional connected components are separately
+bounded. Output is a georeferenced instance raster and mask with explicit
+NoData. Large-scene global vector export is not yet part of this workflow.
+The synthetic parity test compares the resulting global partition with the
+existing in-memory stitcher, not real pretrained accuracy. Both streaming
+modes report in-process CUDA allocator peaks when CUDA is used.

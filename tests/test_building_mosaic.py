@@ -195,3 +195,27 @@ def test_streaming_plan_large_scene_and_budgets():
         stream_plan((100000,100000))
     with pytest.raises(RasterError):
         stream_plan((4096,4096),512,1)
+
+
+def test_disk_backed_instance_stream_matches_native_partition(tmp_path):
+    from vision.building_stream_instances import stream_instances
+    shape=(67,85);truth=np.zeros(shape,np.int32)
+    truth[8:59,19:39]=1;truth[10:53,39:64]=2
+    truth[0:5,0:5]=3;truth[60:65,70:75]=3
+    valid=np.ones(shape,bool);valid[30:33,25:30]=False
+    def read(y,x,h,w):
+        return truth[y:y+h,x:x+w],valid[y:y+h,x:x+w]
+    def predict(rgb):
+        return rgb.copy()
+    out=np.zeros(shape,np.int32);support=np.zeros(shape,bool)
+    def write(y,ids,v):
+        out[y:y+len(ids)]=ids;support[y:y+len(ids)]=v
+    d=stream_instances(shape,predict,read,write,tmp_path,size=32,stride=20)
+    from skimage.measure import label
+    parts=[InstanceTile(y,x,label(np.where(valid[y:y+h,x:x+w],truth[y:y+h,x:x+w],0),
+             background=0,connectivity=1).astype(np.int32)) for y,x,h,w in layout(shape,32,20)]
+    expected,_=stitch(parts,shape,32,20)
+    np.testing.assert_array_equal(out,expected)
+    np.testing.assert_array_equal(support,valid)
+    assert d["instances"]==int(expected.max()) and d["valid_pixels"]==int(valid.sum())
+    assert not list(tmp_path.iterdir())

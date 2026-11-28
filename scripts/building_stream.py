@@ -1,4 +1,4 @@
-"""Operator-local UniBuild streaming semantic coverage; no global instance claims."""
+"""Operator-local large-scene UniBuild coverage or Pix2Poly global instance raster."""
 import argparse
 import json
 import os
@@ -13,12 +13,13 @@ from rasterio.windows import Window
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from imagery.store import file_sha256
 from vision.building_dataset import canonical_sha
-from vision.building_external import upstream_identity
+from vision.building_external import upstream_identity,native_instances
+from vision.building_stream_instances import stream_instances
 from vision.building_stream import stream_plan,stream_semantic
-from scripts.building_external_predict import safe_load,unibuild_loader
+from scripts.building_external_predict import safe_load,unibuild_loader,pix2poly_loader
 
 
-def run(source,upstream,checkpoint,output,device,authorized):
+def run(source,upstream,checkpoint,output,device,authorized,mode="fast"):
     import torch
     source,root,checkpoint,output=map(lambda p:Path(p).resolve(),(source,upstream,checkpoint,output))
     if output.exists():
@@ -26,8 +27,9 @@ def run(source,upstream,checkpoint,output,device,authorized):
     with rasterio.open(source) as src:
         if not src.crs or src.transform.is_identity or src.count<3 or any(t!="uint8" for t in src.dtypes[:3]):
             raise ValueError("Require georeferenced uint8 RGB imagery.")
-        plan=stream_plan(src.shape)
-    identity=upstream_identity("unibuild",root,checkpoint,authorized=authorized)
+        plan=stream_plan(src.shape,224,168) if mode=="precision" else stream_plan(src.shape)
+    name="pix2poly" if mode=="precision" else "unibuild"
+    identity=upstream_identity(name,root,checkpoint,authorized=authorized)
     digest=file_sha256(source)
     if device=="cuda" and not torch.cuda.is_available():
         raise ValueError("CUDA unavailable.")
@@ -39,7 +41,7 @@ def run(source,upstream,checkpoint,output,device,authorized):
     try:
         if device=="cuda":
             torch.cuda.synchronize();torch.cuda.reset_peak_memory_stats()
-        predict=unibuild_loader(checkpoint,device)
+        predict=pix2poly_loader(checkpoint,device,"inria",True) if mode=="precision" else unibuild_loader(checkpoint,device)
         with TemporaryDirectory(prefix=".stream-building-",dir=output.parent) as temp:
             stage=Path(temp)/"result";stage.mkdir()
             with rasterio.open(source) as src:
@@ -50,23 +52,38 @@ def run(source,upstream,checkpoint,output,device,authorized):
                     data=src.read([1,2,3],window=Window(x,y,w,h),masked=True)
                     valid=~np.ma.getmaskarray(data).any(0)
                     return np.moveaxis(np.where(valid[None],data.data,0),0,-1).astype(np.uint8),valid
-                with rasterio.open(stage/"probability.tif","w",**profile,dtype="float32",nodata=-1) as prob, \
-                     rasterio.open(stage/"mask.tif","w",**profile,dtype="uint8",nodata=255) as mask:
-                    def write(y,p,valid):
-                        window=Window(0,y,src.width,p.shape[0])
-                        prob.write(p,1,window=window)
-                        mask.write(np.where(valid,p>=.5,255).astype(np.uint8),1,window=window)
-                    diag=stream_semantic(src.shape,predict,read,write)
+                if mode=="precision":
+                    with rasterio.open(stage/"instances.tif","w",**profile,dtype="int32",nodata=-1) as instances, \
+                         rasterio.open(stage/"mask.tif","w",**profile,dtype="uint8",nodata=255) as mask:
+                        def predict_ids(rgb):
+                            return native_instances(predict(rgb),rgb.shape[:2])[0]
+                        def write(y,ids,valid):
+                            window=Window(0,y,src.width,len(ids))
+                            instances.write(np.where(valid,ids,-1).astype(np.int32),1,window=window)
+                            mask.write(np.where(valid,ids>0,255).astype(np.uint8),1,window=window)
+                        diag=stream_instances(src.shape,predict_ids,read,write,Path(temp))
+                else:
+                    with rasterio.open(stage/"probability.tif","w",**profile,dtype="float32",nodata=-1) as prob, \
+                         rasterio.open(stage/"mask.tif","w",**profile,dtype="uint8",nodata=255) as mask:
+                        def write(y,p,valid):
+                            window=Window(0,y,src.width,p.shape[0])
+                            prob.write(p,1,window=window)
+                            mask.write(np.where(valid,p>=.5,255).astype(np.uint8),1,window=window)
+                        diag=stream_semantic(src.shape,predict,read,write)
             if device=="cuda":
                 torch.cuda.synchronize()
-            if upstream_identity("unibuild",root,checkpoint,authorized=authorized)!=identity or file_sha256(source)!=digest:
+            if upstream_identity(name,root,checkpoint,authorized=authorized)!=identity or file_sha256(source)!=digest:
                 raise ValueError("Streaming source or model changed during inference.")
-            report={"mode":"streaming_semantic","model":identity,"source_sha256":digest,
+            report={"mode":"streaming_instances" if mode=="precision" else "streaming_semantic","model":identity,"source_sha256":digest,
                     "shape":[plan["height"],plan["width"]],"device":device,"mosaic":diag,
-                    "threshold":.5,"seconds":time.monotonic()-start,
+                    "threshold":None if mode=="precision" else .5,"seconds":time.monotonic()-start,
+                    "memory":{"scope":"in_process_pytorch_allocator" if device=="cuda" else "unavailable",
+                              "peak_allocated_bytes":int(torch.cuda.max_memory_allocated()) if device=="cuda" else None,
+                              "peak_reserved_bytes":int(torch.cuda.max_memory_reserved()) if device=="cuda" else None},
                     "artifacts":{p.name:file_sha256(p) for p in stage.iterdir()},
-                    "qualification":"operator_local_unqualified_semantic_coverage",
-                    "limitation":"No global instance partition, polygons or independent accuracy claim."}
+                    "qualification":"operator_local_unqualified_streaming_output",
+                    "limitation":"No global vector export or independent accuracy claim." if mode=="precision" else
+                                 "No global instance partition, polygons or independent accuracy claim."}
             report["sha256"]=canonical_sha(report)
             (stage/"manifest.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
             stage.replace(output)
@@ -79,6 +96,7 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("source","upstream","checkpoint","output"):
         p.add_argument("--"+name,type=Path,required=True)
+    p.add_argument("--mode",choices=("fast","precision"),default="fast")
     p.add_argument("--device",choices=("cpu","cuda"),default="cuda")
     p.add_argument("--authorized",action="store_true")
-    a=p.parse_args();run(a.source,a.upstream,a.checkpoint,a.output,a.device,a.authorized)
+    a=p.parse_args();run(a.source,a.upstream,a.checkpoint,a.output,a.device,a.authorized,a.mode)

@@ -68,7 +68,8 @@ def test_prediction_native_receipt_and_tamper(tmp_path,name):
 def test_candidate_grid_no_fake_model():
     from scripts.building_external_study import recipes
     r=recipes(["unibuild","sampolybuild","pix2poly"])
-    assert r[0]["name"]=="baseline" and len(r)==51
+    assert r[0]["name"]=="baseline" and len(r)==52
+    assert sum(x["kind"]=="corroborated_additive" for x in r)==1
     assert any(x["kind"]=="consensus" for x in r)
     assert all(x["name"] in ("baseline","unibuild") for x in recipes(["unibuild"]))
 
