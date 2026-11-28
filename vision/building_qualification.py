@@ -35,6 +35,7 @@ def paired_gate(baseline, candidate):
             or first.keys() != second.keys()):
         raise ValueError("Paired building evidence must contain identical unique samples.")
     grouped = {}
+    source_regions = {}
     has_instances = True
     for identifier in sorted(first):
         a, b = first[identifier], second[identifier]
@@ -45,6 +46,13 @@ def paired_gate(baseline, candidate):
             raise ValueError("Paired building metrics have different reference support.")
         has_instances &= all(r["metrics"].get("object_reference") ==
                              "independently_supplied_instance_labels" for r in (a, b))
+        if a["group"] in source_regions and source_regions[a["group"]]!=a["region"]:
+            raise ValueError("A paired source group cannot span regions.")
+        source_regions[a["group"]]=a["region"]
+        for key in ("objects_50","objects_75"):
+            if sum(a["metrics"][key][k] for k in ("true_positive","false_negative")) != sum(
+                    b["metrics"][key][k] for k in ("true_positive","false_negative")):
+                raise ValueError("Paired building metrics have different reference object counts.")
         groups = grouped.setdefault(a["region"], {})
         groups.setdefault(a["group"], np.zeros((2, 9), np.int64))
         groups[a["group"]] += np.stack([_counts(a), _counts(b)])

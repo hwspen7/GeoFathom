@@ -28,3 +28,19 @@ def test_guarded_fit_no_outward_area_or_hole_loss():
     assert refined.is_valid and len(refined.interiors)==1
     assert refined.difference(g).area<=1e-8
     assert refined.equals(g)
+
+
+def test_multiscale_outline_preserves_cells_on_rotated_grid():
+    from shapely.affinity import affine_transform
+    from shapely.geometry import mapping
+    from rasterio.features import rasterize
+    from vision.building_outline import guarded_outline
+    source=Polygon([(1,1),(8,1),(8,2),(9,2),(9,9),(1,9)],holes=[[(3,3),(5,3),(5,5),(3,5)]])
+    transform=Affine.translation(500,900)*Affine.rotation(17)*Affine.scale(2,-2)
+    world=affine_transform(source,[transform.a,transform.b,transform.d,transform.e,transform.c,transform.f])
+    candidate,_=guarded_outline(world,transform)
+    inv=~transform
+    result=affine_transform(candidate,[inv.a,inv.b,inv.d,inv.e,inv.c,inv.f])
+    assert result.is_valid and len(result.interiors)==1
+    np.testing.assert_array_equal(rasterize([(mapping(source),1)],out_shape=(12,12)),
+                                  rasterize([(mapping(result),1)],out_shape=(12,12)))

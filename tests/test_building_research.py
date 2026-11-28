@@ -688,3 +688,35 @@ def test_fixed_holdout_receipt_and_mode_evaluation(dataset,tmp_path,monkeypatch)
     assert report["results"]["precision"]["aggregate"]["objects_50"]["f1"]==1.
     assert report["results"]["precision"]["paired_gate"]["status"]=="insufficient_evidence"
     assert report["source_audit"]["status"]=="unverified_training_overlap"
+
+
+def test_adaptive_router_uses_only_validation_and_abstains_outside_range():
+    from vision.building_router import crossfit_router,decide,image_features
+    rows=[]
+    for group in range(6):
+        for sample,level in enumerate((.2,.8)):
+            rows.append({"sample_id":f"{group}-{sample}","region":str(group//2),"group":str(group),
+                         "split":"validation","features":[level,0.,0.,0.,0.],
+                         "fast_score":.9 if level>.5 else .5,"precision_score":.7})
+    result=crossfit_router(rows)
+    assert result["evaluated"] and not result["qualified"] and result["fold_type"]=="region"
+    assert result["fast_selected"]==6
+    assert result["group_macro_selected_score"]>result["group_macro_precision_score"]
+    assert decide(result["profile"],[1.,0.,0.,0.,0.])["reason"]=="outside_validation_feature_range"
+    with pytest.raises(ValueError,match="only validation"):
+        crossfit_router([{**rows[0],"split":"test"},*rows[1:]])
+    image=np.full((8,8,3),128,np.uint8)
+    features=image_features(image,np.ones((8,8),bool))
+    assert features[0]==pytest.approx(128/255)
+    assert features[1:]==pytest.approx([0.,0.,0.,0.])
+
+
+def test_paired_gate_rejects_mismatched_reference_object_support():
+    from vision.building_qualification import paired_gate
+    def row(fn):
+        return {"sample_id":"same","region":"a","group":"g","metrics":{
+            "confusion_matrix":[[9,1],[1,9]],"object_reference":"independently_supplied_instance_labels",
+            **{key:{"true_positive":1,"false_positive":0,"false_negative":fn}
+               for key in ("objects_50","objects_75")}}}
+    with pytest.raises(ValueError,match="reference object counts"):
+        paired_gate([row(1)],[row(2)])

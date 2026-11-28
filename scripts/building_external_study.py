@@ -21,6 +21,7 @@ from vision.building_external import (CATALOG,read_prediction,polygon_fields,
 from vision.building_prediction import predict_image
 from vision.building_ensemble_study import ensemble_fields
 from vision.building_study import aggregate,balanced_validation_score,score_fields,_identity
+from vision.building_router import image_features,crossfit_router
 from scripts.building_advanced_study import BASELINE,code_identity,select
 
 
@@ -173,7 +174,8 @@ def run(dataset_path,baseline,bundles,output,device):
         upstream[name]=manifest;fields[name]=results
     grid=recipes(upstream)
     records=[[] for _ in grid];cached=[]
-    code=canonical_sha({"core":code_identity(),"study":file_sha256(Path(__file__))})
+    code=canonical_sha({"core":code_identity(),"study":file_sha256(Path(__file__)),
+                        "router":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_router.py")})
     output.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(prefix=".external-study-",dir=output.parent) as temp:
         stage=Path(temp)/"result";stage.mkdir()
@@ -188,6 +190,23 @@ def run(dataset_path,baseline,bundles,output,device):
                 metrics,_,_,diag=evaluate(r,base,external,row)
                 records[j].append({"sample_id":row["id"],"region":row["region"],"group":row["group"],
                     "metrics":metrics,"external_diagnostics":diag})
+        router={"evaluated":False,"reason":"Both fixed Fast and Precision candidates are required.","qualified":False}
+        fast_recipe={"name":"unibuild","kind":"semantic","baseline_weight":0.,
+                     "probability_threshold":.5,"instance_mode":"graph","seed_distance":6}
+        precision_recipe={"name":"pix2poly","kind":"native_instances","support":None}
+        if fast_recipe in grid and precision_recipe in grid:
+            fast_records=records[grid.index(fast_recipe)]
+            precision_records=records[grid.index(precision_recipe)]
+            evidence=[]
+            for row,a,b in zip(rows,fast_records,precision_records):
+                with rasterio.open(row["paths"]["image"]) as ds:
+                    rgb=ds.read([1,2,3],masked=True)
+                valid=~np.ma.getmaskarray(rgb).any(0)
+                evidence.append({"sample_id":row["id"],"group":row["group"],"region":row["region"],
+                    "split":row["split"],"features":image_features(np.moveaxis(rgb.data,0,-1),valid),
+                    "fast_score":balanced_validation_score([a])["balanced_f1"],
+                    "precision_score":balanced_validation_score([b])["balanced_f1"]})
+            router=crossfit_router(evidence)
         winner=select(records,grid,0)
         folds=[];crossfit=[]
         for group in sorted({r["group"] for r in rows}):
@@ -200,7 +219,8 @@ def run(dataset_path,baseline,bundles,output,device):
             _,instance,field,_=evaluate(grid[winner],base,external,row)
             export_native(stage/"selected"/f"sample-{i:06d}",row,instance,field,grid[winner])
         if ([_identity(m) for m in baseline]!=ids or load_dataset(dataset_path,verify_pixels=False)["fingerprint"]!=dataset["fingerprint"]
-                or canonical_sha({"core":code_identity(),"study":file_sha256(Path(__file__))})!=code):
+                or canonical_sha({"core":code_identity(),"study":file_sha256(Path(__file__)),
+                    "router":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_router.py")})!=code):
             raise ValueError("Baseline, code or dataset changed during comparison.")
         # Receipt hashes bind the exact imported model settings/weights and predictions.
         for bundle in bundles:
@@ -214,7 +234,7 @@ def run(dataset_path,baseline,bundles,output,device):
         report={"selection":plan,"qualification":"validation_only","test_evaluated":False,
                 "validation":[{"recipe":r,"aggregate":public_aggregate(v,r),"balanced":balanced_validation_score(v)}
                               for r,v in zip(grid,records)],
-                "baseline_records":records[0],"candidate_records":records[winner],
+                "baseline_records":records[0],"candidate_records":records[winner],"adaptive_router":router,
                 "crossfit":{"folds":folds,"aggregate":public_aggregate(crossfit,{"kind":"mixed"}) if crossfit else None},
                 "note":"INRIA may overlap upstream training. Validation ranking is not independent generalization. Binary vector support is not probability calibration. No automatic promotion or holdout run."}
         for name,obj in (("selection.json",plan),("report.json",report)):

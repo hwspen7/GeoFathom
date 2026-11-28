@@ -22,16 +22,7 @@ def guarded_outline(polygon, transform, *, maximum_window_pixels=1_048_576):
     inverse = ~transform
     affine = lambda t: [t.a, t.b, t.d, t.e, t.c, t.f]
     source = affine_transform(polygon, affine(inverse))
-    candidate = source.simplify(.35, preserve_topology=True)
     status = "native_grid_retained"
-    if candidate.equals_exact(source, 0.):
-        return polygon, {"outline_status": status}
-    if (candidate.is_empty or not candidate.is_valid
-            or candidate.geom_type != source.geom_type
-            or _topology(candidate) != _topology(source)
-            or candidate.difference(source).area > 1e-8
-            or source.area-candidate.area > min(.25, source.area*.005)):
-        return polygon, {"outline_status": status}
     left, top, right, bottom = source.bounds
     left, top = math.floor(left)-1, math.floor(top)-1
     right, bottom = math.ceil(right)+1, math.ceil(bottom)+1
@@ -41,12 +32,29 @@ def guarded_outline(polygon, transform, *, maximum_window_pixels=1_048_576):
     def cells(geometry):
         return rasterize([(mapping(geometry), 1)], out_shape=(height, width),
                          transform=Affine.translation(left, top), dtype="uint8")
-    if not np.array_equal(cells(source), cells(candidate)):
-        return polygon, {"outline_status": status}
-    refined = affine_transform(candidate, affine(transform))
+    def vertices(g):
+        parts=[g] if g.geom_type=="Polygon" else list(g.geoms)
+        return sum(len(p.exterior.coords)+sum(len(r.coords) for r in p.interiors) for p in parts)
+    original_cells=cells(source)
+    best=source
+    for tolerance in (.35,.5,.65,.8):
+        candidate=source.simplify(tolerance,preserve_topology=True)
+        if (candidate.is_empty or not candidate.is_valid
+                or candidate.geom_type!=source.geom_type
+                or _topology(candidate)!=_topology(source)
+                or candidate.difference(source).area>1e-8
+                or source.area-candidate.area>min(.25,source.area*.005)
+                or vertices(candidate)>=vertices(best)
+                or not np.array_equal(original_cells,cells(candidate))):
+            continue
+        best=candidate
+    if best is source:
+        return polygon,{"outline_status":status}
+    refined=affine_transform(best,affine(transform))
     if not refined.is_valid:
-        return polygon, {"outline_status": status}
-    return refined, {"outline_status": "guarded_pixel_support_preserved"}
+        return polygon,{"outline_status":status}
+    return refined,{"outline_status":"guarded_pixel_support_preserved",
+                    "vertices_before":vertices(source),"vertices_after":vertices(best)}
 
 
 def fitted_outline(polygon, transform, *, maximum_window_pixels=1_048_576):

@@ -148,3 +148,19 @@ the additive candidate stays separate and unqualified. The external validation
 study includes this fixed candidate for comparison on development labels only.
 Do not select it from holdout outcomes or describe agreement as independent
 statistical confidence. Without SAM, the existing two-model candidate remains.
+
+
+### Adaptive model routing and geometry
+
+External development comparisons now include a fixed Fast-vs-Precision
+ridge-regression routing experiment using RGB brightness, contrast, chroma,
+and directional gradients. It leaves regions out when at least three are
+available, otherwise source groups; four source groups are required. Source
+groups are equally weighted. Out-of-range features and predicted gains below
+the fixed margin retain Precision. The profile is validation-only and not
+automatically installed or used for the frozen holdout.
+
+Guarded outline simplification now searches multiple tolerances but accepts
+only inward, topology-preserving candidates with identical raster support
+and the existing strict area-loss allowance. Paired qualification also rejects
+different reference object counts and groups assigned to multiple regions.
