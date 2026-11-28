@@ -170,7 +170,7 @@ def test_streaming_semantic_matches_in_memory_native_grid(shape):
     def predict(rgb):
         # Tile-position dependent output exercises overlap weighting, not just
         # constant-field agreement.
-        return (rgb[:,:,0].astype(np.float32)/255*.7+
+        return (rgb[:,:,0].astype(np.float32)/255*.6+
                 np.arange(rgb.shape[0],dtype=np.float32)[:,None]/100)
     expected,d=semantic_mosaic(shape,predict,read,size=32,stride=24)
     out=np.empty(shape,np.float32);support=np.zeros(shape,bool);emitted=[]

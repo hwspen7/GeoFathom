@@ -136,3 +136,15 @@ mask.tif. Its separate limits are 268,435,456 source pixels, 4096 windows and
 effective scene size depends on all limits. No global building IDs, instance
 vectors, or browser footprint import are promised by this semantic-only path.
 Real model/GPU and large geographic scene acceptance are still required.
+
+
+### Corroborated three-model candidate
+
+When SAM is available, AOI Research now requires a SAM addition to overlap a
+Fast instance at IoU >= 0.6, with the Fast corroborator disjoint from Precision
+ownership, and mean UniBuild support >= 0.7. The complete SAM object must also
+be disjoint from the primary. Precision pixels and identities remain intact;
+the additive candidate stays separate and unqualified. The external validation
+study includes this fixed candidate for comparison on development labels only.
+Do not select it from holdout outcomes or describe agreement as independent
+statistical confidence. Without SAM, the existing two-model candidate remains.

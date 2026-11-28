@@ -288,3 +288,39 @@ def additive_instances(primary,secondary,semantic,*,support=.65,minimum_pixels=9
     return result,{"added":accepted,"overlap_rejected":overlap,
                    "unsupported":unsupported,"small":small,
                    "primary_preserved":bool(np.array_equal(result[primary>0],primary[primary>0]))}
+
+
+def corroborated_additions(primary, semantic_ids, secondary, semantic, *,
+                           agreement=.6, support=.7, minimum_pixels=9):
+    """Admit secondary objects only with independent model-partition support.
+
+    Preserve primary ownership. A corroborating semantic object must be
+    disjoint from primary too, so a split of an existing building cannot be
+    used as evidence for an addition. A strict IoU > .5 ensures one-to-one
+    geometric corroboration for disjoint instance partitions. No probability
+    calibration or statistical independence is implied by model agreement.
+    """
+    arrays=(primary,semantic_ids,secondary)
+    valid=np.asarray(semantic["valid"])
+    p=np.asarray(semantic["probability"])
+    if (valid.dtype!=np.bool_ or valid.ndim!=2 or p.shape!=valid.shape
+            or not np.isfinite(p).all() or np.any((p[valid]<0)|(p[valid]>1))
+            or not .5<agreement<=1 or not 0<=support<=1
+            or type(minimum_pixels) is not int or minimum_pixels<1
+            or any(a.shape!=valid.shape or a.dtype!=np.int32 or np.any(a<0)
+                   or int(a.max(initial=0))>100000 or np.any((a>0)&~valid) for a in arrays)):
+        raise RasterError("Invalid corroborated addition evidence.")
+    # Matching uses only nonempty observed support, not confidence scores.
+    matches=match_instances(secondary,semantic_ids,minimum_iou=agreement)
+    touches_primary=np.unique(semantic_ids[(primary>0)&(semantic_ids>0)])
+    blocked=set(map(int,touches_primary))
+    eligible=[m["primary"] for m in matches if m["secondary"] not in blocked]
+    filtered=np.where(np.isin(secondary,eligible),secondary,0).astype(np.int32)
+    result,diag=additive_instances(primary,filtered,semantic,support=support,minimum_pixels=minimum_pixels)
+    diag.update({"corroborated_matches":len(matches),
+                 "corroboration_touches_primary":len(matches)-len(eligible),
+                 "secondary_objects_without_corroboration":int(len(np.unique(secondary[secondary>0])))-len(matches),
+                 "agreement_iou":agreement,"semantic_support":support,
+                 "policy":"secondary_shape_with_disjoint_semantic_partition_corroboration",
+                 "qualified":False})
+    return result,diag

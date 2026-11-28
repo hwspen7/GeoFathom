@@ -256,3 +256,22 @@ def test_sam_empty_results_require_complete_observed_coverage(tmp_path):
     assert verified_sam_results(path,{"a","b"},["a","b"],1)==[{"image_id":"a"}]
     with pytest.raises(ValueError,match="coverage"):
         verified_sam_results(path,{"a","b"},["a","b"],0)
+
+
+def test_corroborated_additions_preserve_primary_and_reject_unconfirmed_objects():
+    from vision.building_external import corroborated_additions
+    a=np.zeros((24,32),np.int32);fast=a.copy();sam=a.copy()
+    a[2:8,2:8]=1
+    fast[2:8,2:14]=1;sam[2:8,8:14]=1 # possible existing-building extension
+    fast[12:18,2:8]=2;sam[12:18,2:8]=2 # corroborated disjoint object
+    sam[12:18,12:18]=3 # no semantic instance corroboration
+    fast[12:18,22:28]=3;sam[12:18,22:28]=4 # low probability evidence
+    p=np.full(a.shape,.95,np.float32);p[12:18,22:28]=.4
+    out,d=corroborated_additions(a,fast,sam,{"valid":np.ones_like(a,bool),"probability":p})
+    assert np.array_equal(out[a>0],a[a>0])
+    assert d["added"]==1 and d["unsupported"]==1
+    assert d["secondary_objects_without_corroboration"]==2
+    assert (out[12:18,2:8]>0).all()
+    assert not out[2:8,8:14].any()
+    assert not out[12:18,12:18].any()
+    assert not out[12:18,22:28].any()

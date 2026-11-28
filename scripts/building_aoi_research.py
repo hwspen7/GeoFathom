@@ -17,7 +17,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from imagery.store import file_sha256
 from vision.building_dataset import canonical_sha
 from vision.building_aoi_research import load_aoi,diagnostics,recommend
-from vision.building_external import additive_instances
+from vision.building_external import additive_instances,corroborated_additions
 from vision.building_geo_export import export_footprints
 
 
@@ -35,8 +35,11 @@ def run(source,fast,precision,sam,output):
     if not np.array_equal(fv,pv):
         raise ValueError("Fast and Precision validity differ.")
     code,report=diagnostics(pi,fi,si,pv,p)
-    alternative,diag=additive_instances(pi,si if si is not None else fi,
-                                        {"valid":pv,"probability":p},support=.7)
+    if si is not None:
+        alternative,diag=corroborated_additions(pi,fi,si,{"valid":pv,"probability":p})
+    else:
+        alternative,diag=additive_instances(pi,fi,{"valid":pv,"probability":p},support=.7)
+        diag["policy"]="two_model_semantic_additions_unqualified"
     # Re-label disconnected components and compact ids without altering pixels.
     alternative=label(alternative,background=0,connectivity=1).astype(np.int32)
     output.parent.mkdir(parents=True,exist_ok=True)
