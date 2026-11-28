@@ -200,7 +200,10 @@ def test_unibuild_restricted_numpy_scalar_checkpoint(tmp_path,legacy_alias):
             for item in source.infolist():
                 data=source.read(item.filename)
                 if item.filename.endswith("/data.pkl"):
-                    data=data.replace(b"cnumpy._core.multiarray\\nscalar\\n",b"cnumpy.core.multiarray\\nscalar\\n")
+                    old=b"cnumpy._core.multiarray"+bytes([10])+b"scalar"+bytes([10])
+                    legacy=b"cnumpy.core.multiarray"+bytes([10])+b"scalar"+bytes([10])
+                    data=data.replace(old,legacy)
+                    assert legacy in data
                 target.writestr(item,data)
     before=set(torch.serialization.get_safe_globals())
     state=load_unibuild_state(path)
