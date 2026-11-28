@@ -68,7 +68,7 @@ def test_prediction_native_receipt_and_tamper(tmp_path,name):
 def test_candidate_grid_no_fake_model():
     from scripts.building_external_study import recipes
     r=recipes(["unibuild","sampolybuild","pix2poly"])
-    assert r[0]["name"]=="baseline" and len(r)==52
+    assert r[0]["name"]=="baseline" and len(r)==53
     assert sum(x["kind"]=="corroborated_additive" for x in r)==1
     assert any(x["kind"]=="consensus" for x in r)
     assert all(x["name"] in ("baseline","unibuild") for x in recipes(["unibuild"]))
@@ -276,3 +276,19 @@ def test_corroborated_additions_preserve_primary_and_reject_unconfirmed_objects(
     assert not out[2:8,8:14].any()
     assert not out[12:18,12:18].any()
     assert not out[12:18,22:28].any()
+
+
+def test_shape_consensus_changes_only_supported_boundary_and_preserves_neighbors():
+    from vision.building_shape_consensus import refine_shapes
+    a=np.zeros((24,24),np.int32);b=a.copy()
+    a[3:13,3:13]=1;b[3:13,4:14]=1
+    a[16:22,16:22]=2;b[16:22,16:22]=2
+    valid=np.ones_like(a,bool);p=np.full(a.shape,.5,np.float32)
+    p[3:13,3]=.1;p[3:13,13]=.9
+    result,d=refine_shapes(a,b,{"valid":valid,"probability":p})
+    np.testing.assert_array_equal(result,b)
+    assert d["shape_replacements"]==1
+    p[3:13,3]=.8
+    result,d=refine_shapes(a,b,{"valid":valid,"probability":p})
+    np.testing.assert_array_equal(result,a)
+    assert d["shape_weak_evidence"]==1

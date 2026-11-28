@@ -12,7 +12,9 @@ MODES={
     "fast":{"name":"unibuild","kind":"semantic","baseline_weight":0.,"probability_threshold":.5,"instance_mode":"graph","seed_distance":6},
     "precision":{"name":"pix2poly","kind":"native_instances","support":None},
     "sam":{"name":"sampolybuild","kind":"native_instances","support":None},
-    "research":{"name":"consensus","kind":"consensus","primary":"pix2poly","secondary":"sampolybuild","semantic":"unibuild","agreement":.5,"support":.5},
+    "research":{"name":"corroborated","kind":"corroborated_additive","primary":"pix2poly","secondary":"sampolybuild","semantic":"unibuild","agreement":.6,"support":.7},
+    "legacy_consensus":{"name":"consensus","kind":"consensus","primary":"pix2poly","secondary":"sampolybuild","semantic":"unibuild","agreement":.5,"support":.5},
+    "shape_candidate":{"name":"refined_corroboration","kind":"refined_corroboration","primary":"pix2poly","secondary":"sampolybuild","semantic":"unibuild","agreement":.6,"support":.7},
 }
 REPO=Path(__file__).resolve().parents[1]
 FILES=("vision/building_holdout.py","scripts/building_external_predict.py",
@@ -24,7 +26,7 @@ FILES=("vision/building_holdout.py","scripts/building_external_predict.py",
        "vision/building_graph.py","vision/building_seeds.py",
        "vision/building_evaluate.py","vision/building_reliability.py",
        "vision/building_disagreement.py","vision/building_router.py",
-       "vision/building_object_risk.py","vision/building_outline.py")
+       "vision/building_object_risk.py","vision/building_outline.py","vision/building_shape_consensus.py")
 
 
 def code_hash():

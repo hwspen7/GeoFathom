@@ -22,6 +22,7 @@ from vision.building_prediction import predict_image
 from vision.building_ensemble_study import ensemble_fields
 from vision.building_study import aggregate,balanced_validation_score,score_fields,_identity
 from vision.building_router import image_features,crossfit_router
+from vision.building_shape_consensus import refined_corroboration
 from vision.building_object_risk import object_examples,calibrate
 from scripts.building_advanced_study import BASELINE,code_identity,select
 
@@ -81,6 +82,9 @@ def recipes(names):
         result.append({"name":"corroborated","kind":"corroborated_additive",
                        "primary":"pix2poly","secondary":"sampolybuild","semantic":"unibuild",
                        "agreement":.6,"support":.7})
+        result.append({"name":"refined_corroboration","kind":"refined_corroboration",
+                       "primary":"pix2poly","secondary":"sampolybuild","semantic":"unibuild",
+                       "agreement":.6,"support":.7})
     return result
 
 
@@ -102,11 +106,12 @@ def evaluate(recipe,base,external,row):
             semantic=base if recipe["semantic"]=="baseline" else external["unibuild"][0]
             if kind=="supported_instances":
                 ids=supported_instances(external[name][1],semantic,threshold=recipe["support"])
-            elif kind=="corroborated_additive":
+            elif kind in ("corroborated_additive","refined_corroboration"):
                 from vision.building_instances import separate_components
                 valid=semantic["valid"];p=semantic["probability"]
                 fast=separate_components(valid&(p>=.5),np.maximum(p,0),seed_distance=6,graph=True).astype(np.int32)
-                ids,diag=corroborated_additions(external[recipe["primary"]][1],fast,
+                combine=refined_corroboration if kind=="refined_corroboration" else corroborated_additions
+                ids,diag=combine(external[recipe["primary"]][1],fast,
                     external[recipe["secondary"]][1],semantic,agreement=recipe["agreement"],support=recipe["support"])
             else:
                 ids,diag=vector_consensus(external[recipe["primary"]][1],external[recipe["secondary"]][1],

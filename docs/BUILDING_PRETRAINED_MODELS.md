@@ -201,3 +201,18 @@ reference instances are available. Source-group crossfit, group-macro Brier
 scores and risk/coverage curves remain validation-only. Polygon model binary
 support is not treated as a confidence probability. The frozen protocol code
 hash changes; do not reuse old receipts after code changes.
+
+
+### Fixed high-IoU shape candidate
+
+The development grid now retains the previous corroborated additive recipe
+and adds one guarded whole-object alternative. It requires matched IoU >=
+0.75, mean directional semantic evidence on changed pixels >= 0.65 for
+additions and <= 0.35 for removals, unchanged hole count, connected support,
+limited area change and no collision with other ownership. This candidate
+changes native raster pixels; it is not the exact-support vector fitting
+operation. It is not assumed to improve Object75. The frozen protocol now
+compares corroborated Research, legacy Consensus and a separate shape
+candidate alongside fixed Fast, Precision, SAM and baseline. Freeze a fresh
+protocol before scoring an untouched holdout; do not refreeze to tune on
+previously observed test outcomes.
