@@ -136,6 +136,18 @@ def sam_single_device_config(cfg):
     return cfg
 
 
+def verified_sam_results(path,known,processed,count):
+    if len(processed)!=len(known) or set(processed)!=known:
+        raise ValueError("SAM prediction did not process each input exactly once.")
+    path=Path(path)
+    if not path.is_file() and count==0:
+        return []
+    data=json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data,list) or len(data)!=count or any(str(r.get("image_id")) not in known for r in data):
+        raise ValueError("Unexpected SAMPolyBuild prediction coverage or identifiers.")
+    return data
+
+
 def sam_predict(checkpoint,root,rows,stage,score_threshold):
     from PIL import Image
     import infer_auto
@@ -145,10 +157,19 @@ def sam_predict(checkpoint,root,rows,stage,score_threshold):
     work=stage/"sam-work"
     old=sys.argv[:]
     original=infer_auto.PLRunner
+    processed=[];counts=[0]
     class SingleDeviceRunner(original):
         @classmethod
         def from_cfg(cls,cfg):
-            return super().from_cfg(sam_single_device_config(cfg))
+            runner=super().from_cfg(sam_single_device_config(cfg))
+            metric=runner.model.predict_evaluator
+            update=metric.update
+            def tracked(batch,samples):
+                update(batch,samples)
+                processed.extend(str(sample.img_id) for sample in samples)
+                counts[0]=len(metric.results_poly)
+            metric.update=tracked
+            return runner
     infer_auto.PLRunner=SingleDeviceRunner
     try:
         sys.argv=["infer_auto.py","--config",str(root/"configs/auto_whumix.py"),"--ckpt_path",str(checkpoint),
@@ -159,15 +180,13 @@ def sam_predict(checkpoint,root,rows,stage,score_threshold):
         sys.argv=old
         infer_auto.PLRunner=original
     path=work/"whumix_auto"/"results.json"
-    data=json.loads(path.read_text(encoding="utf-8"))
     known={f"{r['index']:06d}" for r in rows}
-    if not isinstance(data,list) or any(str(r.get("image_id")) not in known for r in data):
-        raise ValueError("Unexpected SAMPolyBuild image identifiers.")
+    data=verified_sam_results(path,known,processed,counts[0])
     return {r["index"]:coco_polygons([a for a in data if str(a["image_id"])==f"{r['index']:06d}"],
                                     f"{r['index']:06d}") for r in rows}
 
 
-def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=None,*,pix_variant="inria",encoder_cache=False,protocol_path=None):
+def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=None,*,pix_variant="inria",encoder_cache=False,protocol_path=None,verified_checkpoint=None):
     import torch
     import importlib.metadata as metadata
     sys.dont_write_bytecode=True
@@ -196,6 +215,9 @@ def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=Non
         raise ValueError("Pix2Poly options require --model pix2poly.")
     if name=="sampolybuild" and device!="cuda":
         raise ValueError("The official SAMPolyBuild automatic runner requires CUDA.")
+    if name=="sampolybuild" and tuple(int(x) for x in torch.__version__.split("+")[0].split(".")[:2])<(2,6):
+        if verified_checkpoint!=identity["checkpoint_sha256"]:
+            raise ValueError("Legacy SAM requires explicit verified tensor-only checkpoint SHA-256.")
     safe_load(torch)
     torch.manual_seed(731);np.random.seed(731)
     torch.backends.cuda.matmul.allow_tf32=False;torch.backends.cudnn.allow_tf32=False
@@ -268,5 +290,6 @@ if __name__=="__main__":
     p.add_argument("--pix-variant",choices=("inria","spacenet","whu"),default="inria")
     p.add_argument("--encoder-cache",action="store_true",help="Opt-in cached image encoder; verify native prediction parity before ranking.")
     p.add_argument("--holdout-protocol",type=Path,help="Run only the frozen test split; no partial runs.")
+    p.add_argument("--verified-checkpoint-sha256",help="Required for legacy SAM; reviewed tensor-only conversion hash.")
     a=p.parse_args()
-    run(a.model,a.upstream,a.checkpoint,a.dataset,a.output,a.device,a.authorized,a.limit,pix_variant=a.pix_variant,encoder_cache=a.encoder_cache,protocol_path=a.holdout_protocol)
+    run(a.model,a.upstream,a.checkpoint,a.dataset,a.output,a.device,a.authorized,a.limit,pix_variant=a.pix_variant,encoder_cache=a.encoder_cache,protocol_path=a.holdout_protocol,verified_checkpoint=a.verified_checkpoint_sha256)

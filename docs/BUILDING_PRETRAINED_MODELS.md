@@ -39,3 +39,50 @@ Multiple checkpoints of the same model can now be ranked in one run, with per-re
 SAMPolyBuild automatic prediction now configures one CUDA device, batch size 1, zero loader workers, non-distributed execution and no ROI multiprocessing or training checkpoint callbacks. This avoids several Windows worker/legacy distributed hazards without changing the model weights. It still requires a compatible compiled MMCV distribution; the configuration is regression-tested but real upstream execution is not yet qualified.
 
 UniBuild's published checkpoint can include NumPy numeric scalar training metadata. The restricted checkpoint loader uses a temporary allowlist for the legacy and current NumPy scalar names, NumPy dtype and concrete real numeric dtype classes. It never retries with weights_only=False, never auto-imports unknown globals, and requires a nonempty tensor-only state_dict plus strict model loading. This is not a sandbox; only load reviewed, authorized checkpoints. The actual checkpoint must still pass local GPU acceptance.
+
+
+## Georeferenced AOI and fixed holdout workflows
+
+These are operator-local workflows, not a public execution endpoint. Keep each established dependency environment isolated. Use only authorized upstream code and weights. SAM with an old runtime requires the explicitly verified tensor-only checkpoint digest; a hash is an identity check, not a substitute for safe conversion or permission. The 12-chip Pix2Poly cache acceptance is evidence only for that configuration/runtime.
+
+### Frozen evaluation
+
+From the existing ONNX environment, freeze fixed operating modes on the existing diagnostic dataset:
+
+```powershell
+$study="data/building-qualification-20261128-144423"
+$dataset="$study/dataset.json"
+$plan="$study/fixed-holdout-protocol.json"
+python scripts/building_holdout.py freeze --dataset $dataset --validation-dataset $dataset --baseline hotosm-dinov3s-buildings-fp32 whu-unetplusplus-efficientnet-b4 --bundles "$study/unibuild-full" "$study/pix2poly-cached-full" "$study/sampolybuild-full" --output $plan
+```
+
+Run each external predictor in its own existing environment, with the same options and dependencies as its frozen validation bundle, adding `--holdout-protocol $plan` and a fresh output. Do not use --limit. Pix2Poly requires --encoder-cache for the specified cached validation bundle. Legacy SAM also requires --verified-checkpoint-sha256 with the exact tensor-only conversion digest.
+
+```powershell
+python scripts/building_holdout.py score --dataset $dataset --protocol $plan --bundles "$study/unibuild-holdout" "$study/pix2poly-holdout" "$study/sampolybuild-holdout" --output "$study/fixed-holdout-report" --device cuda
+```
+
+Score in the original ONNX environment. The current INRIA held-out chips are NOT independent of possible pretraining. Never tune on this report; it contains fixed mode scores, regional metrics, paired source-group confidence intervals and explicit support checks. The paired gate needs independent reference instances, at least 2 regions and at least 10 groups per region. Runtime/model/code hashes and source review are frozen before test inference.
+
+For a new prospective study, create an inventory JSON with a "sources" list. Every entry requires group, region, image (local georeferenced uint8 RGB TIFF), instances (aligned integer reference instance TIFF, 0=background), source, acquisition, label_source, license, training_overlap_review and status (reviewed_disjoint, overlap_possible or unknown). Do not substitute model-generated labels for independent reference labels. `python scripts/prepare_building_holdout.py --development OLD_DATASET --inventory INVENTORY --output NEW_DIRECTORY` copies development bytes, tiles all eligible test pixels, writes dataset.json and source-audit.json. Use the new dataset in freeze/score, the original development dataset in --validation-dataset, and --source-audit NEW_DIRECTORY/source-audit.json. The review remains operator evidence, not independently authenticated training membership.
+
+### Geographic inference
+
+Choose the same source GeoTIFF for every mode, at most 16,777,216 source pixels and within tile/overlap/instance budgets. RGB inputs must be uint8, with a real CRS and affine transform. Unknown pixels remain nodata; filling masked context can affect adjacent predictions. No invented georeferencing.
+
+```powershell
+# geofathom-dino:
+python scripts/building_aoi.py --mode fast --source $image --upstream data/upstream/UniBuild --checkpoint $uni --output data/aoi-fast --device cuda --authorized
+# geofathom-pix2poly:
+python scripts/building_aoi.py --mode precision --source $image --upstream data/upstream/Pix2Poly --checkpoint $pix --output data/aoi-precision --device cuda --authorized
+# geofathom-sampolybuild, optional auxiliary:
+python scripts/building_aoi.py --mode sam --source $image --upstream data/upstream/SAMPolyBuild --checkpoint $sam --verified-checkpoint-sha256 $samHash --output data/aoi-sam --device cuda --authorized
+# original geofathom environment (with vision dependencies):
+python scripts/building_aoi_research.py combine --source $image --fast data/aoi-fast --precision data/aoi-precision --sam data/aoi-sam --output data/aoi-research
+```
+
+For a task-based recommendation, use `python scripts/building_aoi_research.py plan --source $image --objective coverage|footprints|comparison` (select one literal objective). This is not a learned accuracy router. SAM is limited to 128 windows. Research preserves Precision primary output and exports an unqualified additive candidate separately. disagreement.tif bit codes: 1 Precision, 2 Fast, 4 SAM if supplied; 255 unknown. Agreement is not calibrated uncertainty.
+
+Outputs include georeferenced instance/mask TIFFs, Fast probability TIFF, WGS84 footprints.geojson, native-CRS footprint bundle, building_geometry.csv, and a content-hashed manifest. Native pixel support guards prevent geometry edits that erase/add raster cells; positive-area overlap is audited. Unmatched seams remain separate, and footprint geometry is not surveyed positional accuracy. Full-scene memory is bounded; beyond the budget use a separately validated larger-scale tiling workflow.
+
+In GeoAI > Building extraction > Pretrained building workflows, select the EXACT imported source image, import manifest.json and footprints.geojson, verify, preview/save pages of up to 100 buildings, and open page scientific figures. Browser checks the source identity and actual footprint bytes; the manifest is not a signed attestation. Local upstream execution is deliberately not exposed as a web API. Independent performance, larger-scene GPU throughput, and production deployment require real-data qualification.

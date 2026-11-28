@@ -244,3 +244,15 @@ def test_holdout_protocol_and_source_review(tmp_path,monkeypatch):
         h.read_protocol(path,dataset)
     with pytest.raises(ValueError,match="every test"):
         h.source_audit(dataset,{"dataset_fingerprint":"dataset","groups":{}})
+
+
+def test_sam_empty_results_require_complete_observed_coverage(tmp_path):
+    from scripts.building_external_predict import verified_sam_results
+    path=tmp_path/"results.json"
+    assert verified_sam_results(path,{"a","b"},["b","a"],0)==[]
+    with pytest.raises(ValueError,match="exactly once"):
+        verified_sam_results(path,{"a","b"},["a","a"],0)
+    path.write_text(json.dumps([{"image_id":"a"}]))
+    assert verified_sam_results(path,{"a","b"},["a","b"],1)==[{"image_id":"a"}]
+    with pytest.raises(ValueError,match="coverage"):
+        verified_sam_results(path,{"a","b"},["a","b"],0)
