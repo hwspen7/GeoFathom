@@ -64,3 +64,14 @@ def test_geographic_export_preserves_grid_and_hole(tmp_path):
     geo=json.loads((out/"footprints.geojson").read_text())
     assert len(geo["features"][0]["geometry"]["coordinates"])==2
     assert -180<geo["features"][0]["geometry"]["coordinates"][0][0][0]<180
+
+
+def test_research_disagreement_not_confidence_and_route():
+    from vision.building_aoi_research import diagnostics,recommend
+    a=np.zeros((20,20),np.int32);b=a.copy();a[1:10,1:10]=1;b[1:10,2:11]=1
+    valid=np.ones(a.shape,bool);valid[0]=False;p=np.where(valid,.8,-1).astype(np.float32)
+    code,d=diagnostics(a,b,None,valid,p)
+    assert d["disagreement_pixels"]==18 and d["pairs"]["fast"]["matches"]==1
+    assert (code[0]==255).all() and d["models"]==2
+    assert recommend(a.shape,"coverage")["mode"]=="fast"
+    assert recommend(a.shape,"comparison",sam_available=True)["required_runs"]==["fast","precision","sam"]

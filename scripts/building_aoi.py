@@ -20,31 +20,35 @@ from vision.building_dataset import canonical_sha
 from vision.building_external import upstream_identity,native_instances
 from vision.building_mosaic import layout,InstanceTile,stitch,semantic_mosaic
 from vision.building_geo_export import export_footprints
-from scripts.building_external_predict import safe_load,unibuild_loader,pix2poly_loader
+from scripts.building_external_predict import safe_load,unibuild_loader,pix2poly_loader,sam_predict
 
 
-def run(mode,source,upstream,checkpoint,output,device,authorized):
+def run(mode,source,upstream,checkpoint,output,device,authorized,verified_checkpoint=None):
     import torch
     from vision.building_instances import separate_components
     source=Path(source).resolve();root=Path(upstream).resolve();checkpoint=Path(checkpoint).resolve();output=Path(output).resolve()
     if output.exists():
         raise ValueError("Choose a new AOI output directory.")
-    name={"fast":"unibuild","precision":"pix2poly"}[mode]
+    name={"fast":"unibuild","precision":"pix2poly","sam":"sampolybuild"}[mode]
     identity=upstream_identity(name,root,checkpoint,authorized=authorized)
+    if mode=="sam" and (device!="cuda" or verified_checkpoint!=identity["checkpoint_sha256"]):
+        raise ValueError("SAM requires CUDA and the explicitly verified tensor-only checkpoint SHA-256.")
     source_sha=file_sha256(source)
     if device=="cuda" and not torch.cuda.is_available():
         raise ValueError("CUDA unavailable.")
-    size,stride=(512,384) if mode=="fast" else (224,168)
+    size,stride=(224,168) if mode=="precision" else (512,384)
     with rasterio.open(source) as src:
         if not src.crs or src.transform.is_identity or src.count<3 or any(t!="uint8" for t in src.dtypes[:3]):
             raise ValueError("Require georeferenced uint8 RGB GeoTIFF with a real transform.")
         shape=src.shape;tiles=layout(shape,size,stride)
+    if mode=="sam" and len(tiles)>128:
+        raise ValueError("SAM AOI is limited to 128 input windows per local execution.")
     safe_load(torch);sys.dont_write_bytecode=True;torch.manual_seed(731);np.random.seed(731)
     torch.backends.cuda.matmul.allow_tf32=False;torch.backends.cudnn.allow_tf32=False
     torch.backends.cudnn.benchmark=False
     start=time.monotonic();cwd=Path.cwd();sys.path.insert(0,str(root));os.chdir(root)
     try:
-        predict=unibuild_loader(checkpoint,device) if mode=="fast" else pix2poly_loader(checkpoint,device,"inria",True)
+        predict=unibuild_loader(checkpoint,device) if mode=="fast" else pix2poly_loader(checkpoint,device,"inria",True) if mode=="precision" else None
         with rasterio.open(source) as src:
             def read(y,x,h,w):
                 data=src.read([1,2,3],window=Window(x,y,w,h),masked=True)
@@ -63,10 +67,25 @@ def run(mode,source,upstream,checkpoint,output,device,authorized):
             else:
                 from skimage.measure import label
                 parts=[];valid=np.zeros(shape,bool);invalid=0;clipped=0
+                sam_records={}
+                if mode=="sam":
+                    output.parent.mkdir(parents=True,exist_ok=True)
+                    with TemporaryDirectory(prefix=".sam-aoi-",dir=output.parent) as temp:
+                        stage=Path(temp);rows=[]
+                        for index,(y,x,h,w) in enumerate(tiles):
+                            rgb,local=read(y,x,h,w)
+                            if not local.any(): continue
+                            path=stage/f"tile-{index:06d}.tif"
+                            with rasterio.open(path,"w",driver="GTiff",height=h,width=w,count=3,dtype="uint8",
+                                               crs=src.crs,transform=src.window_transform(Window(x,y,w,h))) as dst:
+                                dst.write(np.moveaxis(rgb,-1,0))
+                            rows.append({"index":index,"paths":{"image":path}})
+                        if rows:
+                            sam_records=sam_predict(checkpoint,root,rows,stage,.3)
                 for index,(y,x,h,w) in enumerate(tiles):
                     rgb,local=read(y,x,h,w)
                     valid[y:y+h,x:x+w]|=local
-                    records=predict(rgb) if local.any() else []
+                    records=(sam_records.get(index,[]) if mode=="sam" else predict(rgb)) if local.any() else []
                     ids,d=native_instances(records,(h,w))
                     ids=label(np.where(local,ids,0),background=0,connectivity=1).astype(np.int32)
                     parts.append(InstanceTile(y,x,ids))
@@ -83,6 +102,7 @@ def run(mode,source,upstream,checkpoint,output,device,authorized):
             artifacts={p.name:file_sha256(p) for p in stage.iterdir()}
             report={"mode":mode,"model":identity,"source_sha256":source_sha,"shape":list(shape),
                     "device":device,"tile_size":size,"stride":stride,"geometry":geometry,"mosaic":diag,
+                    "verified_checkpoint_sha256":verified_checkpoint if mode=="sam" else None,
                     "valid_pixels":int(valid.sum()),"unknown_pixels":int((~valid).sum()),
                     "nodata_policy":"zero-fill context only; unknown output masked",
                     "seconds":time.monotonic()-start,"artifacts":artifacts,
@@ -97,9 +117,10 @@ def run(mode,source,upstream,checkpoint,output,device,authorized):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--mode",choices=("fast","precision"),required=True)
+    p.add_argument("--mode",choices=("fast","precision","sam"),required=True)
     for name in ("source","upstream","checkpoint","output"):
         p.add_argument("--"+name,type=Path,required=True)
     p.add_argument("--device",choices=("cpu","cuda"),default="cuda")
     p.add_argument("--authorized",action="store_true")
-    a=p.parse_args();run(a.mode,a.source,a.upstream,a.checkpoint,a.output,a.device,a.authorized)
+    p.add_argument("--verified-checkpoint-sha256",help="Required for SAM: SHA-256 of reviewed tensor-only conversion.")
+    a=p.parse_args();run(a.mode,a.source,a.upstream,a.checkpoint,a.output,a.device,a.authorized,a.verified_checkpoint_sha256)
