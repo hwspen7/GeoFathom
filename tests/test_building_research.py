@@ -624,3 +624,67 @@ def test_transfer_study_multiple_same_model_receipts(dataset,tmp_path,monkeypatc
     assert native["inria"]["aggregate"]["objects_50"]["f1"]==1.
     assert not native["spacenet"]["eligible"]
     assert "pixel_f1_loss_exceeds_0.01" in native["spacenet"]["reasons"]
+
+
+def test_prepare_prospective_holdout_keeps_development_bytes(dataset,tmp_path):
+    from scripts.prepare_building_holdout import prepare
+    from vision.building_holdout import source_audit
+    original=load_dataset(dataset)
+    example=original["samples"][-1]
+    inventory=tmp_path/"inventory.json"
+    inventory.write_text(json.dumps({"sources":[{"region":"new-region","group":"new-source",
+        "image":str(example["paths"]["image"]),"instances":str(example["paths"]["instances"]),
+        "source":"synthetic fixture","acquisition":"fixture","label_source":"fixture",
+        "license":"fixture","training_overlap_review":"not independently reviewed","status":"unknown"}]}))
+    result=prepare(dataset,inventory,tmp_path/"prospective",128)
+    new=load_dataset(result)
+    assert new["counts"]=={"train":2,"validation":2,"test":1}
+    assert [r["image_sha256"] for r in new["samples"][:4]]==[r["image_sha256"] for r in original["samples"][:4]]
+    audit=json.loads((result.parent/"source-audit.json").read_text())
+    assert source_audit(new,audit)["status"]=="unverified_training_overlap"
+
+
+def test_fixed_holdout_receipt_and_mode_evaluation(dataset,tmp_path,monkeypatch):
+    from scripts import building_holdout as study
+    from vision.building_holdout import MODELS
+    from vision.building_external import CATALOG,write_prediction
+    d=load_dataset(dataset)
+    monkeypatch.setattr(study,"_identity",lambda m:{"id":m,"model_sha256":"a"*64})
+    seen=[]
+    def predict(path,model,**kwargs):
+        seen.append(path.name)
+        with rasterio.open(path) as src:
+            prob=(src.read(1)>128).astype(np.float32)
+        return {"valid":np.ones(prob.shape,bool),"probability":prob}
+    monkeypatch.setattr(study,"predict_image",predict)
+    def bundle(name,split,protocol=None):
+        root=tmp_path/(name+"-"+split);root.mkdir()
+        identity={"name":name,"revision":CATALOG[name]["revision"],"checkpoint_sha256":"a"*64}
+        settings={"split":split,"checkpoint_loading":"weights_only"}
+        if protocol:
+            settings["holdout_protocol_sha256"]=protocol
+        receipts=[]
+        for i,row in enumerate(r for r in d["samples"] if r["split"]==split):
+            folder=f"sample-{i:06d}"
+            if name=="unibuild":
+                payload=np.zeros((64,64),np.float32);payload[16:48,16:48]=1.
+            else:
+                payload=[{"rings":[[16,16,32,16,32,48,16,48]],"score":1.},
+                         {"rings":[[32,16,48,16,48,48,32,48]],"score":1.}]
+            receipt=write_prediction(root/folder,row["paths"]["image"],name,payload,identity,settings)
+            receipts.append({"id":row["id"],"folder":folder,"prediction_sha256":receipt["sha256"]})
+        manifest={"model":identity,"settings":settings,"dataset_fingerprint":d["fingerprint"],
+                  "samples":receipts,"test_evaluated":False}
+        manifest["sha256"]=canonical_sha(manifest)
+        (root/"manifest.json").write_text(json.dumps(manifest));return root
+    validation=[bundle(n,"validation") for n in MODELS]
+    protocol=tmp_path/"protocol.json"
+    plan=study.freeze(dataset,dataset,["first","second"],validation,protocol)
+    assert seen==[]
+    test=[bundle(n,"test",plan["sha256"]) for n in MODELS]
+    report=study.score(dataset,protocol,test,tmp_path/"report","cpu")
+    assert set(seen)=={"image-4.tif","image-5.tif"}
+    assert not report["test_used_for_selection"] and report["test_evaluated"]
+    assert report["results"]["precision"]["aggregate"]["objects_50"]["f1"]==1.
+    assert report["results"]["precision"]["paired_gate"]["status"]=="insufficient_evidence"
+    assert report["source_audit"]["status"]=="unverified_training_overlap"

@@ -50,6 +50,14 @@ def score(dataset_path,protocol_path,bundles,output,device):
     models=[m["id"] for m in plan["baseline_models"]]
     if [_identity(m) for m in models]!=plan["baseline_models"]:
         raise ValueError("Baseline changed after protocol freeze.")
+    import rasterio
+    pixels=0
+    for row in dataset["samples"]:
+        if row["split"]=="test":
+            with rasterio.open(row["paths"]["image"]) as src:
+                pixels+=src.width*src.height
+    if pixels*24>768*1024**2:
+        raise ValueError("Holdout retained prediction grids exceed 768 MiB; prepare a smaller predeclared study before evaluation.")
     fields={};receipts={}
     for path in bundles:
         name,m,data=read_bundle(path,dataset,split="test",protocol_sha256=plan["sha256"])
@@ -77,7 +85,8 @@ def score(dataset_path,protocol_path,bundles,output,device):
                        "balanced":balanced_validation_score(rec),
                        "regions":{r:public_aggregate([x for x in rec if x["region"]==r],recipe) for r in sorted({x["region"] for x in rec})},
                        "paired_gate":None if mode=="baseline" else paired_gate(records["baseline"],rec)}
-    if read_protocol(protocol_path,dataset)!=plan or [_identity(m) for m in models]!=plan["baseline_models"]:
+    if (read_protocol(protocol_path,dataset)!=plan or [_identity(m) for m in models]!=plan["baseline_models"]
+            or load_dataset(dataset_path,verify_pixels=False)["fingerprint"]!=dataset["fingerprint"]):
         raise ValueError("Frozen inputs changed during evaluation.")
     for path in bundles:
         n,m,_=read_bundle(path,dataset,split="test",protocol_sha256=plan["sha256"])

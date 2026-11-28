@@ -75,3 +75,14 @@ def test_research_disagreement_not_confidence_and_route():
     assert (code[0]==255).all() and d["models"]==2
     assert recommend(a.shape,"coverage")["mode"]=="fast"
     assert recommend(a.shape,"comparison",sam_available=True)["required_runs"]==["fast","precision","sam"]
+
+
+def test_invalid_native_contour_repair_exact_cells():
+    from shapely.geometry import Polygon
+    from rasterio.transform import Affine
+    from vision.building_geo_export import repair_native_geometry
+    p=Polygon([(0,0),(2,0),(2,2),(4,2),(4,4),(2,4),(2,2),(0,2),(0,0)])
+    ids=np.zeros((4,4),np.int32);ids[:2,:2]=1;ids[2:,2:]=1
+    assert not p.is_valid
+    q,status=repair_native_geometry(p,1,ids,Affine.identity())
+    assert q.is_valid and q.area==8 and status=="native_repaired_exact_support"
