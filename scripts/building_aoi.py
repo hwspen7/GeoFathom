@@ -1,0 +1,105 @@
+"""Operator-local georeferenced Fast/Precision building inference.
+
+No remote download, API execution, untrusted weights or silent fallback.
+Use each model's established runtime; outputs import into GIS as GeoJSON/TIFF.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+import numpy as np
+import rasterio
+from rasterio.windows import Window
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from imagery.store import file_sha256
+from vision.building_dataset import canonical_sha
+from vision.building_external import upstream_identity,native_instances
+from vision.building_mosaic import layout,InstanceTile,stitch,semantic_mosaic
+from vision.building_geo_export import export_footprints
+from scripts.building_external_predict import safe_load,unibuild_loader,pix2poly_loader
+
+
+def run(mode,source,upstream,checkpoint,output,device,authorized):
+    import torch
+    from vision.building_instances import separate_components
+    source=Path(source).resolve();root=Path(upstream).resolve();checkpoint=Path(checkpoint).resolve();output=Path(output).resolve()
+    if output.exists():
+        raise ValueError("Choose a new AOI output directory.")
+    name={"fast":"unibuild","precision":"pix2poly"}[mode]
+    identity=upstream_identity(name,root,checkpoint,authorized=authorized)
+    source_sha=file_sha256(source)
+    if device=="cuda" and not torch.cuda.is_available():
+        raise ValueError("CUDA unavailable.")
+    size,stride=(512,384) if mode=="fast" else (224,168)
+    with rasterio.open(source) as src:
+        if not src.crs or src.transform.is_identity or src.count<3 or any(t!="uint8" for t in src.dtypes[:3]):
+            raise ValueError("Require georeferenced uint8 RGB GeoTIFF with a real transform.")
+        shape=src.shape;tiles=layout(shape,size,stride)
+    safe_load(torch);sys.dont_write_bytecode=True;torch.manual_seed(731);np.random.seed(731)
+    torch.backends.cuda.matmul.allow_tf32=False;torch.backends.cudnn.allow_tf32=False
+    torch.backends.cudnn.benchmark=False
+    start=time.monotonic();cwd=Path.cwd();sys.path.insert(0,str(root));os.chdir(root)
+    try:
+        predict=unibuild_loader(checkpoint,device) if mode=="fast" else pix2poly_loader(checkpoint,device,"inria",True)
+        with rasterio.open(source) as src:
+            def read(y,x,h,w):
+                data=src.read([1,2,3],window=Window(x,y,w,h),masked=True)
+                valid=~np.ma.getmaskarray(data).any(0)
+                rgb=np.moveaxis(np.where(valid[None],data.data,0),0,-1).astype(np.uint8)
+                return rgb,valid
+            if mode=="fast":
+                fields,diag=semantic_mosaic(shape,predict,read,size=size,stride=stride)
+                valid=fields["valid"];prob=fields["probability"]
+                ids=separate_components(valid&(prob>=.5),np.maximum(prob,0),seed_distance=6,graph=True).astype(np.int32)
+                # Components below 9 native pixels are excluded, matching the
+                # external native-instance minimum support.
+                from skimage.measure import label
+                counts=np.bincount(ids.ravel());keep=counts>=9;keep[0]=False
+                ids=label(np.where(keep[ids],ids,0),background=0,connectivity=1).astype(np.int32)
+            else:
+                from skimage.measure import label
+                parts=[];valid=np.zeros(shape,bool);invalid=0;clipped=0
+                for index,(y,x,h,w) in enumerate(tiles):
+                    rgb,local=read(y,x,h,w)
+                    valid[y:y+h,x:x+w]|=local
+                    records=predict(rgb) if local.any() else []
+                    ids,d=native_instances(records,(h,w))
+                    ids=label(np.where(local,ids,0),background=0,connectivity=1).astype(np.int32)
+                    parts.append(InstanceTile(y,x,ids))
+                    invalid+=d["invalid_rings"];clipped+=d["clipped_rings"]
+                    print(f"AOI tile {index+1}/{len(tiles)}",flush=True)
+                ids,diag=stitch(parts,shape,size,stride);prob=None
+                diag.update(invalid_candidate_rings=invalid,clipped_candidate_rings=clipped)
+        if upstream_identity(name,root,checkpoint,authorized=authorized)!=identity or file_sha256(source)!=source_sha:
+            raise ValueError("AOI source or model changed during processing.")
+        output.parent.mkdir(parents=True,exist_ok=True)
+        with TemporaryDirectory(prefix=".aoi-",dir=output.parent) as temp:
+            stage=Path(temp)/"result";stage.mkdir()
+            geometry=export_footprints(stage,ids,valid,source,probability=prob)
+            artifacts={p.name:file_sha256(p) for p in stage.iterdir()}
+            report={"mode":mode,"model":identity,"source_sha256":source_sha,"shape":list(shape),
+                    "device":device,"tile_size":size,"stride":stride,"geometry":geometry,"mosaic":diag,
+                    "valid_pixels":int(valid.sum()),"unknown_pixels":int((~valid).sum()),
+                    "nodata_policy":"zero-fill context only; unknown output masked",
+                    "seconds":time.monotonic()-start,"artifacts":artifacts,
+                    "qualification":"operator_local_candidate_not_independent_accuracy"}
+            report["sha256"]=canonical_sha(report)
+            (stage/"manifest.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
+            stage.replace(output)
+    finally:
+        os.chdir(cwd);sys.path.remove(str(root))
+    print(json.dumps(report,indent=2));return report
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--mode",choices=("fast","precision"),required=True)
+    for name in ("source","upstream","checkpoint","output"):
+        p.add_argument("--"+name,type=Path,required=True)
+    p.add_argument("--device",choices=("cpu","cuda"),default="cuda")
+    p.add_argument("--authorized",action="store_true")
+    a=p.parse_args();run(a.mode,a.source,a.upstream,a.checkpoint,a.output,a.device,a.authorized)

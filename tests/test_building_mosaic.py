@@ -1,0 +1,66 @@
+import json
+import numpy as np
+import pytest
+import rasterio
+from rasterio.transform import from_origin
+from vision.building_mosaic import layout,core_windows,InstanceTile,stitch,semantic_mosaic
+from vision.building_geo_export import export_footprints
+
+
+def test_midpoint_cores_cover_odd_grid_exactly():
+    shape=(301,509);tiles=layout(shape,224,168)
+    counts=np.zeros(shape,np.uint8)
+    for y,x,h,w in core_windows(tiles,shape):
+        counts[y:y+h,x:x+w]+=1
+    assert np.all(counts==1)
+
+
+def test_stitch_preserves_shared_wall_and_cross_tile_building():
+    shape=(40,72);truth=np.zeros(shape,np.int32)
+    truth[8:25,20:47]=1;truth[8:25,47:62]=2
+    parts=[]
+    for index,(y,x,h,w) in enumerate(layout(shape,32,20)):
+        a=truth[y:y+h,x:x+w].copy()
+        a=np.where(a>0,a+10+index*3,0).astype(np.int32)
+        parts.append(InstanceTile(y,x,a))
+    out,diag=stitch(parts,shape,32,20)
+    assert np.array_equal(out>0,truth>0)
+    assert out[10,25]==out[10,45] and out[10,45]!=out[10,50]
+    assert diag["instances"]==2 and diag["accepted_links"]>0
+
+
+def test_unmatched_nearby_objects_are_not_joined():
+    shape=(32,48)
+    a=np.zeros((32,32),np.int32);b=a.copy()
+    a[4:12,10:19]=1;b[4:12,6:15]=1
+    out,d=stitch([InstanceTile(0,0,a),InstanceTile(0,16,b)],shape,32,16)
+    assert d["accepted_links"]==0 and d["instances"]==2
+
+
+def test_semantic_blend_masks_unobserved_pixels():
+    shape=(65,73);valid=np.ones(shape,bool);valid[4:10,7:15]=False
+    def read(y,x,h,w):
+        return np.zeros((h,w,3),np.uint8),valid[y:y+h,x:x+w]
+    def predict(rgb):return np.full(rgb.shape[:2],.75,np.float32)
+    fields,d=semantic_mosaic(shape,predict,read,size=32,stride=24)
+    assert np.array_equal(fields["valid"],valid)
+    np.testing.assert_allclose(fields["probability"][valid],.75,atol=1e-6)
+    assert (fields["probability"][~valid]==-1).all()
+
+
+def test_geographic_export_preserves_grid_and_hole(tmp_path):
+    src=tmp_path/"source.tif";transform=from_origin(500000,4500000,1,1)
+    with rasterio.open(src,"w",driver="GTiff",width=48,height=32,count=3,dtype="uint8",
+                       crs="EPSG:32617",transform=transform) as dst:
+        dst.write(np.ones((3,32,48),np.uint8))
+    ids=np.zeros((32,48),np.int32);ids[3:20,3:20]=1;ids[8:12,8:12]=0;ids[3:20,20:30]=2
+    valid=np.ones(ids.shape,bool);valid[0]=False
+    out=tmp_path/"out";out.mkdir()
+    d=export_footprints(out,ids,valid,src)
+    assert d["features"]==2 and d["positive_area_overlap"]==0
+    with rasterio.open(out/"instances.tif") as ds:
+        assert ds.transform==transform and ds.crs.to_epsg()==32617
+        np.testing.assert_array_equal(ds.read(1),np.where(valid,ids,-1))
+    geo=json.loads((out/"footprints.geojson").read_text())
+    assert len(geo["features"][0]["geometry"]["coordinates"])==2
+    assert -180<geo["features"][0]["geometry"]["coordinates"][0][0][0]<180
