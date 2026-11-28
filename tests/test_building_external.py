@@ -223,3 +223,24 @@ def test_unibuild_rejects_unknown_globals_and_non_tensor_state(tmp_path):
     torch.save({"state_dict":{"w":1}},path)
     with pytest.raises(ValueError,match="tensor-only"):
         load_unibuild_state(path)
+
+
+def test_holdout_protocol_and_source_review(tmp_path,monkeypatch):
+    from vision import building_holdout as h
+    from vision.building_dataset import canonical_sha
+    monkeypatch.setattr(h,"code_hash",lambda:"code")
+    dataset={"fingerprint":"dataset","samples":[{"split":"test","group":"scene"}]}
+    models={n:{"model":{"name":n},"settings":{"device":"cuda"},"sha256":n} for n in h.MODELS}
+    plan=h.seal(dataset,[{"id":"a"},{"id":"b"}],models)
+    assert plan["source_audit"]["status"]=="unverified_training_overlap"
+    path=tmp_path/"protocol.json";path.write_text(json.dumps(plan))
+    assert h.read_protocol(path,dataset)==plan
+    h.check_model(plan,{"name":"pix2poly"},{"device":"cuda"})
+    with pytest.raises(ValueError,match="runtime"):
+        h.check_model(plan,{"name":"pix2poly"},{"device":"cpu"})
+    plan["modes"]={};plan["sha256"]=canonical_sha({k:v for k,v in plan.items() if k!="sha256"})
+    path.write_text(json.dumps(plan))
+    with pytest.raises(ValueError,match="protocol"):
+        h.read_protocol(path,dataset)
+    with pytest.raises(ValueError,match="every test"):
+        h.source_audit(dataset,{"dataset_fingerprint":"dataset","groups":{}})

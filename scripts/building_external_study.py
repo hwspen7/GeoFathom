@@ -24,17 +24,20 @@ from vision.building_study import aggregate,balanced_validation_score,score_fiel
 from scripts.building_advanced_study import BASELINE,code_identity,select
 
 
-def read_bundle(path,dataset):
+def read_bundle(path,dataset,*,split="validation",protocol_sha256=None):
+    if split not in ("validation","test") or (split=="test")!=(protocol_sha256 is not None):
+        raise ValueError("Test bundles require the frozen protocol hash.")
     root=Path(path).resolve()
     m=json.loads((root/"manifest.json").read_text(encoding="utf-8"))
     name=m.get("model",{}).get("name")
     if (name not in CATALOG or m.get("sha256")!=canonical_sha({k:v for k,v in m.items() if k!="sha256"})
             or m.get("dataset_fingerprint")!=dataset["fingerprint"] or m.get("test_evaluated") is not False
             or m["model"].get("revision")!=CATALOG[name]["revision"]
-            or m.get("settings",{}).get("split")!="validation"
+            or m.get("settings",{}).get("split")!=split
+            or m["settings"].get("holdout_protocol_sha256")!=protocol_sha256
             or m["settings"].get("checkpoint_loading")!="weights_only"):
         raise ValueError("Invalid external validation receipt.")
-    rows=[r for r in dataset["samples"] if r["split"]=="validation"]
+    rows=[r for r in dataset["samples"] if r["split"]==split]
     entries=m.get("samples",[])
     if len(entries)!=len(rows) or len({r["id"] for r in entries})!=len(rows):
         raise ValueError("Incomplete external validation coverage; smoke runs are not rankable.")

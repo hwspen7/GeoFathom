@@ -167,7 +167,7 @@ def sam_predict(checkpoint,root,rows,stage,score_threshold):
                                     f"{r['index']:06d}") for r in rows}
 
 
-def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=None,*,pix_variant="inria",encoder_cache=False):
+def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=None,*,pix_variant="inria",encoder_cache=False,protocol_path=None):
     import torch
     import importlib.metadata as metadata
     sys.dont_write_bytecode=True
@@ -176,8 +176,16 @@ def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=Non
     if output.exists():
         raise ValueError("Choose a new external prediction directory.")
     identity=upstream_identity(name,root,checkpoint,authorized=authorized)
-    dataset=load_dataset(dataset_path)
-    rows=[{**r,"index":i} for i,r in enumerate(r for r in dataset["samples"] if r["split"]=="validation")]
+    dataset=load_dataset(dataset_path,verify_pixels=protocol_path is None)
+    protocol=None
+    split="validation"
+    if protocol_path is not None:
+        from vision.building_holdout import read_protocol
+        protocol=read_protocol(protocol_path,dataset)
+        split="test"
+        if limit is not None:
+            raise ValueError("Frozen holdout requires complete coverage.")
+    rows=[{**r,"index":i} for i,r in enumerate(r for r in dataset["samples"] if r["split"]==split)]
     if limit is not None:
         rows=rows[:limit]
     if not rows:
@@ -207,10 +215,14 @@ def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=Non
               "pix_variant":pix_variant if name=="pix2poly" else None,
               "encoder_cache":encoder_cache if name=="pix2poly" else None,
               "pix_adapter_sha256":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_pix2poly.py") if name=="pix2poly" else None,
-              "checkpoint_loading":"weights_only","split":"validation","code_sha256":file_sha256(Path(__file__))}
+              "checkpoint_loading":"weights_only","split":split,"code_sha256":file_sha256(Path(__file__))}
     if name=="unibuild":
         settings["checkpoint_metadata_policy"]="scoped_numeric_numpy_scalars"
         settings["checkpoint_loader_sha256"]=file_sha256(Path(__file__).resolve().parents[1]/"vision/building_unibuild_checkpoint.py")
+    if protocol is not None:
+        from vision.building_holdout import check_model
+        check_model(protocol,identity,settings)
+        settings["holdout_protocol_sha256"]=protocol["sha256"]
     output.parent.mkdir(parents=True,exist_ok=True)
     start=time.monotonic()
     oldcwd=Path.cwd();sys.path.insert(0,str(root));os.chdir(root)
@@ -224,7 +236,7 @@ def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=Non
                 predict=unibuild_loader(checkpoint,device) if name=="unibuild" else pix2poly_loader(checkpoint,device,pix_variant,encoder_cache)
             receipts=[]
             for row in rows:
-                print(f"{name} validation {row['index']+1}: {row['id']}",flush=True)
+                print(f"{name} {split} {row['index']+1}: {row['id']}",flush=True)
                 payload=predictions[row["index"]] if predict is None else predict(source_rgb(row["paths"]["image"]))
                 folder=f"sample-{row['index']:06d}"
                 receipt=write_prediction(result/folder,row["paths"]["image"],name,payload,identity,settings)
@@ -255,5 +267,6 @@ if __name__=="__main__":
     p.add_argument("--limit",type=int,choices=range(1,37))
     p.add_argument("--pix-variant",choices=("inria","spacenet","whu"),default="inria")
     p.add_argument("--encoder-cache",action="store_true",help="Opt-in cached image encoder; verify native prediction parity before ranking.")
+    p.add_argument("--holdout-protocol",type=Path,help="Run only the frozen test split; no partial runs.")
     a=p.parse_args()
-    run(a.model,a.upstream,a.checkpoint,a.dataset,a.output,a.device,a.authorized,a.limit,pix_variant=a.pix_variant,encoder_cache=a.encoder_cache)
+    run(a.model,a.upstream,a.checkpoint,a.dataset,a.output,a.device,a.authorized,a.limit,pix_variant=a.pix_variant,encoder_cache=a.encoder_cache,protocol_path=a.holdout_protocol)
