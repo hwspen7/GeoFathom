@@ -126,3 +126,34 @@ def test_holdout_cross_manifest_source_isolation():
     for conflict in ({"group":"a"},{"region":"r1"},{"source_image_sha256":"source"},{"image_sha256":"x"}):
         with pytest.raises(ValueError,match="Holdout repeats development"):
             check_development_isolation({"samples":[{**row,**conflict}]},dev)
+
+
+def test_layout_rejects_pathological_stride_before_allocating(monkeypatch):
+    import vision.building_mosaic as mosaic
+    def unexpected(*args):
+        raise AssertionError("Must reject before materializing windows")
+    monkeypatch.setattr(mosaic,"windows",unexpected)
+    from imagery.raster import RasterError
+    with pytest.raises(RasterError,match="tile count"):
+        mosaic.layout((4096,4096),224,1)
+
+
+def test_semantic_mosaic_skips_fully_unknown_tiles():
+    shape=(32,32)
+    def read(y,x,h,w):
+        return np.zeros((h,w,3),np.uint8),np.zeros((h,w),bool)
+    def predict(rgb):
+        raise AssertionError("Unknown tiles must not execute model inference")
+    fields,d=semantic_mosaic(shape,predict,read,size=32,stride=24)
+    assert not fields["valid"].any() and (fields["probability"]==-1).all()
+    assert d["skipped_unknown_tiles"]==1 and d["predicted_tiles"]==0
+
+
+def test_recommend_exposes_sam_workload_limit_without_silent_fallback():
+    from vision.building_aoi_research import recommend
+    r=recommend((897,18703),"comparison",sam_available=True)
+    assert r["workloads"]["sam"]["runnable"] is False
+    assert not r["runnable"] and r["required_runs"]==["fast","precision","sam"]
+    assert r["estimated_accuracy"] is None
+    small=recommend((64,64),"comparison",sam_available=True)
+    assert small["runnable"] and all(w["windows"]==1 for w in small["workloads"].values())

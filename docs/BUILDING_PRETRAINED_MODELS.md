@@ -105,3 +105,16 @@ Geographic or pretraining overlap with different hashes remains a provenance
 review requirement. Because the frozen scoring code changed, old fixed
 protocols must not be silently reused; freeze a new protocol before test
 inference without using prior test outcomes to tune it.
+
+
+### Workload preflight and runtime measurements
+
+The plan command now reports actual required windows, retained tile pixels,
+and runnable status for each requested model. It does not silently substitute
+another model when a requested run is blocked. Mosaic layout rejects excessive
+window counts before allocation, and fully unknown semantic windows skip model
+inference. AOI receipts include inference/stitch wall time, valid-pixel
+throughput and (for in-process CUDA modes only) PyTorch allocator peaks.
+These measurements are not total GPU memory, and SAM subprocess memory is
+explicitly unavailable. The scene-size limit is unchanged until a larger
+streaming implementation can be tested with real source imagery.

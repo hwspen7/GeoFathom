@@ -46,6 +46,11 @@ def run(mode,source,upstream,checkpoint,output,device,authorized,verified_checkp
     safe_load(torch);sys.dont_write_bytecode=True;torch.manual_seed(731);np.random.seed(731)
     torch.backends.cuda.matmul.allow_tf32=False;torch.backends.cudnn.allow_tf32=False
     torch.backends.cudnn.benchmark=False
+    # Only the in-process predictors have attributable PyTorch allocator peaks.
+    # SAM executes in a separate runtime; parent statistics cannot qualify it.
+    if device=="cuda" and mode!="sam":
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats()
     start=time.monotonic();cwd=Path.cwd();sys.path.insert(0,str(root));os.chdir(root)
     try:
         predict=unibuild_loader(checkpoint,device) if mode=="fast" else pix2poly_loader(checkpoint,device,"inria",True) if mode=="precision" else None
@@ -93,6 +98,15 @@ def run(mode,source,upstream,checkpoint,output,device,authorized,verified_checkp
                     print(f"AOI tile {index+1}/{len(tiles)}",flush=True)
                 ids,diag=stitch(parts,shape,size,stride);prob=None
                 diag.update(invalid_candidate_rings=invalid,clipped_candidate_rings=clipped)
+        if device=="cuda" and mode!="sam":
+            torch.cuda.synchronize()
+            memory={"scope":"in_process_pytorch_allocator_not_total_device",
+                    "peak_allocated_bytes":int(torch.cuda.max_memory_allocated()),
+                    "peak_reserved_bytes":int(torch.cuda.max_memory_reserved())}
+        else:
+            memory={"scope":"unavailable_for_cpu_or_external_sam_process",
+                    "peak_allocated_bytes":None,"peak_reserved_bytes":None}
+        inference_seconds=time.monotonic()-start
         if upstream_identity(name,root,checkpoint,authorized=authorized)!=identity or file_sha256(source)!=source_sha:
             raise ValueError("AOI source or model changed during processing.")
         output.parent.mkdir(parents=True,exist_ok=True)
@@ -106,6 +120,9 @@ def run(mode,source,upstream,checkpoint,output,device,authorized,verified_checkp
                     "valid_pixels":int(valid.sum()),"unknown_pixels":int((~valid).sum()),
                     "nodata_policy":"zero-fill context only; unknown output masked",
                     "seconds":time.monotonic()-start,"artifacts":artifacts,
+                    "runtime":{"inference_and_stitch_seconds":inference_seconds,
+                               "valid_pixels_per_second":int(valid.sum())/max(inference_seconds,1e-9),
+                               "memory":memory},
                     "qualification":"operator_local_candidate_not_independent_accuracy"}
             report["sha256"]=canonical_sha(report)
             (stage/"manifest.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")

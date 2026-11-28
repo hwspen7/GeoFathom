@@ -7,7 +7,7 @@ from imagery.store import file_sha256
 from imagery.raster import RasterError
 from .building_dataset import canonical_sha
 from .building_external import match_instances,additive_instances
-from .building_mosaic import MAX_PIXELS
+from .building_mosaic import MAX_PIXELS,layout
 from .building_disagreement import instance_disagreement
 
 
@@ -79,12 +79,27 @@ def diagnostics(precision,fast,sam,valid,probability):
 
 def recommend(shape,objective,*,sam_available=False):
     """Explicit task/workload policy, not a learned or validated accuracy router."""
-    pixels=int(np.prod(shape))
-    if objective not in ("coverage","footprints","comparison") or pixels<1 or pixels>MAX_PIXELS:
+    if len(shape)!=2 or min(shape)<1 or objective not in ("coverage","footprints","comparison"):
+        raise RasterError("Invalid AOI routing request.")
+    pixels=int(shape[0])*int(shape[1])
+    if pixels>MAX_PIXELS:
         raise RasterError("Invalid AOI routing request or pixel budget.")
     mode={"coverage":"fast","footprints":"precision","comparison":"research"}[objective]
-    return {"mode":mode,"pixels":pixels,"required_runs":
-            ["fast","precision"]+(["sam"] if sam_available else []) if mode=="research" else [mode],
+    required=["fast","precision"]+(["sam"] if sam_available else []) if mode=="research" else [mode]
+    workloads={}
+    for name in required:
+        size,stride=(224,168) if name=="precision" else (512,384)
+        try:
+            tiles=layout(shape,size,stride)
+            supported=name!="sam" or len(tiles)<=128
+            workloads[name]={"runnable":supported,"tile_size":size,"stride":stride,
+                "windows":len(tiles),"retained_tile_pixels":sum(h*w for _,_,h,w in tiles),
+                "reason":None if supported else "SAM exceeds 128-window execution limit."}
+        except RasterError as exc:
+            workloads[name]={"runnable":False,"tile_size":size,"stride":stride,
+                "windows":None,"retained_tile_pixels":None,"reason":str(exc)}
+    return {"mode":mode,"pixels":pixels,"required_runs":required,"workloads":workloads,
+            "runnable":all(w["runnable"] for w in workloads.values()),
             "reason":{"fast":"Coverage favors semantic inference.","precision":"Footprints favor native instance prediction.",
                       "research":"Comparison requires independently computed model artifacts."}[mode],
             "estimated_accuracy":None,"policy":"objective_based_not_accuracy_calibrated"}

@@ -29,10 +29,14 @@ def layout(shape,size,stride):
         raise RasterError("AOI exceeds the 16.8-million-pixel mosaic budget.")
     if type(size) is not int or type(stride) is not int or not 1<=stride<size<=1024:
         raise RasterError("Choose a positive overlapping tile configuration.")
-    tiles=windows(shape,size,stride)
-    if len(tiles)>MAX_TILES or sum(h*w for _,_,h,w in tiles)>MAX_TILE_PIXELS:
+    # Reject pathological strides before materializing millions of windows.
+    def count(n):
+        last=max(0,n-size)
+        return last//stride+1+int(last%stride!=0)
+    rows,cols=(count(int(n)) for n in shape)
+    if rows*cols>MAX_TILES or rows*cols*min(size,shape[0])*min(size,shape[1])>MAX_TILE_PIXELS:
         raise RasterError("AOI tile count or retained overlap budget exceeded.")
-    return tiles
+    return windows(shape,size,stride)
 
 
 def _cuts(starts,extents,n):
@@ -154,9 +158,16 @@ def semantic_mosaic(shape,predict,read,*,size=512,stride=384):
     grid=layout(shape,size,stride)
     total=np.zeros(shape,np.float32);weight=np.zeros(shape,np.float32)
     taper=np.maximum(np.outer(np.hanning(size),np.hanning(size)),1e-6).astype(np.float32)
+    predicted=0;skipped=0
     for y,x,h,w in grid:
         rgb,valid=read(y,x,h,w)
+        if valid.shape!=(h,w) or valid.dtype!=np.bool_:
+            raise RasterError("Invalid semantic tile validity grid.")
+        if not valid.any():
+            skipped+=1
+            continue
         p=np.asarray(predict(rgb),np.float32)
+        predicted+=1
         if p.shape!=(h,w) or not np.isfinite(p).all() or np.any((p<0)|(p>1)):
             raise RasterError("Invalid semantic tile prediction.")
         local=taper[:h,:w]*valid
@@ -165,4 +176,5 @@ def semantic_mosaic(shape,predict,read,*,size=512,stride=384):
     valid=weight>0
     np.divide(total,weight,out=total,where=valid)
     total[~valid]=-1
-    return {"probability":total,"valid":valid},{"tiles":len(grid),"valid_pixels":int(valid.sum())}
+    return {"probability":total,"valid":valid},{"tiles":len(grid),"predicted_tiles":predicted,
+            "skipped_unknown_tiles":skipped,"valid_pixels":int(valid.sum())}
