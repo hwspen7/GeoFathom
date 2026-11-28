@@ -34,8 +34,8 @@ def unibuild_model(checkpoint,device):
     from models.segmentation_model import SegmentationModel
     model=SegmentationModel({"backbone":{"name":"dinov3","variant":"base","pretrained":None},
                              "decoder":{"name":"hlrdpt"}},nclass=2)
-    data=torch.load(str(checkpoint),map_location="cpu",weights_only=True)
-    model.load_state_dict(data.get("state_dict",data),strict=True)
+    from vision.building_unibuild_checkpoint import load_unibuild_state
+    model.load_state_dict(load_unibuild_state(checkpoint),strict=True)
     return model.to(device).float().eval()
 
 
@@ -208,6 +208,9 @@ def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=Non
               "encoder_cache":encoder_cache if name=="pix2poly" else None,
               "pix_adapter_sha256":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_pix2poly.py") if name=="pix2poly" else None,
               "checkpoint_loading":"weights_only","split":"validation","code_sha256":file_sha256(Path(__file__))}
+    if name=="unibuild":
+        settings["checkpoint_metadata_policy"]="scoped_numeric_numpy_scalars"
+        settings["checkpoint_loader_sha256"]=file_sha256(Path(__file__).resolve().parents[1]/"vision/building_unibuild_checkpoint.py")
     output.parent.mkdir(parents=True,exist_ok=True)
     start=time.monotonic()
     oldcwd=Path.cwd();sys.path.insert(0,str(root));os.chdir(root)

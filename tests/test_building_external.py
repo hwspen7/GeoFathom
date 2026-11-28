@@ -178,3 +178,45 @@ def test_sam_prediction_configuration_is_single_device():
     assert cfg.datamodule_cfg["predict_loader"]=={"batch_size":1,"num_workers":0,"persistent_workers":False,"pin_memory":False}
     assert cfg.trainer_cfg["devices"]==[0] and cfg.trainer_cfg["strategy"]=="auto"
     assert not cfg.trainer_cfg["enable_checkpointing"] and not roi.multi_process
+
+
+class _UnsupportedCheckpointMetadata:
+    def __reduce__(self):
+        return eval, ("'unsupported metadata'",)
+
+
+@pytest.mark.parametrize("legacy_alias",[False,True])
+def test_unibuild_restricted_numpy_scalar_checkpoint(tmp_path,legacy_alias):
+    import torch
+    import zipfile
+    from vision.building_unibuild_checkpoint import load_unibuild_state
+    original=tmp_path/"original.pth"
+    torch.save({"state_dict":{"weight":torch.arange(4)},
+                "metric":np.float64(.85),"loss":np.float32(.1),"epoch":np.int64(9)},original)
+    path=original
+    if legacy_alias:
+        path=tmp_path/"legacy.pth"
+        with zipfile.ZipFile(original) as source,zipfile.ZipFile(path,"w") as target:
+            for item in source.infolist():
+                data=source.read(item.filename)
+                if item.filename.endswith("/data.pkl"):
+                    data=data.replace(b"cnumpy._core.multiarray\\nscalar\\n",b"cnumpy.core.multiarray\\nscalar\\n")
+                target.writestr(item,data)
+    before=set(torch.serialization.get_safe_globals())
+    state=load_unibuild_state(path)
+    torch.testing.assert_close(state["weight"],torch.arange(4))
+    assert set(state)=={"weight"} and set(torch.serialization.get_safe_globals())==before
+
+
+def test_unibuild_rejects_unknown_globals_and_non_tensor_state(tmp_path):
+    import torch
+    from vision.building_unibuild_checkpoint import load_unibuild_state
+    path=tmp_path/"unknown.pth"
+    torch.save({"state_dict":{"w":torch.ones(1)},"metadata":_UnsupportedCheckpointMetadata()},path)
+    before=set(torch.serialization.get_safe_globals())
+    with pytest.raises(Exception,match="Unsupported global|not an allowed global"):
+        load_unibuild_state(path)
+    assert set(torch.serialization.get_safe_globals())==before
+    torch.save({"state_dict":{"w":1}},path)
+    with pytest.raises(ValueError,match="tensor-only"):
+        load_unibuild_state(path)
