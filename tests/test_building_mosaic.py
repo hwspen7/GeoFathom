@@ -219,3 +219,21 @@ def test_disk_backed_instance_stream_matches_native_partition(tmp_path):
     np.testing.assert_array_equal(support,valid)
     assert d["instances"]==int(expected.max()) and d["valid_pixels"]==int(valid.sum())
     assert not list(tmp_path.iterdir())
+
+
+def test_stream_vector_export_preserves_global_ids_holes_and_nodata(tmp_path):
+    from vision.building_stream_vectors import export_stream_vectors
+    from rasterio.features import rasterize
+    source=tmp_path/"ids.tif";out=tmp_path/"vectors";out.mkdir()
+    ids=np.zeros((32,48),np.int32);ids[2:20,2:20]=1;ids[6:10,6:10]=0
+    ids[2:20,20:30]=2;ids[0]=-1
+    transform=from_origin(500000,4500000,1,1)
+    with rasterio.open(source,"w",driver="GTiff",width=48,height=32,count=1,dtype="int32",
+                       crs="EPSG:32617",transform=transform,nodata=-1) as ds:
+        ds.write(ids,1)
+    d=export_stream_vectors(source,out,2)
+    native=json.loads((out/"footprints-native.json").read_text())
+    restored=rasterize([(v["geometry"],v["properties"]["instance_id"]) for v in native["features"]],
+                       out_shape=ids.shape,transform=transform,dtype="int32")
+    np.testing.assert_array_equal(restored,np.maximum(ids,0))
+    assert d["features"]==2 and len(native["features"][0]["geometry"]["coordinates"])==2

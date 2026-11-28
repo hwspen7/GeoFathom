@@ -15,12 +15,15 @@ from imagery.store import file_sha256
 from vision.building_dataset import canonical_sha
 from vision.building_external import upstream_identity,native_instances
 from vision.building_stream_instances import stream_instances
+from vision.building_stream_vectors import export_stream_vectors
 from vision.building_stream import stream_plan,stream_semantic
 from scripts.building_external_predict import safe_load,unibuild_loader,pix2poly_loader
 
 
-def run(source,upstream,checkpoint,output,device,authorized,mode="fast"):
+def run(source,upstream,checkpoint,output,device,authorized,mode="fast",vectors=False):
     import torch
+    if vectors and mode!="precision":
+        raise ValueError("Global vectors require Precision instance inference.")
     source,root,checkpoint,output=map(lambda p:Path(p).resolve(),(source,upstream,checkpoint,output))
     if output.exists():
         raise ValueError("Choose a new streaming output directory.")
@@ -72,17 +75,19 @@ def run(source,upstream,checkpoint,output,device,authorized,mode="fast"):
                         diag=stream_semantic(src.shape,predict,read,write)
             if device=="cuda":
                 torch.cuda.synchronize()
+            geometry=export_stream_vectors(stage/"instances.tif",stage,diag["instances"]) if vectors else None
             if upstream_identity(name,root,checkpoint,authorized=authorized)!=identity or file_sha256(source)!=digest:
                 raise ValueError("Streaming source or model changed during inference.")
             report={"mode":"streaming_instances" if mode=="precision" else "streaming_semantic","model":identity,"source_sha256":digest,
-                    "shape":[plan["height"],plan["width"]],"device":device,"mosaic":diag,
+                    "shape":[plan["height"],plan["width"]],"device":device,"mosaic":diag,"geometry":geometry,
                     "threshold":None if mode=="precision" else .5,"seconds":time.monotonic()-start,
                     "memory":{"scope":"in_process_pytorch_allocator" if device=="cuda" else "unavailable",
                               "peak_allocated_bytes":int(torch.cuda.max_memory_allocated()) if device=="cuda" else None,
                               "peak_reserved_bytes":int(torch.cuda.max_memory_reserved()) if device=="cuda" else None},
                     "artifacts":{p.name:file_sha256(p) for p in stage.iterdir()},
                     "qualification":"operator_local_unqualified_streaming_output",
-                    "limitation":"No global vector export or independent accuracy claim." if mode=="precision" else
+                    "limitation":("Bounded global vector export; no independent accuracy claim." if vectors else
+                                  "No global vector export or independent accuracy claim.") if mode=="precision" else
                                  "No global instance partition, polygons or independent accuracy claim."}
             report["sha256"]=canonical_sha(report)
             (stage/"manifest.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
@@ -99,4 +104,5 @@ if __name__=="__main__":
     p.add_argument("--mode",choices=("fast","precision"),default="fast")
     p.add_argument("--device",choices=("cpu","cuda"),default="cuda")
     p.add_argument("--authorized",action="store_true")
-    a=p.parse_args();run(a.source,a.upstream,a.checkpoint,a.output,a.device,a.authorized,a.mode)
+    p.add_argument("--vectors",action="store_true",help="Optional bounded global footprint export in Precision mode.")
+    a=p.parse_args();run(a.source,a.upstream,a.checkpoint,a.output,a.device,a.authorized,a.mode,a.vectors)

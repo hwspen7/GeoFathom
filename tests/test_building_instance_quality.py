@@ -44,3 +44,19 @@ def test_multiscale_outline_preserves_cells_on_rotated_grid():
     assert result.is_valid and len(result.interiors)==1
     np.testing.assert_array_equal(rasterize([(mapping(source),1)],out_shape=(12,12)),
                                   rasterize([(mapping(result),1)],out_shape=(12,12)))
+
+
+def test_object_risk_unique_matching_and_grouped_calibration():
+    import pytest
+    from vision.building_object_risk import object_examples,calibrate
+    truth=np.zeros((16,20),np.int32);truth[2:8,2:8]=1
+    pred=np.zeros_like(truth);pred[2:8,2:5]=1;pred[2:8,5:8]=2
+    probability=np.full(truth.shape,.8,np.float32);valid=np.ones_like(truth,bool)
+    examples=object_examples(pred,truth,probability,valid)
+    assert len(examples)==2 and sum(e["correct"] for e in examples)==1
+    rows=[{"score":s,"correct":c,"group":str(g),"split":"validation"}
+          for g in range(4) for s,c in ((.9,1),(.2,0))]
+    r=calibrate(rows)
+    assert r["evaluated"] and not r["qualified"] and len(r["risk_coverage"])==4
+    with pytest.raises(ValueError,match="validation only"):
+        calibrate([{**rows[0],"split":"test"},*rows[1:]])

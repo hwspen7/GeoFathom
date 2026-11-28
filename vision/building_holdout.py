@@ -23,7 +23,8 @@ FILES=("vision/building_holdout.py","scripts/building_external_predict.py",
        "vision/building_qualification.py","vision/building_instances.py",
        "vision/building_graph.py","vision/building_seeds.py",
        "vision/building_evaluate.py","vision/building_reliability.py",
-       "vision/building_disagreement.py")
+       "vision/building_disagreement.py","vision/building_router.py",
+       "vision/building_object_risk.py","vision/building_outline.py")
 
 
 def code_hash():

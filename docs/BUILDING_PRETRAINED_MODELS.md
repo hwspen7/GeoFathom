@@ -183,3 +183,21 @@ NoData. Large-scene global vector export is not yet part of this workflow.
 The synthetic parity test compares the resulting global partition with the
 existing in-memory stitcher, not real pretrained accuracy. Both streaming
 modes report in-process CUDA allocator peaks when CUDA is used.
+
+
+### Optional global vector and object-risk research
+
+Add --vectors to the Precision streaming command to export WGS84 GeoJSON,
+native-CRS footprints and a geometry CSV. Per-object bounding boxes are
+scanned from raster blocks and checked before polygonization. Every native
+polygon must reproduce its complete ID raster support; no full-scene
+geometry list is retained. Oversized object windows or total bounding-box
+work fail the staged vector run rather than silently dropping buildings.
+This is not a global WGS84 topology or positional-accuracy certification.
+
+External development evaluation now reports one-to-one instance correctness
+calibration for the fixed UniBuild semantic candidate when independent
+reference instances are available. Source-group crossfit, group-macro Brier
+scores and risk/coverage curves remain validation-only. Polygon model binary
+support is not treated as a confidence probability. The frozen protocol code
+hash changes; do not reuse old receipts after code changes.

@@ -22,6 +22,7 @@ from vision.building_prediction import predict_image
 from vision.building_ensemble_study import ensemble_fields
 from vision.building_study import aggregate,balanced_validation_score,score_fields,_identity
 from vision.building_router import image_features,crossfit_router
+from vision.building_object_risk import object_examples,calibrate
 from scripts.building_advanced_study import BASELINE,code_identity,select
 
 
@@ -173,9 +174,10 @@ def run(dataset_path,baseline,bundles,output,device):
             raise ValueError("Duplicate external candidate.")
         upstream[name]=manifest;fields[name]=results
     grid=recipes(upstream)
-    records=[[] for _ in grid];cached=[]
+    records=[[] for _ in grid];cached=[];risk_rows=[]
     code=canonical_sha({"core":code_identity(),"study":file_sha256(Path(__file__)),
-                        "router":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_router.py")})
+                        "router":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_router.py"),
+                        "object_risk":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_object_risk.py")})
     output.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(prefix=".external-study-",dir=output.parent) as temp:
         stage=Path(temp)/"result";stage.mkdir()
@@ -187,7 +189,14 @@ def run(dataset_path,baseline,bundles,output,device):
                 raise ValueError("Candidate and baseline source validity differ.")
             cached.append((row,base,external))
             for j,r in enumerate(grid):
-                metrics,_,_,diag=evaluate(r,base,external,row)
+                metrics,instance,field,diag=evaluate(r,base,external,row)
+                if (r.get("name")=="unibuild" and r.get("baseline_weight")==0.
+                        and r.get("probability_threshold")==.5 and r.get("instance_mode")=="graph"
+                        and "instances" in row["paths"]):
+                    with rasterio.open(row["paths"]["instances"]) as ref, rasterio.open(row["paths"]["labels"]) as labels:
+                        truth=ref.read(1);valid=field["valid"]&(labels.read_masks(1)>0)
+                    risk_rows.extend({**e,"group":row["group"],"split":row["split"]}
+                                     for e in object_examples(instance,truth,field["probability"],valid))
                 records[j].append({"sample_id":row["id"],"region":row["region"],"group":row["group"],
                     "metrics":metrics,"external_diagnostics":diag})
         router={"evaluated":False,"reason":"Both fixed Fast and Precision candidates are required.","qualified":False}
@@ -220,7 +229,8 @@ def run(dataset_path,baseline,bundles,output,device):
             export_native(stage/"selected"/f"sample-{i:06d}",row,instance,field,grid[winner])
         if ([_identity(m) for m in baseline]!=ids or load_dataset(dataset_path,verify_pixels=False)["fingerprint"]!=dataset["fingerprint"]
                 or canonical_sha({"core":code_identity(),"study":file_sha256(Path(__file__)),
-                    "router":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_router.py")})!=code):
+                    "router":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_router.py"),
+                    "object_risk":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_object_risk.py")})!=code):
             raise ValueError("Baseline, code or dataset changed during comparison.")
         # Receipt hashes bind the exact imported model settings/weights and predictions.
         for bundle in bundles:
@@ -234,7 +244,7 @@ def run(dataset_path,baseline,bundles,output,device):
         report={"selection":plan,"qualification":"validation_only","test_evaluated":False,
                 "validation":[{"recipe":r,"aggregate":public_aggregate(v,r),"balanced":balanced_validation_score(v)}
                               for r,v in zip(grid,records)],
-                "baseline_records":records[0],"candidate_records":records[winner],"adaptive_router":router,
+                "baseline_records":records[0],"candidate_records":records[winner],"adaptive_router":router,"object_risk_calibration":calibrate(risk_rows),
                 "crossfit":{"folds":folds,"aggregate":public_aggregate(crossfit,{"kind":"mixed"}) if crossfit else None},
                 "note":"INRIA may overlap upstream training. Validation ranking is not independent generalization. Binary vector support is not probability calibration. No automatic promotion or holdout run."}
         for name,obj in (("selection.json",plan),("report.json",report)):
