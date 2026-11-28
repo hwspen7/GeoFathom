@@ -22,7 +22,8 @@ FILES=("vision/building_holdout.py","scripts/building_external_predict.py",
        "vision/building_prediction.py","vision/building_ensemble_study.py",
        "vision/building_qualification.py","vision/building_instances.py",
        "vision/building_graph.py","vision/building_seeds.py",
-       "vision/building_evaluate.py","vision/building_reliability.py")
+       "vision/building_evaluate.py","vision/building_reliability.py",
+       "vision/building_disagreement.py")
 
 
 def code_hash():
@@ -57,6 +58,20 @@ def source_audit(dataset,audit):
     status="operator_reviewed_disjoint_not_independently_verified" if all(
         v["status"]=="reviewed_disjoint" for v in evidence.values()) else "unverified_training_overlap"
     return {"status":status,"groups":len(groups),"evidence":audit}
+
+
+def check_development_isolation(dataset, validation):
+    """Reject reused source/region identities and known acquisition hashes across manifests."""
+    dev = [r for r in validation["samples"] if r["split"] != "test"]
+    test = [r for r in dataset["samples"] if r["split"] == "test"]
+    for key in ("group", "region"):
+        if {r[key] for r in dev} & {r[key] for r in test}:
+            raise ValueError("Holdout repeats development " + key + ".")
+    def hashes(rows):
+        return {r[key] for r in rows for key in ("image_sha256", "source_image_sha256")
+                if r.get(key)}
+    if hashes(dev) & hashes(test):
+        raise ValueError("Holdout repeats development imagery or source acquisition.")
 
 
 def seal(dataset,baseline,manifests,audit=None):

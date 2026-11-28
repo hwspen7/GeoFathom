@@ -71,9 +71,13 @@ def overlap_matches(a,b,*,minimum_iou=.5,minimum_pixels=9):
     for (i,j),n in zip(pairs,counts):
         i,j,n=int(i),int(j),int(n)
         iou=n/(int(aa[i])+int(bb[j])-n)
-        if n>=minimum_pixels and iou>=minimum_iou:
-            v=(iou,n,i,j);candidates.append(v)
+        # Keep subthreshold competitors in the ambiguity ranking. Otherwise
+        # a 0.51/0.49 split could incorrectly appear to be an unambiguous link.
+        if n>=minimum_pixels:
+            v=(iou,n,i,j)
             first.setdefault(i,[]).append(v);second.setdefault(j,[]).append(v)
+            if iou>=minimum_iou:
+                candidates.append(v)
     # Require unambiguous mutual best; close alternatives are reported, not merged.
     def unique_best(items,v):
         rank=sorted(items,reverse=True)

@@ -13,7 +13,8 @@ from tempfile import TemporaryDirectory
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from vision.building_dataset import load_dataset,canonical_sha
-from vision.building_holdout import seal,read_protocol,check_model
+from vision.building_holdout import seal,read_protocol,check_model,check_development_isolation
+from vision.building_disagreement import instance_disagreement
 from vision.building_study import _identity,balanced_validation_score
 from vision.building_qualification import paired_gate
 from vision.building_prediction import predict_image
@@ -30,10 +31,7 @@ def freeze(dataset_path,validation_dataset_path,baseline,bundles,output,audit=No
         if name in manifests:
             raise ValueError("Duplicate external validation model.")
         manifests[name]=m
-    # Explicitly detect reused validation image bytes even across dataset manifests.
-    seen={r["image_sha256"] for r in validation["samples"] if r["split"]!="test"}
-    if any(r["image_sha256"] in seen for r in dataset["samples"] if r["split"]=="test"):
-        raise ValueError("Holdout repeats development imagery.")
+    check_development_isolation(dataset,validation)
     plan=seal(dataset,[_identity(m) for m in baseline],manifests,audit)
     with Path(output).open("x",encoding="utf-8") as stream:
         json.dump(plan,stream,indent=2,allow_nan=False)
@@ -75,9 +73,15 @@ def score(dataset_path,protocol_path,bundles,output,device):
         if any(not np.array_equal(base["valid"],value[0]["valid"]) for value in external.values()):
             raise ValueError("Holdout validity mismatch.")
         for mode,recipe in plan["modes"].items():
-            metrics,_,_,diag=evaluate(recipe,base,external,row)
+            metrics,ids,fields,diag=evaluate(recipe,base,external,row)
+            partition=None
+            if "instances" in row["paths"]:
+                with rasterio.open(row["paths"]["instances"]) as ref_ds, rasterio.open(row["paths"]["labels"]) as label_ds:
+                    truth=ref_ds.read(1)
+                    valid=fields["valid"] & (label_ds.read_masks(1)>0)
+                partition=instance_disagreement(np.where(valid,truth,0),np.where(valid,ids,0),valid)
             records[mode].append({"sample_id":row["id"],"region":row["region"],"group":row["group"],
-                                  "metrics":metrics,"diagnostics":diag})
+                                  "metrics":metrics,"diagnostics":diag,"reference_partition_disagreement":partition})
     results={}
     for mode,recipe in plan["modes"].items():
         rec=records[mode]

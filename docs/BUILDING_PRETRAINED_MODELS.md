@@ -86,3 +86,22 @@ For a task-based recommendation, use `python scripts/building_aoi_research.py pl
 Outputs include georeferenced instance/mask TIFFs, Fast probability TIFF, WGS84 footprints.geojson, native-CRS footprint bundle, building_geometry.csv, and a content-hashed manifest. Native pixel support guards prevent geometry edits that erase/add raster cells; positive-area overlap is audited. Unmatched seams remain separate, and footprint geometry is not surveyed positional accuracy. Full-scene memory is bounded; beyond the budget use a separately validated larger-scale tiling workflow.
 
 In GeoAI > Building extraction > Pretrained building workflows, select the EXACT imported source image, import manifest.json and footprints.geojson, verify, preview/save pages of up to 100 buildings, and open page scientific figures. Browser checks the source identity and actual footprint bytes; the manifest is not a signed attestation. Local upstream execution is deliberately not exposed as a web API. Independent performance, larger-scene GPU throughput, and production deployment require real-data qualification.
+
+
+### Partition diagnostics and holdout isolation
+
+Cross-tile overlap matching considers near-threshold competing objects before
+joining mutual-best instances; ambiguous links remain separate. Research
+agreement reports now include partition-level split/merge candidates, objects
+with no overlap, and weak-overlap-only objects. These are model disagreement
+diagnostics, not calibrated errors. Fixed holdout records also include the same
+partition diagnostic against independent reference IDs when present. The
+predeclared diagnostic requires at least nine common pixels and at least 10%
+coverage of both objects; these are not learned thresholds.
+
+The freeze step rejects reuse of development source-group names, region names,
+known source acquisition hashes or image hashes across separate manifests.
+Geographic or pretraining overlap with different hashes remains a provenance
+review requirement. Because the frozen scoring code changed, old fixed
+protocols must not be silently reused; freeze a new protocol before test
+inference without using prior test outcomes to tune it.

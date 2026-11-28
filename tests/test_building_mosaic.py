@@ -86,3 +86,43 @@ def test_invalid_native_contour_repair_exact_cells():
     assert not p.is_valid
     q,status=repair_native_geometry(p,1,ids,Affine.identity())
     assert q.is_valid and q.area==8 and status=="native_repaired_exact_support"
+
+
+def test_seam_subthreshold_competitor_blocks_ambiguous_link():
+    from vision.building_mosaic import overlap_matches
+    a=np.ones((10,10),np.int32)
+    b=np.ones_like(a)
+    b.ravel()[51:]=2
+    matches,rejected=overlap_matches(InstanceTile(0,0,a),InstanceTile(0,0,b))
+    assert matches==[] and rejected==1
+    b.ravel()[51:60]=1
+    matches,rejected=overlap_matches(InstanceTile(0,0,a),InstanceTile(0,0,b))
+    assert len(matches)==1 and rejected==0
+
+
+def test_partition_disagreement_distinguishes_split_merge_and_missing():
+    from vision.building_disagreement import instance_disagreement
+    a=np.zeros((20,30),np.int32); b=a.copy()
+    a[:6,:8]=100; b[:6,:4]=1; b[:6,4:8]=2
+    a[8:14,:4]=200; a[8:14,4:8]=300; b[8:14,:8]=3
+    a[:6,12:18]=400; b[8:14,12:18]=4
+    valid=np.ones_like(a,dtype=bool)
+    d=instance_disagreement(a,b,valid)
+    assert d["split_candidates"]==1 and d["merge_candidates"]==1
+    assert d["primary"]["no_overlap"]==d["other"]["no_overlap"]==1
+    assert d["significant_edges"]==4
+    assert instance_disagreement(a,a,valid)["split_candidates"]==0
+    assert instance_disagreement(a,np.zeros_like(a),valid)["primary"]["no_overlap"]==4
+    valid[0,0]=False
+    with pytest.raises(ValueError):
+        instance_disagreement(a,b,valid)
+
+
+def test_holdout_cross_manifest_source_isolation():
+    from vision.building_holdout import check_development_isolation
+    dev={"samples":[{"split":"validation","group":"a","region":"r1","image_sha256":"x","source_image_sha256":"source"}]}
+    row={"split":"test","group":"b","region":"r2","image_sha256":"y"}
+    check_development_isolation({"samples":[row]},dev)
+    for conflict in ({"group":"a"},{"region":"r1"},{"source_image_sha256":"source"},{"image_sha256":"x"}):
+        with pytest.raises(ValueError,match="Holdout repeats development"):
+            check_development_isolation({"samples":[{**row,**conflict}]},dev)

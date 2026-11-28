@@ -8,6 +8,7 @@ from imagery.raster import RasterError
 from .building_dataset import canonical_sha
 from .building_external import match_instances,additive_instances
 from .building_mosaic import MAX_PIXELS
+from .building_disagreement import instance_disagreement
 
 
 def load_aoi(root,source,expected):
@@ -68,7 +69,8 @@ def diagnostics(precision,fast,sam,valid,probability):
         matches=match_instances(precision,array)
         pairs[name]={"matches":len(matches),"precision_instances":int((counts[1:]>0).sum()),
                      "other_instances":int(len(np.unique(array[array>0]))),
-                     "mean_matched_iou":float(np.mean([m["iou"] for m in matches])) if matches else None}
+                     "mean_matched_iou":float(np.mean([m["iou"] for m in matches])) if matches else None,
+                     "partition_disagreement":instance_disagreement(precision,array,valid)}
     report["pairs"]=pairs
     report["mean_semantic_support_per_precision_instance"]=float(np.mean((support[1:]/np.maximum(counts[1:],1))[counts[1:]>0])) if counts[1:].any() else None
     code[~valid]=255
