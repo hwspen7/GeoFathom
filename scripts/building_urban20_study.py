@@ -37,7 +37,8 @@ NAMES=("fast","sam","pix","current","pix_consensus","completed_native",
 def code_hash():
     paths=sorted([*list((ROOT/"vision").glob("building*.py")),Path(__file__),
         ROOT/"scripts/building_urban_study.py",ROOT/"scripts/building_object_refinement.py",
-        ROOT/"scripts/building_urban_audit.py",ROOT/"scripts/building_external_study.py"])
+        ROOT/"scripts/building_urban_audit.py",ROOT/"scripts/building_external_study.py",
+        ROOT/"scripts/building_urban48_admission.py"])
     return canonical_sha({str(p.relative_to(ROOT)).replace("\\","/"):file_sha256(p) for p in paths})
 
 
@@ -49,13 +50,29 @@ def verify_data(a):
             or provenance.get("development_only") is not True or provenance.get("core_area_m2") not in (15,20)
             or cov.get("core_area_m2",20)!=provenance.get("core_area_m2")
             or provenance.get("source_plan_sha256")!=plan["sha256"]
-            or not cov["coverage_screen_passed"] or not all(cov["checks"].values())):
+            or cov["coverage_screen_passed"]!=all(cov["checks"].values())):
         raise ValueError("Urban dataset failed the pre-inference coverage screen. Inspect coverage.json before GPU work.")
     from scripts.building_urban20_data import verify_site
+    receipts=[]
     for w in plan["windows"]:
         r=verify_site(a.dataset.parent/"sites"/w["id"],plan["sha256"],w)
         if provenance["scene_receipts"][w["id"]]!=r["sha256"]:
             raise ValueError("Urban reference receipt differs from dataset.")
+        receipts.append(r)
+    if getattr(a,"development_admission",False):
+        from scripts.building_urban48_admission import screen,development_admission
+        from scripts.building_urban48_sources import SITES
+        from scripts.building_urban20_data import window_for
+        if (provenance["core_area_m2"]!=15 or ds["counts"]["validation"]!=48
+                or plan.get("extra_plan",{}).get("name")!="massgis-urban48-15m2-v1"
+                or plan["windows"]!=[window_for(s,plan["sources"]) for s in SITES]
+                or any(cov.get(k)!=v for k,v in screen(receipts).items())
+                or cov["coverage_screen_passed"]!=provenance.get("coverage_screen_passed")):
+            raise ValueError("Development admission requires the verified frozen urban48 coverage.")
+        if not development_admission(cov)["development_admitted"]:
+            raise ValueError("Urban48 development admission failed.")
+    elif not cov["coverage_screen_passed"] or not all(cov["checks"].values()):
+        raise ValueError("Urban dataset failed the pre-inference coverage screen. Inspect coverage.json before GPU work.")
     return ds,cov
 
 
@@ -88,6 +105,10 @@ def evaluate(a,ds,coverage):
     core=ds["definition"]["provenance"]["core_area_m2"]
     if coverage.get("core_area_m2",20)!=core:
         raise ValueError("Coverage core threshold differs.")
+    admission=None
+    if getattr(a,"development_admission",False):
+        from scripts.building_urban48_admission import development_admission
+        admission=development_admission(coverage)
     readers={};models={}
     for n in MODELS:
         actual,m,r=read_bundle(a.results/n,ds,lazy=True)
@@ -97,7 +118,7 @@ def evaluate(a,ds,coverage):
         readers[n]=r;models[n]=m["sha256"]
     rows=[r for r in ds["samples"] if r["split"]=="validation"]
     identity=sealed({"schema":"geofathom-urban20-study-1","dataset_fingerprint":ds["fingerprint"],
-        "coverage_sha256":coverage["sha256"],"bundles":models,"code_sha256":code_hash(),
+        "coverage_sha256":coverage["sha256"],"development_admission":admission,"bundles":models,"code_sha256":code_hash(),
         "policies":list(NAMES),"core_area_m2":core,"sample_ids":[r["id"] for r in rows],
         "test_evaluated":False,"qualification":"validation_only"})
     out=a.results/f"urban{core}-study";out.mkdir(parents=True,exist_ok=True)
@@ -186,6 +207,7 @@ def evaluate(a,ds,coverage):
         r.verify_all()
     report=sealed({"plan_sha256":identity["sha256"],"qualification":"validation_only","test_evaluated":False,
         "model_promoted":False,"core_area_m2":core,"coverage_sha256":coverage["sha256"],
+        "development_admission":admission,
         "candidates":results,"screens":screens,"risk":calibration,
         "sample_receipts":{p.name:read_sealed(p)["sha256"] for p in sorted(work.glob("*.json"))},
         "limitations":["MassGIS public roofprint references are mixed-vintage and AI-assisted, not independent surveyed truth.",
@@ -197,7 +219,7 @@ def evaluate(a,ds,coverage):
         "core_area_m2":core,"candidates":{n:{"pixel":r["all"]["pixel"]["f1"],"all50":r["all"]["all50"]["f1"],
             "all75":r["all"]["all75"]["f1"],"core_complete75":r["all"]["urban"]["complete75"]["f1"],
             "region_macro_core_complete75":r["macro"]["urban_complete75"]} for n,r in results.items()},
-        "development_screens":screens,"qualification":"validation_only"},indent=2))
+        "development_screens":screens,"development_admission":admission,"qualification":"validation_only"},indent=2))
 
 
 def run(a):
@@ -219,6 +241,7 @@ if __name__=="__main__":
     p.add_argument("--data",type=Path,default=ROOT/"data")
     p.add_argument("--results",type=Path,default=ROOT/"data/building-urban20-results")
     p.add_argument("--authorized",action="store_true")
+    p.add_argument("--development-admission",action="store_true")
     a=p.parse_args()
     for k in ("dataset","study","data","results"):
         setattr(a,k,getattr(a,k).resolve())

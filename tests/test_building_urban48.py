@@ -48,3 +48,31 @@ def test_coverage_does_not_pass_from_scene_count_alone():
     assert not result["coverage_screen_passed"]
     assert result["cumulative_targets"]["15"]==6000
     assert TARGETS[10000]==40
+
+
+
+def test_development_admission_retains_original_failed_targets():
+    from scripts.building_urban48_admission import development_admission
+    from vision.building_study_cache import sealed
+    counts={"15":14845,"30":14012,"100":9828,"500":1347,"2000":358,"10000":27}
+    checks={"exact_48_scenes":True,"all_eleven_scene_intentions":True,
+            "at_least_8_regions_with_50_core":True,"background_reference_empty":True,
+            "at_least_100_core_courtyards":False,
+            **{f"complete_ge{k}_at_least_{v}":counts[str(k)]>=v for k,v in TARGETS.items()}}
+    cov=sealed({"core_area_m2":15,"dataset_fingerprint":"test",
+                "cumulative_targets":{str(k):v for k,v in TARGETS.items()},
+                "cumulative_complete_counts":counts,"complete_core_courtyard_buildings":51,
+                "checks":checks,"coverage_screen_passed":False})
+    result=development_admission(cov)
+    assert result["development_admitted"] and not result["original_coverage_passed"]
+    assert not result["qualified_holdout"] and not result["model_promoted"]
+    assert result["specialist_targets"]["complete_ge10000"]["remaining"]==13
+    assert result["specialist_targets"]["core_courtyards"]["remaining"]==49
+    assert not cov["coverage_screen_passed"]
+    for key in ("background_reference_empty","complete_ge15_at_least_6000"):
+        bad=sealed({**{k:v for k,v in cov.items() if k!="sha256"},
+                    "checks":{**checks,key:False}})
+        assert not development_admission(bad)["development_admitted"]
+    low=sealed({**{k:v for k,v in cov.items() if k!="sha256"},
+                "complete_core_courtyard_buildings":49})
+    assert not development_admission(low)["development_admitted"]

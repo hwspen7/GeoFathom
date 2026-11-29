@@ -477,3 +477,23 @@ Longwood, Gillette 4096) use UniBuild/Pix2Poly streaming and global
 Pix2Poly instance scoring only. Source and label review and geographically
 independent holdout are still required. `plan` gives workloads without
 downloading imagery; `prepare`, `study`, `large` run individual phases.
+
+
+### Explicit post-inventory urban48 development admission
+
+```powershell
+git pull --ff-only
+python scripts/building_urban48.py all --authorized --development-admission
+```
+
+Use this only for the existing frozen 48-scene 15m² dataset. The launcher
+skips preparation when that snapshot exists, verifies the original dataset,
+plan, all scene receipts and recomputes the original coverage report.
+Only the two specialist minima for development are 25 complete >=10000m²
+and 50 complete core courtyard buildings. Original targets 40 and 100,
+all other checks, accuracy gates, and original coverage files remain
+unchanged. The post-inventory admission decision, remaining specialist
+deficits and original coverage hash are recorded in standard and large
+reports. This is not independent validation, not a qualification or
+automatic promotion. Without the explicit switch, the original gate
+continues to apply.
