@@ -63,3 +63,21 @@ def test_checkpoint_and_byte_reproducibility(tmp_path):
     (b/"mask.tif").write_bytes(b"tampered")
     with pytest.raises(ValueError,match="checksum"):
         compare(a,b)
+
+
+def test_p3_chooses_annotated_image_and_never_substitutes_other_region():
+    from scripts.building_p3 import annotated_validation_rows,resolve_image_path
+    rows=[{"id":0,"file_name":"image0_NY_val.tif"},
+          {"id":2,"file_name":"NY/0/image2_NY_val.tif"},
+          {"id":1,"file_name":"image1_NY_val.tif"},
+          {"id":3,"file_name":"image3_CH_val.tif"},
+          {"id":4,"file_name":"image4_NY_test.tif"}]
+    data={"images":rows,"annotations":[{"image_id":i} for i in (2,3,4)]+[{"image_id":1,"iscrowd":1}]}
+    assert annotated_validation_rows(data,"NY")==[rows[1]]
+    assert annotated_validation_rows(data,"NZ")==[]
+    assert annotated_validation_rows(data,"CH")==[rows[3]]
+    name="image2_NY_val.tif"
+    path="data/224/images/val/NY/0/"+name
+    assert resolve_image_path([SimpleNamespace(path=path,size=100)],name,"NY")==path
+    with pytest.raises(ValueError,match="Missing or ambiguous"):
+        resolve_image_path([],name,"NY")

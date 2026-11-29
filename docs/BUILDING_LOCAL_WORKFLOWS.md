@@ -53,3 +53,17 @@ ad hoc downloads, so its new source receipt must be used for new experiments.
 
 Existing training, study, inference, holdout, plotting and audit scripts remain
 the source of truth; these convenience commands do not replace them.
+
+
+### P3 individual-building coverage
+
+The smoke test now selects the first actually annotated validation image by
+numeric image index for each region, rather than assuming image0 is labeled.
+Missing individual-building coverage is recorded explicitly in region_coverage.
+A successful format smoke may cover fewer than three regions; check
+all_requested_regions_converted before any multi-region claim. Building-block
+labels are never substituted for individual-building instances. The upstream
+history includes removal of NY building annotations (2025-08-12, 64717cd);
+the pinned inventory and actual COCO image records determine coverage.
+No test annotation contents are accessed. If coverage is insufficient, use
+another independent individual-building source for the missing regions.
