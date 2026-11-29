@@ -28,8 +28,8 @@ def topology_loss(raw,target):
     a=local_euler(p);b=local_euler(t)
     # Pool independent neighborhoods rather than allow whole-image cancellation.
     k=min(16,a.shape[-2],a.shape[-1])
-    av=F.avg_pool2d(a[:,None],k,stride=k,ceil_mode=True)*k*k
-    bv=F.avg_pool2d(b[:,None],k,stride=k,ceil_mode=True)*k*k
+    av=F.avg_pool2d(a[:,None],k,stride=k,ceil_mode=True)
+    bv=F.avg_pool2d(b[:,None],k,stride=k,ceil_mode=True)
     e=F.smooth_l1_loss(av,bv)
     binary=t.detach().cpu().numpy()>.5
     holes=np.stack([ndi.binary_fill_holes(m,structure=np.ones((3,3),bool))&~m for m in binary])
