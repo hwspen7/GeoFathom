@@ -351,6 +351,9 @@ def test_plan_workers_second_pass_evaluation_and_cached_repeat(tmp_path, monkeyp
     monkeypatch.setattr(upgrade.subprocess, "run", run_worker)
     report = upgrade.main(args)
     assert report["samples"] == 4 and report["scope"] == "full"
+    assert {"object_competition","object_boundary","object_courtyard"} <= set(report["candidates"])
+    assert report["export_candidate"] == "object_courtyard"
+    assert report["candidates"]["object_competition"]["all"]["urban"]["complete75"]["f1"] == 1.
     assert report["candidates"]["risk_refined"]["all"]["urban"]["complete75"]["f1"] == 1.
     assert report["test_evaluated"] is False and report["model_promoted"] is False
     assert len(report["reference_alignment"]) == 4 and calls
