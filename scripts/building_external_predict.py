@@ -186,12 +186,13 @@ def sam_predict(checkpoint,root,rows,stage,score_threshold):
                                     f"{r['index']:06d}") for r in rows}
 
 
-def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=None,*,pix_variant="inria",encoder_cache=False,protocol_path=None,verified_checkpoint=None):
+def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=None,*,pix_variant="inria",encoder_cache=False,protocol_path=None,verified_checkpoint=None,resume=False):
     import torch
     import importlib.metadata as metadata
     sys.dont_write_bytecode=True
     root=Path(upstream).resolve();checkpoint=Path(checkpoint).resolve()
     output=Path(output).resolve()
+    dataset_path=Path(dataset_path).resolve()
     if output.exists():
         raise ValueError("Choose a new external prediction directory.")
     identity=upstream_identity(name,root,checkpoint,authorized=authorized)
@@ -229,7 +230,9 @@ def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=Non
             versions[package]=metadata.version(package)
         except metadata.PackageNotFoundError:
             pass
-    settings={"device":device,"torch":str(torch.__version__),"seed":731,"dependencies":versions,
+    settings={"source_validity_policy":"zero_rgb_outside_observed_mask","seed_policy":"per_sample_or_sam_batch_index",
+              "sam_batch_size":16 if name=="sampolybuild" else None,
+              "device":device,"torch":str(torch.__version__),"seed":731,"dependencies":versions,
               "tile_size":512 if name=="unibuild" else 224 if name=="pix2poly" else None,
               "stride":384 if name=="unibuild" else 168 if name=="pix2poly" else None,
               "sam_score_threshold":.3 if name=="sampolybuild" else None,
@@ -249,28 +252,58 @@ def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=Non
     start=time.monotonic()
     oldcwd=Path.cwd();sys.path.insert(0,str(root));os.chdir(root)
     try:
-        with TemporaryDirectory(prefix=".external-building-",dir=output.parent) as temp:
-            stage=Path(temp);result=stage/"result";result.mkdir()
+        from vision.building_study_cache import open_workspace
+        from vision.building_external import read_prediction
+        work,work_sha=open_workspace(output.with_name(output.name+".work"),
+            {"dataset_fingerprint":dataset["fingerprint"],"model":identity,"settings":settings,
+             "sample_ids":[r["id"] for r in rows]},resume)
+        result=work/"predictions";result.mkdir(exist_ok=True)
+        receipts=[]
+        def existing(row):
+            folder=f"sample-{row['index']:06d}"
+            if not (result/folder).exists():
+                return None
+            _,_,receipt=read_prediction(result/folder,row["paths"]["image"],name)
+            if receipt["model"]!=identity or receipt["settings"]!=settings:
+                raise ValueError("Resumed prediction identity differs.")
+            return {"id":row["id"],"folder":folder,"prediction_sha256":receipt["sha256"]}
+        def write(row,payload):
+            folder=f"sample-{row['index']:06d}"
+            with TemporaryDirectory(prefix=".prediction-",dir=work) as temp:
+                stage=Path(temp)/"sample"
+                receipt=write_prediction(stage,row["paths"]["image"],name,payload,identity,settings)
+                stage.replace(result/folder)
+            return {"id":row["id"],"folder":folder,"prediction_sha256":receipt["sha256"]}
+        predict=None
+        if name!="sampolybuild" and any(existing(r) is None for r in rows):
+            predict=unibuild_loader(checkpoint,device) if name=="unibuild" else pix2poly_loader(checkpoint,device,pix_variant,encoder_cache)
+        step=16 if name=="sampolybuild" else 1
+        for offset in range(0,len(rows),step):
+            batch=rows[offset:offset+step]
+            prior=[existing(r) for r in batch]
+            if all(prior):
+                receipts.extend(prior);continue
+            torch.manual_seed(731+offset);np.random.seed(731+offset)
             if name=="sampolybuild":
-                predictions=sam_predict(checkpoint,root,rows,stage,.3)
-                predict=None
+                with TemporaryDirectory(prefix=".sam-batch-",dir=work) as temp:
+                    predictions=sam_predict(checkpoint,root,batch,Path(temp),.3)
             else:
-                predict=unibuild_loader(checkpoint,device) if name=="unibuild" else pix2poly_loader(checkpoint,device,pix_variant,encoder_cache)
-            receipts=[]
-            for row in rows:
+                predictions={batch[0]["index"]:predict(source_rgb(batch[0]["paths"]["image"]))}
+            for row,old in zip(batch,prior):
                 print(f"{name} {split} {row['index']+1}: {row['id']}",flush=True)
-                payload=predictions[row["index"]] if predict is None else predict(source_rgb(row["paths"]["image"]))
-                folder=f"sample-{row['index']:06d}"
-                receipt=write_prediction(result/folder,row["paths"]["image"],name,payload,identity,settings)
-                receipts.append({"id":row["id"],"folder":folder,"prediction_sha256":receipt["sha256"]})
-            if upstream_identity(name,root,checkpoint,authorized=authorized)!=identity:
-                raise ValueError("External source or checkpoint changed during inference.")
-            manifest={"model":identity,"settings":settings,"dataset_fingerprint":dataset["fingerprint"],
-                      "samples":receipts,"test_evaluated":False,"seconds":time.monotonic()-start,
-                      "peak_torch_allocated_mib":torch.cuda.max_memory_allocated()/1024**2 if device=="cuda" else None}
-            manifest["sha256"]=canonical_sha(manifest)
-            (result/"manifest.json").write_text(json.dumps(manifest,indent=2,allow_nan=False)+"\n",encoding="utf-8")
-            result.replace(output)
+                receipts.append(old if old is not None else write(row,predictions[row["index"]]))
+        if (upstream_identity(name,root,checkpoint,authorized=authorized)!=identity
+                or load_dataset(dataset_path,verify_pixels=False)["fingerprint"]!=dataset["fingerprint"]):
+            raise ValueError("External source, checkpoint or dataset changed during inference.")
+        manifest={"model":identity,"settings":settings,"dataset_fingerprint":dataset["fingerprint"],
+                  "samples":receipts,"test_evaluated":False,"seconds":time.monotonic()-start,
+                  "peak_torch_allocated_mib":torch.cuda.max_memory_allocated()/1024**2 if device=="cuda" else None,
+                  "execution":{"workspace_sha256":work_sha,"seconds_scope":"current invocation only",
+                               "peak_scope":"current process only"}}
+        manifest["sha256"]=canonical_sha(manifest)
+        manifest_file=result/"manifest.json"
+        manifest_file.write_text(json.dumps(manifest,indent=2,allow_nan=False)+"\n",encoding="utf-8")
+        result.replace(output)
     finally:
         os.chdir(oldcwd);sys.path.remove(str(root))
     print(json.dumps(manifest,indent=2))
@@ -291,5 +324,6 @@ if __name__=="__main__":
     p.add_argument("--encoder-cache",action="store_true",help="Opt-in cached image encoder; verify native prediction parity before ranking.")
     p.add_argument("--holdout-protocol",type=Path,help="Run only the frozen test split; no partial runs.")
     p.add_argument("--verified-checkpoint-sha256",help="Required for legacy SAM; reviewed tensor-only conversion hash.")
+    p.add_argument("--resume",action="store_true",help="Reuse verified matching per-sample predictions.")
     a=p.parse_args()
-    run(a.model,a.upstream,a.checkpoint,a.dataset,a.output,a.device,a.authorized,a.limit,pix_variant=a.pix_variant,encoder_cache=a.encoder_cache,protocol_path=a.holdout_protocol,verified_checkpoint=a.verified_checkpoint_sha256)
+    run(a.model,a.upstream,a.checkpoint,a.dataset,a.output,a.device,a.authorized,a.limit,pix_variant=a.pix_variant,encoder_cache=a.encoder_cache,protocol_path=a.holdout_protocol,verified_checkpoint=a.verified_checkpoint_sha256,resume=a.resume)

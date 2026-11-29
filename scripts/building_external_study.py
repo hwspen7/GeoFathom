@@ -7,6 +7,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import importlib.metadata as metadata
 from tempfile import TemporaryDirectory
 
 import numpy as np
@@ -25,9 +26,10 @@ from vision.building_router import image_features,crossfit_router,structure_feat
 from vision.building_shape_consensus import refined_corroboration
 from vision.building_object_risk import object_examples,calibrate,structural_examples,structural_calibration
 from scripts.building_advanced_study import BASELINE,code_identity,select
+from vision.building_study_cache import open_workspace,save_sample,load_sample
 
 
-def read_bundle(path,dataset,*,split="validation",protocol_sha256=None):
+def read_bundle(path,dataset,*,split="validation",protocol_sha256=None,lazy=False):
     if split not in ("validation","test") or (split=="test")!=(protocol_sha256 is not None):
         raise ValueError("Test bundles require the frozen protocol hash.")
     root=Path(path).resolve()
@@ -45,18 +47,35 @@ def read_bundle(path,dataset,*,split="validation",protocol_sha256=None):
     if len(entries)!=len(rows) or len({r["id"] for r in entries})!=len(rows):
         raise ValueError("Incomplete external validation coverage; smoke runs are not rankable.")
     by_id={e["id"]:e for e in entries}
-    result={}
+    if set(by_id)!={r["id"] for r in rows}:
+        raise ValueError("External prediction IDs differ from dataset.")
+    indexed={}
     for i,r in enumerate(rows):
         e=by_id[r["id"]]
         expected=f"sample-{i:06d}"
         if e["folder"]!=expected:
             raise ValueError("Unexpected prediction folder.")
-        field,ids,receipt=read_prediction(root/expected,r["paths"]["image"],name)
-        if (receipt["sha256"]!=e["prediction_sha256"] or receipt["model"]!=m["model"]
-                or receipt["settings"]!=m["settings"]):
+        indexed[r["id"]]=(r,e,expected)
+    reader=BundleReader(root,name,m,indexed)
+    return name,m,reader if lazy else {key:reader[key] for key in indexed}
+
+
+class BundleReader:
+    """Load and authenticate exactly one prediction grid on demand."""
+    def __init__(self,root,name,manifest,indexed):
+        self.root=root;self.name=name;self.manifest=manifest;self.indexed=indexed
+
+    def __getitem__(self,key):
+        row,entry,folder=self.indexed[key]
+        field,ids,receipt=read_prediction(self.root/folder,row["paths"]["image"],self.name)
+        if (receipt["sha256"]!=entry["prediction_sha256"] or receipt["model"]!=self.manifest["model"]
+                or receipt["settings"]!=self.manifest["settings"]):
             raise ValueError("External prediction receipt differs from its bundle.")
-        result[r["id"]]=(field,ids,receipt)
-    return name,m,result
+        return field,ids,receipt
+
+    def verify_all(self):
+        for key in self.indexed:
+            self[key]
 
 
 def recipes(names):
@@ -155,7 +174,25 @@ def public_aggregate(records,recipe):
     return result
 
 
-def run(dataset_path,baseline,bundles,output,device):
+def stratified_metrics(records,recipe):
+    def table(key):
+        result={}
+        for name in sorted({r[key] for r in records}):
+            rows=[r for r in records if r[key]==name]
+            a=public_aggregate(rows,recipe)
+            result[name]={"samples":len(rows),"valid_pixels":a["valid_pixels"],"pixel_f1":a["classes"][1]["f1"],
+                          "pixel_iou":a["classes"][1]["iou"],"object50":a["objects_50"]["f1"],
+                          "object75":a["objects_75"]["f1"],"instance_boundary_f1":a["instance_boundary_f1"]}
+        return result
+    regions,groups=table("region"),table("group")
+    keys=("pixel_f1","pixel_iou","object50","object75","instance_boundary_f1")
+    def macro(data):
+        return {k:float(np.mean([r[k] for r in data.values()])) for k in keys}
+    return {"regions":regions,"groups":groups,"region_macro":macro(regions),"group_macro":macro(groups),
+            "scope":"Equal weight per region or supplied source group; independence not established."}
+
+
+def run(dataset_path,baseline,bundles,output,device,*,resume=False):
     output=Path(output)
     if output.exists():
         raise ValueError("Choose a fresh comparison output.")
@@ -163,52 +200,76 @@ def run(dataset_path,baseline,bundles,output,device):
         raise ValueError("Choose two baseline models and one to three external bundles.")
     dataset=load_dataset(dataset_path)
     rows=[r for r in dataset["samples"] if r["split"]=="validation"]
-    # Explicit memory admission before importing all candidate arrays. This
-    # estimate bounds retained grids, not all temporary geometry allocations.
-    pixels=0
+    # Bound one sample, not the total validation corpus.
+    largest=0
     for row in rows:
         with rasterio.open(row["paths"]["image"]) as src:
-            pixels+=src.width*src.height
-    if pixels*(24+12*len(bundles))>768*1024**2:
-        raise ValueError("External comparison retained grids exceed the 768 MiB allowance.")
+            largest=max(largest,src.width*src.height)
+    if largest*(48+12*len(bundles))>768*1024**2:
+        raise ValueError("Single-sample external comparison exceeds retained-grid allowance.")
     ids=[_identity(m) for m in baseline]
     upstream={};fields={}
     for bundle in bundles:
-        name,manifest,results=read_bundle(bundle,dataset)
+        name,manifest,results=read_bundle(bundle,dataset,lazy=True)
         if name in upstream:
             raise ValueError("Duplicate external candidate.")
         upstream[name]=manifest;fields[name]=results
     grid=recipes(upstream)
-    records=[[] for _ in grid];cached=[];risk_rows=[];structural_rows=[]
+    records=[[] for _ in grid];risk_rows=[];structural_rows=[]
+    risk_limit=250_000;risk_overflow=False
     code=canonical_sha({"core":code_identity(),"study":file_sha256(Path(__file__)),
                         "router":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_router.py"),
                         "object_risk":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_object_risk.py"),
                         "shape_consensus":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_shape_consensus.py")})
+    runtime={}
+    for package in ("numpy","scipy","shapely","rasterio","onnxruntime","onnxruntime-gpu","scikit-learn"):
+        try:
+            runtime[package]=metadata.version(package)
+        except metadata.PackageNotFoundError:
+            pass
     output.parent.mkdir(parents=True,exist_ok=True)
+    workspace,work_sha=open_workspace(output.with_name(output.name+".work"),
+        {"dataset_fingerprint":dataset["fingerprint"],"baseline_models":ids,
+         "external_receipts":{n:m["sha256"] for n,m in upstream.items()},"device":device,
+         "runtime":runtime,"code_sha256":code,"recipes":grid,"risk_limit":risk_limit},resume)
     with TemporaryDirectory(prefix=".external-study-",dir=output.parent) as temp:
         stage=Path(temp)/"result";stage.mkdir()
         for i,row in enumerate(rows):
             print(f"validation {i+1}/{len(rows)} {row['id']}",flush=True)
-            base=ensemble_fields(*[predict_image(row["paths"]["image"],m,device=device,augmentation="flips") for m in baseline],.5)
             external={name:results[row["id"]] for name,results in fields.items()}
-            if any(not np.array_equal(base["valid"],x[0]["valid"]) for x in external.values()):
-                raise ValueError("Candidate and baseline source validity differ.")
-            cached.append((row,base,external))
-            for j,r in enumerate(grid):
-                metrics,instance,field,diag=evaluate(r,base,external,row)
-                if (r.get("name")=="unibuild" and r.get("baseline_weight")==0.
-                        and r.get("probability_threshold")==.5 and r.get("instance_mode")=="graph"
-                        and "instances" in row["paths"]):
-                    with rasterio.open(row["paths"]["instances"]) as ref, rasterio.open(row["paths"]["labels"]) as labels:
-                        truth=ref.read(1);valid=field["valid"]&(labels.read_masks(1)>0)
-                    risk_rows.extend({**e,"group":row["group"],"split":row["split"]}
-                                     for e in object_examples(instance,truth,field["probability"],valid))
-                    if "pix2poly" in external and "sampolybuild" in external:
-                        structural_rows.extend({**e,"group":row["group"],"split":row["split"]}
-                            for e in structural_examples(instance,truth,field["probability"],valid,
-                                                         external["pix2poly"][1],external["sampolybuild"][1]))
-                records[j].append({"sample_id":row["id"],"region":row["region"],"group":row["group"],
-                    "metrics":metrics,"external_diagnostics":diag})
+            if (workspace/f"sample-{i:06d}").exists():
+                receipt=load_sample(workspace,i,work_sha,row,len(grid))
+                print("  verified completed sample",flush=True)
+            else:
+                base=ensemble_fields(*[predict_image(row["paths"]["image"],m,device=device,augmentation="flips") for m in baseline],.5)
+                if any(not np.array_equal(base["valid"],x[0]["valid"]) for x in external.values()):
+                    raise ValueError("Candidate and baseline source validity differ.")
+                sample_records=[];sample_risk=[];sample_structural=[]
+                for j,r in enumerate(grid):
+                    metrics,instance,field,diag=evaluate(r,base,external,row)
+                    if (r.get("name")=="unibuild" and r.get("baseline_weight")==0.
+                            and r.get("probability_threshold")==.5 and r.get("instance_mode")=="graph"
+                            and "instances" in row["paths"]):
+                        with rasterio.open(row["paths"]["instances"]) as ref, rasterio.open(row["paths"]["labels"]) as labels:
+                            truth=ref.read(1);valid=field["valid"]&(labels.read_masks(1)>0)
+                        sample_risk.extend({**e,"group":row["group"],"split":row["split"]}
+                                         for e in object_examples(instance,truth,field["probability"],valid))
+                        if "pix2poly" in external and "sampolybuild" in external:
+                            sample_structural.extend({**e,"group":row["group"],"split":row["split"]}
+                                for e in structural_examples(instance,truth,field["probability"],valid,
+                                                             external["pix2poly"][1],external["sampolybuild"][1]))
+                    sample_records.append({"sample_id":row["id"],"region":row["region"],"group":row["group"],
+                        "metrics":metrics,"external_diagnostics":diag})
+                receipt=save_sample(workspace,i,work_sha,row,base,sample_records,sample_risk,sample_structural)
+                del base,instance,field
+            for j,record in enumerate(receipt["records"]):
+                records[j].append(record)
+            if not risk_overflow and max(len(risk_rows)+len(receipt["risk"]),
+                                         len(structural_rows)+len(receipt["structural"]))<=risk_limit:
+                risk_rows.extend(receipt["risk"]);structural_rows.extend(receipt["structural"])
+            else:
+                risk_overflow=True;risk_rows.clear();structural_rows.clear()
+            del external,receipt
         router={"evaluated":False,"reason":"Both fixed Fast and Precision candidates are required.","qualified":False}
         guarded={"evaluated":False,"qualified":False,"reason":"Missing fixed candidates."}
         fast_recipe={"name":"unibuild","kind":"semantic","baseline_weight":0.,
@@ -237,9 +298,16 @@ def run(dataset_path,baseline,bundles,output,device):
             j=select(records,grid,0,excluded_group=group)
             folds.append({"group":group,"recipe":grid[j]})
             crossfit.extend(r for r in records[j] if r["group"]==group)
-        for i,(row,base,external) in enumerate(cached):
+        for i,row in enumerate(rows):
+            _,base=load_sample(workspace,i,work_sha,row,len(grid),arrays=True)
+            external={n:reader[row["id"]] for n,reader in fields.items()}
             _,instance,field,_=evaluate(grid[winner],base,external,row)
+            # Export the evaluation support, including reference unknown masks.
+            with rasterio.open(row["paths"]["labels"]) as label_ds:
+                valid=field["valid"]&(label_ds.read_masks(1)>0)
+            field={**field,"valid":valid}
             export_native(stage/"selected"/f"sample-{i:06d}",row,instance,field,grid[winner])
+            del base,external,instance,field
         if ([_identity(m) for m in baseline]!=ids or load_dataset(dataset_path,verify_pixels=False)["fingerprint"]!=dataset["fingerprint"]
                 or canonical_sha({"core":code_identity(),"study":file_sha256(Path(__file__)),
                     "router":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_router.py"),
@@ -248,22 +316,28 @@ def run(dataset_path,baseline,bundles,output,device):
             raise ValueError("Baseline, code or dataset changed during comparison.")
         # Receipt hashes bind the exact imported model settings/weights and predictions.
         for bundle in bundles:
-            name,manifest,_=read_bundle(bundle,dataset)
+            name,manifest,reader=read_bundle(bundle,dataset,lazy=True)
+            reader.verify_all()
             if manifest!=upstream[name]:
                 raise ValueError("External prediction bundle changed during comparison.")
         plan={"dataset_fingerprint":dataset["fingerprint"],"baseline_models":ids,
               "external_receipts":{n:m["sha256"] for n,m in upstream.items()},"device":device,
-              "code_sha256":code,"grid":grid,"candidate":grid[winner],"test_used_for_selection":False}
+              "code_sha256":code,"grid":grid,"candidate":grid[winner],"test_used_for_selection":False,
+              "workspace_sha256":work_sha,"runtime":runtime}
         plan["sha256"]=canonical_sha(plan)
         report={"selection":plan,"qualification":"validation_only","test_evaluated":False,
-                "validation":[{"recipe":r,"aggregate":public_aggregate(v,r),"balanced":balanced_validation_score(v)}
+                "validation":[{"recipe":r,"aggregate":public_aggregate(v,r),"balanced":balanced_validation_score(v),"stratified":stratified_metrics(v,r)}
                               for r,v in zip(grid,records)],
-                "baseline_records":records[0],"candidate_records":records[winner],"adaptive_router":router,"object_risk_calibration":calibrate(risk_rows),
+                "baseline_records":records[0],"candidate_records":records[winner],"adaptive_router":router,
+                "object_risk_calibration":({"evaluated":False,"reason":"Object evidence budget exceeded; no partial fit."} if risk_overflow else calibrate(risk_rows)),
                 "guarded_router":guarded,"structural_object_risk":{
-                    "iou50":structural_calibration(structural_rows),
-                    "iou75":structural_calibration(structural_rows,"correct75")},
+                    "iou50":({"evaluated":False,"reason":"Object evidence budget exceeded."} if risk_overflow else structural_calibration(structural_rows)),
+                    "iou75":({"evaluated":False,"reason":"Object evidence budget exceeded."} if risk_overflow else structural_calibration(structural_rows,"correct75"))},
                 "crossfit":{"folds":folds,"aggregate":public_aggregate(crossfit,{"kind":"mixed"}) if crossfit else None},
-                "note":"INRIA may overlap upstream training. Validation ranking is not independent generalization. Binary vector support is not probability calibration. No automatic promotion or holdout run."}
+                "execution":{"mode":"disk_backed_per_sample","largest_sample_pixels":largest,"workspace_sha256":work_sha,
+                             "object_risk_budget":risk_limit,"object_risk_overflow":risk_overflow,
+                             "selected_exports":"evaluation support only; reference unknown pixels excluded"},
+                "note":"Upstream training overlap remains unverified. Validation ranking is not independent generalization. Binary vector support is not probability calibration. No automatic promotion or holdout run."}
         for name,obj in (("selection.json",plan),("report.json",report)):
             (stage/name).write_text(json.dumps(obj,indent=2,allow_nan=False)+"\n",encoding="utf-8")
         stage.replace(output)
@@ -278,4 +352,5 @@ if __name__=="__main__":
     p.add_argument("--bundles",type=Path,nargs="+",required=True)
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--device",choices=("cpu","cuda"),default="cpu")
-    a=p.parse_args();run(a.dataset,a.baseline,a.bundles,a.output,a.device)
+    p.add_argument("--resume",action="store_true",help="Resume only an exactly matching per-sample workspace.")
+    a=p.parse_args();run(a.dataset,a.baseline,a.bundles,a.output,a.device,resume=a.resume)

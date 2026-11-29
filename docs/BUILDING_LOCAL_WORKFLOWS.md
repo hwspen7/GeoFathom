@@ -157,3 +157,26 @@ is explicitly development-only and cannot be used as a new holdout. The existing
 external comparison retains prediction arrays in memory and has a 768 MiB
 admission limit. Do not launch the full multi-model comparison until its
 disk-backed evaluation path is available.
+
+
+### Large multi-region development comparison
+
+The external predictor now supports partial source validity: invalid RGB is
+zero-filled for inference, semantic probabilities are -1 and instance IDs 0
+outside observed image support. Reference unknown labels are excluded only
+during scoring. Model output masks are not interpreted as reference labels.
+SAM runs in batches of at most 16; seeds are reset by sample/batch index.
+The new inference settings are recorded, so old frozen protocols must not
+be reused after this code change.
+
+The predictor and comparison each accept --resume. An output-name.work
+directory retains immutable per-sample receipts; resume requires exact
+dataset fingerprint, settings/model/code identity and verified bytes.
+Completed final outputs are never overwritten. The external comparison
+reads prediction grids one sample at a time, caches baseline arrays on disk,
+and records the full candidate grid, per-region and per-group metrics with
+equal-weight macro summaries, and pooled results. Risk calibration is not
+partially fitted when its 250000-object evidence budget is exceeded.
+Selected native exports reflect evaluation support (including unknown
+reference masks), not deployment predictions. The result remains development
+only; pretraining overlap and source independence are unverified.

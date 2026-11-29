@@ -53,11 +53,12 @@ def source_rgb(path):
         if min(src.shape)<1 or max(src.shape)>2048 or src.count<3:
             raise RasterError("External research supports bounded RGB chips up to 2048 pixels per axis.")
         data=src.read([1,2,3],masked=True)
-        if np.ma.getmaskarray(data).any() or not np.isfinite(data.data).all() or np.any((data.data<0)|(data.data>255)):
-            raise RasterError("External candidates require fully observed 0-255 RGB inputs.")
+        valid=~np.ma.getmaskarray(data).any(0)
+        if not valid.any() or not np.isfinite(data.data[:,valid]).all() or np.any((data.data[:,valid]<0)|(data.data[:,valid]>255)):
+            raise RasterError("External candidates require observed 0-255 RGB support.")
         if any(dtype!="uint8" for dtype in src.dtypes[:3]):
             raise RasterError("External RGB chips must be uint8; no hidden quantization.")
-        return np.moveaxis(data.data,0,-1)
+        return np.moveaxis(np.where(valid[None],data.data,0),0,-1)
 
 
 def windows(shape,size,stride):
@@ -151,14 +152,20 @@ def write_prediction(directory,source,name,payload,identity,settings):
     directory=Path(directory);directory.mkdir(parents=True,exist_ok=False)
     with rasterio.open(source) as src:
         shape=src.shape
+        valid=(src.read_masks([1,2,3])>0).all(0)
+    if not valid.any():
+        raise RasterError("No observed external prediction pixels.")
     if name=="unibuild":
         p=np.asarray(payload,np.float32)
         if p.shape!=shape or not np.isfinite(p).all() or np.any((p<0)|(p>1)):
             raise RasterError("External probability raster is invalid.")
-        path=directory/"probability.npy";np.save(path,p)
+        path=directory/"probability.npy";np.save(path,np.where(valid,p,-1).astype(np.float32))
         diagnostic=None
     else:
         ids,diagnostic=native_instances(payload,shape)
+        if not valid.all():
+            diagnostic["invalid_source_pixels_removed"]=int(((ids>0)&~valid).sum())
+            ids=np.where(valid,ids,0).astype(np.int32)
         path=directory/"instances.npy";np.save(path,ids)
         (directory/"polygons.json").write_text(json.dumps(payload,allow_nan=False),encoding="utf-8")
     manifest={"model":identity,"settings":settings,"source_sha256":file_sha256(Path(source)),
@@ -183,10 +190,10 @@ def read_prediction(directory,source,name):
         shape=src.shape
         valid=(src.read_masks([1,2,3])>0).all(0)
     value=np.load(directory/expected,allow_pickle=False)
-    if value.shape!=shape or list(shape)!=m["shape"] or not valid.all():
-        raise RasterError("External predictions require fully valid aligned native grids.")
+    if value.shape!=shape or list(shape)!=m["shape"] or not valid.any():
+        raise RasterError("External predictions require observed aligned native grids.")
     if name=="unibuild":
-        if value.dtype!=np.float32 or not np.isfinite(value).all() or np.any((value<0)|(value>1)):
+        if value.dtype!=np.float32 or not np.isfinite(value).all() or np.any((value[valid]<0)|(value[valid]>1)) or np.any(value[~valid]!=-1):
             raise RasterError("Invalid probability artifact.")
         return {"probability":value,"valid":valid},None,m
     if (value.dtype!=np.int32 or np.any(value<0) or int(value.max())>20000

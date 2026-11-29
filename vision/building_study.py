@@ -92,8 +92,10 @@ def score_fields(fields, row, threshold=.5, instance_mode="connected", seed_dist
     if instance_override is not None:
         predicted_ids = np.asarray(instance_override)
         if (predicted_ids.shape != observed.shape or not np.issubdtype(predicted_ids.dtype, np.integer)
-                or np.any(predicted_ids < 0) or not np.array_equal(predicted_ids > 0, observed)):
+                or np.any(predicted_ids < 0) or np.any((predicted_ids>0)&~fields["valid"])
+                or not np.array_equal((predicted_ids > 0)&valid, observed)):
             raise RasterError("Experimental partition must preserve the observed mask exactly.")
+        predicted_ids=np.where(valid,predicted_ids,0).astype(np.int32)
     elif instance_mode in ("watershed", "adaptive", "graph"):
         predicted_ids = separate_components(observed, np.maximum(fields["probability"], 0),
             fields.get("boundary"), fields.get("distance"), seed_distance=seed_distance,

@@ -27,7 +27,8 @@ def freeze(dataset_path,validation_dataset_path,baseline,bundles,output,audit=No
     validation=load_dataset(validation_dataset_path)
     manifests={}
     for path in bundles:
-        name,m,_=read_bundle(path,validation)
+        name,m,reader=read_bundle(path,validation,lazy=True)
+        reader.verify_all()
         if name in manifests:
             raise ValueError("Duplicate external validation model.")
         manifests[name]=m
@@ -53,12 +54,12 @@ def score(dataset_path,protocol_path,bundles,output,device):
     for row in dataset["samples"]:
         if row["split"]=="test":
             with rasterio.open(row["paths"]["image"]) as src:
-                pixels+=src.width*src.height
+                pixels=max(pixels,src.width*src.height)
     if pixels*24>768*1024**2:
-        raise ValueError("Holdout retained prediction grids exceed 768 MiB; prepare a smaller predeclared study before evaluation.")
+        raise ValueError("Single holdout sample exceeds retained prediction grid allowance.")
     fields={};receipts={}
     for path in bundles:
-        name,m,data=read_bundle(path,dataset,split="test",protocol_sha256=plan["sha256"])
+        name,m,data=read_bundle(path,dataset,split="test",protocol_sha256=plan["sha256"],lazy=True)
         check_model(plan,m["model"],m["settings"])
         if name in fields:
             raise ValueError("Duplicate holdout model.")

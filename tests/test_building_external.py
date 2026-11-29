@@ -292,3 +292,46 @@ def test_shape_consensus_changes_only_supported_boundary_and_preserves_neighbors
     result,d=refine_shapes(a,b,{"valid":valid,"probability":p})
     np.testing.assert_array_equal(result,a)
     assert d["shape_weak_evidence"]==1
+
+
+@pytest.mark.parametrize("name",["unibuild","pix2poly"])
+def test_external_partial_source_support_and_reference_unknown(tmp_path,name):
+    from vision.building_external import source_rgb
+    from vision.building_study import score_fields
+    source=tmp_path/"source.tif";valid=np.ones((32,32),bool);valid[:4]=False
+    profile=dict(driver="GTiff",width=32,height=32,crs="EPSG:32617",transform=from_origin(500000,4500000,1,1))
+    with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True):
+        with rasterio.open(source,"w",**profile,count=3,dtype="uint8") as dst:
+            dst.write(np.full((3,32,32),100,np.uint8));dst.write_mask(valid.astype(np.uint8)*255)
+    assert not source_rgb(source)[:4].any()
+    identity={"name":name,"revision":CATALOG[name]["revision"],"checkpoint_sha256":"a"*64}
+    payload=np.full((32,32),.7,np.float32) if name=="unibuild" else [record(0,0,16,16)]
+    write_prediction(tmp_path/"pred",source,name,payload,identity,{})
+    fields,ids,_=read_prediction(tmp_path/"pred",source,name)
+    assert np.array_equal(fields["valid"],valid) and (fields["probability"][~valid]==-1).all()
+    if ids is not None:
+        assert not ids[:4].any()
+        labels=np.where(ids>0,1,0).astype(np.uint8);labels[:8]=255
+        label_path=tmp_path/"labels.tif"
+        with rasterio.open(label_path,"w",**profile,count=1,dtype="uint8",nodata=255) as dst:
+            dst.write(labels,1)
+        metrics,observed=score_fields(fields,{"paths":{"labels":label_path}},instance_override=ids)
+        assert not observed[:8].any() and metrics["classes"][1]["f1"]==1.
+
+
+def test_resumable_sample_cache_checks_identity_and_bytes(tmp_path):
+    from vision.building_study_cache import open_workspace,save_sample,load_sample
+    row={"id":"a","group":"g","region":"r"}
+    base={"valid":np.ones((4,4),bool),"probability":np.ones((4,4),np.float32)}
+    record={"sample_id":"a","group":"g","region":"r","metrics":{}}
+    root,sha=open_workspace(tmp_path/"work",{"dataset":"x"},False)
+    save_sample(root,0,sha,row,base,[record],[],[])
+    assert open_workspace(root,{"dataset":"x"},True)[1]==sha
+    receipt,actual=load_sample(root,0,sha,row,1,arrays=True)
+    np.testing.assert_array_equal(actual["probability"],base["probability"])
+    with pytest.raises(ValueError,match="identity"):
+        open_workspace(root,{"dataset":"y"},True)
+    with (root/"sample-000000"/"baseline.npz").open("ab") as stream:
+        stream.write(b"tamper")
+    with pytest.raises(ValueError,match="bytes"):
+        load_sample(root,0,sha,row,1)
