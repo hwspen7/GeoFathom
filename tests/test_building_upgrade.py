@@ -549,3 +549,47 @@ def test_reference_diagnostic_roi_requires_complete_objects_and_real_holes():
     assert reference_roi(np.where(truth==1,truth,0),valid,(.4,.4)) is None
     valid[235:270,235:270]=False
     assert reference_roi(truth,valid,(.4,.4),courtyard=True) is None
+
+
+
+def test_object_competition_is_identity_aware_and_requires_independent_votes():
+    from vision.building_object_competition import compete,partition_agreement
+    v=np.ones((80,80),bool)
+    old=np.zeros(v.shape,np.int32)
+    old[15:45,15:55]=1
+    split=old.copy();split[15:45,35:55]=2
+    p=np.where(old>0,.95,.05).astype(np.float32)
+    rgb=np.repeat(np.where(old>0,200,30).astype(np.uint8)[...,None],3,axis=2)
+    fields={"valid":v,"probability":p}
+    assert partition_agreement(old,split)<partition_agreement(split,split)
+    # Two scales of Pix are NOT independent evidence for a split.
+    result,d=compete(old,{"pix1":("pix",split),"pix2":("pix",split)},fields,rgb,(.4,.4))
+    np.testing.assert_array_equal(result,old)
+    # Independent agreeing model family can support a complete split.
+    result,d=compete(old,{"pix1":("pix",split),"sam":("sam",split)},fields,rgb,(.4,.4))
+    assert result.max()==2 and d["accepted"]["split"]==1
+    # Same pixel foreground, but a one-model erroneous merge must not erase IDs.
+    result,d=compete(split,{"pix1":("pix",old),"pix2":("pix",old)},fields,rgb,(.4,.4))
+    np.testing.assert_array_equal(result,split)
+
+
+def test_object_competition_preserves_courtyards_and_cut_objects():
+    from vision.building_object_competition import compete
+    v=np.ones((64,64),bool)
+    old=np.zeros(v.shape,np.int32);old[8:56,8:56]=1;old[24:40,24:40]=0
+    old[:6,:15]=2
+    bad=old.copy();bad[24:40,24:40]=1;bad[:6,:20]=2
+    p=np.where(bad>0,.95,.05).astype(np.float32)
+    rgb=np.zeros((*v.shape,3),np.uint8)
+    result,d=compete(old,{"pix":("pix",bad),"sam":("sam",bad)},{"valid":v,"probability":p},rgb,(.4,.4))
+    np.testing.assert_array_equal(result,old)
+    assert d["rejected"]["existing_hole"] and d["rejected"]["cut_or_unknown"]
+
+
+def test_native_scale_key_is_bound_to_selected_physical_plan():
+    from scripts.building_urban_upgrade import scene_identity
+    from vision.building_external import CATALOG
+    p={"models":{"pix2poly":CATALOG["pix2poly"]},
+       "settings":{"detail_gsd_m":.3,"context_gsd_m":.6,"sam_tile":1024,"guided":False,"pix_scale_policy":"native"},
+       "samples":[{"id":"scene","pix_detail":{"target_gsd_m":.44}}]}
+    assert scene_identity({"id":"scene","image_sha256":"image"},p,"pix2poly","detail")["target_gsd_m"]==.44

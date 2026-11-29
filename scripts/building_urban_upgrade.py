@@ -39,7 +39,7 @@ INFERENCE_FILES = ("vision/building_upgrade_inference.py", "vision/building_upgr
                    "vision/building_external.py", "vision/building_scale_adaptive.py",
                    "vision/building_stream_instances.py", "vision/building_stream.py",
                    "vision/building_mosaic.py")
-EVALUATION_FILES = ("vision/building_upgrade_geometry.py", "vision/building_upgrade_audit.py",
+EVALUATION_FILES = ("vision/building_object_competition.py", "vision/building_upgrade_geometry.py", "vision/building_upgrade_audit.py",
                     "vision/building_risk_model.py",
                     "vision/building_urban_fusion.py", "vision/building_urban_metrics.py",
                     "vision/building_geo_export.py", "vision/building_outline.py",
@@ -286,6 +286,9 @@ def plan(a):
         raise ValueError("Semantic bundle differs from the pinned checkpoint.")
     layouts = []
     selected_rows = []
+    scale_policy=getattr(a,"pix_scale_policy","fixed")
+    if scale_policy=="native" and getattr(a,"pix_detail_gsd",None) is not None:
+        raise ValueError("Native scale policy and explicit Pix detail GSD are mutually exclusive.")
     if getattr(a,"pix_detail_gsd",None) is not None and (not np.isfinite(a.pix_detail_gsd) or a.pix_detail_gsd<=0):
         raise ValueError("Pix detail GSD must be positive and finite.")
     for row in selected:
@@ -317,10 +320,11 @@ def plan(a):
         span = max((max((w[0].stop-w[0].start)*gsd[1], (w[1].stop-w[1].start)*gsd[0])
                     for w in ndi.find_objects(components) if w is not None), default=0.)
         context_target = min(3., max(a.context_gsd, span/180.))
+        detail_target=float(np.sqrt(gsd[0]*gsd[1])) if scale_policy=="native" else (getattr(a,"pix_detail_gsd",None) or a.detail_gsd)
         layouts.append({"id": row["id"], "region": row["region"],
                         **({"roi":row["roi"]} if "roi" in row else {}),
                         **({"reference_inventory":inventory} if inventory is not None else {}),
-                        "pix_detail": physical_plan(shape, gsd, getattr(a,"pix_detail_gsd",None) or a.detail_gsd, size=224, stride=168),
+                        "pix_detail": physical_plan(shape, gsd, detail_target, size=224, stride=168),
                         "pix_context": physical_plan(shape, gsd, context_target, size=224, stride=168),
                         "sam_detail": physical_plan(shape, gsd, a.detail_gsd,
                                                     size=a.sam_tile, stride=a.sam_tile*3//4)})
@@ -343,6 +347,8 @@ def plan(a):
         configuration["pix_detail_gsd_m"] = a.pix_detail_gsd
     if profile!="legacy":
         configuration["roi_profile"]=profile
+    if scale_policy!="fixed":
+        configuration["pix_scale_policy"]=scale_policy
     router = read_sealed(a.router) if getattr(a, "router", None) is not None else None
     if router is not None:
         from vision.building_risk_model import validate_router
@@ -383,6 +389,8 @@ def scene_identity(row, p, name, tag, *, routing_sha=None):
             target = item["pix_context"]["target_gsd_m"]
     if name == "pix2poly" and tag == "detail":
         target = settings.get("pix_detail_gsd_m",target)
+        if settings.get("pix_scale_policy")=="native":
+            target=next(item["pix_detail"]["target_gsd_m"] for item in p["samples"] if item["id"]==row["id"])
     size = settings["sam_tile"] if name == "sampolybuild" else 224
     return {"schema": "building-upgraded-scene-1", "image_sha256": row["image_sha256"],
             **({"roi":row["roi"],"roi_contract":"physical-diagnostic-v1"} if "roi" in row else {}),
@@ -617,17 +625,27 @@ def evaluate(a, ds, rows, p):
     from vision.building_instances import separate_components
     from vision.building_scale_adaptive import fuse_scales
     from vision.building_urban_fusion import recover_coverage
+    from vision.building_object_competition import compete, refine_objects
 
     models, readers = {}, {}
     for name in MODELS:
         _, receipt, reader = read_bundle(a.results/name, ds, lazy=True)
         models[name], readers[name] = receipt["sha256"], reader
+    alternatives=[read_sealed(path) for path in getattr(a,"alternate_plan",[]) ]
+    for alt in alternatives:
+        if (alt["dataset_fingerprint"]!=p["dataset_fingerprint"] or alt["models"]!=p["models"]
+                or alt["semantic_bundle_sha256"]!=p["semantic_bundle_sha256"]
+                or [(x["id"],x.get("roi")) for x in alt["samples"]]!=[(x["id"],x.get("roi")) for x in p["samples"]]):
+            raise ValueError("Alternate scale plan must match frozen source, ROI and model identities.")
+    if len(alternatives)>3:
+        raise ValueError("At most three alternate scale plans.")
     core = ds["definition"]["provenance"]["core_area_m2"]
     identity = sealed({"plan_sha256": p["sha256"], "original_bundles": models,
                        "inference_sha256": hashes(INFERENCE_FILES),
                        "evaluation_sha256": hashes((*EVALUATION_FILES, "scripts/building_urban_upgrade.py")),
                        "sample_ids": [r["id"] for r in rows], "core_area_m2": core,
-                       "vectors": a.vectors, "test_evaluated": False})
+                       "vectors": a.vectors, "test_evaluated": False,
+                       "alternate_plans":[alt["sha256"] for alt in alternatives]})
     out = a.output/"evaluations"/identity["sha256"]
     atomic_json(out/"plan.json", identity)
     if (out/"report.json").exists():
@@ -639,7 +657,7 @@ def evaluate(a, ds, rows, p):
     scenes = PredictionCache(a.output/"cache"/"scenes")
     routed = PredictionCache(a.output/"cache"/"risk")
     work = PredictionCache(out/"samples")
-    names = ("current", "coverage_only", "tiled_pix", "tiled_sam", "tiled_context", "multiscale", "reconstructed", "risk_refined", "guarded")
+    names = ("current", "coverage_only", "tiled_pix", "tiled_sam", "tiled_context", "multiscale", "reconstructed", "risk_refined", "guarded", "object_competition", "object_boundary", "object_courtyard")
     records = {name: [] for name in names}
     risk_examples, audits, diagnostics, timings = [], [], [], []
     for index, row in enumerate(rows):
@@ -693,7 +711,21 @@ def evaluate(a, ds, rows, p):
             diagnostic["risk_guard"]=risk_guard
             diagnostic["baseline_guard"]=baseline_guard
             diagnostic["model_health"]={n:model_health(ids,fields["probability"],valid) for n,ids in (("pix",pix),("sam",sam),("context",context),("legacy_coverage",coverage))}
-            candidates = dict(zip(names, (current, coverage, pix, sam, context, multiscale, rebuilt, risk_final, guarded)))
+            views={"pix_detail":("pix",pix),"pix_context":("pix",context),
+                   "pix_original":("pix",pix_original),"sam_detail":("sam",sam),
+                   "sam_original":("sam",sam_original),"semantic":("semantic",fast)}
+            # Reuse other measured resolutions without multiplying a model's vote.
+            for i,alt in enumerate(alternatives):
+                other=load_scene(scenes,row,alt,"pix2poly","detail")[0]
+                views[f"pix_alt_{i}"]=("pix",other)
+            if p["settings"]["second_pass"]:
+                views["sam_risk"]=("sam",extra[0])
+            objects,object_diag=timed("object_competition",lambda:compete(coverage,views,fields,rgb,gsd))
+            boundary,court,refine_diag=timed("object_courtyard",lambda:refine_objects(objects,views,fields,rgb,gsd))
+            diagnostic["object_competition"]=object_diag
+            diagnostic["object_refinement"]=refine_diag
+            candidates = dict(zip(names, (current, coverage, pix, sam, context, multiscale, rebuilt, risk_final, guarded,
+                                          objects,boundary,court)))
             with rasterio.open(row["paths"]["labels"]) as src:
                 eligible = valid & (src.read_masks(1,window=raster_window(row)) > 0)
             with rasterio.open(row["paths"]["instances"]) as src:
@@ -727,7 +759,7 @@ def evaluate(a, ds, rows, p):
                 with TemporaryDirectory(prefix=".vectors-", dir=dest.parent) as temp:
                     stage = Path(temp)/"result"
                     stage.mkdir()
-                    diagnostic["vector_export"] = export_footprints(stage, guarded, valid,
+                    diagnostic["vector_export"] = export_footprints(stage, court, valid,
                         vector_source(row,rgb,valid,Path(temp)), probability=fields["probability"], outline_mode="orthogonal")
                     if dest.exists():
                         # A vector export completed before a sample checkpoint.
@@ -744,7 +776,7 @@ def evaluate(a, ds, rows, p):
                                  "reference_source_types": source_audit.get("source_types")},
                        "inference": {"pix": pd, "sam": sd, "context": cd},
                        "evaluation_seconds": time.monotonic()-start}
-            work.put(receipt_key, guarded, payload)
+            work.put(receipt_key, court, payload)
         for name, record in payload["records"].items():
             records[name].append(record)
         risk_examples.extend(payload["risk"])
@@ -759,7 +791,7 @@ def evaluate(a, ds, rows, p):
                    for g in sorted({r["region"] for r in rr})}
         candidates[name] = {"all": summarize_urban(rr), "regions": regions, "macro": macro(regions)}
     screens = {name: compare(candidates[name], candidates["coverage_only"])
-               for name in ("multiscale", "reconstructed", "risk_refined", "guarded")}
+               for name in ("multiscale", "reconstructed", "risk_refined", "guarded", "object_competition", "object_boundary", "object_courtyard")}
     if p["scope"] in ROI_SCOPES:
         # Local, image-selected crops cannot pass full-scene development gates.
         for screen in screens.values():
@@ -774,6 +806,7 @@ def evaluate(a, ds, rows, p):
                          "roi_profile":p["settings"].get("roi_profile","legacy"),
                          "roi_reference_inventory":{r["id"]:r.get("reference_inventory") for r in p["samples"]}} if p["scope"] in ROI_SCOPES else {}),
                      "candidates": candidates, "screens_vs_coverage_only": screens,
+                     "alternate_plans":[alt["sha256"] for alt in alternatives],"export_candidate":"object_courtyard",
                      "risk": {k: structural_calibration(risk_examples, k, feature_names=FEATURES)
                               for k in ("correct", "correct75")},
                      "reference_alignment": audits, "reconstruction": diagnostics, "runtime": timings,
@@ -792,7 +825,10 @@ def main(a):
         if a.plan is None:
             raise ValueError("Worker requires --plan.")
         return infer(a) if a.action == "infer" else infer_risk(a)
-    ds, rows, p, path = plan(a)
+    if a.action=="evaluate" and a.plan is not None:
+        ds,rows,p=verify_plan(a);path=a.plan
+    else:
+        ds, rows, p, path = plan(a)
     scenes = PredictionCache(a.output/"cache"/"scenes")
     cached = {name: sum(scenes.get(scene_identity(row, p, name, tag)) is not None
                        for row in rows for tag in (("detail", "context") if name == "pix2poly" else ("detail",)))
@@ -832,6 +868,8 @@ def parser():
     p.add_argument("--detail-gsd", type=float, default=.30)
     p.add_argument("--roi-profile",choices=("legacy","complete","courtyard"),default="legacy",
                    help="Reference-stratified diagnostics only; legacy preserves existing crop cache.")
+    p.add_argument("--pix-scale-policy",choices=("fixed","native"),default="fixed",help="Use native source GSD for Pix detail, with adaptive coarse context.")
+    p.add_argument("--alternate-plan",type=Path,action="append",default=[],help="Reuse Pix detail from a matching cached plan (maximum three).")
     p.add_argument("--pix-detail-gsd",type=float,help="Change only Pix detail GSD for controlled ablation; SAM and context caches remain valid.")
     p.add_argument("--context-gsd", type=float, default=.60)
     p.add_argument("--sam-tile", type=int, choices=(512, 1024), default=1024)
