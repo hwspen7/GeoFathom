@@ -177,6 +177,7 @@ def decode_native(raw, valid, *, offset_scale, threshold=.5, center_threshold=.3
 def native_candidates(raw, valid, *, offset_scale, threshold=.5, center_threshold=.35):
     """Bridge to the existing independently attributed candidate/oracle machinery."""
     from .building_candidate_pool import from_ids
+    # Same DINO family as the existing LoRA model: not independent corroboration.
     ids, trace = decode_native(raw, valid, offset_scale=offset_scale,
                                threshold=threshold, center_threshold=center_threshold)
-    return from_ids(ids, "native-dino", "native-center-offset"), trace
+    return from_ids(ids, "lora", "native-center-offset"), trace

@@ -1,7 +1,6 @@
 """Native-instance development experiment with independent full-chip scoring."""
 from collections import defaultdict
 import json
-from pathlib import Path
 
 import numpy as np
 import rasterio
@@ -21,7 +20,7 @@ def read_row(row):
             raise ValueError("Incomplete or invalid native observations: " + row["id"])
         if (src.shape, src.crs, src.transform) != (inst.shape, inst.crs, inst.transform):
             raise ValueError("Native georeferencing mismatch")
-        return np.asarray(rgb.data, np.uint8), np.asarray(ids.data, np.int64)
+        return np.asarray(rgb.data, np.float32), np.asarray(ids.data, np.int64)
 
 
 def audit(dataset):
@@ -37,8 +36,12 @@ def audit(dataset):
         border = np.unique(np.r_[ids[0], ids[-1], ids[:, 0], ids[:, -1]])
         complete = ~np.isin(labels, border)
         holes = disconnected = 0
+        unique, inv = np.unique(ids, return_inverse=True)
+        compact = inv.reshape(ids.shape) + (0 if unique[0] == 0 else 1)
+        boxes = ndi.find_objects(compact)
         for ident in labels[complete]:
-            m = ids == ident
+            j = int(np.searchsorted(unique, ident)) + (0 if unique[0] == 0 else 1)
+            m = compact[boxes[j-1]] == j
             holes += int((ndi.binary_fill_holes(m) & ~m).any())
             disconnected += int(ndi.label(m)[1] > 1)
         rows.append({"id": row["id"], "split": row["split"], "region": row["region"],
@@ -115,7 +118,7 @@ def run(a):
         raise ValueError("Training and validation require an explicit authorization and local backbone")
     import torch
     from safetensors.torch import save_file, load_file
-    from .building_dino import load_backbone, inject_lora, merge_lora, backbone_identity
+    from .building_dino import load_backbone, inject_lora, merge_lora
     from .building_native_instance import NativeDino, native_targets, native_loss, HEADS
     from .building_learning import group_balanced_order
     if a.device == "cuda" and not torch.cuda.is_available():

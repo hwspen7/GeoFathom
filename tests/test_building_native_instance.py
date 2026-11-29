@@ -49,3 +49,20 @@ def test_clipped_instance_has_no_center_supervision():
     target = native_targets(ids)
     assert not target[5].any()
     assert not target[12][ids > 0].any()
+
+
+def test_native_candidates_compatible_with_existing_oracle():
+    from vision.building_native_instance import native_candidates
+    from vision.building_candidate_pool import validate_pool, oracle
+    ids = np.zeros((32, 32), np.int32)
+    ids[5:17, 4:12] = 1
+    raw = np.full((10, 32, 32), -8, np.float32)
+    raw[0] = np.where(ids > 0, 8, -8)
+    raw[3, 10, 8] = 8
+    raw[4:6] = 0
+    valid = np.ones(ids.shape, bool)
+    pool, trace = native_candidates(raw, valid, offset_scale=32)
+    assert trace["instances"] == 1
+    assert validate_pool(pool, ids.shape) > 0
+    report, _ = oracle(pool, ids, valid, (1., 1.))
+    assert report["thresholds"]["0.75"]["matched"] == 1
