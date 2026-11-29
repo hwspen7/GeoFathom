@@ -13,7 +13,6 @@ import re
 import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import urlparse
-from urllib.request import Request,urlopen
 
 import numpy as np
 import rasterio
@@ -29,9 +28,13 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from imagery.store import file_sha256
 from vision.building_dataset import canonical_sha
 from scripts.building_open_cities import ROOTS,REGIONS,linked
+from scripts.building_reference_io import (cached_reference,feature_collection_header,feature_records,
+                                           DEFAULT_LABEL_BYTES,MAX_LABEL_BYTES)
 
-MAX_LABEL_BYTES=128*1024**2
-MAX_FEATURES=200_000
+MAX_FEATURES=2_000_000
+MAX_RETAINED_COORDINATES=4_000_000
+MAX_RETAINED_GEOMETRIES=100_000
+MAX_ISSUE_DETAILS=10_000
 MAX_GRID_WINDOWS=1_000_000
 MAX_CHIPS=512
 SCHEMA="geofathom-open-cities-candidate-plan-1"
@@ -111,36 +114,21 @@ def plan(inventory,*,size=512,count=8,all_scenes=False,seed=731,opener=rasterio.
                  "qualified_holdout":False,"scenes":scenes})
 
 
-def download_labels(url,dest):
-    with urlopen(Request(url,headers={"User-Agent":"GeoFathom candidate reference/1"}),timeout=60) as src, dest.open("xb") as out:
-        total=0
-        while chunk:=src.read(1024*1024):
-            total+=len(chunk)
-            if total>MAX_LABEL_BYTES:
-                raise ValueError("Reference GeoJSON exceeds byte budget.")
-            out.write(chunk)
-
-
-def reference_geometries(data,crs,*,quarantine=False):
-    """Retain only valid polygons; localize suspect features without repairing truth.
-
-    In quarantine mode, return valid polygons, suspect native envelopes and an
-    explicit audit. If a feature cannot be localized, reject the entire scene.
-    The strict default remains available for reference validation.
-    """
-    if data.get("type")!="FeatureCollection" or not isinstance(data.get("features"),list):
-        raise ValueError("Expected GeoJSON FeatureCollection.")
-    if not 1<=len(data["features"])<=MAX_FEATURES:
-        raise ValueError("Empty scene annotation or reference feature budget exceeded.")
-    declared=data.get("crs")
-    source=CRS.from_user_input(declared["properties"]["name"] if declared else "OGC:CRS84")
+def collect_reference(features,source_crs,crs,*,quarantine=False,regions=None,scene_extent=None):
+    """Scan every feature, keeping only geometry relevant to planned windows."""
+    source=CRS.from_user_input(source_crs)
     project=Transformer.from_crs(source,crs,always_xy=True)
     def project_xy(coords):
-        # Shapely 2.0+ array API, without the deprecated ops.transform adapter.
         x,y=project.transform(coords[:,0],coords[:,1],errcheck=True)
         return np.column_stack((x,y))
     geometries=[];envelopes=[];issues=[]
-    for index,feature in enumerate(data["features"],1):
+    total=valid_count=quarantined=retained_coords=0
+    intersects_scene=False
+    selected=STRtree(regions) if regions is not None else None
+    for index,feature in enumerate(features,1):
+        total=index
+        if total>MAX_FEATURES:
+            raise ValueError("Reference feature scan budget exceeded.")
         try:
             g=shape(feature["geometry"])
             coords=get_coordinates(g)
@@ -158,20 +146,61 @@ def reference_geometries(data,crs,*,quarantine=False):
             if reason is None and (not native.is_valid or native.is_empty or native.area<=0):
                 reason="Invalid projected polygon: "+is_valid_reason(native)
         except Exception as exc:
-            # An unlocatable annotation cannot safely be treated as background.
             raise ValueError(f"Unlocatable reference feature {index}: {exc}") from exc
+        relevant=selected is None or len(selected.query(native.envelope))>0
         if reason is not None:
             if not quarantine:
                 raise ValueError(f"Invalid reference polygon {index}: {reason}")
-            envelope=native.envelope
-            envelopes.append(envelope)
-            issues.append({"feature_index":index,"reason":reason,"native_bounds":list(native.bounds),
-                           "action":"mask_envelope_plus_one_pixel"})
-            continue
-        geometries.append(native)
-    if not geometries:
-        raise ValueError("No valid reference polygons; coverage cannot be assumed.")
-    return (geometries,envelopes,issues) if quarantine else geometries
+            quarantined+=1
+            if len(issues)<MAX_ISSUE_DETAILS:
+                issues.append({"feature_index":index,"reason":reason,"native_bounds":list(native.bounds),
+                               "action":"mask_envelope_plus_one_pixel","intersects_planned_extent":bool(relevant)})
+            if relevant:
+                envelopes.append(native.envelope)
+                retained_coords+=5
+        else:
+            valid_count+=1
+            if scene_extent is None or native.intersects(scene_extent):
+                intersects_scene=True
+            if relevant:
+                geometries.append(native)
+                retained_coords+=len(native_coords)
+        if (len(geometries)+len(envelopes)>MAX_RETAINED_GEOMETRIES
+                or retained_coords>MAX_RETAINED_COORDINATES):
+            raise ValueError("Planned-window reference geometry memory budget exceeded.")
+    if not total or not valid_count or not intersects_scene:
+        raise ValueError("No valid reference polygons intersect the scene; coverage cannot be assumed.")
+    audit={"reference_features":total,"valid_reference_features":valid_count,
+           "quarantined_reference_features":quarantined,"geometry_issues":issues,
+           "geometry_issue_details_truncated":quarantined>len(issues),
+           "retained_valid_geometries":len(geometries),"retained_suspect_envelopes":len(envelopes),
+           "retained_coordinate_count":retained_coords}
+    return geometries,envelopes,audit
+
+
+def reference_geometries(data,crs,*,quarantine=False):
+    """In-memory adapter for small fixtures and the strict reference API."""
+    if data.get("type")!="FeatureCollection" or not isinstance(data.get("features"),list):
+        raise ValueError("Expected GeoJSON FeatureCollection.")
+    declared=data.get("crs")
+    source=declared["properties"]["name"] if declared else "OGC:CRS84"
+    geoms,envelopes,audit=collect_reference(data["features"],source,crs,quarantine=quarantine)
+    return (geoms,envelopes,audit["geometry_issues"]) if quarantine else geoms
+
+
+def stream_reference(path,ds,windows):
+    # Bounding boxes are padded by the same native margin as raster_reference.
+    # No reference is selected based on building density or model predictions.
+    regions=[]
+    for x,y,w,h in windows:
+        t=ds.window_transform(Window(x,y,w,h))
+        corners=[t*(a,b) for a,b in ((0,0),(w,0),(0,h),(w,h))]
+        xs,ys=zip(*corners)
+        pad=float(np.hypot(t.a,t.d)+np.hypot(t.b,t.e))
+        regions.append(box(min(xs)-pad,min(ys)-pad,max(xs)+pad,max(ys)+pad))
+    source=feature_collection_header(path)
+    return collect_reference(feature_records(path),source,ds.crs,quarantine=True,
+                             regions=regions,scene_extent=box(*ds.bounds))
 
 
 def raster_reference(geometries,tree,transform_,shape_,valid,*,suspect_tree=None,return_audit=False):
@@ -214,7 +243,7 @@ def write_raster(path,values,profile,nodata=None,valid=None):
                 dst.write_mask(valid.astype(np.uint8)*255)
 
 
-def materialize(plan_path,output,*,opener=rasterio.open,fetch=download_labels):
+def materialize(plan_path,output,*,opener=rasterio.open,fetch=None,cache=None,max_label_bytes=DEFAULT_LABEL_BYTES):
     p=verify(json.loads(Path(plan_path).read_text(encoding="utf-8")),SCHEMA)
     output=Path(output)
     if output.exists() or p["qualified_holdout"] is not False or p["catalog"] not in ROOTS:
@@ -222,6 +251,11 @@ def materialize(plan_path,output,*,opener=rasterio.open,fetch=download_labels):
     if not 1<=sum(len(s["windows"]) for s in p["scenes"])<=MAX_CHIPS:
         raise ValueError("Candidate chip budget exceeded.")
     output.parent.mkdir(parents=True,exist_ok=True)
+    cache=Path(cache) if cache else output.parent/"reference-cache"
+    if not 1<=max_label_bytes<=MAX_LABEL_BYTES:
+        raise ValueError("Invalid reference byte budget.")
+    # Check dependency before downloading any source.
+    import ijson  # noqa: F401
     with TemporaryDirectory(prefix=".open-cities-",dir=output.parent) as temp:
         stage=Path(temp)/"result";stage.mkdir()
         samples=[];reports=[]
@@ -234,20 +268,21 @@ def materialize(plan_path,output,*,opener=rasterio.open,fetch=download_labels):
                 g=grid(ds)
                 if g!=s["grid"] or s["windows"]!=choose_windows(ds.width,ds.height,p["size"],p["chips_per_scene"],s["scene_id"],p["seed"]):
                     raise ValueError("Remote grid or frozen sampling plan changed.")
-                fetch(labels,label_file)
-                label_hash=file_sha256(label_file)
+                receipt=cached_reference(labels,s["label_metadata_sha256"],cache,label_file,
+                                         max_bytes=max_label_bytes,fetch=fetch)
+                label_hash=receipt["sha256"]
+                print(f"Reference {s['region']} / {s['scene_id']}: {receipt['bytes']/1024**2:.1f} MiB; scanning",flush=True)
                 common={"scene_id":s["scene_id"],"region":s["region"],"group":s["conservative_group"],
-                        "reference_file":label_file.name,"reference_sha256":label_hash,
+                        "reference_file":label_file.name,"reference_sha256":label_hash,"reference_bytes":receipt["bytes"],
                         "acquisition":s["datetime"],"acquisition_date_unverified":s["acquisition_date_unverified"],
                         "image_license":s["image_license"],"label_license":s["label_license"],
                         "training_overlap_review":"unknown","status":"unknown"}
                 try:
-                    data=json.loads(label_file.read_text(encoding="utf-8"))
-                    geometries,envelopes,issues=reference_geometries(data,ds.crs,quarantine=True)
+                    geometries,envelopes,reference_audit=stream_reference(label_file,ds,s["windows"])
                     tree=STRtree(geometries)
-                    if len(tree.query(box(*ds.bounds),predicate="intersects"))==0:
-                        raise ValueError("No valid projected reference intersects source grid.")
-                except (ValueError,TypeError,KeyError) as exc:
+                    if file_sha256(label_file)!=label_hash:
+                        raise ValueError("Reference bytes changed during scan.")
+                except (ValueError,TypeError,KeyError,ijson.JSONError) as exc:
                     reports.append({**common,"preparation_status":"excluded_unusable_reference",
                                     "reason":str(exc),"statistics":{"planned_chips":len(s["windows"]),
                                     "chips":0,"excluded_reference_chips":len(s["windows"])}})
@@ -289,15 +324,14 @@ def materialize(plan_path,output,*,opener=rasterio.open,fetch=download_labels):
                     stats["unknown_pixels"]+=row["unknown_pixels"]
                     stats["foreground_pixels"]+=row["foreground_pixels"]
                     stats["overlap_pixels"]+=overlap
-                reports.append({**common,"reference_features":len(data["features"]),
-                                "valid_reference_features":len(geometries),
-                                "quarantined_reference_features":len(issues),"geometry_issues":issues,
+                reports.append({**common,**reference_audit,
                                 "preparation_status":"prepared" if stats["chips"] else "excluded_all_unknown",
                                 "statistics":dict(stats)})
                 print(f"Prepared {s['region']} / {s['scene_id']}: {stats['chips']} chips; "
-                      f"{len(issues)} suspect reference features quarantined",flush=True)
+                      f"{reference_audit['quarantined_reference_features']} suspect reference features quarantined",flush=True)
         report=seal({"schema":"geofathom-open-cities-candidates-1","plan_sha256":p["sha256"],
                      "qualified_holdout":False,"samples":samples,"scene_reports":reports,
+                     "reference_max_bytes":max_label_bytes,"reference_parser":"incremental_feature_stream",
                      "planned_chips":sum(len(s["windows"]) for s in p["scenes"]),
                      "retained_chips":len(samples),"preparation_passed":bool(samples),
                      "excluded_scenes":sum(r["preparation_status"]!="prepared" for r in reports),
@@ -307,6 +341,7 @@ def materialize(plan_path,output,*,opener=rasterio.open,fetch=download_labels):
                      "limitations":["Reference completeness and temporal alignment unverified.",
                                     "City groups are conservative, not independently certified.",
                                     "Source COG bytes not fully downloaded; only metadata and local chip bytes bound.",
+                                    "Cached label snapshots bind local bytes, not remote asset immutability.",
                                     "Reference overlap, invalid imagery and padded suspect geometry envelopes masked as unknown.",
                                     "Unlocatable or otherwise unusable reference scenes excluded without replacement.",
                                     "No accuracy evaluation or test split assignment performed."]})
@@ -336,6 +371,8 @@ if __name__=="__main__":
     parser.add_argument("--size",type=int,default=512)
     parser.add_argument("--chips-per-scene",type=int,default=8)
     parser.add_argument("--all-scenes",action="store_true")
+    parser.add_argument("--label-max-mib",type=int,default=DEFAULT_LABEL_BYTES//1024**2)
+    parser.add_argument("--reference-cache",type=Path)
     a=parser.parse_args();root=Path("data/open-cities")
     stamp=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     if a.action=="plan":
@@ -349,5 +386,6 @@ if __name__=="__main__":
     else:
         if not a.plan:
             parser.error("prepare requires the frozen --plan path")
-        report=materialize(a.plan,a.output or root/("candidate-"+stamp))
+        report=materialize(a.plan,a.output or root/("candidate-"+stamp),
+                           cache=a.reference_cache,max_label_bytes=a.label_max_mib*1024**2)
         raise SystemExit(0 if report["preparation_passed"] else 1)

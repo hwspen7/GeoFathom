@@ -159,3 +159,40 @@ def test_open_cities_quarantine_uses_new_transform_and_handles_degenerate_geomet
     geoms,envelopes,issues=reference_geometries(data,"EPSG:32630",quarantine=True)
     assert geoms[0].is_valid and envelopes[0].geom_type=="Point"
     assert issues[0]["action"]=="mask_envelope_plus_one_pixel"
+
+
+def test_incremental_reference_scan_preserves_late_crs_and_filters_planned_regions(tmp_path):
+    from scripts.building_open_cities_prepare import collect_reference
+    from scripts.building_reference_io import feature_collection_header,feature_records
+    from shapely.geometry import box,Polygon,mapping
+    near=box(1,1,4,4);far=box(100,100,110,110)
+    bad=Polygon([(6,6),(8,8),(6,8),(8,6),(6,6)])
+    path=tmp_path/"reference.geojson"
+    path.write_text(json.dumps({"features":[{"geometry":mapping(g)} for g in (near,far,bad)],
+                               "type":"FeatureCollection","crs":{"properties":{"name":"EPSG:32630"}}}))
+    source=feature_collection_header(path)
+    assert source=="EPSG:32630"
+    geoms,suspect,audit=collect_reference(feature_records(path),source,"EPSG:32630",quarantine=True,
+                                        regions=[box(0,0,10,10)],scene_extent=box(0,0,200,200))
+    assert len(geoms)==len(suspect)==1 and geoms[0].equals(near)
+    assert audit["reference_features"]==3 and audit["valid_reference_features"]==2
+    assert audit["quarantined_reference_features"]==1
+    geoms,suspect,audit=collect_reference(feature_records(path),source,"EPSG:32630",quarantine=True,
+                                        regions=[box(50,50,60,60)],scene_extent=box(0,0,200,200))
+    assert not geoms and not suspect and audit["valid_reference_features"]==2
+
+
+def test_reference_cache_reuses_bytes_and_rejects_tampering(tmp_path):
+    from scripts.building_reference_io import cached_reference
+    cache=tmp_path/"cache";calls=[]
+    def fetch(url,dest):
+        calls.append(url);dest.write_bytes(b"reference")
+    a=tmp_path/"a.geojson";b=tmp_path/"b.geojson"
+    first=cached_reference("https://example.org/labels.geojson","meta",cache,a,max_bytes=100,fetch=fetch)
+    second=cached_reference("https://example.org/labels.geojson","meta",cache,b,max_bytes=100,fetch=fetch)
+    assert first==second and len(calls)==1 and a.read_bytes()==b.read_bytes()
+    with pytest.raises(ValueError,match="byte budget"):
+        cached_reference("https://example.org/labels.geojson","meta",cache,tmp_path/"small",max_bytes=2,fetch=fetch)
+    next(cache.glob("*/reference.geojson")).write_bytes(b"tampered!")
+    with pytest.raises(ValueError,match="integrity"):
+        cached_reference("https://example.org/labels.geojson","meta",cache,tmp_path/"c",max_bytes=100,fetch=fetch)

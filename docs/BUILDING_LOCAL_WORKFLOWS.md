@@ -119,3 +119,24 @@ audit report and exits nonzero. No sample is substituted after labels are read.
 The modern Shapely array transform supports 2.0+ without the deprecated
 ops.transform adapter. Suspect-reference masking is a conservative development
 policy, not correction of authoritative ground truth.
+
+
+### Large reference files
+
+Full-scene annotation files can exceed the original 128 MiB cap. Install
+`ijson>=3.3,<4` in the main environment and reuse the frozen sampling plan.
+The default per-file download budget is now 2048 MiB, configurable with
+`--label-max-mib` up to 4096 MiB. Downloaded reference snapshots are cached
+in data/open-cities/reference-cache, with SHA-256 verification on reuse.
+The cache binds URL, STAC metadata identity and downloaded bytes, not the
+immutability of the remote server. Delete the relevant cache entry only
+when deliberately creating a new source snapshot; do not edit cached files.
+Candidate packages preserve originals via hard links where supported or
+copies otherwise; treat both as immutable. Disk reserve checks apply to
+downloads and copies. A streaming JSON scan validates top-level CRS even
+if declared after features, checks all feature geometry, and retains only
+polygons/envelopes relevant to the predetermined windows. Total scanned
+features and retained geometry memory are separately bounded. Issue counts
+are complete for successfully scanned scenes; detail records are capped at
+10000 and truncation is reported. Unknown geometry masking and the original
+scientific qualification limits remain unchanged.
