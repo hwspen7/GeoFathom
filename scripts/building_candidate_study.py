@@ -57,9 +57,12 @@ def context(row,halo):
 def jobs(a,rows,p):
     for row in rows:
         rgb,v,gsd,extent,core=context(row,a.halo)
-        for name,tag in (("pix2poly","detail"),("pix2poly","context"),("sampolybuild","detail")):
-            key=u.scene_identity(row,p,name,tag)
-            layout=u.physical_plan(v.shape,gsd,key["target_gsd_m"],size=key["tile_size"],stride=key["stride"])
+        passes=[("pix2poly","detail"),("pix2poly","context"),("sampolybuild","detail")]
+        if getattr(a,"small_pass",False):passes.append(("pix2poly","small"))
+        for name,tag in passes:
+            key=u.scene_identity(row,p,name,"detail" if tag=="small" else tag)
+            target=max(.20,float(np.sqrt(gsd[0]*gsd[1]))/2.) if tag=="small" else key["target_gsd_m"]
+            layout=u.physical_plan(v.shape,gsd,target,size=key["tile_size"],stride=key["stride"])
             identity={"schema":"raw-candidate-pool-1","source":row["image_sha256"],"extent":extent,
                 "layout":layout,"model":key["model"],"adapter":raw_adapter_hash(),"tag":tag}
             yield row,name,tag,identity,rgb,v,core
@@ -409,6 +412,7 @@ def main(a):
     for name in ("pix2poly","sampolybuild"):
         args=[str(Path(__file__).resolve()),"capture","--plan",str(a.plan),"--model",name,"--halo",str(a.halo),
               "--max-tiles",str(a.max_tiles),"--authorized"]
+        if getattr(a,"small_pass",False):args.append("--small-pass")
         for k in ("dataset","results","study","data","output"):args.extend(["--"+k,str(getattr(a,k))])
         subprocess.run(u.conda_command(u.MODELS[name][2],args),cwd=ROOT,check=True)
     return evaluate(a,ds,rows,p,raw=True)
@@ -426,6 +430,7 @@ if __name__=="__main__":
     p.add_argument("--model",choices=("pix2poly","sampolybuild"),default="pix2poly")
     p.add_argument("--halo",type=int,default=96);p.add_argument("--max-tiles",type=int,default=64)
     p.add_argument("--authorized",action="store_true")
+    p.add_argument("--small-pass",action="store_true",help="Optional bounded finer Pix pass on the same halo; interpolation adds no physical detail.")
     p.add_argument("--accuracy",action="store_true",help="Extended registration, per-candidate trace and image-only proposal expansion.")
     a=p.parse_args()
     if not 0<=a.halo<=256 or not 1<=a.max_tiles<=512:raise ValueError("Invalid explicit diagnostic budget.")

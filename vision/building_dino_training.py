@@ -37,6 +37,7 @@ class DinoOptions(BaseModel):
     min_train_chips:int=Field(default=100,ge=2,le=1000)
     distillation_weight:float=Field(default=.2,ge=0,le=.5,allow_inf_nan=False)
     teacher_device:Literal["cpu","cuda"]="cpu"
+    topology_weight:float=Field(default=0.,ge=0,le=1,allow_inf_nan=False)
 
 
 def normalization():
@@ -121,7 +122,7 @@ def choose_training_origin(path,size,rng):
         mapped._mmap.close()
 
 
-def train_dino(dataset_path,backbone,destination,options,*,teachers=(),warm_start=None,progress=None):
+def train_dino(dataset_path,backbone,destination,options,*,teachers=(),warm_start=None,progress=None,reference_review=None):
     import torch
     from safetensors.torch import save_file,load_file
     from .building_dino import (DinoBuilding,load_backbone,backbone_identity,inject_lora,merge_lora)
@@ -149,6 +150,11 @@ def train_dino(dataset_path,backbone,destination,options,*,teachers=(),warm_star
         raise RasterError("Training outputs already exist; choose a new directory.")
     dataset=load_dataset(dataset_path)
     groups=audit_training_support(dataset,options)
+    review_receipt=None
+    if options.topology_weight>0 or reference_review is not None:
+        if reference_review is None:raise RasterError("Topology adaptation requires operator-reviewed train/validation references.")
+        from .building_reference_review import verify_review
+        review_receipt=verify_review(dataset,json.loads(Path(reference_review).read_text(encoding="utf-8")))
     source_id=backbone_identity(backbone)
     teacher_ids=[_identity(m) for m in teachers]
     warm_identity=None
@@ -240,6 +246,9 @@ def train_dino(dataset_path,backbone,destination,options,*,teachers=(),warm_star
             with torch.autocast(device_type=options.device,dtype=torch.bfloat16,enabled=options.precision=="bf16"):
                 raw=network(x)
             loss=instance_loss(raw,y,t,options.distillation_weight)
+            if options.topology_weight>0:
+                from .building_topology_loss import topology_loss
+                loss=loss+options.topology_weight*topology_loss(raw,y)
             if not torch.isfinite(loss):
                 raise RasterError("Nonfinite DINO training objective.")
             return loss
@@ -311,7 +320,7 @@ def train_dino(dataset_path,backbone,destination,options,*,teachers=(),warm_star
             "description":"Locally trained DINOv3 feature pyramid building candidate",
             "backbone_architecture":"dinov3_vits16_pyramid","backbone_config":backbone_config,
             "training":{"dataset_fingerprint":dataset["fingerprint"],"backbone":source_id,
-                        "teachers":teacher_ids,"warm_start":warm_identity,"parameters":options.model_dump(),"best_epoch":best_epoch,
+                        "teachers":teacher_ids,"warm_start":warm_identity,"reference_review_sha256":review_receipt["sha256"] if review_receipt else None,"parameters":options.model_dump(),"best_epoch":best_epoch,
                         "selection":"minimum supervised validation crop loss; no test fitting"}}
         output=stage/"output"
         parity=export_model(network,output,manifest)
@@ -321,6 +330,7 @@ def train_dino(dataset_path,backbone,destination,options,*,teachers=(),warm_star
             raise RasterError("Training input identities changed.")
         report={"dataset_fingerprint":dataset["fingerprint"],"counts":dataset["counts"],"train_groups":groups,
             "parameters":options.model_dump(),"backbone":source_id,"teachers":teacher_ids,"warm_start":warm_identity,
+            "reference_review":review_receipt,
             "history":history,"best_epoch":best_epoch,"initial_validation_loss":history[0]["validation_loss"],
             "selected_validation_loss":best_loss,"validation_improved":best_epoch>0,
             "trainable_parameters":parameter_count,"lora_modules":adapters,"lora_merge_max_error":merge_error,

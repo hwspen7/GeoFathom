@@ -30,12 +30,14 @@ def main():
     parser.add_argument("--distillation-weight",type=float,default=.2)
     parser.add_argument("--warm-start",type=Path,help="Verified prior decoder or LoRA run on the same frozen dataset.")
     parser.add_argument("--install-as")
+    parser.add_argument("--topology-weight",type=float,default=0.)
+    parser.add_argument("--reference-review",type=Path)
     args=parser.parse_args()
     from vision.building_dino_training import train_dino
     values=vars(args).copy()
-    for key in ("dataset","backbone","output","teachers","warm_start","install_as"):
+    for key in ("dataset","backbone","output","teachers","warm_start","install_as","reference_review"):
         values.pop(key)
-    report=train_dino(args.dataset,args.backbone,args.output,values,teachers=args.teachers or (),warm_start=args.warm_start,progress=lambda text:print(text,flush=True))
+    report=train_dino(args.dataset,args.backbone,args.output,values,teachers=args.teachers or (),warm_start=args.warm_start,reference_review=args.reference_review,progress=lambda text:print(text,flush=True))
     if args.install_as:
         from vision.building_research_store import install_training_model
         report["installed"]=install_training_model(args.output,args.install_as)
