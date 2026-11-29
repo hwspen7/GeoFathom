@@ -1,0 +1,451 @@
+"""Behavioral regression tests for the shared incremental reconstruction path."""
+import json
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import rasterio
+from rasterio.features import shapes
+from rasterio.transform import from_origin
+from shapely.geometry import shape
+
+from imagery.store import file_sha256
+from vision.building_upgrade_cache import PredictionCache
+from vision.building_upgrade_inference import physical_plan, infer_tiled
+from vision.building_upgrade_geometry import (add_supported, reconstruct_context,
+    recover_courtyards, refine_boundaries, risk_regions, reconstruct)
+from vision.building_upgrade_audit import alignment_diagnostic
+from vision.building_urban_fusion import topology
+
+
+def polygon_producer(patches):
+    results = []
+    for patch in patches:
+        ids = np.zeros(patch.shape[:2], np.int32)
+        ids[patch[..., 0] == 120] = 1
+        ids[patch[..., 0] == 200] = 2
+        records = []
+        for geometry, value in shapes(ids, mask=ids > 0):
+            records.append({"rings": [np.asarray(geometry["coordinates"][0]).ravel().tolist()], "score": .9})
+        results.append(records)
+    return results
+
+
+def test_scale_plan_preserves_anisotropic_ground_dimensions_and_budget():
+    p = physical_plan((100, 200), (.3, .6), .3, size=64, stride=48)
+    assert p["shape"] == [200, 200] and p["effective_gsd_m"] == [.3, .3]
+    p = physical_plan((100, 100), (1., 1.), .1, size=64, stride=48)
+    assert p["resampling_limited"] and p["effective_gsd_m"] == [.5, .5]
+    with pytest.raises(ValueError, match="GSD"):
+        physical_plan((100, 100), (None, None), .3, size=64, stride=48)
+    with pytest.raises(ValueError, match="budget"):
+        physical_plan((4096, 4096), (1., 1.), .1, size=64, stride=48)
+
+
+def test_cross_tile_building_is_one_instance_and_touching_neighbor_stays_distinct(tmp_path):
+    rgb = np.zeros((96, 192, 3), np.uint8)
+    rgb[20:70, 30:150, 0] = 120
+    rgb[20:70, 150:175, 0] = 200
+    valid = np.ones(rgb.shape[:2], bool)
+    cache = PredictionCache(tmp_path/"cache")
+    calls = []
+
+    def producer(patches):
+        calls.append(len(patches))
+        return polygon_producer(patches)
+
+    ids, d = infer_tiled(rgb, valid, (.3, .3), .3, producer, cache, {"model": "test"},
+                         tmp_path, size=64, stride=48, batch_size=4)
+    assert np.array_equal(ids > 0, rgb[..., 0] > 0)
+    assert len(np.unique(ids[20:70, 30:150])) == 1
+    assert ids[30, 149] != ids[30, 150] and ids.max() == 2
+    assert d["mosaic"]["accepted_links"] > 0
+    previous_calls = len(calls)
+    again, d = infer_tiled(rgb, valid, (.3, .3), .3, producer, cache, {"model": "test"},
+                           tmp_path, size=64, stride=48, batch_size=4)
+    np.testing.assert_array_equal(ids, again)
+    assert len(calls) == previous_calls and d["new_tiles"] == 0
+
+
+def test_tile_restart_reuses_completed_work_and_cannot_reuse_changed_model(tmp_path):
+    rgb = np.zeros((64, 112, 3), np.uint8)
+    rgb[8:20, 10:30, 0] = 120
+    rgb[32:50, 80:95, 0] = 200
+    valid = np.ones(rgb.shape[:2], bool)
+    cache = PredictionCache(tmp_path/"cache")
+    calls = []
+
+    def interrupted(patches):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("interrupted")
+        return polygon_producer(patches)
+
+    with pytest.raises(RuntimeError, match="interrupted"):
+        infer_tiled(rgb, valid, (.3, .3), .3, interrupted, cache, {"checkpoint": "a"},
+                    tmp_path, size=64, stride=48)
+    resumed, d = infer_tiled(rgb, valid, (.3, .3), .3, polygon_producer, cache, {"checkpoint": "a"},
+                             tmp_path, size=64, stride=48)
+    assert d["new_tiles"] == 1 and resumed.max() == 2
+    _, d = infer_tiled(rgb, valid, (.3, .3), .3, polygon_producer, cache, {"checkpoint": "b"},
+                       tmp_path, size=64, stride=48)
+    assert d["new_tiles"] == 2
+
+
+def test_cache_tampering_and_atomic_entries_are_not_silently_accepted(tmp_path):
+    cache = PredictionCache(tmp_path)
+    key = {"image": "a", "checkpoint": "b"}
+    assert cache.get(key) is None
+    cache.put(key, np.ones((8, 8), np.int32), {"measured": True})
+    assert cache.get(key)[1]["measured"]
+    with pytest.raises(ValueError, match="different"):
+        cache.put(key, np.zeros((8, 8), np.int32))
+    with (cache.path(key)/"values.npy").open("ab") as stream:
+        stream.write(b"tampered")
+    with pytest.raises(ValueError, match="integrity"):
+        cache.get(key)
+
+
+def test_unknown_pixels_never_become_buildings_and_guidance_is_opt_in(tmp_path):
+    rgb = np.full((96, 192, 3), 120, np.uint8)
+    valid = np.ones(rgb.shape[:2], bool)
+    valid[30:50, 20:35] = False
+    cache = PredictionCache(tmp_path/"raw")
+    ids, _ = infer_tiled(rgb, valid, (.3, .3), .3, polygon_producer, cache, {}, tmp_path,
+                         size=64, stride=48)
+    assert not ids[~valid].any() and ids[valid].min() > 0
+    _, d = infer_tiled(rgb, valid, (.3, .3), .3, polygon_producer,
+                       PredictionCache(tmp_path/"guided"), {}, tmp_path,
+                       size=64, stride=48, semantic=np.zeros(valid.shape), guided=True)
+    assert d["skipped_tiles"] > 0 and d["sentinel_tiles"] == 1
+    # A warm unguided cache cannot change the guided coverage policy.
+    warm, _ = infer_tiled(rgb, valid, (.3, .3), .3, polygon_producer, cache, {}, tmp_path,
+                          size=64, stride=48, semantic=np.zeros(valid.shape), guided=True)
+    cold, _ = infer_tiled(rgb, valid, (.3, .3), .3, polygon_producer,
+                          PredictionCache(tmp_path/"cold-guided"), {}, tmp_path,
+                          size=64, stride=48, semantic=np.zeros(valid.shape), guided=True)
+    np.testing.assert_array_equal(warm, cold)
+
+
+def test_context_needs_second_source_to_merge_seam_fragments():
+    ids = np.zeros((48, 64), np.int32)
+    ids[8:35, 8:30] = 1
+    ids[8:35, 31:53] = 2
+    context = np.zeros_like(ids)
+    context[8:35, 8:53] = 1
+    v = np.ones(ids.shape, bool)
+    p = np.where(context > 0, .95, .05).astype(np.float32)
+    out, d = reconstruct_context(ids, context, ids, p, v, (.3, .3))
+    assert out.max() == 2 and d["reconstructed"] == 0
+    out, d = reconstruct_context(ids, context, context, p, v, (.3, .3))
+    assert out.max() == 1 and d["reconstructed"] == 1
+    np.testing.assert_array_equal(out > 0, context > 0)
+
+
+def courtyard_scene():
+    ids = np.zeros((64, 64), np.int32)
+    ids[4:60, 4:60] = 1
+    p = np.where(ids > 0, .95, .05).astype(np.float32)
+    p[24:40, 24:40] = .05
+    rgb = np.full((64, 64, 3), 180, np.uint8)
+    rgb[24:40, 24:40] = 30
+    return ids, p, np.ones(ids.shape, bool), rgb
+
+
+def test_courtyard_recovery_requires_enclosure_and_image_or_model_evidence():
+    ids, p, v, rgb = courtyard_scene()
+    out, d = recover_courtyards(ids, p, v, rgb, (.3, .3))
+    assert d["recovered"] == 1 and not out[24:40, 24:40].any()
+    assert topology(out == 1) == (1, 1)
+    rgb[:] = 180
+    unchanged, d = recover_courtyards(ids, p, v, rgb, (.3, .3))
+    np.testing.assert_array_equal(unchanged, ids)
+    assert d["recovered"] == 0
+    recovered, _ = recover_courtyards(ids, p, v, rgb, (.3, .3), evidence=(out,))
+    np.testing.assert_array_equal(recovered, out)
+    # An uncertain region touching invalid source pixels is not a courtyard.
+    v[28:32, 28:32] = False
+    ids[~v] = 0
+    unknown, d = recover_courtyards(ids, p, v, rgb, (.3, .3), evidence=(out,))
+    assert not unknown[~v].any() and d["recovered"] == 0
+
+
+def test_small_supported_addition_is_kept_without_erasing_primary():
+    primary = np.zeros((48, 48), np.int32)
+    primary[3:15, 3:15] = 1
+    secondary = primary.copy()
+    secondary[28:38, 28:38] = 2
+    p = np.full(primary.shape, .05, np.float32)
+    p[secondary == 2] = .48
+    v = np.ones(primary.shape, bool)
+    out, d = add_supported(primary, secondary, p, v, (.3, .3))
+    assert d["added"] == 1 and np.array_equal(out[primary > 0], primary[primary > 0])
+    assert out[30, 30] > 0
+
+
+def test_boundary_guards_prevent_overlap_and_preserve_existing_hole():
+    ids, p, v, rgb = courtyard_scene()
+    ids[24:40, 24:40] = 0
+    ids[4:60, 60:64] = 2
+    before = topology(ids == 1)
+    result, _ = refine_boundaries(ids, p, v, rgb, (.3, .3))
+    assert topology(result == 1) == before
+    assert not result[24:40, 24:40].any()
+    assert (result[:, 60:][ids[:, 60:] == 2] == 2).all()
+
+
+def test_risk_routing_obeys_pixel_budget_and_has_no_probability_claim():
+    ids = np.zeros((64, 64), np.int32)
+    ids[8:16, 8:16] = 1
+    ids[40:48, 40:48] = 2
+    p = np.full(ids.shape, .8, np.float32)
+    result = risk_regions(ids, np.zeros_like(ids), p, np.ones(ids.shape, bool), (1., 1.),
+                          maximum_regions=1, pixel_budget=256)
+    assert len(result["regions"]) == 1 and result["selected_pixels"] <= 256
+    assert result["regions"][0]["probability_calibrated"] is False
+
+
+def test_alignment_audit_keeps_original_score_and_identifies_sensitivity():
+    truth = np.zeros((64, 64), np.int32)
+    truth[20:36, 20:36] = 1
+    pred = np.zeros_like(truth)
+    pred[22:38, 19:35] = 1
+    original = pred.copy()
+    d = alignment_diagnostic(pred, truth, np.ones(pred.shape, bool), (.3, .3))
+    assert d["best_shift_pixel_f1"] == 1 and d["diagnostic_shift_yx_pixels"] == [-2, 1]
+    assert d["suspected_alignment_sensitivity"] and not d["score_modified"]
+    np.testing.assert_array_equal(pred, original)
+
+
+def test_sam_upgrade_overrides_official_cap_without_changing_legacy_config():
+    from scripts.building_external_predict import sam_upgrade_config
+    test = SimpleNamespace(rcnn=SimpleNamespace(max_per_img=100),
+                           rpn=SimpleNamespace(max_per_img=1000, nms_pre=1000))
+    cfg = SimpleNamespace(model_cfg=SimpleNamespace(panoptic_head=SimpleNamespace(test_cfg=test)))
+    sam_upgrade_config(cfg, 512)
+    assert test.rcnn.max_per_img == 512 and test.rpn.max_per_img == 1000
+    with pytest.raises(ValueError):
+        sam_upgrade_config(cfg, 10000)
+
+
+def test_reconstruction_exports_a_real_courtyard_on_original_crs(tmp_path):
+    from vision.building_geo_export import export_footprints
+    ids, p, v, rgb = courtyard_scene()
+    fields = {"probability": p, "valid": v}
+    reconstructed, d = reconstruct(ids, ids, ids, fields, rgb, (.3, .3))
+    assert not reconstructed[24:40, 24:40].any() and d["courtyards"]["recovered"] == 1
+    source = tmp_path/"source.tif"
+    t = from_origin(500000, 4500000, .3, .3)
+    with rasterio.open(source, "w", driver="GTiff", width=64, height=64, count=3,
+                       dtype="uint8", crs="EPSG:32617", transform=t) as dst:
+        dst.write(np.moveaxis(rgb, -1, 0))
+    out = tmp_path/"export"
+    out.mkdir()
+    export_footprints(out, reconstructed, v, source, probability=p, outline_mode="orthogonal")
+    with rasterio.open(out/"instances.tif") as src:
+        assert src.crs.to_epsg() == 32617 and src.transform == t
+        np.testing.assert_array_equal(src.read(1), reconstructed)
+    features = json.loads((out/"footprints-native.json").read_text())["features"]
+    assert len(features) == 1 and len(shape(features[0]["geometry"]).interiors) == 1
+
+
+def test_pilot_is_fixed_and_full_scope_does_not_change_cache_identity():
+    from scripts.building_urban_upgrade import PILOT, select_samples, scene_identity, parser
+    rows = [{"id": key} for key in reversed(PILOT)]
+    assert [r["id"] for r in select_samples(rows, "pilot")] == list(PILOT)
+    assert select_samples(rows, "full") == rows
+    assert parser().parse_args(["all"]).scope == "pilot"
+    from vision.building_external import CATALOG
+    p = {"scope": "pilot", "models": {"pix2poly": CATALOG["pix2poly"]},
+         "settings": {"detail_gsd_m": .3, "sam_tile": 1024, "guided": False}}
+    first = scene_identity({"image_sha256": "image"}, p, "pix2poly", "detail")
+    p["scope"] = "full"
+    assert scene_identity({"image_sha256": "image"}, p, "pix2poly", "detail") == first
+
+
+def synthetic_study(root):
+    """Real GeoTIFFs, frozen dataset and authenticated external bundle layout."""
+    from vision.building_dataset import freeze_dataset, load_dataset
+    from vision.building_external import CATALOG, write_prediction
+    from vision.building_study_cache import sealed
+    from scripts.building_multiregion import MODELS
+    samples = []
+    truth_by_id = {}
+    root.mkdir()
+    for i, split in enumerate(("train", "validation", "validation", "validation", "validation", "test")):
+        folder = root/f"source-{i}"
+        folder.mkdir()
+        truth = np.zeros((64, 64), np.int32)
+        if i != 4:
+            truth[16:48, 16:48] = 1
+        rgb = np.full((64, 64, 3), 20+i, np.uint8)
+        rgb[truth > 0, 0] = 120
+        transform = from_origin(500000+i*100, 4500000, .3, .3)
+        row = {"id": f"sample-{i}", "region": f"region-{i}", "group": f"group-{i}", "split": split}
+        for key, values in (("image", np.moveaxis(rgb, -1, 0)),
+                            ("labels", (truth > 0).astype(np.uint8)[None]), ("instances", truth[None])):
+            path = folder/(key+".tif")
+            with rasterio.open(path, "w", driver="GTiff", width=64, height=64, count=len(values),
+                               dtype=values.dtype, crs="EPSG:32617", transform=transform) as dst:
+                dst.write(values)
+            row[key] = str(path.relative_to(root))
+            row[key+"_sha256"] = file_sha256(path)
+        truth_by_id[row["id"]] = truth
+        samples.append(row)
+    dataset = freeze_dataset(root, samples, provenance={"development_only": True, "core_area_m2": 15})
+    ds = load_dataset(dataset)
+    results, study = root/"original-results", root/"original-study"
+    for name, (legacy, _, _) in MODELS.items():
+        identity = {"name": name, **CATALOG[name], "checkpoint_sha256": "c"*64}
+        settings = {"split": "validation", "checkpoint_loading": "weights_only", "pix_variant": "inria"}
+        entries = []
+        for i, row in enumerate(r for r in ds["samples"] if r["split"] == "validation"):
+            truth = truth_by_id[row["id"]]
+            payload = np.where(truth > 0, .95, .05).astype(np.float32) if name == "unibuild" else (
+                [{"rings": [[16, 16, 48, 16, 48, 48, 16, 48]], "score": .9}] if truth.any() else [])
+            folder = f"sample-{i:06d}"
+            receipt = write_prediction(results/name/folder, row["paths"]["image"], name, payload, identity, settings)
+            entries.append({"id": row["id"], "folder": folder, "prediction_sha256": receipt["sha256"]})
+        manifest = sealed({"model": identity, "settings": settings, "samples": entries,
+                           "dataset_fingerprint": ds["fingerprint"], "test_evaluated": False})
+        (results/name/"manifest.json").write_text(json.dumps(manifest))
+        (study/legacy).mkdir(parents=True)
+        (study/legacy/"manifest.json").write_text(json.dumps(manifest))
+    return dataset, results, study
+
+
+def test_plan_workers_second_pass_evaluation_and_cached_repeat(tmp_path, monkeypatch):
+    import scripts.building_urban_upgrade as upgrade
+    dataset, results, study = synthetic_study(tmp_path/"dataset")
+    output = tmp_path/"upgrade"
+    args = upgrade.parser().parse_args(["all", "--scope", "full", "--dataset", str(dataset),
+        "--results", str(results), "--study", str(study), "--output", str(output), "--vectors", "--authorized"])
+    calls = []
+
+    class FakeProducer:
+        peak_mib = 0.
+        def __init__(self, a, p, name):
+            self.name = name
+        def __call__(self, patches):
+            calls.append((self.name, len(patches)))
+            return polygon_producer(patches)
+
+    def run_worker(command, **kwargs):
+        worker = upgrade.parser().parse_args(command[1:])
+        return upgrade.infer(worker) if worker.action == "infer" else upgrade.infer_risk(worker)
+
+    monkeypatch.setattr(upgrade, "Producer", FakeProducer)
+    monkeypatch.setattr(upgrade, "conda_command", lambda environment, arguments: arguments)
+    monkeypatch.setattr(upgrade.subprocess, "run", run_worker)
+    report = upgrade.main(args)
+    assert report["samples"] == 4 and report["scope"] == "full"
+    assert report["candidates"]["risk_refined"]["all"]["urban"]["complete75"]["f1"] == 1.
+    assert report["test_evaluated"] is False and report["model_promoted"] is False
+    assert len(report["reference_alignment"]) == 4 and calls
+    original_calls = len(calls)
+    repeated = upgrade.main(args)
+    assert repeated == report and len(calls) == original_calls
+    # Changing only evaluation dependencies creates a fresh report and keeps
+    # all expensive model predictions, including selected ROI work.
+    real_hashes = upgrade.hashes
+    def changed_hashes(paths):
+        if "scripts/building_urban_upgrade.py" in paths:
+            return "evaluation-only-change"
+        return real_hashes(paths)
+    monkeypatch.setattr(upgrade, "hashes", changed_hashes)
+    args.action = "evaluate"
+    changed = upgrade.main(args)
+    assert changed["evaluation_sha256"] != report["evaluation_sha256"]
+    assert len(calls) == original_calls
+
+
+def test_upgraded_sam_worker_passes_capacity_after_request_validation(tmp_path, monkeypatch):
+    import scripts.building_sam_worker as worker
+    import torch
+    from vision.building_study_cache import sealed
+    image = tmp_path/"image.tif"
+    image.write_bytes(b"source")
+    identity = {"name": "sampolybuild", "checkpoint_sha256": "weights"}
+    job = sealed({"rows": [{"index": 0, "paths": {"image": str(image)}, "image_sha256": file_sha256(image)}],
+                  "model": identity, "score_threshold": .1, "seed": 731,
+                  "inference_policy": {"name": "urban-tiled-v1", "max_instances": 512}})
+    request = tmp_path/"request.json"
+    request.write_text(json.dumps(job))
+    calls = []
+    def predict(*args, **kwargs):
+        calls.append(kwargs)
+        return {0: []}
+    monkeypatch.setattr(worker, "upstream_identity", lambda *a, **kw: identity)
+    monkeypatch.setattr(worker, "safe_load", lambda torch: None)
+    monkeypatch.setattr(worker, "sam_predict", predict)
+    for name, implementation in (("is_available", lambda: True), ("reset_peak_memory_stats", lambda: None),
+                                  ("synchronize", lambda: None), ("max_memory_allocated", lambda: 0)):
+        monkeypatch.setattr(torch.cuda, name, implementation)
+    worker.run(request, tmp_path/"response.json", tmp_path, tmp_path/"weights", True)
+    assert calls == [{"max_instances": 512}]
+
+
+def test_sam_roi_padding_prevents_official_resize_from_distorting_scale(tmp_path, monkeypatch):
+    from scripts.building_urban_upgrade import Producer
+    import scripts.building_external_predict as external
+    args = SimpleNamespace(output=tmp_path)
+    plan = {"models": {"sampolybuild": {"name": "test"}}, "settings": {"sam_max_instances": 512}}
+    producer = Producer(args, plan, "sampolybuild")
+    producer.checkpoint = tmp_path/"weights"
+    producer.root = tmp_path
+    inspected = []
+    def isolated(checkpoint, root, rows, stage, threshold, seed, identity, **kwargs):
+        for row in rows:
+            with rasterio.open(row["paths"]["image"]) as src:
+                data = src.read()
+                assert src.shape == (1024, 1024)
+                assert (data[:, :32, :80] == 120).all() and not data[:, 32:].any()
+            inspected.append(row)
+        return {0: []}, 123.
+    monkeypatch.setattr(external, "isolated_sam_predict", isolated)
+    assert producer([np.full((32, 80, 3), 120, np.uint8)]) == [[]]
+    assert len(inspected) == 1 and producer.peak_mib == 123.
+
+
+def test_prediction_health_catches_empty_collapse_without_reference_labels():
+    from scripts.building_urban_upgrade import prediction_health
+    ids = np.zeros((128, 128), np.int32)
+    valid = np.ones(ids.shape, bool)
+    p = np.full(ids.shape, .9, np.float32)
+    assert prediction_health(ids, p, valid)["empty_on_positive_scene"]
+    p[:] = .05
+    assert not prediction_health(ids, p, valid)["empty_on_positive_scene"]
+
+
+def test_active_risk_pass_caches_work_and_rejects_roi_truncated_building(tmp_path, monkeypatch):
+    import scripts.building_urban_upgrade as upgrade
+    dataset, results, study = synthetic_study(tmp_path/"dataset")
+    args = upgrade.parser().parse_args(["plan", "--scope", "full", "--dataset", str(dataset),
+        "--results", str(results), "--study", str(study), "--output", str(tmp_path/"upgrade"), "--authorized"])
+    _, rows, p, args.plan = upgrade.plan(args)
+    scenes = PredictionCache(args.output/"cache"/"scenes")
+    for index, row in enumerate(rows):
+        pix = np.zeros((64, 64), np.int32)
+        if index == 0:
+            pix[20:28, 20:28] = 1
+        scenes.put(upgrade.scene_identity(row, p, "pix2poly", "detail"), pix)
+        scenes.put(upgrade.scene_identity(row, p, "sampolybuild", "detail"), np.zeros_like(pix))
+    calls = []
+    class WholeROI:
+        def __init__(self, *args):
+            pass
+        def __call__(self, patches):
+            calls.append(len(patches))
+            return [[{"rings": [[0, 0, patch.shape[1], 0, patch.shape[1], patch.shape[0], 0, patch.shape[0]]],
+                      "score": .9}] for patch in patches]
+    monkeypatch.setattr(upgrade, "Producer", WholeROI)
+    upgrade.infer_risk(args)
+    routed = PredictionCache(args.output/"cache"/"risk")
+    ids, diagnostics = routed.get(upgrade.risk_identity(rows[0], p))
+    assert diagnostics["route"]["regions"] and calls
+    assert diagnostics["route"]["selected_pixels"] <= 64*64*.25
+    assert diagnostics["inference"][0]["roi_edge_or_unknown_rejected"] == 1
+    assert not ids.any()
+    previous = len(calls)
+    upgrade.infer_risk(args)
+    assert len(calls) == previous

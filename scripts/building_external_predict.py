@@ -165,7 +165,18 @@ def verified_sam_results(path,known,processed,count):
     return data
 
 
-def sam_predict(checkpoint,root,rows,stage,score_threshold):
+def sam_upgrade_config(cfg,max_instances):
+    """Override the official whole-image cap only for explicit tiled studies."""
+    if type(max_instances) is not int or not 100<=max_instances<=1000:
+        raise ValueError("Choose a SAM per-tile capacity between 100 and 1000.")
+    test=cfg.model_cfg.panoptic_head.test_cfg
+    test.rcnn.max_per_img=max_instances
+    test.rpn.max_per_img=max(1000,max_instances)
+    test.rpn.nms_pre=max(1000,max_instances)
+    return cfg
+
+
+def sam_predict(checkpoint,root,rows,stage,score_threshold,*,max_instances=None):
     from PIL import Image
     import infer_auto
     inputs=stage/"sam-input";inputs.mkdir()
@@ -178,6 +189,8 @@ def sam_predict(checkpoint,root,rows,stage,score_threshold):
     class SingleDeviceRunner(original):
         @classmethod
         def from_cfg(cls,cfg):
+            if max_instances is not None:
+                cfg=sam_upgrade_config(cfg,max_instances)
             runner=super().from_cfg(sam_polygon_output_config(sam_single_device_config(cfg)))
             metric=runner.model.predict_evaluator
             update=metric.update
@@ -213,13 +226,17 @@ def sam_predict(checkpoint,root,rows,stage,score_threshold):
                                     f"{r['index']:06d}") for r in rows}
 
 
-def isolated_sam_predict(checkpoint,root,rows,stage,score_threshold,seed,identity):
+def isolated_sam_predict(checkpoint,root,rows,stage,score_threshold,seed,identity,*,max_instances=None):
     """Fresh interpreter per bounded batch; never reuse MMEngine global managers."""
     stage=Path(stage).resolve()
     request=stage/"request.json";response=stage/"response.json"
     job={"rows":[{"index":r["index"],"paths":{"image":str(r["paths"]["image"])},
                   "image_sha256":r["image_sha256"]} for r in rows],
          "seed":seed,"score_threshold":score_threshold,"model":identity}
+    if max_instances is not None:
+        if type(max_instances) is not int or not 100<=max_instances<=1000:
+            raise ValueError("Invalid upgraded SAM tile capacity.")
+        job["inference_policy"]={"name":"urban-tiled-v1","max_instances":max_instances}
     job["sha256"]=canonical_sha(job)
     request.write_text(json.dumps(job,allow_nan=False),encoding="utf-8")
     worker=Path(__file__).resolve().with_name("building_sam_worker.py")

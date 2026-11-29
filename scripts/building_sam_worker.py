@@ -26,9 +26,14 @@ def run(request,response,root,checkpoint,authorized):
     if job.get("sha256")!=canonical_sha({k:v for k,v in job.items() if k!="sha256"}):
         raise ValueError("Invalid SAM batch request hash.")
     rows=job["rows"]
+    policy=job.get("inference_policy")
+    if policy is not None and (set(policy)!={"name","max_instances"}
+            or policy["name"]!="urban-tiled-v1" or type(policy["max_instances"]) is not int
+            or not 100<=policy["max_instances"]<=1000):
+        raise ValueError("Unexpected SAM inference policy.")
     if (not 1<=len(rows)<=16 or len({r["index"] for r in rows})!=len(rows)
             or any(type(r["index"]) is not int or not 0<=r["index"]<1000 for r in rows)
-            or job["score_threshold"]!=.3 or type(job["seed"]) is not int):
+            or job["score_threshold"]!=(.1 if policy else .3) or type(job["seed"]) is not int):
         raise ValueError("Unexpected SAM batch request.")
     identity=upstream_identity("sampolybuild",root,checkpoint,authorized=authorized)
     if identity!=job["model"]:
@@ -48,7 +53,8 @@ def run(request,response,root,checkpoint,authorized):
     old=Path.cwd();sys.path.insert(0,str(root));os.chdir(root)
     try:
         # Only this worker uses the temporary visualizer and evaluator state.
-        predictions=sam_predict(checkpoint,root,rows,request.parent,job["score_threshold"])
+        options={"max_instances":policy["max_instances"]} if policy else {}
+        predictions=sam_predict(checkpoint,root,rows,request.parent,job["score_threshold"],**options)
         torch.cuda.synchronize()
         peak=torch.cuda.max_memory_allocated()/1024**2
     finally:

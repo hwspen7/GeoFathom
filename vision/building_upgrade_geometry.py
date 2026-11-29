@@ -1,0 +1,257 @@
+"""Image-evidence reconstruction, courtyard recovery and bounded risk routing."""
+import numpy as np
+from scipy import ndimage as ndi
+
+from .building_identity_metrics import compact
+from .building_scale_adaptive import guided_partition
+from .building_urban_fusion import (topology, hole_mask, local_iou,
+                                    selective_geometry, region_box)
+
+
+def checked(ids, probability, valid, gsd):
+    if (ids.dtype != np.int32 or valid.dtype != np.bool_ or ids.shape != valid.shape
+            or probability.shape != valid.shape or np.any(ids < 0) or
+            int(ids.max(initial=0)) > 100000 or np.any(ids[~valid]) or
+            not np.isfinite(probability[valid]).all() or
+            np.any((probability[valid] < 0) | (probability[valid] > 1)) or
+            len(gsd) != 2 or None in gsd or not np.isfinite(gsd).all() or min(gsd) <= 0):
+        raise ValueError("Invalid native-grid geometry evidence.")
+
+
+def add_supported(primary, secondary, probability, valid, gsd):
+    """Keep primary objects; use area and local contrast to admit additions."""
+    checked(primary, probability, valid, gsd)
+    checked(secondary, probability, valid, gsd)
+    result = primary.copy()
+    next_id = int(result.max(initial=0)) + 1
+    counts = {"added": 0, "overlap_rejected": 0, "support_rejected": 0}
+    for j, w in enumerate(ndi.find_objects(secondary), 1):
+        if w is None:
+            continue
+        full = region_box([w], valid.shape, pad=2)
+        mask = secondary[full] == j
+        if np.any(result[full][mask]):
+            counts["overlap_rejected"] += 1
+            continue
+        area = mask.sum() * gsd[0] * gsd[1]
+        ring = ndi.binary_dilation(mask, iterations=2) & ~mask & valid[full]
+        mean = float(probability[full][mask].mean())
+        contrast = mean - float(probability[full][ring].mean()) if ring.any() else 0.
+        threshold = .40 if area < 100 else .55
+        if (mask.sum() < 9 or mean < threshold or contrast < .10 or
+                topology(mask)[0] != 1 or np.any(mask & hole_mask(primary[full] > 0))):
+            counts["support_rejected"] += 1
+            continue
+        result[full][mask] = next_id
+        next_id += 1
+        counts["added"] += 1
+    return compact(result), counts
+
+
+def reconstruct_context(primary, context, corroborator, probability, valid, gsd):
+    """Join seam fragments only when a second instance source agrees.
+
+    Neither proximity nor semantic connectivity alone proves building identity.
+    Require full-object coverage, bounded foreground change, strong semantic
+    support, and a whole-object match from an independent model source.
+    """
+    for ids in (primary, context, corroborator):
+        checked(ids, probability, valid, gsd)
+    result = primary.copy()
+    windows = ndi.find_objects(primary)
+    evidence_counts = np.bincount(corroborator.ravel())
+    counts = {"reconstructed": 0, "rejected": 0}
+    changed = set()
+    for j, w in enumerate(ndi.find_objects(context), 1):
+        if w is None:
+            continue
+        mask = context[w] == j
+        owners = np.unique(result[w][mask])
+        owners = owners[owners > 0]
+        if not 2 <= len(owners) <= 32 or any(int(i) in changed for i in owners):
+            continue
+        full = region_box([w, *[windows[i-1] for i in owners]], valid.shape, pad=2)
+        proposal = context[full] == j
+        old = np.isin(result[full], owners)
+        other = (result[full] > 0) & ~old
+        ok = not np.any(proposal & (other | ~valid[full]))
+        ok &= topology(proposal)[0] == 1 and local_iou(old, proposal) >= .72
+        ok &= not np.any(proposal & hole_mask(old))
+        ok &= int((old & ~proposal).sum()) <= .12 * int(old.sum())
+        ok &= int((proposal & ~old).sum()) <= .20 * int(old.sum())
+        ok &= float(probability[full][proposal].mean()) >= .65
+        votes = np.unique(corroborator[full][proposal])
+        votes = votes[votes > 0]
+        agreement = False
+        for k in votes:
+            # The complete corroborating object must fit inside this window.
+            if evidence_counts[k] == (corroborator[full] == k).sum():
+                agreement |= local_iou(proposal, corroborator[full] == k) >= .65
+        ok &= agreement
+        for i in owners:
+            obj = result[full] == i
+            ok &= int((obj & proposal).sum()) >= .85 * int(obj.sum())
+        if not ok:
+            counts["rejected"] += 1
+            continue
+        owner = int(owners[0])
+        view = result[full]
+        view[old] = 0
+        view[proposal] = owner
+        changed.update(map(int, owners))
+        counts["reconstructed"] += 1
+    return compact(result), counts
+
+
+def recover_courtyards(ids, probability, valid, rgb, gsd, *, evidence=(), minimum_area_m2=2.):
+    """Carve enclosed observed low-building regions with independent evidence.
+
+    An interior low score alone is insufficient: require an already open hole
+    from another instance view, or a clear image contrast and a strong roof
+    ring. Unknown pixels and exterior recesses can never establish a courtyard.
+    """
+    checked(ids, probability, valid, gsd)
+    if rgb.shape != (*valid.shape, 3) or rgb.dtype != np.uint8 or minimum_area_m2 <= 0:
+        raise ValueError("Invalid courtyard RGB or minimum area.")
+    for source in evidence:
+        checked(source, probability, valid, gsd)
+    result = ids.copy()
+    stats = {"candidates": 0, "recovered": 0, "removed_pixels": 0, "rejected": 0}
+    minimum = max(9, int(np.ceil(minimum_area_m2 / (gsd[0] * gsd[1]))))
+    for j, w in enumerate(ndi.find_objects(ids), 1):
+        if w is None:
+            continue
+        full = region_box([w], valid.shape, pad=1)
+        mask = result[full] == j
+        # Keep a complete foreground ring and retain all existing holes.
+        interior = ndi.binary_erosion(mask) & valid[full]
+        low, n = ndi.label(interior & (probability[full] <= .20))
+        for k in range(1, n+1):
+            candidate = low == k
+            size = int(candidate.sum())
+            if size < minimum:
+                continue
+            stats["candidates"] += 1
+            ring = ndi.binary_dilation(candidate, iterations=2) & mask & ~candidate
+            opened = mask & ~candidate
+            old_topology, new_topology = topology(mask), topology(opened)
+            ok = (ring.any() and topology(opened)[0] == 1 and
+                  new_topology[1] == old_topology[1]+1 and size <= .35 * int(mask.sum()) and
+                  not np.any(ndi.binary_dilation(candidate) & ~valid[full]) and
+                  float(probability[full][ring].mean()) >= .65)
+            votes = any(np.mean(hole_mask(source[full] > 0)[candidate]) >= .8 for source in evidence)
+            colors = rgb[full].astype(np.float32) / 255.
+            contrast = float(np.linalg.norm(colors[candidate].mean(0)-colors[ring].mean(0))) if ring.any() else 0.
+            ok &= votes or contrast >= .12
+            if not ok:
+                stats["rejected"] += 1
+                continue
+            result[full][candidate] = 0
+            mask = opened
+            stats["recovered"] += 1
+            stats["removed_pixels"] += size
+    return compact(result), stats
+
+
+def refine_boundaries(ids, probability, valid, rgb, gsd):
+    """Refine only a narrow uncertain band; preserve identity and hole topology."""
+    checked(ids, probability, valid, gsd)
+    if rgb.dtype != np.uint8 or rgb.shape != (*valid.shape, 3):
+        raise ValueError("Invalid boundary RGB.")
+    result = ids.copy()
+    radius = min(2, max(1, int(np.ceil(.4 / min(gsd)))))
+    gray = rgb.astype(np.float32).mean(2) / 255.
+    gradient = np.hypot(ndi.sobel(gray, axis=0), ndi.sobel(gray, axis=1)) / 8.
+    stats = {"accepted": 0, "added_pixels": 0, "removed_pixels": 0}
+    for j, w in enumerate(ndi.find_objects(ids), 1):
+        if w is None:
+            continue
+        full = region_box([w], valid.shape, pad=radius+2)
+        mask = result[full] == j
+        other = (result[full] > 0) & ~mask
+        edge = mask & ~ndi.binary_erosion(mask)
+        grown = ndi.binary_dilation(mask, iterations=radius)
+        addition = (grown & ~mask & valid[full] & (probability[full] >= .75) &
+                    ~ndi.binary_dilation(other) & ~hole_mask(mask) & (gradient[full] < .15))
+        removal = edge & (probability[full] <= .15) & (gradient[full] >= .03)
+        proposal = (mask | addition) & ~removal
+        if (not np.any(addition | removal) or topology(proposal) != topology(mask) or
+                (mask ^ proposal).sum() > .12 * mask.sum() or
+                np.any(proposal & ~valid[full])):
+            continue
+        view = result[full]
+        view[mask] = 0
+        view[proposal] = j
+        stats["accepted"] += 1
+        stats["added_pixels"] += int(addition.sum())
+        stats["removed_pixels"] += int(removal.sum())
+    return compact(result), stats
+
+
+def risk_regions(ids, other, probability, valid, gsd, *, maximum_regions=8, pixel_budget=None):
+    """Rank uncertain windows within a hard sum-of-ROI-pixels compute budget."""
+    checked(ids, probability, valid, gsd)
+    checked(other, probability, valid, gsd)
+    if maximum_regions < 0:
+        raise ValueError("Negative risk-region allowance.")
+    budget = int(valid.size*.25) if pixel_budget is None else int(pixel_budget)
+    if budget < 0:
+        raise ValueError("Negative risk pixel budget.")
+    candidates = []
+    other_counts = np.bincount(other.ravel())
+    for j, w in enumerate(ndi.find_objects(ids), 1):
+        if w is None:
+            continue
+        full = region_box([w], valid.shape, pad=max(2, min(32, int(np.ceil(3/min(gsd))))))
+        mask = ids[full] == j
+        edge = mask & ~ndi.binary_erosion(mask)
+        agreement = 0.
+        for k in np.unique(other[full][mask]):
+            if k:
+                intersection = int((mask & (other[full] == k)).sum())
+                agreement = max(agreement, intersection/(int(mask.sum())+int(other_counts[k])-intersection))
+        weak = float(np.mean(probability[full][edge] < .5))
+        unknown = bool(np.any(ndi.binary_dilation(mask) & ~valid[full]))
+        rank = .65*(1-agreement)+.35*weak
+        if rank < .25:
+            continue
+        y, x = full[0].start, full[1].start
+        h, w0 = full[0].stop-y, full[1].stop-x
+        candidates.append({"instance_id": j, "window": [y, x, h, w0], "priority": rank,
+                           "model_iou": agreement, "weak_boundary_fraction": weak,
+                           "unknown_adjacent": unknown, "probability_calibrated": False})
+    selected = []
+    used = np.zeros(valid.shape, bool)
+    consumed = 0
+    for item in sorted(candidates, key=lambda r: (-r["priority"], r["instance_id"])):
+        y, x, h, w = item["window"]
+        cost = h*w
+        if consumed+cost > budget or len(selected) >= maximum_regions:
+            continue
+        used[y:y+h, x:x+w] = True
+        consumed += cost
+        selected.append(item)
+    return {"regions": selected, "selected_pixels": consumed, "unique_pixels": int(used.sum()), "pixel_budget": budget,
+            "candidate_objects": len(candidates), "qualified": False}
+
+
+def reconstruct(pix, sam, context, semantic, rgb, gsd):
+    """One shared native-grid pipeline for pilot and full-scene evaluation."""
+    valid, p = semantic["valid"], semantic["probability"]
+    for source in (pix, sam, context):
+        checked(source, p, valid, gsd)
+    from .building_instances import separate_components
+    fast = separate_components(valid & (p >= .5), np.maximum(p, 0),
+                               seed_distance=max(2, int(round(2/min(gsd)))), graph=True).astype(np.int32)
+    base, additions = add_supported(pix, sam, p, valid, gsd)
+    separated, splits = guided_partition(base, sam, semantic, support=.6)
+    globally, merges = reconstruct_context(separated, context, sam, p, valid, gsd)
+    selected, graph = selective_geometry(globally, sam, fast, semantic, gsd, mode="split")
+    completed, coverage = add_supported(selected, fast, p, valid, gsd)
+    outlined, boundary = refine_boundaries(completed, p, valid, rgb, gsd)
+    courtyards, holes = recover_courtyards(outlined, p, valid, rgb, gsd, evidence=(sam, context))
+    risks = risk_regions(courtyards, sam, p, valid, gsd)
+    checked(courtyards, p, valid, gsd)
+    return courtyards, {"additions": additions, "partition": splits, "context": merges,
+                        "graph": graph, "coverage": coverage, "boundary": boundary,
+                        "courtyards": holes, "risk": risks, "qualified": False}

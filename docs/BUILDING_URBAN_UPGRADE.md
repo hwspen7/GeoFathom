@@ -1,0 +1,114 @@
+# Incremental urban building reconstruction
+
+This workflow fixes the inference/assembly path exposed by Urban48. It remains
+development-only and does not claim an accuracy increase before real GPU
+validation. Existing model weights, original prediction bundles, original
+coverage failures, reports, and test splits remain unchanged.
+
+## Run on the existing Windows checkout
+
+Activate the regular `geofathom` environment at the repository root. Model work
+uses the existing `geofathom-pix2poly` and `geofathom-sampolybuild` environments.
+It reuses the sealed Urban48 UniBuild predictions and pinned local weights.
+
+```powershell
+git pull --ff-only
+
+# Print physical grids, planned tile counts and completed scene passes. No GPU.
+python scripts/building_urban_upgrade.py plan
+
+# Eight fixed representative scenes, with resumable raw tile/scene caches.
+python scripts/building_urban48.py upgrade --authorized --vectors
+
+# Reconstruct and evaluate cached predictions after a geometry/report change.
+python scripts/building_urban_upgrade.py evaluate --vectors
+
+# Full48 is a separate explicit step after reviewing the pilot report.
+python scripts/building_urban48.py upgrade --scope full --authorized --vectors
+```
+
+The default pilot includes Somerville residential, Lowell dense, Devens
+industrial, Longwood hospital, Back Bay traditional, Logan transport, Gillette
+sports and Worcester background. Selection is fixed before prediction and does
+not depend on model success. A pilot report is not a full validation result.
+The full command reuses pilot scene passes; neither command automatically
+launches the legacy 4096/8192 large-scene stress suite.
+
+Output is under `data/building-urban48-upgrade/`: sealed plans, content-addressed
+raw tiles, stitched scene grids, routed ROI grids, and separate versioned
+evaluations. The final stdout identifies the exact `report.json`. With
+`--vectors`, each sample also has native/WGS84 polygons, GeoTIFFs and geometry
+CSV under that evaluation's `vectors/` directory.
+
+## Implemented capabilities
+
+| Capability | Implementation | Evidence still needed |
+| --- | --- | --- |
+| SAM scale/capacity | Overlapping physical-scale tiles, 1024 input windows, explicit 512-instance per-tile cap, lower official polygon threshold, isolated batches of up to 16 tiles | Real proposal counts, saturation, recall, memory and time |
+| Physical multiscale | Detail target 0.30m plus image-derived context GSD; actual effective GSD and enlargement clamp recorded | Area-stratified controlled comparison |
+| Global identities | Shared streaming overlap graph for both neural models, mutual-best links and disjoint core ownership | Seam-specific remaining errors |
+| Instance separation | Supported multiple instance seeds, conflict-graph split/merge guards | Dense-scene false splits/merges |
+| Precise boundaries | Semantic/image-gradient boundary band with connectivity, hole and collision guards | Strict-IoU gains without background regressions |
+| Courtyard reconstruction | Enclosed low-building evidence, roof ring and independent model hole/image contrast; explicit native Polygon interiors | Courtyard precision/recall and shadow errors |
+| Large complex roofs | Image-derived coarse context field of view plus complete-object corroboration and bounded foreground changes | Longwood, airport and stadium object integrity |
+| Risk second pass | Structural disagreement/boundary priority, at most 8 ROIs and 25% summed ROI pixels per scene; 0.20m target | Quality versus extra inference cost |
+| Performance | Content-addressed tiles/scenes/ROIs, lazy model load and bounded SAM batches | Cold/warm wall time on the actual GPU |
+| Vector quality | Optional guarded orthogonal/TLS outlines, exact raster-cell support, interior rings and nonoverlap audit | Positional accuracy against independent truth |
+| Reference quality | Original scores plus separate shift sensitivity, fragmented-reference counts and source-date/type inventories | Manual imagery/reference review |
+
+The SAM cap is applied in the runner hook **after** upstream `infer_auto.py`
+sets its 100-instance default. Legacy predictor calls retain their original
+settings. Edge and ROI inputs are padded to 1024 square before the official
+resize, preserving scale and aspect ratio. Resizing and stitching never use
+reference masks. An empty instance output on a strongly semantic-positive
+scene stops remaining GPU work after preserving the diagnostic prediction.
+
+The risk priority is not a calibrated probability. The evaluation separately
+fits region-held-out correctness models for IoU 0.50 and 0.75. No confidence
+cutoff automatically deletes buildings. SAM ROI predictions undergo the same
+whole-object collision/topology checks as other proposals.
+
+## Cache and evaluation contracts
+
+Raw tiles are keyed by model/checkpoint, inference code, RGB bytes, source-valid
+mask and shape. Complete scenes additionally bind physical scale, tiling,
+stitching and optional guidance. Pilot/full selection is absent from these
+keys. Reports bind label/dataset identity and reconstruction/scoring code.
+Every reuse checks the receipt and array checksum; corruption raises an error
+instead of silently training or rerunning against different inputs. A process
+interruption can lose an unfinished batch, not previously committed tiles.
+
+Changing fusion, courtyard thresholds, vector export or scoring runs evaluation
+again without invalidating neural tiles. Changing an inference dependency
+invalidates affected predictions. Editing a dataset requires a newly frozen
+dataset and matching validated prediction manifests; existing frozen datasets
+must never be edited in place. Source-identical raw tile entries can still be
+reused in that new study.
+
+Semantic guidance is optional (`--guided` in the direct runner). It skips only
+low-semantic windows and retains periodic sentinel windows. It is off by
+default because a semantic false negative must not silently remove model
+coverage. Guided and unguided scene caches have different identities.
+
+Each evaluation includes the original consensus, existing `coverage_only`
+baseline, tiled Pix, tiled SAM, multiscale, reconstruction and risk-refined
+ablations. The development screen compares new policies against the stronger
+`coverage_only` baseline, preserving physical area bins, complete/visible
+scores, regional macro averages, background errors, split/merge diagnostics
+and courtyard outcomes. No automatic promotion, test scoring or reported
+global generalization is performed.
+
+The native reconstruction path supports the frozen chips and an explicit
+16,777,216-pixel resampled grid budget. Larger source scenes continue to use
+the existing disk-streaming tools; this release does not claim full upgraded
+SAM/ensemble accuracy on the separate 8192 stress scenes.
+
+## Local regression checks
+
+```powershell
+python -m pytest -q tests/test_building_upgrade.py tests/test_building_external.py tests/test_building_mosaic.py tests/test_building_scale_adaptive.py tests/test_building_urban_geometry.py tests/test_building_urban_fusion.py tests/test_building_urban20.py tests/test_building_urban48.py tests/test_building_urban96.py
+```
+
+Synthetic regression checks establish behavior and cache integrity. Actual
+pretrained model accuracy and GPU throughput require the pilot/full commands
+with the operator's existing imagery and checkpoints.

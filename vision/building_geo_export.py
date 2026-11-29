@@ -45,7 +45,9 @@ def repair_native_geometry(polygon,identifier,ids,transform):
     return candidate,"native_repaired_exact_support"
 
 
-def export_footprints(destination,ids,valid,source,*,probability=None):
+def export_footprints(destination,ids,valid,source,*,probability=None,outline_mode="fitted"):
+    if outline_mode not in ("fitted","orthogonal"):
+        raise RasterError("Unknown footprint outline mode.")
     if (ids.shape!=valid.shape or ids.dtype!=np.int32 or valid.dtype!=np.bool_
             or np.any(ids<0) or np.any((ids>0)&~valid)):
         raise RasterError("Invalid geographic instance support.")
@@ -76,7 +78,11 @@ def export_footprints(destination,ids,valid,source,*,probability=None):
         seen.add(identifier)
         polygon,repair=repair_native_geometry(polygon,identifier,ids,transform)
         repairs+=int(repair!="native_valid")
-        refined,diag=fitted_outline(polygon,transform)
+        if outline_mode=="orthogonal":
+            from .building_urban_outline import orthogonal_outline
+            refined,diag=orthogonal_outline(polygon,transform)
+        else:
+            refined,diag=fitted_outline(polygon,transform)
         if not refined.is_valid or refined.is_empty:
             raise RasterError("Guarded geometry failed validity.")
         status=diag["outline_status"];statuses[status]=statuses.get(status,0)+1

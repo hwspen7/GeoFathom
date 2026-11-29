@@ -1,0 +1,603 @@
+"""Incremental urban reconstruction: plan, eight-scene pilot, then full validation.
+
+Raw tiles, stitched scenes, reconstruction and evaluation have separate content
+identities. An interrupted run resumes verified work. No training/test labels
+enter inference, routing, courtyard recovery or vector reconstruction.
+"""
+import argparse
+import ast
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+import numpy as np
+import rasterio
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from imagery.store import file_sha256
+from vision.building_dataset import canonical_sha, load_dataset
+from vision.building_study_cache import read_sealed, sealed
+from vision.building_upgrade_cache import PredictionCache
+from vision.building_upgrade_inference import physical_plan, infer_tiled
+from vision.building_upgrade_geometry import reconstruct, risk_regions, checked
+from scripts.building_urban_audit import ground_sampling
+from scripts.building_external_study import read_bundle
+from scripts.building_multiregion import reference_identity, find_weights, conda_command, MODELS
+
+PILOT = ("residential-somerville", "dense-lowell-central", "industrial-devens",
+         "hospital-longwood", "traditional-back-bay", "transport-logan",
+         "sports-gillette", "background-worcester-park")
+INFERENCE_FILES = ("vision/building_upgrade_inference.py", "vision/building_upgrade_cache.py",
+                   "vision/building_external.py", "vision/building_scale_adaptive.py",
+                   "vision/building_stream_instances.py", "vision/building_stream.py",
+                   "vision/building_mosaic.py")
+EVALUATION_FILES = ("vision/building_upgrade_geometry.py", "vision/building_upgrade_audit.py",
+                    "vision/building_urban_fusion.py", "vision/building_urban_metrics.py",
+                    "vision/building_geo_export.py", "vision/building_outline.py",
+                    "vision/building_urban_outline.py", "vision/building_identity_metrics.py",
+                    "vision/building_identity_risk.py", "vision/building_object_risk.py",
+                    "vision/building_instances.py", "vision/building_graph.py",
+                    "vision/building_object_fusion.py", "scripts/building_object_refinement.py",
+                    "scripts/building_urban_study.py", "scripts/building_urban20_study.py")
+
+
+def hashes(paths):
+    return canonical_sha({p: file_sha256(ROOT/p) for p in paths})
+
+
+def inference_driver_hash():
+    """Changing report/export logic must not invalidate neural predictions."""
+    names = {"source_image", "Producer", "infer", "infer_risk", "inference_identity", "prediction_health",
+             "scene_identity", "risk_identity", "load_scene"}
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    return canonical_sha({node.name: ast.dump(node, include_attributes=False)
+                          for node in tree.body if getattr(node, "name", None) in names})
+
+
+def routing_hash():
+    """Boundary/courtyard edits do not change the already selected risk ROIs."""
+    files = {"vision/building_upgrade_geometry.py": {"checked", "risk_regions"},
+             "vision/building_urban_fusion.py": {"local_iou", "region_box"}}
+    material = {}
+    for path, names in files.items():
+        tree = ast.parse((ROOT/path).read_text(encoding="utf-8"))
+        material[path] = {node.name: ast.dump(node, include_attributes=False)
+                          for node in tree.body if getattr(node, "name", None) in names}
+    return canonical_sha(material)
+
+
+def atomic_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        if read_sealed(path) != value:
+            raise ValueError("Immutable upgrade receipt differs: " + str(path))
+        return
+    with TemporaryDirectory(prefix=".receipt-", dir=path.parent) as temp:
+        stage = Path(temp)/"receipt.json"
+        stage.write_text(json.dumps(value, indent=2, allow_nan=False), encoding="utf-8")
+        stage.replace(path)
+
+
+def select_samples(rows, scope):
+    if scope == "full":
+        return list(rows)
+    by_id = {r["id"]: r for r in rows}
+    if not set(PILOT) <= set(by_id):
+        raise ValueError("Pilot requires the frozen Urban48 scene IDs.")
+    return [by_id[key] for key in PILOT]
+
+
+def source_image(row):
+    path = row["paths"]["image"]
+    if file_sha256(path) != row["image_sha256"]:
+        raise ValueError("Inference image differs from frozen source.")
+    with rasterio.open(path) as src:
+        if not src.crs or src.count != 3 or any(t != "uint8" for t in src.dtypes):
+            raise ValueError("Upgrade needs georeferenced uint8 RGB.")
+        data = src.read([1, 2, 3], masked=True)
+        valid = ~np.ma.getmaskarray(data).any(0)
+        rgb = np.moveaxis(data.filled(0), 0, -1)
+        gsd = ground_sampling(src)
+    if None in gsd:
+        raise ValueError("Physical inference requires a known ground sampling distance.")
+    return rgb, valid, gsd
+
+
+def plan(a):
+    ds = load_dataset(a.dataset)
+    if ds["definition"]["provenance"].get("development_only") is not True:
+        raise ValueError("Urban upgrade is development only.")
+    selected = select_samples([r for r in ds["samples"] if r["split"] == "validation"], a.scope)
+    originals = {n: reference_identity(a.study, n) for n in MODELS}
+    models = {n: item[0] for n, item in originals.items()}
+    # Reuse the already measured semantic model; no redundant neural run.
+    _, uni, unibuild = read_bundle(a.results/"unibuild", ds, lazy=True)
+    if uni["model"] != models["unibuild"]:
+        raise ValueError("Semantic bundle differs from the pinned checkpoint.")
+    layouts = []
+    for row in selected:
+        with rasterio.open(row["paths"]["image"]) as src:
+            shape, gsd = src.shape, ground_sampling(src)
+        # Coarse context must fit unusually long roofs rather than using one
+        # fixed pixel field of view for homes and airport terminals alike.
+        from scipy import ndimage as ndi
+        probability = unibuild[row["id"]][0]["probability"]
+        components, _ = ndi.label(probability >= .65)
+        span = max((max((w[0].stop-w[0].start)*gsd[1], (w[1].stop-w[1].start)*gsd[0])
+                    for w in ndi.find_objects(components) if w is not None), default=0.)
+        context_target = min(3., max(a.context_gsd, span/180.))
+        layouts.append({"id": row["id"], "region": row["region"],
+                        "pix_detail": physical_plan(shape, gsd, a.detail_gsd, size=224, stride=168),
+                        "pix_context": physical_plan(shape, gsd, context_target, size=224, stride=168),
+                        "sam_detail": physical_plan(shape, gsd, a.detail_gsd,
+                                                    size=a.sam_tile, stride=a.sam_tile*3//4)})
+    configuration = {"detail_gsd_m": a.detail_gsd, "context_gsd_m": a.context_gsd,
+                     "sam_tile": a.sam_tile, "sam_max_instances": a.sam_max_instances,
+                     "sam_score_threshold": .1, "guided": a.guided,
+                     "second_pass": not a.no_second_pass, "risk_gsd_m": .20,
+                     "risk_max_regions": 8, "risk_pixel_fraction": .25}
+    result = sealed({"schema": "geofathom-urban-upgrade-1", "scope": a.scope,
+                     "dataset_fingerprint": ds["fingerprint"], "models": models,
+                     "pix_variant": originals["pix2poly"][1].get("pix_variant") or "inria",
+                     "semantic_bundle_sha256": uni["sha256"], "settings": configuration,
+                     "samples": layouts, "qualification": "validation_only",
+                     "test_evaluated": False, "model_promoted": False})
+    path = a.output/"plans"/(result["sha256"]+".json")
+    atomic_json(path, result)
+    return ds, selected, result, path
+
+
+def inference_identity(p, name):
+    # Fusion/evaluation files are deliberately absent from the raw model key.
+    files = ["scripts/building_external_predict.py", "vision/building_pix2poly.py"]
+    if name == "sampolybuild":
+        files += ["scripts/building_sam_worker.py"]
+    return {"name": name, "model": p["models"][name], "adapter_sha256": hashes(files),
+            "driver_sha256": inference_driver_hash(),
+            "pix_variant": p.get("pix_variant", "inria") if name == "pix2poly" else None,
+            "encoder_cache": name == "pix2poly", "seed": 731,
+            "max_instances": p["settings"]["sam_max_instances"] if name == "sampolybuild" else None,
+            "score_threshold": .1 if name == "sampolybuild" else None,
+            "checkpoint_loading": "weights_only"}
+
+
+def scene_identity(row, p, name, tag, *, routing_sha=None):
+    settings = p["settings"]
+    target = settings["context_gsd_m"] if tag == "context" else settings["detail_gsd_m"]
+    if tag == "context":
+        item = next((s for s in p.get("samples", []) if s["id"] == row.get("id")), None)
+        if item is not None:
+            target = item["pix_context"]["target_gsd_m"]
+    size = settings["sam_tile"] if name == "sampolybuild" else 224
+    return {"schema": "building-upgraded-scene-1", "image_sha256": row["image_sha256"],
+            "model": inference_identity(p, name), "target_gsd_m": target,
+            "tile_size": size, "stride": size*3//4,
+            "inference_sha256": hashes(INFERENCE_FILES), "guided": settings["guided"],
+            "driver_sha256": inference_driver_hash(),
+            "guide_bundle": p["semantic_bundle_sha256"] if settings["guided"] else None,
+            "routing_sha256": routing_sha}
+
+
+class Producer:
+    """Lazy model initialization; a fully cached run never imports torch."""
+
+    def __init__(self, a, p, name):
+        self.a, self.p, self.name = a, p, name
+        self.predict = None
+        self.checkpoint = None
+        self.peak_mib = 0.
+
+    def initialize(self):
+        if self.checkpoint is not None:
+            return
+        import torch
+        from scripts.building_external_predict import safe_load, pix2poly_loader
+        from vision.building_external import upstream_identity
+        if not torch.cuda.is_available():
+            raise ValueError("Missing CUDA in the selected model environment.")
+        self.root = (self.a.data/"upstream"/MODELS[self.name][1]).resolve()
+        self.checkpoint = find_weights(self.a.data, self.p["models"][self.name]["checkpoint_sha256"])
+        if upstream_identity(self.name, self.root, self.checkpoint, authorized=self.a.authorized) != self.p["models"][self.name]:
+            raise ValueError("Upstream or checkpoint changed.")
+        safe_load(torch)
+        torch.manual_seed(731)
+        np.random.seed(731)
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
+        torch.backends.cudnn.benchmark = False
+        if self.name == "pix2poly":
+            old = Path.cwd()
+            sys.path.insert(0, str(self.root))
+            os.chdir(self.root)
+            try:
+                self.predict = pix2poly_loader(self.checkpoint, "cuda", self.p.get("pix_variant", "inria"), True)
+            finally:
+                os.chdir(old)
+                sys.path.remove(str(self.root))
+
+    def __call__(self, patches):
+        self.initialize()
+        if self.name == "pix2poly":
+            return [self.predict(patch) for patch in patches]
+        from scripts.building_external_predict import isolated_sam_predict
+        with TemporaryDirectory(prefix=".sam-tiles-", dir=self.a.output) as temp:
+            stage = Path(temp)
+            rows = []
+            for i, patch in enumerate(patches):
+                path = stage/f"tile-{i:03d}.tif"
+                # The official runner resizes every file to 1024 square.
+                # Pad edge/ROI tiles instead, so that operation is an identity
+                # and cannot silently shrink or stretch physical building scale.
+                canvas = np.zeros((1024, 1024, 3), np.uint8)
+                canvas[:patch.shape[0], :patch.shape[1]] = patch
+                with rasterio.open(path, "w", driver="GTiff", width=1024, height=1024,
+                                   count=3, dtype="uint8", transform=rasterio.Affine.translation(1, 1)) as dst:
+                    dst.write(np.moveaxis(canvas, -1, 0))
+                rows.append({"index": i, "paths": {"image": str(path)}, "image_sha256": file_sha256(path)})
+            predictions, peak = isolated_sam_predict(self.checkpoint, self.root, rows, stage,
+                                                      .1, 731, self.p["models"][self.name],
+                                                      max_instances=self.p["settings"]["sam_max_instances"])
+            self.peak_mib = max(self.peak_mib, peak)
+            return [predictions[i] for i in range(len(patches))]
+
+
+def verify_plan(a):
+    p = read_sealed(a.plan)
+    ds = load_dataset(a.dataset)
+    if ds["fingerprint"] != p["dataset_fingerprint"] or p["schema"] != "geofathom-urban-upgrade-1":
+        raise ValueError("Upgrade plan or dataset differs.")
+    rows = {r["id"]: r for r in ds["samples"] if r["split"] == "validation"}
+    return ds, [rows[r["id"]] for r in p["samples"]], p
+
+
+def prediction_health(ids, probability, valid):
+    """Image-only collapse diagnostics before committing to remaining scenes."""
+    from scipy import ndimage as ndi
+    foreground = valid & (probability >= .65)
+    pieces, _ = ndi.label(foreground)
+    sizes = np.bincount(pieces.ravel())
+    semantic_objects = int((sizes[1:] >= 9).sum())
+    predicted = len(np.unique(ids[ids > 0]))
+    collapsed = predicted == 0 and foreground.sum() >= max(4096, .10*int(valid.sum()))
+    return {"predicted_instances": predicted, "semantic_components_ge9px": semantic_objects,
+            "semantic_foreground_pixels": int(foreground.sum()), "empty_on_positive_scene": bool(collapsed),
+            "very_low_instance_coverage": bool(semantic_objects >= 100 and predicted < semantic_objects*.02),
+            "reference_labels_used": False, "qualified": False}
+
+
+def infer(a):
+    if not a.authorized:
+        raise ValueError("Explicit authorization is required for local model execution.")
+    ds, rows, p = verify_plan(a)
+    _, _, unibuild = read_bundle(a.results/"unibuild", ds, lazy=True)
+    cache = PredictionCache(a.output/"cache"/"raw-tiles")
+    scenes = PredictionCache(a.output/"cache"/"scenes")
+    producer = Producer(a, p, a.model)
+    tags = ("detail", "context") if a.model == "pix2poly" else ("detail",)
+    for i, row in enumerate(rows):
+        rgb = valid = gsd = semantic = None
+        for tag in tags:
+            key = scene_identity(row, p, a.model, tag)
+            prior = scenes.get(key)
+            if prior is not None:
+                if prior[1].get("health", {}).get("empty_on_positive_scene"):
+                    raise ValueError("Cached model collapsed on a semantic-positive scene; inspect its diagnostics before more GPU work.")
+                print(f"{a.model} {i+1}/{len(rows)} {row['id']} {tag}: cached", flush=True)
+                continue
+            if rgb is None:
+                rgb, valid, gsd = source_image(row)
+                semantic = unibuild[row["id"]][0]
+                if not np.array_equal(semantic["valid"], valid):
+                    raise ValueError("Semantic and source observed support differ.")
+            print(f"{a.model} {i+1}/{len(rows)} {row['id']} {tag}", flush=True)
+            start = time.monotonic()
+            ids, diagnostic = infer_tiled(rgb, valid, gsd, key["target_gsd_m"], producer,
+                cache, key["model"], a.output, size=key["tile_size"], stride=key["stride"],
+                batch_size=16 if a.model == "sampolybuild" else 1,
+                semantic=semantic["probability"], guided=p["settings"]["guided"],
+                progress=lambda d: print(json.dumps(d), flush=True))
+            diagnostic["seconds"] = time.monotonic()-start
+            diagnostic["sam_peak_allocated_mib"] = producer.peak_mib if a.model == "sampolybuild" else None
+            diagnostic["health"] = prediction_health(ids, semantic["probability"], valid)
+            scenes.put(key, ids, diagnostic)
+            if diagnostic["health"]["empty_on_positive_scene"]:
+                raise ValueError("Model produced no instances on a semantic-positive scene. Cached evidence retained; remaining GPU scenes stopped.")
+
+
+def load_scene(scenes, row, p, name, tag):
+    found = scenes.get(scene_identity(row, p, name, tag))
+    if found is None:
+        raise ValueError(f"Missing upgraded {name} {tag} prediction for {row['id']}.")
+    return found
+
+
+def risk_identity(row, p):
+    # Route changes invalidate only selected ROI work, never whole-scene tiles.
+    return {"schema": "building-risk-pass-1", "image_sha256": row["image_sha256"],
+            "pix": scene_identity(row, p, "pix2poly", "detail"),
+            "sam": scene_identity(row, p, "sampolybuild", "detail"),
+            "route_sha256": routing_hash(),
+            "semantic": p["semantic_bundle_sha256"],
+            "target": p["settings"]["risk_gsd_m"], "budget": p["settings"]["risk_pixel_fraction"],
+            "maximum_regions": p["settings"]["risk_max_regions"]}
+
+
+def infer_risk(a):
+    if not a.authorized:
+        raise ValueError("Explicit authorization is required for the second pass.")
+    ds, rows, p = verify_plan(a)
+    if not p["settings"]["second_pass"]:
+        return
+    _, _, unibuild = read_bundle(a.results/"unibuild", ds, lazy=True)
+    cache = PredictionCache(a.output/"cache"/"raw-tiles")
+    scenes = PredictionCache(a.output/"cache"/"scenes")
+    routed = PredictionCache(a.output/"cache"/"risk")
+    producer = Producer(a, p, "sampolybuild")
+    for row in rows:
+        key = risk_identity(row, p)
+        if routed.get(key) is not None:
+            continue
+        rgb, valid, gsd = source_image(row)
+        semantic = unibuild[row["id"]][0]
+        pix = load_scene(scenes, row, p, "pix2poly", "detail")[0]
+        sam = load_scene(scenes, row, p, "sampolybuild", "detail")[0]
+        route = risk_regions(pix, sam, semantic["probability"], valid, gsd,
+                             maximum_regions=p["settings"]["risk_max_regions"],
+                             pixel_budget=int(valid.size*p["settings"]["risk_pixel_fraction"]))
+        result = np.zeros(valid.shape, np.int32)
+        next_id = 1
+        measurements = []
+        for item in route["regions"]:
+            from scipy import ndimage as ndi
+            y, x, h, w = item["window"]
+            print(f"Risk ROI {row['id']}: {item['window']}", flush=True)
+            ids, diagnostic = infer_tiled(rgb[y:y+h, x:x+w], valid[y:y+h, x:x+w], gsd,
+                p["settings"]["risk_gsd_m"], producer, cache,
+                inference_identity(p, "sampolybuild"), a.output, size=p["settings"]["sam_tile"],
+                stride=p["settings"]["sam_tile"]*3//4, batch_size=16)
+            view = result[y:y+h, x:x+w]
+            observed = valid[y:y+h, x:x+w]
+            crop_edge = observed & ~ndi.binary_erosion(observed, border_value=0)
+            cut = set(map(int, np.unique(ids[crop_edge])))
+            rejected_edge = 0
+            for j in np.unique(ids[ids > 0]):
+                mask = ids == j
+                # Reject overlapping proposals whole; do not manufacture shards.
+                if int(j) in cut:
+                    rejected_edge += 1
+                elif not np.any(view[mask]):
+                    view[mask] = next_id
+                    next_id += 1
+            diagnostic["roi_edge_or_unknown_rejected"] = rejected_edge
+            measurements.append(diagnostic)
+        routed.put(key, result, {"route": route, "inference": measurements, "qualified": False})
+
+
+def evaluate(a, ds, rows, p):
+    from scripts.building_object_refinement import counts
+    from scripts.building_urban_study import summarize_urban, macro
+    from scripts.building_urban20_study import compare
+    from vision.building_external import vector_consensus
+    from vision.building_urban_metrics import urban_score
+    from vision.building_upgrade_geometry import selective_geometry
+    from vision.building_upgrade_audit import alignment_diagnostic
+    from vision.building_identity_risk import identity_examples, FEATURES
+    from vision.building_object_risk import structural_calibration
+    from vision.building_geo_export import export_footprints
+    from vision.building_instances import separate_components
+    from vision.building_scale_adaptive import fuse_scales
+    from vision.building_urban_fusion import recover_coverage
+
+    models, readers = {}, {}
+    for name in MODELS:
+        _, receipt, reader = read_bundle(a.results/name, ds, lazy=True)
+        models[name], readers[name] = receipt["sha256"], reader
+    core = ds["definition"]["provenance"]["core_area_m2"]
+    identity = sealed({"plan_sha256": p["sha256"], "original_bundles": models,
+                       "inference_sha256": hashes(INFERENCE_FILES),
+                       "evaluation_sha256": hashes((*EVALUATION_FILES, "scripts/building_urban_upgrade.py")),
+                       "sample_ids": [r["id"] for r in rows], "core_area_m2": core,
+                       "vectors": a.vectors, "test_evaluated": False})
+    out = a.output/"evaluations"/identity["sha256"]
+    atomic_json(out/"plan.json", identity)
+    if (out/"report.json").exists():
+        report = read_sealed(out/"report.json")
+        if report["evaluation_sha256"] != identity["sha256"]:
+            raise ValueError("Completed upgrade evaluation identity differs.")
+        print(json.dumps({"report": str(out/"report.json"), "reused": True}), flush=True)
+        return report
+    scenes = PredictionCache(a.output/"cache"/"scenes")
+    routed = PredictionCache(a.output/"cache"/"risk")
+    work = PredictionCache(out/"samples")
+    names = ("current", "coverage_only", "tiled_pix", "tiled_sam", "multiscale", "reconstructed", "risk_refined")
+    records = {name: [] for name in names}
+    risk_examples, audits, diagnostics, timings = [], [], [], []
+    for index, row in enumerate(rows):
+        receipt_key = {"evaluation": identity["sha256"], "sample_id": row["id"]}
+        saved = work.get(receipt_key)
+        if saved is not None:
+            payload = saved[1]
+        else:
+            start = time.monotonic()
+            rgb, valid, gsd = source_image(row)
+            fields = readers["unibuild"][row["id"]][0]
+            pix_original = readers["pix2poly"][row["id"]][1]
+            sam_original = readers["sampolybuild"][row["id"]][1]
+            pix, pd = load_scene(scenes, row, p, "pix2poly", "detail")
+            sam, sd = load_scene(scenes, row, p, "sampolybuild", "detail")
+            context, cd = load_scene(scenes, row, p, "pix2poly", "context")
+            for source in (pix, sam, context):
+                checked(source, fields["probability"], valid, gsd)
+            compute = {}
+            def timed(name, operation):
+                began = time.monotonic()
+                value = operation()
+                compute[name] = time.monotonic()-began
+                return value
+            current = timed("current", lambda: vector_consensus(sam_original, pix_original, fields)[0])
+            began = time.monotonic()
+            fast = separate_components(valid & (fields["probability"] >= .5),
+                                       np.maximum(fields["probability"], 0), seed_distance=6, graph=True).astype(np.int32)
+            fast_seconds = time.monotonic()-began
+            coverage = timed("coverage_only", lambda: recover_coverage(current, fast, fields, gsd)[0])
+            compute["coverage_only"] += compute["current"]+fast_seconds
+            multiscale = timed("multiscale", lambda: fuse_scales(pix, context, fields)[0])
+            rebuilt, diagnostic = timed("reconstructed", lambda: reconstruct(multiscale, sam, context, fields, rgb, gsd))
+            compute["reconstructed"] += compute["multiscale"]
+            risk_final = rebuilt
+            began = time.monotonic()
+            if p["settings"]["second_pass"]:
+                extra = routed.get(risk_identity(row, p))
+                if extra is None:
+                    raise ValueError("Missing risk second pass; run infer-risk first.")
+                risk_final, rdiag = selective_geometry(rebuilt, extra[0], fast, fields, gsd, mode="split")
+                from vision.building_upgrade_geometry import add_supported, recover_courtyards
+                risk_final, adiag = add_supported(risk_final, extra[0], fields["probability"], valid, gsd)
+                risk_final, hdiag = recover_courtyards(risk_final, fields["probability"], valid, rgb, gsd,
+                                                       evidence=(extra[0], sam, context))
+                diagnostic["second_pass"] = {"geometry": rdiag, "additions": adiag,
+                                              "courtyards": hdiag, "routing": extra[1]}
+            compute["risk_refined"] = compute["reconstructed"]+time.monotonic()-began
+            candidates = dict(zip(names, (current, coverage, pix, sam, multiscale, rebuilt, risk_final)))
+            with rasterio.open(row["paths"]["labels"]) as src:
+                eligible = valid & (src.read_masks(1) > 0)
+            with rasterio.open(row["paths"]["instances"]) as src:
+                truth = src.read(1)
+            scores = {}
+            for name, ids in candidates.items():
+                scores[name] = {"sample_id": row["id"], "region": row["region"], "group": row["group"],
+                    "metrics": counts(ids, truth, eligible, gsd),
+                    "urban": {key: urban_score(ids, truth, eligible, gsd, threshold=t,
+                                                complete_only=c, core_area_m2=core)
+                              for key, t, c in (("complete50", .5, True), ("complete75", .75, True),
+                                                ("visible50", .5, False), ("visible75", .75, False))},
+                    "postprocess_seconds": compute.get(name, 0.)}
+            examples = identity_examples(risk_final, truth, fields["probability"], valid, eligible, gsd,
+                                         (pix, sam, context, rebuilt, multiscale))
+            examples = [{**e, "split": "validation", "group": row["region"]} for e in examples]
+            if a.vectors:
+                dest = out/"vectors"/f"sample-{index:04d}"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with TemporaryDirectory(prefix=".vectors-", dir=dest.parent) as temp:
+                    stage = Path(temp)/"result"
+                    stage.mkdir()
+                    diagnostic["vector_export"] = export_footprints(stage, risk_final, valid,
+                        row["paths"]["image"], probability=fields["probability"], outline_mode="orthogonal")
+                    if dest.exists():
+                        # A vector export completed before a sample checkpoint.
+                        import shutil
+                        shutil.rmtree(dest)
+                    stage.replace(dest)
+            from vision.building_identity_metrics import reference_integrity
+            source_receipt = a.dataset.parent/"sites"/row["id"]/"receipt.json"
+            source_audit = read_sealed(source_receipt)["stats"] if source_receipt.is_file() else {}
+            payload = {"records": scores, "risk": examples, "diagnostics": diagnostic,
+                       "audit": {"sample_id": row["id"], **alignment_diagnostic(fast, truth, eligible, gsd),
+                                 "reference_integrity": reference_integrity(truth, eligible),
+                                 "reference_source_dates": source_audit.get("source_dates"),
+                                 "reference_source_types": source_audit.get("source_types")},
+                       "inference": {"pix": pd, "sam": sd, "context": cd},
+                       "evaluation_seconds": time.monotonic()-start}
+            work.put(receipt_key, risk_final, payload)
+        for name, record in payload["records"].items():
+            records[name].append(record)
+        risk_examples.extend(payload["risk"])
+        diagnostics.append({"sample_id": row["id"], **payload["diagnostics"]})
+        audits.append(payload["audit"])
+        timings.append({"sample_id": row["id"], "inference": payload["inference"],
+                        "evaluation_seconds": payload["evaluation_seconds"]})
+        print(f"Upgrade evaluation {index+1}/{len(rows)}: {row['id']}", flush=True)
+    candidates = {}
+    for name, rr in records.items():
+        regions = {g: summarize_urban([r for r in rr if r["region"] == g])
+                   for g in sorted({r["region"] for r in rr})}
+        candidates[name] = {"all": summarize_urban(rr), "regions": regions, "macro": macro(regions)}
+    screens = {name: compare(candidates[name], candidates["coverage_only"])
+               for name in ("multiscale", "reconstructed", "risk_refined")}
+    report = sealed({"evaluation_sha256": identity["sha256"], "plan_sha256": p["sha256"],
+                     "scope": p["scope"], "samples": len(rows), "core_area_m2": core,
+                     "qualification": "validation_only", "test_evaluated": False, "model_promoted": False,
+                     "candidates": candidates, "screens_vs_coverage_only": screens,
+                     "risk": {k: structural_calibration(risk_examples, k, feature_names=FEATURES)
+                              for k in ("correct", "correct75")},
+                     "reference_alignment": audits, "reconstruction": diagnostics, "runtime": timings,
+                     "limitations": ["Pilot results cannot establish full-scene or independent generalization.",
+                         "MassGIS references have mixed vintages; alignment diagnostics do not prove label errors.",
+                         "Risk priorities are uncalibrated; no objects are deleted by a confidence cutoff.",
+                         "Resampling cannot invent fine detail; effective GSD and clipping are recorded."]})
+    atomic_json(out/"report.json", report)
+    print(json.dumps({"report": str(out/"report.json"), "scope": p["scope"],
+                      "screens": screens, "qualified": False}, indent=2), flush=True)
+    return report
+
+
+def main(a):
+    if a.action in ("infer", "infer-risk"):
+        if a.plan is None:
+            raise ValueError("Worker requires --plan.")
+        return infer(a) if a.action == "infer" else infer_risk(a)
+    ds, rows, p, path = plan(a)
+    scenes = PredictionCache(a.output/"cache"/"scenes")
+    cached = {name: sum(scenes.get(scene_identity(row, p, name, tag)) is not None
+                       for row in rows for tag in (("detail", "context") if name == "pix2poly" else ("detail",)))
+              for name in ("pix2poly", "sampolybuild")}
+    print(json.dumps({"plan": str(path), "scope": p["scope"], "samples": len(rows),
+                      "regions": dict(Counter(r["region"] for r in rows)),
+                      "tiles": {k: sum(r[k]["tiles"] for r in p["samples"])
+                                for k in ("pix_detail", "pix_context", "sam_detail")},
+                      "cached_scene_passes": cached,
+                      "second_pass_pixel_fraction": p["settings"]["risk_pixel_fraction"],
+                      "qualified": False}, indent=2), flush=True)
+    if a.action == "plan":
+        return
+    if a.action == "all":
+        if not a.authorized:
+            raise ValueError("Explicit authorization is required for model execution.")
+        for name in ("pix2poly", "sampolybuild"):
+            arguments = [str(Path(__file__).resolve()), "infer", "--plan", str(path), "--model", name,
+                         "--dataset", str(a.dataset), "--results", str(a.results), "--study", str(a.study),
+                         "--data", str(a.data), "--output", str(a.output), "--authorized"]
+            subprocess.run(conda_command(MODELS[name][2], arguments), cwd=ROOT, check=True)
+        if p["settings"]["second_pass"]:
+            arguments[1] = "infer-risk"
+            subprocess.run(conda_command(MODELS["sampolybuild"][2], arguments), cwd=ROOT, check=True)
+    return evaluate(a, ds, rows, p)
+
+
+def parser():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("action", choices=("plan", "all", "evaluate", "infer", "infer-risk"))
+    p.add_argument("--scope", choices=("pilot", "full"), default="pilot")
+    p.add_argument("--dataset", type=Path, default=ROOT/"data/building-urban48-development/dataset.json")
+    p.add_argument("--results", type=Path, default=ROOT/"data/building-urban48-results")
+    p.add_argument("--study", type=Path, default=ROOT/"data/building-qualification-20261128-144423")
+    p.add_argument("--data", type=Path, default=ROOT/"data")
+    p.add_argument("--output", type=Path, default=ROOT/"data/building-urban48-upgrade")
+    p.add_argument("--detail-gsd", type=float, default=.30)
+    p.add_argument("--context-gsd", type=float, default=.60)
+    p.add_argument("--sam-tile", type=int, choices=(512, 1024), default=1024)
+    p.add_argument("--sam-max-instances", type=int, default=512)
+    p.add_argument("--guided", action="store_true")
+    p.add_argument("--no-second-pass", action="store_true")
+    p.add_argument("--vectors", action="store_true")
+    p.add_argument("--authorized", action="store_true")
+    p.add_argument("--plan", type=Path)
+    p.add_argument("--model", choices=("pix2poly", "sampolybuild"), default="pix2poly")
+    return p
+
+
+if __name__ == "__main__":
+    args = parser().parse_args()
+    for key in ("dataset", "results", "study", "data", "output", "plan"):
+        if getattr(args, key) is not None:
+            setattr(args, key, getattr(args, key).resolve())
+    if not 100 <= args.sam_max_instances <= 1000:
+        raise ValueError("SAM tile capacity must be between 100 and 1000.")
+    main(args)

@@ -44,6 +44,14 @@ def run(a):
         plan48();return
     if not a.authorized:
         raise ValueError("Review imagery, reference and model permissions before --authorized.")
+    if a.action=="upgrade":
+        # The incremental path defaults to an eight-scene pilot. Full48 and
+        # large stress tests are never silently added to an iterative run.
+        subprocess.run([sys.executable,str(ROOT/"scripts/building_urban_upgrade.py"),"all",
+            "--dataset",str(a.dataset/"dataset.json"),"--results",str(a.results),
+            "--study",str(a.study),"--data",str(a.data),"--scope",a.scope,"--authorized",
+            *(["--vectors"] if a.vectors else [])],cwd=ROOT,check=True)
+        return
     if a.action in ("prepare","all") and not (a.development_admission and a.dataset.exists()):
         a.dataset.parent.mkdir(parents=True,exist_ok=True)
         a.results.parent.mkdir(parents=True,exist_ok=True)
@@ -97,7 +105,9 @@ def run(a):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action",choices=("plan","prepare","study","large","all"))
+    p.add_argument("action",choices=("plan","prepare","study","large","all","upgrade"))
+    p.add_argument("--scope",choices=("pilot","full"),default="pilot",help="Incremental upgrade scope.")
+    p.add_argument("--vectors",action="store_true",help="Export guarded footprints during incremental upgrade.")
     p.add_argument("--dataset",type=Path,default=ROOT/"data/building-urban48-development")
     p.add_argument("--results",type=Path,default=ROOT/"data/building-urban48-results")
     p.add_argument("--development",type=Path,default=ROOT/"data/building-multiregion-development/dataset.json")
