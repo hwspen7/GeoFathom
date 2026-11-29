@@ -1,0 +1,55 @@
+# Local building research workflows
+
+All commands run from the repository root. Use the existing model-specific
+Conda environments and retain all original local data. No downloaded images,
+checkpoints or generated artifacts are committed. The Windows wrapper chooses
+the environment; all Python commands can also be executed directly in the
+appropriate active environment. Model execution requires explicit authorization.
+
+Install only the data utilities in the main environment if missing:
+```powershell
+conda activate geofathom
+python -m pip install "huggingface-hub>=0.26,<2" "pycocotools>=2.0.8,<3" "pystac-client>=0.8,<1" "planetary-computer>=1,<2"
+```
+
+| Action | Python command (with relevant environment active) |
+|---|---|
+| P3 inventory | `python scripts/building_p3.py inventory` |
+| P3 image metadata | `python scripts/building_p3.py metadata` |
+| P3 label smoke | `python scripts/building_p3.py smoke` |
+| Pinned NAIP acquisition | `python scripts/building_columbus.py --output data/real-aoi/columbus-new` |
+| Checkpoint lookup | `python scripts/building_local.py checkpoints` |
+| Fast 8192 | `python scripts/building_local.py run --mode fast --size 8192 --authorized` |
+| Precision 4096 | `python scripts/building_local.py run --mode precision --size 4096 --authorized` |
+| Fast repeat | `python scripts/building_local.py repeat --mode fast --size 8192 --authorized` |
+| Precision repeat | `python scripts/building_local.py repeat --mode precision --size 1024 --authorized` |
+| Compare existing results | `python scripts/building_local.py compare --previous DIR1 --repeat DIR2` |
+| Global audit | `python scripts/building_local.py audit --size 8192` |
+
+Windows one-command examples:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Building-Local.ps1 -Action Smoke
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Building-Local.ps1 -Action Repeat -Mode Precision -Size 1024 -Authorized
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Building-Local.ps1 -Action Audit
+```
+
+The defaults refer to the existing operator study
+`data/building-qualification-20261128-144423` and
+`data/real-aoi/columbus`. Override with --study, --source, --checkpoint,
+--upstream, --results or --previous as appropriate; the PowerShell wrapper
+supports -Study, -Checkpoint and -Previous. A checkpoint must match the
+study receipt even when explicitly provided. All runs use fresh outputs.
+Repeated runs compare actual files and sealed receipts, not merely reported
+hash strings. The audit retains its existing metric-CRS requirements.
+
+P3 is pinned to abaec3f49593511f9b09988147e8efb3830a2383. The smoke action
+downloads only the three validation images and required validation annotation
+files; overlapping labels, crowd and invalid source pixels are unknown (-1).
+It saves report.json and three instance rasters. No test labels are read.
+This is a format smoke test, not a frozen holdout or proof of training disjointness.
+No CRS is invented for unreferenced imagery. The NAIP utility uses a pinned
+item and native center windows; its GeoTIFF encoding may differ from earlier
+ad hoc downloads, so its new source receipt must be used for new experiments.
+
+Existing training, study, inference, holdout, plotting and audit scripts remain
+the source of truth; these convenience commands do not replace them.

@@ -1,0 +1,65 @@
+import json
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from scripts.building_columbus import center_window
+from scripts.building_local import compare,checkpoint,ARTIFACTS
+from scripts.building_p3 import convert_labels,validation_files
+from imagery.store import file_sha256
+from vision.building_dataset import canonical_sha
+
+
+def test_p3_validation_inventory_does_not_select_test_labels():
+    entries=[SimpleNamespace(path=p,size=s) for p,s in (
+        ("data/224/annotations/buildings/CH_val.json",100),
+        ("data/224/annotations/buildings/CH_test.json",100),
+        ("data/224/annotations/buildings/val/NZ.json",200),
+        ("data/224/annotations/buildings/val/oversize.json",1024**3))]
+    assert validation_files(entries)==[entries[0].path,entries[2].path]
+
+
+def test_p3_overlap_crowd_and_nodata_are_unknown():
+    valid=np.ones((4,5),bool);valid[0,0]=False
+    a=np.zeros_like(valid);a[:2,:3]=True
+    b=np.zeros_like(valid);b[1:3,2:4]=True
+    c=np.zeros_like(valid);c[3,:]=True
+    annotations=[{"id":1,"segmentation":a},{"id":2,"segmentation":b},
+                 {"id":3,"segmentation":c,"iscrowd":1}]
+    ids,overlap=convert_labels(annotations,valid,lambda seg,h,w:seg)
+    assert ids[0,0]==ids[1,2]==-1 and overlap.sum()==1
+    assert np.all(ids[3]==-1) and ids[0,1]==1 and ids[2,3]==2
+    with pytest.raises(ValueError,match="Duplicate"):
+        convert_labels(annotations+[annotations[0]],valid,lambda seg,h,w:seg)
+
+
+def test_center_crop_preserves_native_window():
+    w=center_window(9200,11810,8192)
+    assert (w.col_off,w.row_off,w.width,w.height)==(504,1809,8192,8192)
+    with pytest.raises(ValueError):
+        center_window(100,100,101)
+
+
+def test_checkpoint_and_byte_reproducibility(tmp_path):
+    weights=tmp_path/"model.pt";weights.write_bytes(b"fixed")
+    study=tmp_path/"study";bundle=study/"unibuild-full";bundle.mkdir(parents=True)
+    model={"name":"unibuild","checkpoint_sha256":file_sha256(weights)}
+    (bundle/"manifest.json").write_text(json.dumps({"model":model}))
+    assert checkpoint(study,"fast",tmp_path)==weights.resolve()
+    def result(name,payload):
+        root=tmp_path/name;root.mkdir()
+        for k in ARTIFACTS["streaming_semantic"]:
+            (root/k).write_bytes(payload)
+        m={"mode":"streaming_semantic","model":model,"source_sha256":"source",
+           "shape":[8,8],"device":"cuda","threshold":.5,"seconds":1.,
+           "artifacts":{k:file_sha256(root/k) for k in ARTIFACTS["streaming_semantic"]}}
+        m["sha256"]=canonical_sha(m)
+        (root/"manifest.json").write_text(json.dumps(m))
+        return root
+    a=result("a",b"same");b=result("b",b"same");c=result("c",b"different")
+    assert compare(a,b)["passed"]
+    assert not compare(a,c)["passed"]
+    (b/"mask.tif").write_bytes(b"tampered")
+    with pytest.raises(ValueError,match="checksum"):
+        compare(a,b)
