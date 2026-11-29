@@ -81,7 +81,8 @@ def original_pool(a,ds,rows,p):
             raise ValueError("Frozen old bundle differs.")
         readers[name]=reader
     jobs={}
-    for row,name,tag,key,_,_,core in raw.jobs(a,rows,p):
+    raw_rows=[row for row in rows if not row.get("resolved_only",False)]
+    for row,name,tag,key,_,_,core in raw.jobs(a,raw_rows,p):
         path=raw.raw_path(a,key)
         if not path.exists():raise ValueError("Missing prior raw pool: "+str(path))
         receipt=read_sealed(path)
@@ -90,7 +91,7 @@ def original_pool(a,ds,rows,p):
     for row in rows:
         rgb,v,gsd,extent,core=raw.context(row,a.halo)
         pool=[];receipts=[]
-        for key,receipt in jobs[row["id"]]:
+        for key,receipt in jobs.get(row["id"],[]):
             if key["extent"]!=extent:raise ValueError("Raw halo extent differs.")
             pool.extend(receipt["candidates"]);receipts.append(receipt["sha256"])
         fields=u.selected_fields({**row,"roi":extent},readers["unibuild"][row["id"]][0])
@@ -149,6 +150,20 @@ def evaluate(a,ds,rows,p,model,*,capture=False):
                      "lora_evidence_only":select(pool,q,lora,v,rgb,gsd),
                      "lora_evidence_and_proposals":select(combined,q,lora,v,rgb,gsd),
                      "lora_and_overlap_repairs":select(combined+repair,q,lora,v,rgb,gsd)}
+        reconstructed=[];joint=[];geometry_info=None;geometry_pool=None
+        if a.reconstruct:
+            from vision.building_vector_reconstruction import reconstruction
+            from vision.building_identity_reconstruction import choose,shared_wall_alternatives
+            # Start from the stronger old-family pool; weak LoRA remains evidence.
+            reconstructed,detail=reconstruction(pool,q,lora,v,rgb,gsd)
+            geometry_pool=pool+reconstructed
+            candidates,wall_info=shared_wall_alternatives(geometry_pool,q,lora,fields["boundary"],v,rgb)
+            joint,limits=append_unique(geometry_pool,candidates,v.shape,96)
+            geometry_info={"vector":detail,"shared_wall":wall_info,"shared_wall_limits":limits,"joint_count":len(joint)}
+            predictions["identity_selector_only"]=choose(pool,q,lora,v,rgb,gsd)
+            predictions["native_vector_reconstruction"]=choose(geometry_pool,q,lora,v,rgb,gsd)
+            geometry_pool=geometry_pool+joint
+            predictions["joint_identity_reconstruction"]=choose(geometry_pool,q,lora,v,rgb,gsd)
         # Reference read happens after every prediction is frozen.
         cut=u.roi_slice(core);core_valid=v[cut]
         with rasterio.open(row["paths"]["labels"]) as src:
@@ -165,7 +180,13 @@ def evaluate(a,ds,rows,p,model,*,capture=False):
                 "core50":urban_score(pred,truth,eligible,gsd,threshold=.5,core_area_m2=area),
                 "core75":urban_score(pred,truth,eligible,gsd,core_area_m2=area),
                 "semantic_boundary":boundary_scores(pred>0,truth>0,eligible),"selection":info}
+        if a.reconstruct:
+            from scripts.building_geometry_diagnostics import diagnose,export_vectors
+            geometry_info.update(diagnose(pool,reconstructed,joint,geometry_pool,predictions,truth,eligible,core_valid,core,gsd,area))
+            geometry_info["vector_artifact"]=export_vectors(a.output,row,extent,core,geometry_pool,predictions["joint_identity_reconstruction"],core_valid)
         record={"sample":row["id"],"region":row["region"],"group":row["group"],"extent":extent,
+                "pool_kind":"resolved_only" if row.get("resolved_only") else "raw_and_resolved",
+                "reconstruction":geometry_info,
                 "core":core,"old_raw_receipts":receipts,"lora_cache_identity":key,
                 "lora_cache_receipt":read_sealed(cache.path(key)/"receipt.json")["sha256"],
                 "proposals":proposal_stats,"repairs":{**repair_stats,"limits":limits,"accepted":len(repair)},
@@ -206,6 +227,9 @@ def summary(rows):
 
 def main(a):
     ds,rows,p=u.verify_plan(a)
+    if a.suite:
+        from scripts.building_geometry_diagnostics import suite_rows
+        rows=suite_rows(a,ds,p,rows)
     if ds["definition"]["provenance"].get("development_only") is not True or not rows or any(r["split"]!="validation" for r in rows):
         raise ValueError("Use development ROIs only.")
     if any("roi" not in r for r in rows):raise ValueError("Current experiment requires bounded cached ROIs, not full scenes.")
@@ -229,11 +253,14 @@ def main(a):
     if a.action=="all" and not a.authorized:raise ValueError("Explicit --authorized required.")
     results,cache_stats=evaluate(a,ds,rows,p,model,capture=a.action=="all")
     if _identity(MODEL)!=model:raise ValueError("LoRA identity changed.")
-    implementation=u.hashes(EVAL_FILES)
+    implementation=u.hashes(EVAL_FILES+(("vision/building_vector_reconstruction.py","vision/building_identity_reconstruction.py",
+        "scripts/building_geometry_diagnostics.py","vision/building_accuracy.py") if a.reconstruct else ()))
     report=sealed({"schema":"four-model-development-1","dataset":ds["fingerprint"],"parent_plan":p["sha256"],
         "selection_sha256":selection["sha256"],"models":{**p["models"],"lora":model},
         "implementation":implementation,"policy":POLICY,"samples":results,"aggregate":summary(results),
-        "cache_stats":cache_stats,"test_evaluated":False,"qualified":False,"model_promoted":False,
+        "cache_stats":cache_stats,"reconstruction_enabled":a.reconstruct,"suite":a.suite,
+        "stratified_aggregate":{kind:summary([row for row in results if row["pool_kind"]==kind]) for kind in sorted({row["pool_kind"] for row in results})},
+        "test_evaluated":False,"qualified":False,"model_promoted":False,
         "limitations":["ROI/context study, not full-scene certification.","Oracle relaxes mutual overlap.",
                        "LoRA proposals are dense partitions, not native detector instances.",
                        "Local reliability is heuristic, not independently calibrated.",
@@ -253,6 +280,8 @@ if __name__=="__main__":
         p.add_argument("--"+k,type=Path,default=default)
     p.add_argument("--halo",type=int,default=96)
     p.add_argument("--small-pass",action="store_true")
+    p.add_argument("--reconstruct",action="store_true",help="Native image graph cut, continuous vector fitting, shared-wall reconstruction and identity selection.")
+    p.add_argument("--suite",action="store_true",help="Also run fixed eight-scene resolved-cache pilot; no old external inference.")
     p.add_argument("--max-lora-tiles",type=int,default=64)
     p.add_argument("--authorized",action="store_true")
     a=p.parse_args()
