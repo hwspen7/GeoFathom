@@ -14,7 +14,7 @@ SITES=(
     ("residential-salem","north-shore","residential",-70.912,42.527,19,1024),
     ("dense-west-end","boston","dense",-71.068,42.3658,19,1024),
     ("dense-south-boston","boston","dense",-71.038,42.335,19,1024),
-    ("dense-east-boston","boston","dense",-71.027,42.375,20,1024),
+    ("dense-east-boston","boston","dense",-71.043,42.381,19,1024),
     ("dense-revere","north-shore","dense",-71.01,42.408,19,1024),
     ("dense-lynn","north-shore","dense",-70.953,42.463,19,1024),
     ("dense-malden","boston","dense",-71.06,42.427,19,1024),
@@ -97,3 +97,9 @@ SITES=(
     ("background-franklin-park","boston","background",-71.097,42.301,19,1024),
     ("background-blue-hills","south-shore","background",-71.1,42.211,19,1024),
 )
+
+# Matched geographic windows at higher tile LOD: full-size native-grid
+# stress tests, separate from the <=2048 validation interface.
+LARGE_SCENES={"transport-logan":8192,"sports-gillette":4096,
+              "industrial-devens":4096,"hospital-longwood":4096,
+              "campus-umass-amherst":4096,"sports-bcec":4096}

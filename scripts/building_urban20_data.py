@@ -71,7 +71,7 @@ def source_metadata():
     labels=request_json(LABELS,{"f":"json"})
     tile=imagery["tileInfo"]
     if (tile["rows"]!=256 or tile["cols"]!=256
-            or tile["spatialReference"].get("latestWkid",tile["spatialReference"]["wkid"]) not in (3857,102100)
+            or tile["spatialReference"].get("latestWkid",tile["spatialReference"].get("wkid")) not in (3857,102100)
             or not imagery.get("exportTilesAllowed")
             or labels["geometryType"]!="esriGeometryPolygon"
             or labels["objectIdField"]!="OBJECTID"):
@@ -80,7 +80,7 @@ def source_metadata():
     if edit is None:
         raise ValueError("Building layer must expose a version/edit date.")
     resolutions={int(x["level"]):float(x["resolution"]) for x in tile["lods"]}
-    if any(z not in resolutions or not math.isfinite(resolutions[z]) or resolutions[z]<=0 for z in (18,19)):
+    if any(z not in resolutions or not math.isfinite(resolutions[z]) or resolutions[z]<=0 for z in (17,18,19,20)):
         raise ValueError("Official tile resolution unavailable.")
     return {"imagery_url":IMAGERY,"labels_url":LABELS,"imagery_item":imagery.get("serviceItemId"),
             "label_item":labels.get("serviceItemId"),"label_last_edit_date":edit,
@@ -91,7 +91,7 @@ def source_metadata():
 
 def window_for(site,metadata):
     name,region,kind,lon,lat,z,size=site
-    if size not in (1024,2048) or z not in (18,19):
+    if size not in (1024,2048) or z not in (17,18,19,20):
         raise ValueError("Unsupported urban chip plan.")
     res=metadata["resolutions"][str(z)];ox,oy=metadata["origin"]
     x,y=TRANSFORM.transform(lon,lat,errcheck=True)
@@ -108,7 +108,8 @@ def window_for(site,metadata):
 def nonoverlap(windows):
     for i,a in enumerate(windows):
         for b in windows[i+1:]:
-            if box(*a["bounds"]).intersection(box(*b["bounds"])).area>1e-6:
+            x0,y0,x1,y1=a["bounds"];u0,v0,u1,v1=b["bounds"]
+            if min(x1,u1)-max(x0,u0)>1e-5 and min(y1,v1)-max(y0,v0)>1e-5:
                 raise ValueError("Overlapping planned urban windows: "+a["id"]+" / "+b["id"])
 
 
@@ -321,22 +322,34 @@ def screening(receipts):
             "checks":checks,"coverage_screen_passed":all(checks.values())}
 
 
-def prepare(a):
+def prepare(a,*,sites_spec=SITES,screen=screening,extra_plan=None):
     if not a.authorized:
         raise ValueError("Review source usage conditions before --authorized.")
-    old=load_dataset(a.development);metadata=source_metadata()
-    windows=[window_for(site,metadata) for site in SITES]
+    old=load_dataset(a.development)
+    if a.output.exists():
+        ds=load_dataset(a.output/"dataset.json");r=read_sealed(a.output/"coverage.json")
+        frozen=read_sealed(a.output/"plan.json")
+        if (frozen["old_dataset"]!=old["fingerprint"] or frozen.get("extra_plan")!=extra_plan
+                or r["plan_sha256"]!=frozen["sha256"] or r["dataset_fingerprint"]!=ds["fingerprint"]):
+            raise ValueError("Completed urban dataset identity differs.")
+        expected=[window_for(site,frozen["sources"]) for site in sites_spec]
+        if frozen["windows"]!=expected:
+            raise ValueError("Completed urban scene plan differs.")
+        for w in expected:
+            receipt=verify_site(a.output/"sites"/w["id"],frozen["sha256"],w)
+            if ds["definition"]["provenance"]["scene_receipts"][w["id"]]!=receipt["sha256"]:
+                raise ValueError("Completed urban scene receipt differs.")
+        print(json.dumps({"dataset":str(a.output/"dataset.json"),"coverage":str(a.output/"coverage.json"),
+                          "coverage_screen_passed":r["coverage_screen_passed"],"reused":True},indent=2))
+        return
+    metadata=source_metadata()
+    windows=[window_for(site,metadata) for site in sites_spec]
     nonoverlap(windows)
-    plan=sealed({"schema":"geofathom-urban20-source-plan-1","old_dataset":old["fingerprint"],
+    plan=sealed({"extra_plan":extra_plan,"schema":"geofathom-urban20-source-plan-1","old_dataset":old["fingerprint"],
         "sources":metadata,"windows":windows,"selection":"fixed manually targeted urban scene windows; no prediction-based filtering",
         "code_sha256":canonical_sha({name:file_sha256(ROOT/name) for name in (
             "scripts/building_urban20_data.py","scripts/building_urban20_sources.py",
             "vision/building_urban_metrics.py","vision/building_urban_fusion.py")})})
-    if a.output.exists():
-        ds=load_dataset(a.output/"dataset.json");r=read_sealed(a.output/"coverage.json")
-        if r["plan_sha256"]!=plan["sha256"] or r["dataset_fingerprint"]!=ds["fingerprint"]:
-            raise ValueError("Completed urban dataset identity differs; preserve the old snapshot.")
-        print(json.dumps(r,indent=2));return
     work=a.output.with_name(a.output.name+".work");work.mkdir(parents=True,exist_ok=True)
     path=work/"plan.json"
     if path.exists():
@@ -358,7 +371,7 @@ def prepare(a):
         print(f"Verified {w['id']}: {receipts[-1]['stats']['core_complete']} complete core references",flush=True)
     if source_metadata()!=metadata:
         raise ValueError("Public source metadata changed during acquisition.")
-    coverage=screening(receipts)
+    coverage=screen(receipts)
     a.output.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(prefix=".urban20-",dir=a.output.parent) as temp:
         stage=Path(temp)/"result";stage.mkdir();rows=[]

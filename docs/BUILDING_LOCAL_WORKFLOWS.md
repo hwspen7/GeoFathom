@@ -408,3 +408,32 @@ and explicit background evidence/noninferiority checks. A missing true
 background scene prevents promotion screening, rather than implying a pass.
 No policy is promoted automatically; independent geographically diverse
 holdout data remain necessary.
+
+
+### Urban96 one-command development workflow
+
+```powershell
+python scripts/building_urban96.py all --authorized
+```
+
+The fixed 96 MassGIS candidate windows cover 11 scene intentions and multiple
+Massachusetts regions. The standard accuracy study uses real rendered imagery
+at LOD17–20, 1024/2048 pixels, including wider geographic views for large
+facilities. This does not claim native source resolution. Actual area coverage
+and label provenance are audited before inference. The stronger planning
+targets (10,000 complete >=20m2 references, 1,000 >=500m2, 300 >=2000m2,
+80 >=10000m2, 200 core courtyard buildings) are not guaranteed by site count.
+If the gate fails, the report is preserved and inference stops. Review data
+and revise prospective sampling rather than silently reducing targets.
+
+After the 14-policy three-model accuracy study, six matched-extent higher-LOD
+4096/8192-pixel scenes exercise existing UniBuild semantic and Pix2Poly global
+instance/vector streaming. This is a separate operator stress study, not
+three-model large-scene accuracy validation. Per-scene completed outputs and
+verified prediction caches are reused. Interrupted individual large scene
+streaming runs restart that scene. All commands require local checkpoints,
+existing Conda environments and sufficient disk. `plan` retrieves metadata
+and prints tile/pixel/model-window budgets without downloads; `prepare`,
+`study`, and `large` run individual phases. The source is spring leaf-off
+imagery with mixed-vintage roofprint/footprint references; no human review,
+independent global validation or seasonal robustness is implied.
