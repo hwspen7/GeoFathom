@@ -1,5 +1,6 @@
 """Explicit raw candidate capture + offline ceiling diagnosis on frozen Urban48 plans."""
 import argparse
+import ast
 import json
 import os
 from pathlib import Path
@@ -23,13 +24,24 @@ from vision.building_external import windows
 from vision.building_dataset import canonical_sha
 from imagery.store import file_sha256
 
-RAW_FILES=("scripts/building_candidate_study.py","scripts/building_raw_candidate_adapter.py",
-           "scripts/building_raw_sam_worker.py","vision/building_candidate_pool.py",
+RAW_FILES=("scripts/building_raw_candidate_adapter.py",
+           "scripts/building_raw_sam_worker.py",
            "scripts/building_external_predict.py","vision/building_pix2poly.py",
            "vision/building_scale_adaptive.py")
 EVAL_FILES=("vision/building_candidate_pool.py","vision/building_candidate_quality.py",
             "vision/building_upgrade_audit.py","vision/building_urban_metrics.py",
             "scripts/building_candidate_study.py")
+
+
+def raw_adapter_hash():
+    # Geometry/evaluation edits do not invalidate raw neural capture.
+    sources={"scripts/building_candidate_study.py":{"context","capture","sam_batch"},
+             "vision/building_candidate_pool.py":{"encode_mask","decode_mask","candidate","records_to_candidates","mask","window"}}
+    material={}
+    for path,names in sources.items():
+        tree=ast.parse((ROOT/path).read_text(encoding="utf-8"))
+        material[path]={node.name:ast.dump(node,include_attributes=False) for node in tree.body if getattr(node,"name",None) in names}
+    return canonical_sha({"files":u.hashes(RAW_FILES),"functions":material})
 
 
 def context(row,halo):
@@ -49,7 +61,7 @@ def jobs(a,rows,p):
             key=u.scene_identity(row,p,name,tag)
             layout=u.physical_plan(v.shape,gsd,key["target_gsd_m"],size=key["tile_size"],stride=key["stride"])
             identity={"schema":"raw-candidate-pool-1","source":row["image_sha256"],"extent":extent,
-                "layout":layout,"model":key["model"],"adapter":u.hashes(RAW_FILES),"tag":tag}
+                "layout":layout,"model":key["model"],"adapter":raw_adapter_hash(),"tag":tag}
             yield row,name,tag,identity,rgb,v,core
 
 
@@ -59,6 +71,9 @@ def raw_path(a,key):
 
 def capture(a,rows,p):
     if not a.authorized:raise ValueError("Explicit authorization required.")
+    jobs_list=list(jobs(a,rows,p))
+    if sum(key["layout"]["tiles"] for _,_,_,key,*_ in jobs_list)>a.max_tiles:
+        raise ValueError("Raw capture exceeds explicit tile budget.")
     import torch
     from scripts.building_raw_candidate_adapter import raw_pix_loader,safe_load
     from vision.building_external import upstream_identity
@@ -73,7 +88,7 @@ def capture(a,rows,p):
     torch.backends.cudnn.benchmark=False
     predict=None
     tile_root=a.output/"raw-candidate-tiles"
-    for row,model,tag,key,rgb,v,core in jobs(a,rows,p):
+    for row,model,tag,key,rgb,v,core in jobs_list:
         if model!=name:continue
         path=raw_path(a,key)
         if path.exists():
@@ -176,6 +191,8 @@ def evaluate(a,ds,rows,p,*,raw=False):
     readers={name:u.read_bundle(a.results/name,ds,lazy=True)[2] for name in u.MODELS}
     cache=PredictionCache(a.output/"cache"/"scenes")
     quality=read_sealed(a.quality) if a.quality else None
+    if quality is not None and any(row["region"] in quality["regions"] for row in rows):
+        raise ValueError("Learned quality evaluation requires regions not used in its fit.")
     result=[];training=[]
     raw_jobs={}
     if raw:
@@ -218,6 +235,9 @@ def evaluate(a,ds,rows,p,*,raw=False):
         audit=alignment_diagnostic(fast,truth,eligible,gsd)
         source_receipt=a.dataset.parent/"sites"/row["id"].removeprefix("massgis2025-")/"receipt.json"
         stats=read_sealed(source_receipt)["stats"] if source_receipt.exists() else {}
+        from vision.building_identity_metrics import reference_integrity
+        audit["reference_integrity"]=reference_integrity(truth,eligible)
+        audit["model_alignment"]={name:alignment_diagnostic(pred,truth,eligible,gsd) for _,name,pred in views}
         audit["source_dates"]=stats.get("source_dates")
         audit["source_types"]=stats.get("source_types")
         audit["manual_temporal_and_footprint_review_required"]=True
@@ -261,12 +281,16 @@ def main(a):
                 seen.add(sample["sample"])
             rows.extend(report["training"])
         model=fit_quality(rows)
+        model=sealed({**{k:v for k,v in model.items() if k!="sha256"},
+                     "dataset":reports[0]["dataset"],"training_reports":[r["sha256"] for r in reports]})
         if not model["development_supported"]:raise ValueError("Quality learner did not improve held-region Brier score.")
         dest=a.output/"candidate-quality"/model["sha256"]/"model.json"
         u.atomic_json(dest,model);print(json.dumps({"model":str(dest),"oof_brier":model["oof_brier"]}),flush=True)
         return
     if not a.plan:raise ValueError("Explicit frozen --plan required.")
     ds,rows,p=u.verify_plan(a)
+    if ds["definition"]["provenance"].get("development_only") is not True:
+        raise ValueError("Candidate diagnostics require development data.")
     if a.action=="cached":return evaluate(a,ds,rows,p)
     if a.action=="evaluate":return evaluate(a,ds,rows,p,raw=True)
     if a.action=="capture":return capture(a,rows,p)

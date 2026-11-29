@@ -51,14 +51,11 @@ def raw_pix_loader(checkpoint,device,variant="inria",encoder_cache=False):
     data=torch.load(str(checkpoint),map_location="cpu",weights_only=True)
     model.load_state_dict(data["state_dict"],strict=True)
     def predict(rgb):
-        from shapely.geometry import Polygon
         size=224;tiles=windows(rgb.shape[:2],size,168)
-        # Assign each polygon to the tile whose center is nearest its centroid.
-        # Retain boundary truncation as a diagnostic limitation, not an oracle.
-        centers=np.asarray([(y+h/2,x+w/2) for y,x,h,w in tiles])
+        # Keep every raw polygon; ownership is decided downstream.
         result=[]
         with torch.inference_mode():
-            for index,(y,x,h,w) in enumerate(tiles):
+            for y,x,h,w in tiles:
                 patch=np.zeros((size,size,3),np.uint8);patch[:h,:w]=rgb[y:y+h,x:x+w]
                 tensor=torch.from_numpy(patch.transpose(2,0,1).copy())[None].to(device).float()/255.
                 with (cached_encoder(model,tensor) if encoder_cache else nullcontext()):
@@ -137,7 +134,7 @@ def raw_sam_predict(checkpoint,root,rows,stage,score_threshold,*,max_instances=N
         infer_auto.PLRunner=original
     path=work/"whumix_auto"/"results.json"
     known={f"{r['index']:06d}" for r in rows}
-    data=verified_sam_results(path,known,processed,counts[0])
+    verified_sam_results(path,known,processed,counts[0])
     if set(raw)!=known:raise ValueError("Raw SAM coverage differs.")
     return {r["index"]:raw[f"{r['index']:06d}"] for r in rows}
 
