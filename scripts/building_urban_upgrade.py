@@ -313,7 +313,7 @@ def plan(a):
                                background=row["id"].endswith("background-worcester-park"))
             else:
                 found=reference_roi_for_row(row,gsd,fields["valid"],courtyard=profile in ("courtyard","courtyard-legacy"),
-                                          background="background-" in row["id"],legacy_holes=profile=="courtyard-legacy")
+                                          background="background-" in row["id"],legacy_holes=profile!="courtyard")
                 if found is None:
                     if profile in ("courtyard","courtyard-legacy"):
                         continue
@@ -640,7 +640,7 @@ def evaluate(a, ds, rows, p):
     from vision.building_scale_adaptive import fuse_scales
     from vision.building_urban_fusion import recover_coverage
     from vision.building_object_competition import compete, refine_objects
-    from vision.building_local_reconstruction import local_reconstruct
+    from vision.building_local_reconstruction import local_reconstruct, optimize_local_geometry
 
     models, readers = {}, {}
     for name in MODELS:
@@ -747,7 +747,7 @@ def evaluate(a, ds, rows, p):
             diagnostic["object_competition"]=object_diag
             diagnostic["object_refinement"]=refine_diag
             local,local_diag=timed("local_reconstruction",lambda:local_reconstruct(objects,views,fields,rgb,gsd,view_scales=scale_views))
-            local_boundary,local_court,local_refine=timed("local_courtyard",lambda:refine_objects(local,views,fields,rgb,gsd))
+            local_boundary,local_court,local_refine=timed("local_courtyard",lambda:optimize_local_geometry(local,views,fields,rgb,gsd))
             diagnostic["local_reconstruction"]=local_diag
             diagnostic["local_refinement"]=local_refine
             candidates = dict(zip(names, (current, coverage, pix, sam, context, multiscale, rebuilt, risk_final, guarded,

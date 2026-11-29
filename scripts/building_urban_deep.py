@@ -35,7 +35,8 @@ POLICIES = {f"iou{overlap:.2f}-court{area}": {"context_min_iou": overlap, "court
 def configuration(a):
     return {"detail_gsd_m": a.detail_gsd, "context_gsd_m": a.context_gsd, "sam_tile": 1024,
             "sam_max_instances": 512, "risk_gsd_m": .20, "risk_pixel_fraction": .25,
-            "risk_max_regions": 64, "guided": False, "second_pass": not a.no_second_pass}
+            "risk_max_regions": 64, "guided": False, "second_pass": not a.no_second_pass,
+            **({"object_reconstruction":True} if getattr(a,"object_reconstruction",False) else {})}
 
 
 def models(a):
@@ -351,7 +352,8 @@ def large(a, *, frozen=None):
         start = time.monotonic()
         diagnostic = fuse_disk(a.source, stages["probability"], stages["pix2poly-detail"],
             stages["sampolybuild-detail"], stages["pix2poly-context"], dest/"instances.tif", temp, gsd,
-            risk=risk_path, policy=policy, router=router)
+            risk=risk_path, policy=policy, router=router,
+            object_reconstruction=settings.get("object_reconstruction",False))
         geometry = None
         if a.vectors:
             from vision.building_stream_vectors import export_stream_vectors
@@ -636,6 +638,7 @@ def parser():
         p.add_argument("--"+name, type=Path, default=default)
     p.add_argument("--plans", type=Path, nargs="+")
     p.add_argument("--detail-gsd", type=float, default=.30)
+    p.add_argument("--object-reconstruction",action="store_true",help="Opt in to bounded local object reconstruction in disk-backed fusion.")
     p.add_argument("--context-gsd", type=float, default=.60)
     p.add_argument("--model", choices=tuple(MODELS), default="pix2poly")
     p.add_argument("--tag", choices=("detail", "context"), default="detail")

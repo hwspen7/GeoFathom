@@ -146,7 +146,7 @@ def local_reconstruct(incumbent, views, fields, rgb, gsd, *, view_scales=None,
     edge=v&~ndi.binary_erosion(v,border_value=0)
     original_boxes=ndi.find_objects(base)
     live_boxes={i:w for i,w in enumerate(original_boxes,1) if w is not None}
-    proposals=[]
+    proposals=[];oversize_source_groups=0
     # Generate local groups using strong associations, and include isolated
     # candidate objects. Re-check ALL weak overlaps against the live partition.
     for name,source in arrays.items():
@@ -155,6 +155,11 @@ def local_reconstruct(incumbent, views, fields, rgb, gsd, *, view_scales=None,
             seen.update(ids)
             if len(ids)<=max_objects:
                 proposals.append((name,ids))
+            else:
+                # Keep individual complete proposals; live ownership closure
+                # still prevents a partial edit of a large incumbent.
+                oversize_source_groups+=1
+                proposals.extend((name,(j,)) for j in ids)
         proposals.extend((name,(j,)) for j,w in enumerate(boxes[name],1) if w is not None and j not in seen)
     # Deterministic bounded priority: larger support first within equal groups.
     proposals.sort(key=lambda item:(len(item[1]),item[0],item[1]))
@@ -240,5 +245,119 @@ def local_reconstruct(incumbent, views, fields, rgb, gsd, *, view_scales=None,
     checked(result,p,v,gsd)
     return result,{"proposals":len(proposals),"visited":visited,"deferred_budget":deferred,
                    "accepted":dict(accept),"rejected":dict(reject),"selected_sources":dict(chosen),
+                   "oversize_source_groups_decomposed":oversize_source_groups,
                    "input_rejections":filtered,"transactions":events,"reference_labels_used":False,
                    "qualified":False}
+
+
+
+def optimize_local_geometry(ids, views, fields, rgb, gsd, *, max_pixels=262144,
+                            minimum_hole_m2=2.):
+    """Bounded boundary search and family-local enclosed-hole proposals.
+
+    Geometry changes use raw semantic and image evidence, never labels.
+    A hole from two resolutions of the same family is only one vote.
+    """
+    p,v=fields["probability"],fields["valid"]
+    checked(ids,p,v,gsd)
+    if rgb.shape!=(*v.shape,3) or rgb.dtype!=np.uint8 or minimum_hole_m2<=0:
+        raise ValueError("Invalid local geometry fields.")
+    result=compact(ids);original=result.copy()
+    gray=rgb.astype(np.float32).mean(2)/255.
+    grad=np.clip(np.hypot(ndi.sobel(gray,axis=0),ndi.sobel(gray,axis=1))/2.,0,1)
+    edge=v&~ndi.binary_erosion(v,border_value=0)
+    radius=min(3,max(1,int(np.ceil(.6/min(gsd)))))
+    bd=Counter()
+    def energy(mask,q,g):
+        outer=mask&~ndi.binary_erosion(mask)
+        return float((2*q[mask]-1).sum())+.25*float(g[outer].sum())
+    for j,w0 in enumerate(ndi.find_objects(original),1):
+        if w0 is None:
+            continue
+        w=region_box([w0],v.shape,pad=radius+3)
+        if np.prod([z.stop-z.start for z in w])>max_pixels:
+            bd["budget"]+=1;continue
+        old=result[w]==j
+        if (old&edge[w]).any():
+            bd["cut"]+=1;continue
+        others=(result[w]>0)&~old
+        band=ndi.binary_dilation(old,iterations=radius)&v[w]&~others&~hole_mask(old)
+        inner=ndi.binary_erosion(old,iterations=radius)
+        q=p[w];g=grad[w]
+        baseline=energy(old,q,g);best=old;gain=0.
+        for threshold in (.35,.50,.65,.80):
+            new=(inner|(band&(q>=threshold)))&~others
+            if ((new|old)&edge[w]).any() or topology(new)!=topology(old):
+                continue
+            if local_iou(new,old)<.88 or (new^old).sum()>.12*old.sum():
+                continue
+            # Preserve every old hole pixel, not merely the number of holes.
+            if np.any(new&hole_mask(old)):
+                continue
+            semantic=float((2*q[new&~old]-1).sum()-(2*q[old&~new]-1).sum())
+            improvement=energy(new,q,g)-baseline
+            if semantic>=0 and improvement>gain+1e-6:
+                best=new;gain=improvement
+        if gain>0:
+            result[w][old]=0;result[w][best]=j;bd["accepted"]+=1
+        else:
+            bd["retained"]+=1
+    boundary=result.copy()
+    arrays={};boxes={};families={}
+    for name,(family,source) in views.items():
+        checked(source,p,v,gsd)
+        arrays[name]=compact(source);boxes[name]=ndi.find_objects(arrays[name]);families[name]=family
+    minimum=max(9,int(np.ceil(minimum_hole_m2/(gsd[0]*gsd[1]))))
+    court=Counter()
+    for j,w0 in enumerate(ndi.find_objects(boundary),1):
+        if w0 is None:
+            continue
+        w=region_box([w0],v.shape,pad=3)
+        if np.prod([z.stop-z.start for z in w])>max_pixels:
+            court["budget"]+=1;continue
+        old=result[w]==j
+        if (old&edge[w]).any():
+            court["cut"]+=1;continue
+        evidence=local_views(arrays,families,boxes,w,old,limit=12)
+        family_holes={}
+        for family,alternatives in evidence.items():
+            holes=np.zeros(old.shape,bool)
+            for alt in alternatives:
+                for k in range(1,int(alt.max())+1):
+                    obj=alt==k
+                    if local_iou(obj,old)<.40:
+                        continue
+                    holes|=hole_mask(obj)
+            family_holes[family]=holes
+        votes=np.zeros(old.shape,np.uint8)
+        for h in family_holes.values():
+            votes+=h
+        # Propose both semantic holes and corroborated instance holes; require
+        # observed enclosure and a roof ring. Do not fill existing holes.
+        interior=ndi.binary_erosion(old)&v[w]
+        labels,n=ndi.label(interior&((p[w]<=.20)|((votes>=2)&(p[w]<=.40))))
+        for k in range(1,n+1):
+            h=labels==k
+            if h.sum()<minimum:
+                continue
+            court["candidates"]+=1
+            ring=ndi.binary_dilation(h,iterations=2)&old&~h
+            opened=old&~h
+            count=sum(float(a[h].mean())>=.80 for a in family_holes.values())
+            if (not ring.any() or topology(opened)!=(topology(old)[0],topology(old)[1]+1)
+                or h.sum()>.35*old.sum() or np.any(ndi.binary_dilation(h)&~v[w])
+                or float(p[w][ring].mean())<.65):
+                court["topology_or_support"]+=1;continue
+            colors=rgb[w].astype(np.float32)/255.
+            inner=np.median(colors[h],axis=0);outer=np.median(colors[ring],axis=0)
+            chroma=lambda x:x/max(.03,float(x.sum()))
+            contrast=float(np.linalg.norm(inner-outer))
+            chromatic=float(np.linalg.norm(chroma(inner)-chroma(outer)))
+            ratio=inner/np.maximum(outer,.03)
+            shadow=inner.mean()<.75*outer.mean() and np.std(ratio)/max(.03,float(ratio.mean()))<=.15 and chromatic<.06
+            if (shadow and count<2) or not (count>=2 or (chromatic>=.06 and contrast>=.12 and float(p[w][h].mean())<=.20)):
+                court["shadow_or_evidence"]+=1;continue
+            result[w][h]=0;old=opened;court["recovered"]+=1;court["removed_pixels"]+=int(h.sum())
+    checked(result,p,v,gsd)
+    return boundary,compact(result),{"boundary":dict(bd),"courtyards":dict(court),
+                                     "reference_labels_used":False,"qualified":False}

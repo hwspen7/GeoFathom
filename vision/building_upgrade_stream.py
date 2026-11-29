@@ -151,7 +151,8 @@ def object_index(path, maximum_objects=500000):
 
 
 def fuse_disk(source, probability, pix, sam, context, destination, scratch, gsd, *,
-              risk=None, policy=None, router=None, size=1024, stride=768, halo=128):
+              risk=None, policy=None, router=None, size=1024, stride=768, halo=128,
+              object_reconstruction=False):
     """Complete reconstruction on bounded whole-object halos, then global IDs.
 
     Every neural stage is already on the native grid. Complete source object
@@ -162,7 +163,9 @@ def fuse_disk(source, probability, pix, sam, context, destination, scratch, gsd,
     indices = [object_index(p) for p in paths]
     statistics = {"windows": 0, "expanded_windows": 0, "oversized_object_references": 0,
                   "courtyards_recovered": 0, "shadow_rejected": 0,
-                  "maximum_window_pixels": 0, "full_scene_array_allocated": False}
+                  "maximum_window_pixels": 0, "full_scene_array_allocated": False,
+                  "object_reconstruction_enabled":bool(object_reconstruction), "object_transactions":0,
+                  "local_courtyards_recovered":0}
     with ExitStack() as stack:
         stack.enter_context(rasterio.Env(GDAL_CACHEMAX=64*1024**2))
         image = stack.enter_context(rasterio.open(source))
@@ -226,6 +229,19 @@ def fuse_disk(source, probability, pix, sam, context, destination, scratch, gsd,
                     fast = separate_components(valid & (p >= .5), np.maximum(p, 0), seed_distance=6, graph=True).astype(np.int32)
                     ids = selective_geometry(ids, arrays[3], fast, fields, gsd, mode="split")[0]
                     ids = add_supported(ids, arrays[3], p, valid, gsd)[0]
+            if object_reconstruction and not deferred and ids.any():
+                from .building_local_reconstruction import local_reconstruct, optimize_local_geometry
+                from .building_instances import separate_components
+                fields={"probability":p,"valid":valid}
+                fast=separate_components(valid&(p>=.5),np.maximum(p,0),seed_distance=6,graph=True).astype(np.int32)
+                views={"pix":("pix",arrays[0]),"sam":("sam",arrays[1]),
+                       "context":("pix",arrays[2]),"semantic":("semantic",fast)}
+                if len(arrays)==4:
+                    views["risk"]=("sam",arrays[3])
+                ids,diag=local_reconstruct(ids,views,fields,rgb,gsd,max_transactions=256)
+                _,ids,geo=optimize_local_geometry(ids,views,fields,rgb,gsd)
+                statistics["object_transactions"]+=sum(diag["accepted"].values())
+                statistics["local_courtyards_recovered"]+=geo["courtyards"].get("recovered",0)
             y, x, h, w = crop
             return compact(ids[y:y+h, x:x+w])
 
