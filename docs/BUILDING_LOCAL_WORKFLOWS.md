@@ -252,3 +252,28 @@ sheets. Density is a reference-label proxy, not a verified urban classification;
 review imagery and annotation completeness before constructing a separate
 urban-focused development set. No prior predictions or reports are altered,
 no test scores are read, and no model is promoted.
+
+
+### Physical-scale and instance-integrity pilot
+
+```powershell
+python scripts/building_scale_pilot.py plan
+python scripts/building_scale_pilot.py all --authorized
+```
+
+The deterministic pilot selects at most four existing validation chips per
+region (density-stratified, not prediction-selected). It reuses the complete
+UniBuild/Pix2Poly/SAMPolyBuild bundles and runs only Pix2Poly at native,
+0.15 m and 0.30 m target GSD with the existing pinned checkpoint. Actual
+effective scale, clipping limits and original native grids are recorded;
+unknown GSD falls back to native scale. Weighted anti-aliased RGB resampling
+and nearest pixel-centre ID mapping preserve support, with cross-window
+graph stitching. A native crop cannot supply context outside its boundaries.
+The comparison evaluates 13 fixed policies including bidirectional consensus,
+supported multiscale additions and vector-seeded instance separation.
+It reports legacy connected-polygon scores plus independent one-to-one
+ID-level IoU matching and complete-reference-only diagnostics. Neither
+changes the original evaluation. Region-held-out risk and routing are
+diagnostic, never deployment qualification. Per-scale predictions are
+sealed and reused after interruption. The original 419-image report and
+all model bundles remain unchanged.
