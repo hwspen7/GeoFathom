@@ -64,3 +64,51 @@ interrupted individual epochs are not resumable. Training does not install
 or promote models automatically. The existing full-chip validation and
 independent holdout procedures remain required; neither a loss improvement
 nor a synthetic test proves real-world accuracy.
+
+
+## Experimental robust supervision (unreviewed labels)
+
+The original strict reviewed route remains available. For an explicitly
+unqualified development experiment, bind the existing data audit and
+the matching reference triage report:
+
+```powershell
+python scripts/building_adaptation.py plan --dataset data/building-training-expanded/dataset.json --backbone data/backbones/dinov3-vits16 --audit data/building-adaptation-review/audit.json --triage data/building-reference-triage.json --allow-unreviewed --output data/building-robust-plan.json
+python scripts/building_adaptation.py train --plan data/building-robust-plan.json --output data/building-robust-runs --stage decoder --authorized
+```
+
+Triage is NOT a label-correctness classifier. All samples remain unreviewed.
+Train-only flags set fixed weights (.85 unflagged, .75 weak/sparse evidence,
+.65 shift sensitivity, .35 visual follow-up), and 0/1/2/3-pixel ignore bands
+respectively. No inferred displacement, relabeling, source edits, or
+automatic exclusion of entire scenes is applied. Ambiguous bands have
+zero dense-head gradient; flagged scenes do not contribute to topology
+supervision. These bands are conservative approximations, not exact masks
+of erroneous buildings. Clean topology supervision uses complete instance
+holes on the native grid and excludes crop-opened holes. Mixed BCE and
+generalized CE, masked Dice/distance/consistency, local tolerant boundary
+matching, persistent rare-instance mining, and confidence/agreement-gated
+EMA consistency are opt-in under the robust policy. The EMA teacher sees
+the same augmented image; it does not create labels for unknown pixels.
+
+Validation continues with the original unweighted supervised loss, including
+the same topology weight; test data is not used for fitting/selection.
+This does not establish that the validation references are correct. Final
+promotion still requires independently verified data and held-region metrics.
+
+Re-run exactly the same train command after an interruption. The latest
+two completed epoch checkpoints contain student/EMA weights, optimizer,
+scheduler, best weights, history, mining scores, and NumPy/Torch random
+states. The checkpoint identity binds the plan, source weights, data,
+options, policy, warm start, Torch version and device. Loading uses
+`weights_only=True` plus sealed byte digests. Checkpoints are written to
+fresh directories before old epochs are removed. Mid-epoch work is repeated
+and temporary training caches are rebuilt; completed epochs are retained.
+Do not run two writers against the same output directory. Rebuilding
+target caches is much cheaper than rerunning completed epochs, and no
+external model inference is required for this route.
+
+After the Decoder validation loss improves, run the same command with
+`--stage lora`; the verified Decoder artifact is the warm start. The
+installed inference models and existing Urban48 caches remain untouched.
+No automatic installation or promotion.

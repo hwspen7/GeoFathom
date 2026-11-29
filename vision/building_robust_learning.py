@@ -58,6 +58,8 @@ def reliability_maps(target,ids,policy):
     known=~band
     # All dense heads exclude the uncertain band. Topology disabled on flagged
     # chips, since uncertain roof identity can invalidate an entire hole.
+    from .building_identity_metrics import compact
+    ids=compact(ids)
     holes=np.zeros(ids.shape,bool)
     complete_holes=np.zeros(ids.shape,bool)
     for j,w in enumerate(ndi.find_objects(ids.astype(np.int32)),1):

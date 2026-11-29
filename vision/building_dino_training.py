@@ -257,6 +257,9 @@ def train_dino(dataset_path,backbone,destination,options,*,teachers=(),warm_star
         train=[r for r in cache if r["row"]["split"]=="train"]
         validation=[r for r in cache if r["row"]["split"]=="validation"]
         hardness=np.array([r["difficulty"] for r in train],np.float64)
+        rarity=np.array([r["difficulty"] for r in train],np.float64)
+        if robust:
+            rarity=np.clip(rarity,.5,3.)*np.array([robust_policy["rows"][r["row"]["id"]]["weight"] for r in train])
         size=options.tile_size
         def read(entry,origin,training):
             arrays=[read_cached_crop(p,origin,size) for p in entry["paths"]]
@@ -329,7 +332,10 @@ def train_dino(dataset_path,backbone,destination,options,*,teachers=(),warm_star
             if start_epoch-1-best_epoch>=options.patience:start_epoch=options.epochs+1
         for epoch in range(start_epoch,options.epochs+1):
             network.train();network.encoder.eval()
-            order=group_balanced_order([e["row"]["group"] for e in train],hardness,rng,len(train)*options.crops_per_chip)
+            # Persistent, bounded rarity prior; flagged examples must not dominate
+            # merely because their noisy labels yield large loss.
+            difficulty=(.6*np.clip(hardness,0.,5.)+.4*rarity) if robust else hardness
+            order=group_balanced_order([e["row"]["group"] for e in train],difficulty,rng,len(train)*options.crops_per_chip)
             entries=[]
             for i in order:
                 e=train[i]
