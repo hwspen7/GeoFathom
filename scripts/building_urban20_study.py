@@ -47,6 +47,7 @@ def verify_data(a):
     provenance=ds["definition"]["provenance"]
     if (cov["dataset_fingerprint"]!=ds["fingerprint"] or cov["plan_sha256"]!=plan["sha256"]
             or provenance.get("development_only") is not True or provenance.get("core_area_m2") not in (15,20)
+            or cov.get("core_area_m2",20)!=provenance.get("core_area_m2")
             or provenance.get("source_plan_sha256")!=plan["sha256"]
             or not cov["coverage_screen_passed"] or not all(cov["checks"].values())):
         raise ValueError("Urban dataset failed the pre-inference coverage screen. Inspect coverage.json before GPU work.")
@@ -184,7 +185,7 @@ def evaluate(a,ds,coverage):
     for r in readers.values():
         r.verify_all()
     report=sealed({"plan_sha256":identity["sha256"],"qualification":"validation_only","test_evaluated":False,
-        "model_promoted":False,"core_area_m2":20,"coverage_sha256":coverage["sha256"],
+        "model_promoted":False,"core_area_m2":core,"coverage_sha256":coverage["sha256"],
         "candidates":results,"screens":screens,"risk":calibration,
         "sample_receipts":{p.name:read_sealed(p)["sha256"] for p in sorted(work.glob("*.json"))},
         "limitations":["MassGIS public roofprint references are mixed-vintage and AI-assisted, not independent surveyed truth.",
@@ -193,7 +194,7 @@ def evaluate(a,ds,coverage):
             "No automatic model promotion or test evaluation."]})
     write_json(out/"report.json",report)
     print(json.dumps({"report":str(out/"report.json"),"samples":len(rows),
-        "core_area_m2":20,"candidates":{n:{"pixel":r["all"]["pixel"]["f1"],"all50":r["all"]["all50"]["f1"],
+        "core_area_m2":core,"candidates":{n:{"pixel":r["all"]["pixel"]["f1"],"all50":r["all"]["all50"]["f1"],
             "all75":r["all"]["all75"]["f1"],"core_complete75":r["all"]["urban"]["complete75"]["f1"],
             "region_macro_core_complete75":r["macro"]["urban_complete75"]} for n,r in results.items()},
         "development_screens":screens,"qualification":"validation_only"},indent=2))

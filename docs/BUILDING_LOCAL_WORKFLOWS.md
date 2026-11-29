@@ -445,3 +445,35 @@ object diagnostics against the same frozen public polygons. Reference IDs
 are stable across bands; one-row halos prevent artificial band truncation.
 This is still development data, and SAM/fusion are only evaluated in the
 96 standard scenes.
+
+
+### Urban48 / 15 m² (replacement development workflow)
+
+```powershell
+git pull --ff-only
+python scripts/building_urban48.py all --authorized
+```
+
+New independent output roots `data/building-urban48-development` and
+`data/building-urban48-results` do not import interrupted urban96 downloads,
+workspaces or predictions. Previously pinned weights and the untouched
+legacy train/test split are retained. Subsequent restarts of this new
+workflow reuse only its own verified receipts. All 48 prospective windows
+cover 11 scene intentions and 11 Massachusetts regional groups; 40
+2048-pixel windows preserve broader coverage, eight 1024-pixel windows
+control cost and preserve local scene coverage. The primary threshold is
+15 m² in inventory, complete/visible evaluation, corroborated recovery,
+and bandwise large-scene scoring. Default 20/30m² calls remain compatible.
+Full-scale labels remain intact.
+
+Coverage must demonstrate 6000 complete >=15m², 5000 >=30m², 2500
+>=100m², 600 >=500m², 200 >=2000m², 40 >=10000m² and 100 core courtyard
+buildings, with at least eight regions having 50 core objects, all scene
+intentions, and one empty observed-reference control. These counts are
+targets, not actual coverage. Failure stops before neural inference and
+preserves the dataset/coverage report. Standard 14-policy evaluation uses
+three models; the four higher-LOD large-scene tests (Logan 8192, Devens,
+Longwood, Gillette 4096) use UniBuild/Pix2Poly streaming and global
+Pix2Poly instance scoring only. Source and label review and geographically
+independent holdout are still required. `plan` gives workloads without
+downloading imagery; `prepare`, `study`, `large` run individual phases.

@@ -349,7 +349,7 @@ def prepare(a,*,sites_spec=SITES,screen=screening,extra_plan=None,core_area_m2=2
     metadata=source_metadata()
     windows=[window_for(site,metadata) for site in sites_spec]
     nonoverlap(windows)
-    plan=sealed({"extra_plan":extra_plan,"schema":"geofathom-urban20-source-plan-1","old_dataset":old["fingerprint"],
+    plan=sealed({"core_area_m2":core_area_m2,"extra_plan":extra_plan,"schema":"geofathom-urban20-source-plan-1","old_dataset":old["fingerprint"],
         "sources":metadata,"windows":windows,"selection":"fixed manually targeted urban scene windows; no prediction-based filtering",
         "code_sha256":canonical_sha({name:file_sha256(ROOT/name) for name in (
             "scripts/building_urban20_data.py","scripts/building_urban20_sources.py",
