@@ -366,3 +366,45 @@ complete core-object support. It does not certify the references or
 download new data, and its planning screen is not qualification. The
 existing holdout protocol must be extended and frozen for any selected
 urban algorithm before test scoring.
+
+
+### New urban20 development dataset (MassGIS)
+
+```powershell
+python scripts/building_urban20_data.py --authorized
+# Inspect coverage.json and sites/*/review.jpg before new inference.
+python scripts/building_urban20_study.py all --authorized
+```
+
+The preparation creates a new dataset; the old 419-chip development
+dataset, predictions and reports remain immutable. The 24 targeted urban
+windows and two background-control candidates are fixed before model
+inference, nonoverlapping, 1024/2048 pixels, at tile LOD18/19 from the
+MassGIS spring-2025 rendered RGB orthophoto service. Building labels come
+from the MassGIS Building Structures feature layer. Query complete object
+IDs, retrieve feature batches, verify coverage and source edit date, hash
+source tiles, retain raw GeoJSON, rasterize without deleting small labels,
+mark overlaps and invalid reference envelopes unknown, and write image/
+outline review sheets. Public roofprints have mixed vintages and may use
+AI-assisted updates; this is development evidence, not independent ground
+truth. Rendered grid GSD is calculated geodesically, not assumed to be the
+native 15cm source acquisition. No new test results are used.
+
+The coverage gate requires five metro areas, at least 1000 complete
+>=20m2 references, at least 50 per metro, 60 >=500m2, 20 >=2000m2,
+four >=10000m2 and eight complete core courtyard buildings. These are
+planning targets, not promised counts. If the gate fails, inspect the
+coverage report and improve the predeclared AOI inventory before GPU work.
+Five Massachusetts metros are not geographically independent global data.
+
+The study runs the three previously pinned checkpoints on the new
+validation split and compares fourteen policies, including whole-object
+corroborated >=20m2 coverage recovery with courtyard, source validity and
+ownership guards. Existing small objects are preserved. Full-scale metrics
+are retained; the 20m2 primary complete-object scores use the new area bins.
+Historical urban_score calls still default to 30m2 for reproducibility.
+Evaluation includes scene/region breakdowns, eight-feature risk calibration
+and explicit background evidence/noninferiority checks. A missing true
+background scene prevents promotion screening, rather than implying a pass.
+No policy is promoted automatically; independent geographically diverse
+holdout data remain necessary.

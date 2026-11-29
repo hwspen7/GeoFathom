@@ -6,7 +6,6 @@ them. No public-service data is qualified as an independent test set.
 """
 import argparse
 from collections import Counter
-from datetime import datetime,timezone
 from io import BytesIO
 import json
 import math
@@ -27,7 +26,7 @@ from scipy import ndimage as ndi
 from pyproj import Transformer
 from shapely.geometry import shape,box,mapping
 from shapely.ops import transform as transform_geometry
-from PIL import Image,ImageDraw
+from PIL import Image
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -316,7 +315,7 @@ def screening(receipts):
             "at_least_20_complete_ge2000":bins["2000_10000"]+bins["over10000"]>=20,
             "at_least_4_complete_ge10000":bins["over10000"]>=4,
             "at_least_8_core_courtyard_buildings":courtyards>=8,
-            "all_scene_intentions":set(kinds)=={"commercial","campus","residential","industrial","public"}}
+            "all_scene_intentions":set(kinds)=={"commercial","campus","residential","industrial","public","background"}}
     return {"complete_area_bins":bins,"complete_core_by_region":dict(regions),
             "intended_scene_counts":dict(kinds),"complete_core_courtyard_buildings":courtyards,
             "checks":checks,"coverage_screen_passed":all(checks.values())}

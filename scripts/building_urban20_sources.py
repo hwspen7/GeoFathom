@@ -31,6 +31,8 @@ SITES=(
     ("chelmsford-industrial","lowell","industrial",-71.352,42.611,18,2048),
     ("new-bedford-downtown","south-coast","commercial",-70.926,41.636,18,2048),
     ("fall-river-industrial","south-coast","industrial",-71.137,41.729,18,2048),
+    ("worcester-park-control","worcester","background",-71.848,42.261,19,1024),
+    ("springfield-park-control","springfield","background",-72.570,42.072,19,1024),
 )
 IMAGERY="https://tiles.arcgis.com/tiles/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Aerial_Imagery_2025/MapServer"
 LABELS="https://services1.arcgis.com/hGdibHYSPO59RG1h/ArcGIS/rest/services/Building_Structures/FeatureServer/0"
