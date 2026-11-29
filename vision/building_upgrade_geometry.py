@@ -356,7 +356,7 @@ def reconstruct(pix, sam, context, semantic, rgb, gsd, *, policy=None, router=No
     selected, graph = selective_geometry(globally, secondary, fast, semantic, gsd, mode="split")
     # Semantic instance boundaries can corroborate separation, but never
     # manufacture unsupported merges from a quarantined vector model.
-    selected, semantic_graph = selective_geometry(selected, fast, fast, semantic, gsd, mode="split")
+    selected, semantic_graph = selective_geometry(selected, fast, secondary, semantic, gsd, mode="split")
     completed, coverage = add_supported(selected, fast, p, valid, gsd)
     outlined, boundary = refine_boundaries(completed, p, valid, rgb, gsd)
     courtyards, holes = recover_courtyards(outlined, p, valid, rgb, gsd, evidence=(secondary, coarse),

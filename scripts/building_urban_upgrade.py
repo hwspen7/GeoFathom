@@ -277,7 +277,7 @@ def plan(a):
         by_id={r["id"]:r for r in validation}
         selected=[by_id["massgis2025-"+k] for k in keys]
     elif profile=="courtyard":
-        selected=sorted(validation,key=lambda r:r["id"])
+        selected=sorted((r for r in validation if "background-" not in r["id"]),key=lambda r:r["id"])
     originals = {n: reference_identity(a.study, n) for n in MODELS}
     models = {n: item[0] for n, item in originals.items()}
     # Reuse the already measured semantic model; no redundant neural run.
@@ -286,6 +286,8 @@ def plan(a):
         raise ValueError("Semantic bundle differs from the pinned checkpoint.")
     layouts = []
     selected_rows = []
+    if getattr(a,"pix_detail_gsd",None) is not None and (not np.isfinite(a.pix_detail_gsd) or a.pix_detail_gsd<=0):
+        raise ValueError("Pix detail GSD must be positive and finite.")
     for row in selected:
         with rasterio.open(row["paths"]["image"]) as src:
             shape, gsd = src.shape, ground_sampling(src)
