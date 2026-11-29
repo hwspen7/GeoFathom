@@ -748,8 +748,11 @@ def evaluate(a, ds, rows, p):
             diagnostic["object_refinement"]=refine_diag
             local,local_diag=timed("local_reconstruction",lambda:local_reconstruct(objects,views,fields,rgb,gsd,view_scales=scale_views))
             local_boundary,local_court,local_refine=timed("local_courtyard",lambda:optimize_local_geometry(local,views,fields,rgb,gsd))
+            compute["local_courtyard"]+=compute["local_reconstruction"]+compute["object_competition"]
+            compute["local_reconstruction"]+=compute["object_competition"]
             diagnostic["local_reconstruction"]=local_diag
             diagnostic["local_refinement"]=local_refine
+            diagnostic["local_geometry_seconds_combined"]=compute["local_courtyard"]-compute["local_reconstruction"]
             candidates = dict(zip(names, (current, coverage, pix, sam, context, multiscale, rebuilt, risk_final, guarded,
                                           objects,boundary,court,local,local_boundary,local_court)))
             with rasterio.open(row["paths"]["labels"]) as src:
@@ -787,6 +790,10 @@ def evaluate(a, ds, rows, p):
                     stage.mkdir()
                     diagnostic["vector_export"] = export_footprints(stage, court, valid,
                         vector_source(row,rgb,valid,Path(temp)), probability=fields["probability"], outline_mode="orthogonal")
+                    local_stage=stage/"local-courtyard"
+                    local_stage.mkdir()
+                    diagnostic["local_vector_export"]=export_footprints(local_stage,local_court,valid,
+                        vector_source(row,rgb,valid,Path(temp)),probability=fields["probability"],outline_mode="orthogonal")
                     if dest.exists():
                         # A vector export completed before a sample checkpoint.
                         import shutil
@@ -833,6 +840,7 @@ def evaluate(a, ds, rows, p):
                          "roi_reference_inventory":{r["id"]:r.get("reference_inventory") for r in p["samples"]}} if p["scope"] in ROI_SCOPES else {}),
                      "candidates": candidates, "screens_vs_coverage_only": screens,
                      "alternate_plans":[alt["sha256"] for alt in alternatives],"export_candidate":"object_courtyard",
+                     "additional_export_candidate":"local_courtyard",
                      "risk": {k: structural_calibration(risk_examples, k, feature_names=FEATURES)
                               for k in ("correct", "correct75")},
                      "reference_alignment": audits, "reconstruction": diagnostics, "runtime": timings,

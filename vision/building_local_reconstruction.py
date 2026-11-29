@@ -144,8 +144,7 @@ def local_reconstruct(incumbent, views, fields, rgb, gsd, *, view_scales=None,
     gray=rgb.astype(np.float32).mean(2)/255.
     gradient=np.clip(np.hypot(ndi.sobel(gray,axis=0),ndi.sobel(gray,axis=1))/2.,0,1)
     edge=v&~ndi.binary_erosion(v,border_value=0)
-    original_boxes=ndi.find_objects(base)
-    live_boxes={i:w for i,w in enumerate(original_boxes,1) if w is not None}
+    live_boxes={i:w for i,w in enumerate(ndi.find_objects(base),1) if w is not None}
     proposals=[];oversize_source_groups=0
     # Generate local groups using strong associations, and include isolated
     # candidate objects. Re-check ALL weak overlaps against the live partition.
@@ -191,7 +190,7 @@ def local_reconstruct(incumbent, views, fields, rgb, gsd, *, view_scales=None,
         if (focus&edge[w]).any() or (nm&others).any():
             reject["cut_or_collision"]+=1;continue
         evidence=local_views(arrays,families,boxes,w,focus,limit=max_objects)
-        if len(evidence)<2:
+        if len(evidence)<2 or families[name] not in evidence:
             reject["insufficient_families"]+=1;continue
         before=evidence_score(old,evidence,p[w],support,gradient[w])
         choices=[("direct",proposal,families[name])]

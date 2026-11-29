@@ -612,3 +612,71 @@ def test_competition_quarantines_full_scene_proposal_without_losing_local_object
     assert d["input_rejections"]["context"]["near_full_scene_object"]==1
     assert result.max()==2 and d["accepted"]["addition"]==1
     assert np.array_equal(result>0,good>0)
+
+
+
+def test_local_reconstruction_preserves_unrelated_objects_and_splits_with_peer():
+    from vision.building_local_reconstruction import local_reconstruct,seeded_partition
+    v=np.ones((96,128),bool)
+    base=np.zeros(v.shape,np.int32);base[10:40,10:60]=1;base[55:80,80:110]=2
+    split=base.copy();split[10:40,35:60]=3
+    p=np.where(base>0,.95,.05).astype(np.float32)
+    rgb=np.repeat(np.where(base>0,180,30).astype(np.uint8)[...,None],3,axis=2)
+    result,d=local_reconstruct(base,{"pix":("pix",split),"sam":("sam",split)},
+                              {"valid":v,"probability":p},rgb,(.4,.4))
+    assert result.max()==3 and sum(d["accepted"].values())>=1
+    assert result[20,20]!=result[20,45]
+    assert result[60,90]==result[70,100]>0
+    np.testing.assert_array_equal(result>0,base>0)
+    single,_=local_reconstruct(base,{"p1":("pix",split),"p2":("pix",split)},
+                               {"valid":v,"probability":p},rgb,(.4,.4))
+    np.testing.assert_array_equal(single,base)
+    part=np.zeros((30,50),np.int32);part[:,:25]=1;part[:,25:]=2
+    candidates=seeded_partition(np.ones(part.shape,bool),{"pix":[part],"sam":[part]},
+                               np.full(part.shape,.9,np.float32),np.zeros(part.shape,np.float32))
+    assert candidates and candidates[0].max()==2 and candidates[0].all()
+
+
+def test_local_optimization_recovers_observed_color_distinct_courtyard():
+    from vision.building_local_reconstruction import optimize_local_geometry
+    ids=np.zeros((80,80),np.int32);ids[10:70,10:70]=1
+    hole=ids.copy();hole[30:50,30:50]=0
+    v=np.ones(ids.shape,bool);p=np.where(hole>0,.95,.05).astype(np.float32)
+    rgb=np.full((*v.shape,3),30,np.uint8);rgb[ids>0]=[200,180,160];rgb[30:50,30:50]=[30,130,40]
+    boundary,court,d=optimize_local_geometry(ids,{"pix":("pix",hole),"sam":("sam",hole)},
+                                            {"valid":v,"probability":p},rgb,(.4,.4))
+    assert boundary[35,35]>0 and not court[30:50,30:50].any()
+    assert d["courtyards"]["recovered"]==1 and topology(court>0)==(1,1)
+    # One family duplicated at different scales cannot independently confirm shadow.
+    rgb[ids>0]=[200,180,160];rgb[30:50,30:50]=[100,90,80]
+    _,shadow,d=optimize_local_geometry(ids,{"p1":("pix",hole),"p2":("pix",hole)},
+                                      {"valid":v,"probability":p},rgb,(.4,.4))
+    assert shadow[35,35]>0 and d["courtyards"]["shadow_or_evidence"]>=1
+
+
+def test_courtyard_sampling_uses_same_eight_connected_background_as_metric():
+    from scripts.building_urban_upgrade import reference_roi
+    from vision.building_urban_metrics import urban_score
+    truth=np.zeros((128,128),np.int32);truth[20:100,20:100]=1
+    truth[40:80,40:80]=0
+    # Diagonal zero-pixel chain connects the apparent hole to exterior.
+    for k in range(20,41):
+        truth[k,k]=0
+    v=np.ones(truth.shape,bool)
+    assert reference_roi(truth,v,(.4,.4),courtyard=True,legacy_holes=True) is not None
+    assert reference_roi(truth,v,(.4,.4),courtyard=True) is None
+    truth[20:40,20:40]=1
+    roi,inventory=reference_roi(truth,v,(.4,.4),courtyard=True)
+    assert inventory["evaluation_courtyard_reference"]==1
+    assert urban_score(truth,truth,v,(.4,.4),core_area_m2=15)["courtyard_preserved"]==1
+
+
+def test_adaptive_scale_plan_respects_source_resolution_and_roof_span():
+    from vision.building_local_reconstruction import physical_scale_targets
+    p=np.zeros((512,512),np.float32);v=np.ones(p.shape,bool)
+    p[20:50,20:50]=.95
+    small=physical_scale_targets(p,v,(.4,.4))
+    p[100:500,100:500]=.95;p[20:50,20:50]=0
+    large=physical_scale_targets(p,v,(.4,.4))
+    assert small["detail"]>=.4 and large["detail"]>small["detail"]
+    assert large["context"]>small["context"] and large["detail"]<=.8

@@ -216,3 +216,46 @@ The local candidate is intentionally conservative and bounded. Reference
 labels never enter object competition. Its surrogate scores are not
 calibrated accuracy. Full48 and independent geographic acceptance still
 require real measured evidence; no candidate is automatically promoted.
+
+
+## Strong-neighborhood reconstruction and verified courtyard diagnostics
+
+Replay the exact original cohort (including the legacy courtyard crop) with
+`python scripts/building_urban_object_study.py --vectors`. No neural worker
+is invoked. New candidates are `local_reconstruction`, `local_boundary`,
+and `local_courtyard`. The last candidate is exported alongside the previous
+object-courtyard candidate under `vectors/sample-*/local-courtyard`.
+
+The local method proposes strong source-to-incumbent subgroups rather than
+skipping transitive multi-model components. Every actual overlap is closed
+over the live incumbent before a transaction. Oversized source groups are
+decomposed into complete single proposals, with strict pixel/object/operation
+budgets. Cross-family corroborated seeds can generate a new watershed
+partition; local edge/semantic energy searches generate new boundaries.
+Hole proposals use per-object, family-deduplicated votes and reject shadow-like
+evidence without two independent families. No real labels enter reconstruction.
+
+The earlier courtyard selector used a different background-connectivity
+definition from urban scoring. New `--roi-profile courtyard` uses the same
+eight-connected background convention and verifies that the reference
+inventory is nonzero under the actual metric before GPU work. The old
+`courtyard-legacy` option is solely for reproducibility. Plan the new cohort
+before running it; a different crop necessarily requires new inference.
+
+```powershell
+python scripts/building_urban_upgrade.py plan --scope smoke --roi-profile courtyard --pix-scale-policy adaptive
+```
+
+Adaptive detail uses native GSD and robust semantic roof-span estimates,
+with a maximum twofold coarsening. Coarse context incorporates the upper tail
+and largest roof; model-family evidence, not the number of scales, determines
+local identity support. These are experimental routing heuristics, not
+trained scale-selection probabilities.
+
+Large disk fusion supports explicit `--object-reconstruction` on
+`building_urban_deep.py large`; keep the original route otherwise.
+It uses bounded complete-object halos and the existing stitching layer.
+Neural stages still use the existing content-addressed raw tile cache;
+changes to the stream implementation can invalidate stitched stage receipts.
+Do not run a real large GPU experiment until local accuracy and independent
+qualification support it.
