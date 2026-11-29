@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 from tempfile import TemporaryDirectory
 import time
 
@@ -212,6 +213,30 @@ def sam_predict(checkpoint,root,rows,stage,score_threshold):
                                     f"{r['index']:06d}") for r in rows}
 
 
+def isolated_sam_predict(checkpoint,root,rows,stage,score_threshold,seed,identity):
+    """Fresh interpreter per bounded batch; never reuse MMEngine global managers."""
+    stage=Path(stage).resolve()
+    request=stage/"request.json";response=stage/"response.json"
+    job={"rows":[{"index":r["index"],"paths":{"image":str(r["paths"]["image"])},
+                  "image_sha256":r["image_sha256"]} for r in rows],
+         "seed":seed,"score_threshold":score_threshold,"model":identity}
+    job["sha256"]=canonical_sha(job)
+    request.write_text(json.dumps(job,allow_nan=False),encoding="utf-8")
+    worker=Path(__file__).resolve().with_name("building_sam_worker.py")
+    subprocess.run([sys.executable,str(worker),"--request",str(request),"--response",str(response),
+                    "--upstream",str(root),"--checkpoint",str(checkpoint),"--authorized"],
+                   cwd=root,check=True)
+    result=json.loads(response.read_text(encoding="utf-8"))
+    if (result.get("sha256")!=canonical_sha({k:v for k,v in result.items() if k!="sha256"})
+            or result.get("request_sha256")!=job["sha256"]
+            or set(result.get("predictions",{}))!={str(r["index"]) for r in rows}):
+        raise ValueError("Isolated SAM worker response differs from requested batch.")
+    peak=float(result["peak_torch_allocated_mib"])
+    if not np.isfinite(peak) or peak<0:
+        raise ValueError("Invalid SAM worker memory measurement.")
+    return {int(k):v for k,v in result["predictions"].items()},peak
+
+
 def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=None,*,pix_variant="inria",encoder_cache=False,protocol_path=None,verified_checkpoint=None,resume=False):
     import torch
     import importlib.metadata as metadata
@@ -260,6 +285,8 @@ def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=Non
               "prediction_adapter_sha256":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_external.py"),
               "sam_batch_size":16 if name=="sampolybuild" else None,
               "sam_serialization":"official_polygon_only" if name=="sampolybuild" else None,
+              "sam_batch_isolation":"fresh_python_process" if name=="sampolybuild" else None,
+              "sam_worker_sha256":file_sha256(Path(__file__).resolve().with_name("building_sam_worker.py")) if name=="sampolybuild" else None,
               "device":device,"torch":str(torch.__version__),"seed":731,"dependencies":versions,
               "tile_size":512 if name=="unibuild" else 224 if name=="pix2poly" else None,
               "stride":384 if name=="unibuild" else 168 if name=="pix2poly" else None,
@@ -306,6 +333,7 @@ def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=Non
         if name!="sampolybuild" and any(existing(r) is None for r in rows):
             predict=unibuild_loader(checkpoint,device) if name=="unibuild" else pix2poly_loader(checkpoint,device,pix_variant,encoder_cache)
         step=16 if name=="sampolybuild" else 1
+        sam_peaks=[]
         for offset in range(0,len(rows),step):
             batch=rows[offset:offset+step]
             prior=[existing(r) for r in batch]
@@ -314,7 +342,8 @@ def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=Non
             torch.manual_seed(731+offset);np.random.seed(731+offset)
             if name=="sampolybuild":
                 with TemporaryDirectory(prefix=".sam-batch-",dir=work) as temp:
-                    predictions=sam_predict(checkpoint,root,batch,Path(temp),.3)
+                    predictions,peak=isolated_sam_predict(checkpoint,root,batch,Path(temp),.3,731+offset,identity)
+                    sam_peaks.append(peak)
             else:
                 predictions={batch[0]["index"]:predict(source_rgb(batch[0]["paths"]["image"]))}
             for row,old in zip(batch,prior):
@@ -325,9 +354,10 @@ def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=Non
             raise ValueError("External source, checkpoint or dataset changed during inference.")
         manifest={"model":identity,"settings":settings,"dataset_fingerprint":dataset["fingerprint"],
                   "samples":receipts,"test_evaluated":False,"seconds":time.monotonic()-start,
-                  "peak_torch_allocated_mib":torch.cuda.max_memory_allocated()/1024**2 if device=="cuda" else None,
+                  "peak_torch_allocated_mib":(max(sam_peaks,default=None) if name=="sampolybuild" else
+                                             torch.cuda.max_memory_allocated()/1024**2 if device=="cuda" else None),
                   "execution":{"workspace_sha256":work_sha,"seconds_scope":"current invocation only",
-                               "peak_scope":"current process only"}}
+                               "peak_scope":"maximum current invocation SAM worker allocation" if name=="sampolybuild" else "current process only"}}
         manifest["sha256"]=canonical_sha(manifest)
         manifest_file=result/"manifest.json"
         manifest_file.write_text(json.dumps(manifest,indent=2,allow_nan=False)+"\n",encoding="utf-8")

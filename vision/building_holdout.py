@@ -18,7 +18,7 @@ MODES={
 }
 REPO=Path(__file__).resolve().parents[1]
 FILES=("vision/building_holdout.py","scripts/building_external_predict.py",
-       "scripts/building_external_study.py","scripts/building_holdout.py",
+       "scripts/building_external_study.py","scripts/building_holdout.py","scripts/building_sam_worker.py",
        "vision/building_external.py","vision/building_pix2poly.py","vision/building_study_cache.py",
        "vision/building_unibuild_checkpoint.py","vision/building_study.py",
        "vision/building_prediction.py","vision/building_ensemble_study.py",
@@ -38,7 +38,7 @@ def runtime_settings(settings):
     # hashes, which the protocol independently binds to the current sources.
     keys=("device","torch","dependencies","seed","tile_size","stride","sam_score_threshold",
           "sam_execution","pix_variant","encoder_cache","checkpoint_loading","checkpoint_metadata_policy",
-          "source_validity_policy","seed_policy","sam_batch_size","sam_serialization")
+          "source_validity_policy","seed_policy","sam_batch_size","sam_serialization","sam_batch_isolation")
     return {k:settings.get(k) for k in keys}
 
 

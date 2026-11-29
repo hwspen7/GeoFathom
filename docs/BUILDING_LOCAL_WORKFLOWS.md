@@ -219,3 +219,17 @@ old sampolybuild.work directory before restarting. Its identity binds the old
 adapter hash and cannot be resumed with changed code. Completed UniBuild and
 Pix2Poly bundles can be reused after receipt verification. Do not discard
 any completed bundle.
+
+
+### SAM batch process isolation
+
+The official MMEngine visualizer is a process-global named instance. Repeated
+runner construction can reuse the previous batch's deleted temporary directory.
+Each SAM batch now executes in a new interpreter using the same Conda Python,
+with its own temporary directory, deterministic seed, source/checkpoint identity
+checks and sealed response. The subprocess exit must succeed before any
+prediction is saved. This avoids stale visualizer/registry/trainer state and
+releases all GPU allocations between batches. The reported SAM peak is the
+maximum PyTorch allocated memory among workers in the current invocation only.
+An old SAM workspace must be archived before restarting because its code and
+execution settings differ; completed other model bundles remain reusable.

@@ -366,3 +366,30 @@ def test_sam_polygon_output_avoids_upstream_parent_path_replacement():
     evaluator["evaluate"]=True
     with pytest.raises(ValueError,match="inference-only"):
         sam_polygon_output_config(cfg)
+
+
+def test_isolated_sam_batch_starts_fresh_worker_and_verifies_response(tmp_path,monkeypatch):
+    import sys
+    from scripts import building_external_predict as p
+    from vision.building_dataset import canonical_sha
+    calls=[]
+    def fake_run(command,*,cwd,check):
+        assert command[0]==sys.executable and command[1].endswith("building_sam_worker.py")
+        assert check and cwd==tmp_path
+        request=Path(command[command.index("--request")+1])
+        response=Path(command[command.index("--response")+1])
+        job=json.loads(request.read_text(encoding="utf-8"))
+        assert job["sha256"]==canonical_sha({k:v for k,v in job.items() if k!="sha256"})
+        calls.append(job)
+        value={"request_sha256":job["sha256"],"predictions":{str(r["index"]):[] for r in job["rows"]},
+               "peak_torch_allocated_mib":12.}
+        value["sha256"]=canonical_sha(value)
+        response.write_text(json.dumps(value),encoding="utf-8")
+    from pathlib import Path
+    monkeypatch.setattr(p.subprocess,"run",fake_run)
+    for i in range(2):
+        stage=tmp_path/str(i);stage.mkdir()
+        rows=[{"index":i,"paths":{"image":tmp_path/"rgb.tif"},"image_sha256":"a"*64}]
+        result,peak=p.isolated_sam_predict(tmp_path/"weights",tmp_path,rows,stage,.3,731+i,{"name":"sampolybuild"})
+        assert result=={i:[]} and peak==12.
+    assert len(calls)==2 and calls[0]["sha256"]!=calls[1]["sha256"]
