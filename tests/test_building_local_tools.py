@@ -81,3 +81,24 @@ def test_p3_chooses_annotated_image_and_never_substitutes_other_region():
     assert resolve_image_path([SimpleNamespace(path=path,size=100)],name,"NY")==path
     with pytest.raises(ValueError,match="Missing or ambiguous"):
         resolve_image_path([],name,"NY")
+
+
+def test_open_cities_inventory_pairs_only_tier1_metadata():
+    from scripts.building_open_cities import inventory
+    root="https://example.org/train_tier_1/catalog.json"
+    base=root.rsplit("/",1)[0]+"/"
+    collection=base+"acc/collection.json"
+    image=base+"acc/a/a.json";label=base+"acc/a-labels/a-labels.json"
+    data={root:{"id":"train_tier_1","links":[{"rel":"child","href":"acc/collection.json"}]},
+          collection:{"id":"acc","links":[{"rel":"item","href":"a/a.json"},
+                     {"rel":"item","href":"a-labels/a-labels.json"},{"rel":"item","href":"b/b.json"}]},
+          image:{"id":"a","assets":{"image":{"href":"a.tif"}},"properties":{"datetime":"2019-10-29"}},
+          label:{"id":"a-labels","assets":{"labels":{"href":"a.geojson"}}}}
+    report=inventory(root,lambda url:(data[url],"digest"))
+    assert report["scene_counts"]=={"Accra":1}
+    assert report["collections"][0]["unpaired_ids"]==["b"]
+    assert report["scenes"][0]["acquisition_date_unverified"]
+    assert report["qualified_holdout"] is False
+    data[collection]["links"][0]["href"]="../../test/a.json"
+    with pytest.raises(ValueError,match="outside"):
+        inventory(root,lambda url:(data[url],"digest"))

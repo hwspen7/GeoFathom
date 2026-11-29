@@ -67,3 +67,17 @@ history includes removal of NY building annotations (2025-08-12, 64717cd);
 the pinned inventory and actual COCO image records determine coverage.
 No test annotation contents are accessed. If coverage is insufficient, use
 another independent individual-building source for the missing regions.
+
+
+### Open Cities supplemental candidate source inventory
+
+Run `python scripts/building_open_cities.py` to enumerate actual Tier-1
+image/label metadata pairs from the public Open Cities archive (DOI
+10.34911/rdnt.f94cxb). This downloads STAC JSON only, records missing pairs
+and hashes metadata, and saves a local inventory. Scene counts are candidate
+groups, not proof of independence. The 2019-10-29 timestamp is a documented
+placeholder where acquisition dates are unknown. OSM/Zanzibar labels
+require completeness, alignment, license and training-overlap review.
+Do not claim a qualified holdout from this inventory. The current pinned P3
+individual-building validation source has 458 annotated CH images only
+(operator-reported smoke result); NY and NZ do not have matching labels.
