@@ -25,7 +25,7 @@ from vision.building_dataset import canonical_sha, load_dataset
 from vision.building_study_cache import read_sealed, sealed
 from vision.building_upgrade_cache import PredictionCache
 from vision.building_upgrade_inference import physical_plan, infer_tiled
-from vision.building_upgrade_geometry import reconstruct, risk_regions, checked
+from vision.building_upgrade_geometry import reconstruct, risk_regions, checked, model_health, preserve_coverage
 from scripts.building_urban_audit import ground_sampling
 from scripts.building_external_study import read_bundle
 from scripts.building_multiregion import reference_identity, find_weights, conda_command, MODELS
@@ -231,7 +231,7 @@ def plan(a):
         context_target = min(3., max(a.context_gsd, span/180.))
         layouts.append({"id": row["id"], "region": row["region"],
                         **({"roi":row["roi"]} if "roi" in row else {}),
-                        "pix_detail": physical_plan(shape, gsd, a.detail_gsd, size=224, stride=168),
+                        "pix_detail": physical_plan(shape, gsd, getattr(a,"pix_detail_gsd",None) or a.detail_gsd, size=224, stride=168),
                         "pix_context": physical_plan(shape, gsd, context_target, size=224, stride=168),
                         "sam_detail": physical_plan(shape, gsd, a.detail_gsd,
                                                     size=a.sam_tile, stride=a.sam_tile*3//4)})
@@ -244,6 +244,8 @@ def plan(a):
                      "sam_score_threshold": .1, "guided": a.guided,
                      "second_pass": not a.no_second_pass and a.scope not in ROI_SCOPES, "risk_gsd_m": .20,
                      "risk_max_regions": 8, "risk_pixel_fraction": .25}
+    if getattr(a,"pix_detail_gsd",None) is not None:
+        configuration["pix_detail_gsd_m"] = a.pix_detail_gsd
     router = read_sealed(a.router) if getattr(a, "router", None) is not None else None
     if router is not None:
         from vision.building_risk_model import validate_router
@@ -282,6 +284,8 @@ def scene_identity(row, p, name, tag, *, routing_sha=None):
         item = next((s for s in p.get("samples", []) if s["id"] == row.get("id")), None)
         if item is not None:
             target = item["pix_context"]["target_gsd_m"]
+    if name == "pix2poly" and tag == "detail":
+        target = settings.get("pix_detail_gsd_m",target)
     size = settings["sam_tile"] if name == "sampolybuild" else 224
     return {"schema": "building-upgraded-scene-1", "image_sha256": row["image_sha256"],
             **({"roi":row["roi"],"roi_contract":"physical-diagnostic-v1"} if "roi" in row else {}),
@@ -386,7 +390,7 @@ def prediction_health(ids, probability, valid):
     semantic_objects = int((sizes[1:] >= 9).sum())
     predicted = len(np.unique(ids[ids > 0]))
     collapsed = predicted == 0 and foreground.sum() >= max(4096, .10*int(valid.sum()))
-    return {"predicted_instances": predicted, "semantic_components_ge9px": semantic_objects,
+    return {**model_health(ids,probability,valid), "predicted_instances": predicted, "semantic_components_ge9px": semantic_objects,
             "semantic_foreground_pixels": int(foreground.sum()), "empty_on_positive_scene": bool(collapsed),
             "very_low_instance_coverage": bool(semantic_objects >= 100 and predicted < semantic_objects*.02),
             "reference_labels_used": False, "qualified": False}
@@ -407,8 +411,7 @@ def infer(a):
             key = scene_identity(row, p, a.model, tag)
             prior = scenes.get(key)
             if prior is not None:
-                if prior[1].get("health", {}).get("empty_on_positive_scene"):
-                    raise ValueError("Cached model collapsed on a semantic-positive scene; inspect its diagnostics before more GPU work.")
+                # Keep failed predictions as evidence; fusion can quarantine them.
                 print(f"{a.model} {i+1}/{len(rows)} {row['id']} {tag}: cached", flush=True)
                 continue
             if rgb is None:
@@ -427,8 +430,8 @@ def infer(a):
             diagnostic["sam_peak_allocated_mib"] = producer.peak_mib if a.model == "sampolybuild" else None
             diagnostic["health"] = prediction_health(ids, semantic["probability"], valid)
             scenes.put(key, ids, diagnostic)
-            if diagnostic["health"]["empty_on_positive_scene"]:
-                raise ValueError("Model produced no instances on a semantic-positive scene. Cached evidence retained; remaining GPU scenes stopped.")
+            if diagnostic["health"]["severe_flags"]:
+                print("Model health warning: " + ",".join(diagnostic["health"]["severe_flags"]),flush=True)
 
 
 def load_scene(scenes, row, p, name, tag):
@@ -539,7 +542,7 @@ def evaluate(a, ds, rows, p):
     scenes = PredictionCache(a.output/"cache"/"scenes")
     routed = PredictionCache(a.output/"cache"/"risk")
     work = PredictionCache(out/"samples")
-    names = ("current", "coverage_only", "tiled_pix", "tiled_sam", "multiscale", "reconstructed", "risk_refined")
+    names = ("current", "coverage_only", "tiled_pix", "tiled_sam", "tiled_context", "multiscale", "reconstructed", "risk_refined", "guarded")
     records = {name: [] for name in names}
     risk_examples, audits, diagnostics, timings = [], [], [], []
     for index, row in enumerate(rows):
@@ -572,7 +575,7 @@ def evaluate(a, ds, rows, p):
             coverage = timed("coverage_only", lambda: recover_coverage(current, fast, fields, gsd)[0])
             compute["coverage_only"] += compute["current"]+fast_seconds
             multiscale = timed("multiscale", lambda: fuse_scales(pix, context, fields)[0])
-            rebuilt, diagnostic = timed("reconstructed", lambda: reconstruct(multiscale, sam, context, fields, rgb, gsd, router=p.get("router")))
+            rebuilt, diagnostic = timed("reconstructed", lambda: reconstruct(pix, sam, context, fields, rgb, gsd, router=p.get("router")))
             compute["reconstructed"] += compute["multiscale"]
             risk_final = rebuilt
             began = time.monotonic()
@@ -588,7 +591,12 @@ def evaluate(a, ds, rows, p):
                 diagnostic["second_pass"] = {"geometry": rdiag, "additions": adiag,
                                               "courtyards": hdiag, "routing": extra[1]}
             compute["risk_refined"] = compute["reconstructed"]+time.monotonic()-began
-            candidates = dict(zip(names, (current, coverage, pix, sam, multiscale, rebuilt, risk_final)))
+            risk_final, risk_guard = preserve_coverage(rebuilt,risk_final,fields["probability"],valid)
+            guarded, baseline_guard = preserve_coverage(coverage,risk_final,fields["probability"],valid)
+            diagnostic["risk_guard"]=risk_guard
+            diagnostic["baseline_guard"]=baseline_guard
+            diagnostic["model_health"]={n:model_health(ids,fields["probability"],valid) for n,ids in (("pix",pix),("sam",sam),("context",context),("legacy_coverage",coverage))}
+            candidates = dict(zip(names, (current, coverage, pix, sam, context, multiscale, rebuilt, risk_final, guarded)))
             with rasterio.open(row["paths"]["labels"]) as src:
                 eligible = valid & (src.read_masks(1,window=raster_window(row)) > 0)
             with rasterio.open(row["paths"]["instances"]) as src:
@@ -622,7 +630,7 @@ def evaluate(a, ds, rows, p):
                 with TemporaryDirectory(prefix=".vectors-", dir=dest.parent) as temp:
                     stage = Path(temp)/"result"
                     stage.mkdir()
-                    diagnostic["vector_export"] = export_footprints(stage, risk_final, valid,
+                    diagnostic["vector_export"] = export_footprints(stage, guarded, valid,
                         vector_source(row,rgb,valid,Path(temp)), probability=fields["probability"], outline_mode="orthogonal")
                     if dest.exists():
                         # A vector export completed before a sample checkpoint.
@@ -639,7 +647,7 @@ def evaluate(a, ds, rows, p):
                                  "reference_source_types": source_audit.get("source_types")},
                        "inference": {"pix": pd, "sam": sd, "context": cd},
                        "evaluation_seconds": time.monotonic()-start}
-            work.put(receipt_key, risk_final, payload)
+            work.put(receipt_key, guarded, payload)
         for name, record in payload["records"].items():
             records[name].append(record)
         risk_examples.extend(payload["risk"])
@@ -654,7 +662,7 @@ def evaluate(a, ds, rows, p):
                    for g in sorted({r["region"] for r in rr})}
         candidates[name] = {"all": summarize_urban(rr), "regions": regions, "macro": macro(regions)}
     screens = {name: compare(candidates[name], candidates["coverage_only"])
-               for name in ("multiscale", "reconstructed", "risk_refined")}
+               for name in ("multiscale", "reconstructed", "risk_refined", "guarded")}
     if p["scope"] in ROI_SCOPES:
         # Local, image-selected crops cannot pass full-scene development gates.
         for screen in screens.values():
@@ -723,6 +731,7 @@ def parser():
     p.add_argument("--data", type=Path, default=ROOT/"data")
     p.add_argument("--output", type=Path, default=ROOT/"data/building-urban48-upgrade")
     p.add_argument("--detail-gsd", type=float, default=.30)
+    p.add_argument("--pix-detail-gsd",type=float,help="Change only Pix detail GSD for controlled ablation; SAM and context caches remain valid.")
     p.add_argument("--context-gsd", type=float, default=.60)
     p.add_argument("--sam-tile", type=int, choices=(512, 1024), default=1024)
     p.add_argument("--sam-max-instances", type=int, default=512)

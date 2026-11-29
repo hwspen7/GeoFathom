@@ -431,7 +431,6 @@ def sweep(a):
             sam = load_scene(scenes, row, plan, "sampolybuild", "detail")[0]
             context = load_scene(scenes, row, plan, "pix2poly", "context")[0]
             fields = semantic[key][0]
-            pix = fuse_scales(pix, context, fields)[0]
             with rasterio.open(row["paths"]["labels"]) as src:
                 eligible = valid & (src.read_masks(1) > 0)
             with rasterio.open(row["paths"]["instances"]) as src:

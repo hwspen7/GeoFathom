@@ -495,3 +495,39 @@ def test_bounded_diagnostic_scopes_and_native_roi():
             {"image_sha256":"image"},plan,"pix2poly","detail")
     roi=roi_window(v.shape,(.44,.44),p,v,background=True)
     assert roi[0]==(1024-roi[2])//2
+
+
+
+def test_adaptive_model_quarantines_failed_pix_and_context():
+    from vision.building_upgrade_geometry import adaptive_sources,model_health,preserve_coverage
+    v=np.ones((100,100),bool)
+    sam=np.zeros(v.shape,np.int32);sam[10:80,10:80]=1
+    p=np.where(sam>0,.95,.05).astype(np.float32)
+    pix=np.zeros_like(sam);pix[10:15,10:15]=1
+    context=np.ones_like(sam)
+    fast=sam.copy()
+    anchor,secondary,coarse,d=adaptive_sources(pix,sam,context,fast,p,v)
+    assert d["anchor"]=="sam" and set(d["quarantined"])=={"pix","context"}
+    np.testing.assert_array_equal(anchor,sam)
+    assert not secondary.any() and not coarse.any()
+    assert "severe_semantic_undercoverage" in model_health(pix,p,v)["severe_flags"]
+    assert "near_full_scene_single_object" in model_health(context,p,v)["severe_flags"]
+    kept,guard=preserve_coverage(sam,pix,p,v)
+    assert guard["reverted"]
+    np.testing.assert_array_equal(kept,sam)
+    rgb=np.repeat(np.where(sam>0,180,30).astype(np.uint8)[...,None],3,axis=2)
+    final,diag=reconstruct(pix,sam,context,{"probability":p,"valid":v},rgb,(.3,.3))
+    assert diag["source_selection"]["anchor"]=="sam"
+    assert (final>0).sum()>=.97*(sam>0).sum()
+
+
+def test_only_pix_detail_scale_changes_cache_identity():
+    from scripts.building_urban_upgrade import scene_identity
+    from vision.building_external import CATALOG
+    p={"models":{n:CATALOG[n] for n in ("pix2poly","sampolybuild")},
+       "settings":{"detail_gsd_m":.3,"context_gsd_m":.6,"sam_tile":1024,"sam_max_instances":512,"guided":False}}
+    row={"id":"scene","image_sha256":"digest"}
+    keys={(n,t):scene_identity(row,p,n,t) for n,t in (("pix2poly","detail"),("pix2poly","context"),("sampolybuild","detail"))}
+    p["settings"]["pix_detail_gsd_m"]=.44
+    for (n,t),key in keys.items():
+        assert (scene_identity(row,p,n,t)!=key)==(n=="pix2poly" and t=="detail")

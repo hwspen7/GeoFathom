@@ -18,6 +18,79 @@ def checked(ids, probability, valid, gsd):
         raise ValueError("Invalid native-grid geometry evidence.")
 
 
+
+def model_health(ids, probability, valid):
+    """Reference-free semantic agreement; not measured accuracy or calibration.
+
+    Strong positive and negative evidence is scored separately, so dominant
+    background cannot hide a collapsed foreground. Unknowns are excluded.
+    """
+    fg=(ids>0)&valid
+    hi=valid&(probability>=.65)
+    lo=valid&(probability<=.25)
+    n=int(valid.sum())
+    area=int(fg.sum())
+    high=int(hi.sum());low=int(lo.sum())
+    recall=float((fg&hi).sum()/high) if high else None
+    specificity=float((~fg&lo).sum()/low) if low else None
+    pieces=np.bincount(ids[valid].ravel())
+    biggest=int(pieces[1:].max(initial=0))
+    positive=high>=max(64,.03*n)
+    negative=low>=max(64,.03*n)
+    flags=[]
+    if positive and (recall is None or recall<.25):
+        flags.append("severe_semantic_undercoverage")
+    if negative and specificity is not None and specificity<.40:
+        flags.append("severe_semantic_overcoverage")
+    if negative and n and area/n>=.90 and biggest/max(area,1)>=.85 and low/n>=.10:
+        flags.append("near_full_scene_single_object")
+    if not positive and high==0 and negative and area/max(n,1)>.15:
+        flags.append("unsupported_background_foreground")
+    terms=[v for v,adequate in ((recall,positive),(specificity,negative)) if adequate and v is not None]
+    score=float(np.mean(terms)) if terms else None
+    return {"semantic_high_pixels":high,"semantic_low_pixels":low,
+            "foreground_pixels":area,"foreground_fraction":area/max(n,1),
+            "semantic_high_recall":recall,"semantic_low_specificity":specificity,
+            "largest_instance_fraction":biggest/max(area,1),
+            "instances":int(np.count_nonzero(pieces[1:])),
+            "evidence_score":score,"severe_flags":flags,"usable":not flags,
+            "reference_labels_used":False,"qualified":False}
+
+
+def adaptive_sources(pix, sam, context, fast, probability, valid):
+    """Choose a viable instance anchor; quarantine strongly contradictory views."""
+    sources={"pix":pix,"sam":sam,"context":context,"semantic":fast}
+    health={name:model_health(ids,probability,valid) for name,ids in sources.items()}
+    # Semantic partitions are the last resort when both vector models fail.
+    viable=[name for name in ("pix","sam") if health[name]["usable"]]
+    def score(name):
+        value=health[name]["evidence_score"]
+        return -1. if value is None else value
+    if viable:
+        anchor=viable[0]
+        if len(viable)==2 and score("sam")>score("pix")+.08:
+            anchor="sam"
+    else:
+        anchor="semantic"
+    other="sam" if anchor=="pix" else "pix"
+    secondary=sources[other] if health[other]["usable"] else np.zeros_like(pix)
+    coarse=context if health["context"]["usable"] else np.zeros_like(context)
+    return sources[anchor],secondary,coarse,{"anchor":anchor,"health":health,
+        "quarantined":[name for name in ("pix","sam","context") if not health[name]["usable"]],
+        "selection_basis":"reference-free strong semantic evidence; not calibrated accuracy"}
+
+
+def preserve_coverage(incumbent, proposal, probability, valid, *, maximum_loss=.03):
+    """Reject gross semantic regression without using labels or filling old holes."""
+    a=model_health(incumbent,probability,valid)
+    b=model_health(proposal,probability,valid)
+    lost_hole=bool(np.any((proposal>0)&hole_mask(incumbent>0)))
+    delta=None if a["evidence_score"] is None or b["evidence_score"] is None else b["evidence_score"]-a["evidence_score"]
+    reject=(a["usable"] and (not b["usable"] or (delta is not None and delta < -maximum_loss) or lost_hole))
+    return (incumbent.copy() if reject else proposal),{"reverted":bool(reject),
+        "incumbent":a,"proposal":b,"evidence_delta":delta,"filled_existing_hole":lost_hole}
+
+
 def add_supported(primary, secondary, probability, valid, gsd):
     """Keep primary objects; use area and local contrast to admit additions."""
     checked(primary, probability, valid, gsd)
@@ -275,18 +348,24 @@ def reconstruct(pix, sam, context, semantic, rgb, gsd, *, policy=None, router=No
     from .building_instances import separate_components
     fast = separate_components(valid & (p >= .5), np.maximum(p, 0),
                                seed_distance=max(2, int(round(2/min(gsd)))), graph=True).astype(np.int32)
-    base, additions = add_supported(pix, sam, p, valid, gsd)
-    separated, splits = guided_partition(base, sam, semantic, support=.6)
-    globally, merges = reconstruct_context(separated, context, sam, p, valid, gsd,
+    anchor, secondary, coarse, health = adaptive_sources(pix, sam, context, fast, p, valid)
+    base, additions = add_supported(anchor, secondary, p, valid, gsd)
+    separated, splits = guided_partition(base, secondary, semantic, support=.6)
+    globally, merges = reconstruct_context(separated, coarse, secondary, p, valid, gsd,
                                            minimum_iou=policy.get("context_min_iou", .72))
-    selected, graph = selective_geometry(globally, sam, fast, semantic, gsd, mode="split")
+    selected, graph = selective_geometry(globally, secondary, fast, semantic, gsd, mode="split")
+    # Semantic instance boundaries can corroborate separation, but never
+    # manufacture unsupported merges from a quarantined vector model.
+    selected, semantic_graph = selective_geometry(selected, fast, fast, semantic, gsd, mode="split")
     completed, coverage = add_supported(selected, fast, p, valid, gsd)
     outlined, boundary = refine_boundaries(completed, p, valid, rgb, gsd)
-    courtyards, holes = recover_courtyards(outlined, p, valid, rgb, gsd, evidence=(sam, context),
+    courtyards, holes = recover_courtyards(outlined, p, valid, rgb, gsd, evidence=(secondary, coarse),
                                           minimum_area_m2=policy.get("courtyard_min_area_m2", 2.))
+    courtyards, guard = preserve_coverage(anchor, courtyards, p, valid)
     risks = risk_regions(courtyards, sam, p, valid, gsd, router=router,
                          others=(pix, sam, context, np.zeros_like(pix), np.zeros_like(pix)))
     checked(courtyards, p, valid, gsd)
     return courtyards, {"additions": additions, "partition": splits, "context": merges,
-                        "graph": graph, "coverage": coverage, "boundary": boundary,
+                        "graph": graph, "semantic_graph": semantic_graph, "source_selection": health,
+                        "coverage_guard": guard, "coverage": coverage, "boundary": boundary,
                         "courtyards": holes, "risk": risks, "qualified": False}
