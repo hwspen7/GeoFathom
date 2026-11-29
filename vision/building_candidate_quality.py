@@ -32,7 +32,8 @@ def fit_quality(rows):
     if len(unique)<4 or len(rows)<200 or x.shape!=(len(rows),len(FEATURES)) or not np.isfinite(x).all() or not np.isin(y,[0,1]).all():
         raise ValueError("Require at least 200 candidates across four geographic regions.")
     def weights(g):
-        w=np.array([1/(g==k).sum() for k in g]);return w/w.sum()
+        _,inverse,counts=np.unique(g,return_inverse=True,return_counts=True)
+        w=1./counts[inverse];return w/w.sum()
     oof=np.zeros(len(y));prior=np.zeros(len(y))
     for g in unique:
         train=groups!=g;test=~train

@@ -151,7 +151,10 @@ def oracle(pool,truth,valid,gsd,*,core_area_m2=15):
     validate_pool(pool,truth.shape)
     if valid.shape!=truth.shape or valid.dtype!=np.bool_ or len(gsd)!=2 or min(gsd)<=0 or np.any(truth<0):
         raise ValueError("Invalid oracle reference support.")
-    t=compact(np.where(valid,truth,0))
+    original=np.where(valid,truth,0)
+    values=np.unique(original)
+    id_map={i+(0 if values[0]==0 else 1):int(value) for i,value in enumerate(values)}
+    t=compact(original)
     areas=np.bincount(t.ravel())
     cut=set(np.unique(t[valid&~ndi.binary_erosion(valid,border_value=0)]))
     eligible=[j for j in range(1,len(areas)) if j not in cut and areas[j]*gsd[0]*gsd[1]>=core_area_m2]
@@ -202,7 +205,7 @@ def oracle(pool,truth,valid,gsd,*,core_area_m2=15):
         for q,i in options:
             key=pool[i]["source"]+":"+pool[i]["representation"]
             source_best[key]=max(source_best.get(key,0.),q)
-        ref_rows.append({"reference_id":j,"best_iou":best_iou,"best_source":pool[options[0][1]]["source"] if options else None,
+        ref_rows.append({"reference_id":id_map[j],"best_iou":best_iou,"best_source":pool[options[0][1]]["source"] if options else None,
                          "best_iou_by_source_and_representation":source_best,
                          "courtyard":has_hole,"courtyard_oracle75":preserved,
                          "area_m2":float(areas[j]*gsd[0]*gsd[1])})

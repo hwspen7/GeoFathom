@@ -188,7 +188,12 @@ def evaluate(a,ds,rows,p,*,raw=False):
     from vision.building_instances import separate_components
     from vision.building_external import vector_consensus
     from vision.building_urban_fusion import recover_coverage
-    readers={name:u.read_bundle(a.results/name,ds,lazy=True)[2] for name in u.MODELS}
+    readers={}
+    for name in u.MODELS:
+        _,receipt,reader=u.read_bundle(a.results/name,ds,lazy=True)
+        if receipt["model"]!=p["models"][name]:raise ValueError("Legacy bundle differs from frozen model.")
+        if name=="unibuild" and receipt["sha256"]!=p["semantic_bundle_sha256"]:raise ValueError("Semantic receipt differs.")
+        readers[name]=reader
     cache=PredictionCache(a.output/"cache"/"scenes")
     quality=read_sealed(a.quality) if a.quality else None
     if quality is not None and any(row["region"] in quality["regions"] for row in rows):
@@ -212,12 +217,14 @@ def evaluate(a,ds,rows,p,*,raw=False):
             ids,_=u.load_scene(cache,row,p,model,tag)
             views.append((family,model+"-"+tag,ids))
         old_pool=[c for family,name,ids in views for c in from_ids(ids,family,name)]
-        pool=list(old_pool);raw_receipts=[]
+        pool=list(old_pool);raw_receipts=[];halo_pool=[];selection_context=None
         if raw:
             for key,core in raw_jobs[row["id"]]:
                 receipt=read_sealed(raw_path(a,key))
                 if receipt["identity"]!=key:raise ValueError("Raw scene mismatch.")
                 raw_receipts.append(receipt["sha256"])
+                halo_pool.extend(receipt["candidates"])
+                selection_context=(key["extent"],core)
                 # Keep all halo candidates, then clip ONLY for scoring/selection
                 # on the original frozen ROI. Full masks remain in the pool receipt.
                 for c in receipt["candidates"]:
@@ -225,6 +232,24 @@ def evaluate(a,ds,rows,p,*,raw=False):
                     if clipped:pool.append(clipped)
         x=features(pool,q,v,rgb,gsd)
         ids,selection=select_candidates(pool,x,v,quality=quality)
+        halo_ids=None;halo_selection=None
+        if raw:
+            extent,core=selection_context
+            rgb_h,v_h,gsd_h,actual,actual_core=context(row,a.halo)
+            if extent!=actual or core!=actual_core:raise ValueError("Halo extent differs.")
+            fields_h=u.selected_fields({**row,"roi":extent},readers["unibuild"][row["id"]][0])
+            if not np.array_equal(v_h,fields_h["valid"]):raise ValueError("Halo validity differs.")
+            # Score and resolve conflicts before clipping to the diagnostic ROI.
+            # Legacy cropped objects are intentionally excluded here; their full
+            # source versions and the semantic partition are available instead.
+            for family,model in (("pix","pix2poly"),("sam","sampolybuild")):
+                whole=u.selected_instances({**row,"roi":extent},readers[model][row["id"]][1])
+                halo_pool.extend(from_ids(whole,family,"halo_original_"+family))
+            fast_h=separate_components(v_h&(fields_h["probability"]>=.5),np.maximum(fields_h["probability"],0),seed_distance=6,graph=True).astype(np.int32)
+            halo_pool.extend(from_ids(fast_h,"semantic","halo_semantic"))
+            hx=features(halo_pool,fields_h["probability"],v_h,rgb_h,gsd_h)
+            whole,halo_selection=select_candidates(halo_pool,hx,v_h,quality=quality)
+            halo_ids=u.selected_instances({"roi":core},whole)
         with rasterio.open(row["paths"]["labels"]) as src:
             eligible=v&(src.read_masks(1,window=u.raster_window(row))>0)
         with rasterio.open(row["paths"]["instances"]) as src:
@@ -242,7 +267,9 @@ def evaluate(a,ds,rows,p,*,raw=False):
         audit["source_types"]=stats.get("source_types")
         audit["manual_temporal_and_footprint_review_required"]=True
         scores={}
-        for name,pred in (("coverage_only",base),("candidate_selection",ids)):
+        evaluation_views=[("coverage_only",base),("candidate_selection",ids)]
+        if halo_ids is not None:evaluation_views.append(("halo_candidate_selection",halo_ids))
+        for name,pred in evaluation_views:
             scores[name]={"metrics":counts(pred,truth,eligible,gsd),
                           "complete75":urban_score(pred,truth,eligible,gsd,core_area_m2=core_area),
                           "complete50":urban_score(pred,truth,eligible,gsd,threshold=.5,core_area_m2=core_area)}
@@ -251,7 +278,29 @@ def evaluate(a,ds,rows,p,*,raw=False):
             if x[i,9] or m.sum()<9 or not eligible[w][m].all():continue
             training.append({"sample_id":row["id"],"region":row["region"],"split":row["split"],
                              "features":x[i].tolist(),"correct75":int(best[i]>=.75)})
+        by_source={}
+        for source in sorted({c["source"] for c in pool}):
+            source_pool=[c for c in pool if c["source"]==source]
+            d,_=oracle(source_pool,truth,eligible,gsd,core_area_m2=core_area)
+            by_source[source]=d["thresholds"]
+        raw_only=None
+        if raw:
+            raw_only,_=oracle(pool[len(old_pool):],truth,eligible,gsd,core_area_m2=core_area)
+        # Human-auditable RGB/label/selected boundaries, with native ROI coordinates.
+        from PIL import Image
+        from vision.building_object_competition import instance_edges
+        audit_identity=canonical_sha({"plan":p["sha256"],"sample":row["id"],"raw_receipts":raw_receipts,
+                                      "implementation":u.hashes(EVAL_FILES),"quality":quality["sha256"] if quality else None})
+        audit_dir=a.output/"candidate-audits"/audit_identity
+        audit_dir.mkdir(parents=True,exist_ok=True)
+        Image.fromarray(rgb).save(audit_dir/"rgb.png")
+        overlay=rgb.copy();overlay[instance_edges(np.where(eligible,truth,0))]=[255,80,30]
+        overlay[instance_edges(ids)&eligible]=[40,230,255]
+        Image.fromarray(overlay).save(audit_dir/"reference-vs-candidate.png")
+        audit["artifacts"]={name:file_sha256(audit_dir/name) for name in ("rgb.png","reference-vs-candidate.png")}
+        audit["artifact_directory"]=str(audit_dir)
         result.append({"sample":row["id"],"raw_receipts":raw_receipts,"resolved_oracle":before,
+                       "raw_only_oracle":raw_only,"oracle_by_source":by_source,"halo_selection":halo_selection,
                        "available_oracle":after,"scores":scores,"selection":selection,"reference_audit":audit})
         print(json.dumps({"sample":row["id"],"resolved_oracle75":before["thresholds"]["0.75"],
                           "available_oracle75":after["thresholds"]["0.75"],
