@@ -122,7 +122,7 @@ class DinoBuilding(nn.Module):
         self.decode1=conv(width//2+3,width//2)
         self.segmentation_head=nn.Conv2d(width//2,3,1)
 
-    def forward(self,x):
+    def features(self,x):
         output=self.encoder(pixel_values=x,output_hidden_states=True,return_dict=True)
         h,w=x.shape[-2]//self.patch,x.shape[-1]//self.patch
         grids=[]
@@ -134,7 +134,10 @@ class DinoBuilding(nn.Module):
         f8=self.decode8(torch.cat([up(feature,d8),d8],dim=1))
         f4=self.decode4(torch.cat([up(f8,d4),d4],dim=1))
         f2=self.decode2(torch.cat([up(f4,d2),d2],dim=1))
-        return self.segmentation_head(self.decode1(torch.cat([up(f2,x),x],dim=1)))
+        return self.decode1(torch.cat([up(f2,x),x],dim=1))
+
+    def forward(self,x):
+        return self.segmentation_head(self.features(x))
 
 
 def load_backbone(directory):
