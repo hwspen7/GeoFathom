@@ -15,7 +15,7 @@ def run(a):
     common=["--dataset",str(a.dataset),"--results",str(a.results),
             "--study",str(a.study),"--data",str(a.data),"--output",str(a.output)]
     specs={"legacy30":[],"legacy44":["--pix-detail-gsd","0.44"],
-           "complete":["--roi-profile","complete"],"courtyard":["--roi-profile","courtyard"]}
+           "complete":["--roi-profile","complete"],"courtyard":["--roi-profile","courtyard-legacy"]}
     prepared={}
     scenes=PredictionCache(a.output/"cache"/"scenes")
     # Preflight every plan and cached scene before doing any evaluation.

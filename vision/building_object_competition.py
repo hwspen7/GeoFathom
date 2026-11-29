@@ -87,7 +87,7 @@ def overlap_components(arrays):
     return sorted(groups.values(),key=lambda nodes:min(nodes))
 
 
-def clean_candidates(ids,p,valid,gsd):
+def clean_candidates(ids,p,valid,gsd,*,reject_scene_giant=True):
     """Remove only strongly contradicted proposals; never modify incumbent."""
     out=ids.copy()
     reject=Counter()
@@ -99,7 +99,7 @@ def clean_candidates(ids,p,valid,gsd):
         n=int(m.sum())
         if n<9:
             reason="tiny"
-        elif n>=.90*observed and float((p[w][m]<=.25).mean())>=.10:
+        elif reject_scene_giant and n>=.90*observed and float((p[w][m]<=.25).mean())>=.10:
             reason="near_full_scene_object"
         elif float(p[w][m].mean())<.35 or float((p[w][m]<=.25).mean())>.60:
             reason="semantic_contradiction"
