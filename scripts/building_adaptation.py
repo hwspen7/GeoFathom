@@ -44,7 +44,7 @@ def code_identity():
 def inventory(data):
     """Inspect local manifests only; no inference or downloading."""
     data=Path(data).resolve()
-    manifests=sorted(set(data.glob("*/dataset.json"))|set(data.glob("*/*/dataset.json"))|
+    manifests=sorted(set(data.glob("dataset.json"))|set(data.glob("*/dataset.json"))|set(data.glob("*/*/dataset.json"))|
                      set(data.glob("*/*/*/dataset.json")))
     if len(manifests)>256:raise ValueError("Specify a narrower --data directory.")
     datasets=[]
@@ -158,13 +158,19 @@ def plan(dataset,backbone,review,audit_path,output,*,epochs=12):
         raise ValueError("Require matching fully observed audit with complete courtyard examples in train and validation.")
     if data_audit["tile_size"]!=256:raise ValueError("Audit must use the frozen 256px tile size.")
     rows=[r for r in ds["samples"] if r["split"] in SPLITS]
-    if {r["id"] for r in rows}!={r["id"] for r in data_audit["rows"]}:raise ValueError("Audit cohort differs.")
+    if len(data_audit["rows"])!=len(rows) or {r["id"] for r in rows}!={r["id"] for r in data_audit["rows"]}:raise ValueError("Audit cohort differs.")
     # Audit values are rechecked from source bytes rather than trusting a
     # self-resealed input manifest.
+    audited=[]
     for row in rows:
         stats,_,_,_=chip_stats(row)
+        audited.append(stats)
         recorded=next(r for r in data_audit["rows"] if r["id"]==row["id"])
         if any(recorded.get(k)!=v for k,v in stats.items()):raise ValueError("Audit data mismatch.")
+    if (not all(r["eligible_for_existing_trainer"] for r in audited)
+            or not all(any(r["objects"].get("courtyard",0)>0 for r in audited if r["split"]==split) for split in SPLITS)
+            or not all(sum(r[k] for r in audited if r["split"]=="train")>0 for k in ("foreground_pixels","background_pixels"))):
+        raise ValueError("Training evidence does not satisfy required observation and topology support.")
     options={"device":"cuda","precision":"bf16","gpu_memory_mib":12000,"tile_size":256,
              "batch_size":2,"accumulation":4,"crops_per_chip":2,"epochs":epochs,
              "cache_mb":8192,"seed":731,"patience":5,"topology_weight":.1}
@@ -206,12 +212,14 @@ def train(plan_path,output,*,authorized=False,stage_name="decoder"):
     index=0 if stage_name=="decoder" else 1
     stage=p["stages"][index];path=output/stage["name"]
     warm=None
+    warm_identity=None
     if index:
         warm=output/"decoder"
-        _,previous=completed_run(warm,p,p["stages"][0])
+        warm_identity,previous=completed_run(warm,p,p["stages"][0])
         if not previous["validation_improved"]:raise ValueError("Decoder did not improve validation loss; inspect before LoRA.")
     if path.exists():
         _,report=completed_run(path,p,stage)
+        if report.get("warm_start")!=warm_identity:raise ValueError("Existing run warm start differs.")
     else:
         report=train_dino(p["dataset"],p["backbone"],path,stage["options"],warm_start=warm,
                           reference_review=p["review"],progress=lambda message:print(message,flush=True))

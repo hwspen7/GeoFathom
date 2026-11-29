@@ -13,3 +13,54 @@ For a second-stage LoRA run, use the same dataset, backbone and tile size, and a
 ## Full-chip comparison after training
 
 Install each trained artifact under a unique model ID. Run `python scripts/building_learning_study.py --dataset NEW/dataset.json --baseline hotosm-dinov3s-buildings-fp32 whu-unetplusplus-efficientnet-b4 --candidates TRAINED_DECODER TRAINED_LORA --output NEW_SELECTION --device cuda` from the previously qualified inference environment. The earlier flip/50:50/.35/adaptive/6 baseline is fixed; the grid compares each new model alone or with WHU, and uses pixel and object75 noninferiority constraints plus balanced F1. It binds all model identities, code, data, device and the paired policy. A baseline win preserves the test split. If a new model wins, explicitly pass `--selection NEW_SELECTION/selection.json` with a new output to compare only the frozen candidate and baseline on test. No automatic promotion; independently run real GPU acceptance on new weights first.
+
+
+## Review-first adaptation experiment
+
+Start with the local inventory, without downloads, neural inference or
+training:
+
+```powershell
+python scripts/building_adaptation.py inventory
+```
+
+This lists existing frozen manifests, source-group support and local ViT-S/16
+backbone candidates. The inventory is metadata only. Choose a dataset with
+at least 100 train chips, at least 12 source groups per training region, and
+at least two training regions. Do not repurpose Urban48 validation/test or
+change original split assignments to satisfy these counts. If the previous
+PolyTopoBench study is insufficient, expand training chips using the pinned
+preparation script above with `--preserve-evaluation`; pretraining overlap
+is not established. Open Cities candidates require independent source-date
+and completeness review; their conservative city groups cannot be counted
+as multiple independent acquisitions.
+
+```powershell
+python scripts/building_adaptation.py audit --dataset DATASET --output data/adaptation-review
+```
+
+Review the numbered original RGB/reference overlay images and the blank
+review fields. No scene is automatically approved. Report includes native
+observation, complete building sizes and enclosed courtyards. Pixel-only
+imagery retains its pixel-coordinate contract and nominal source GSD; it
+cannot establish absolute geographic accuracy. If labels are rejected,
+prepare a separately frozen reviewed corpus rather than editing source bytes.
+The training plan requires actual courtyard examples in both development
+splits, fully observed chips, verified review and the original trainer's
+minimum support.
+
+```powershell
+python scripts/building_adaptation.py plan --dataset DATASET --backbone LOCAL_BACKBONE --review data/adaptation-review/review.json --audit data/adaptation-review/audit.json --output data/adaptation-plan.json
+python scripts/building_adaptation.py train --plan data/adaptation-plan.json --output data/adaptation-runs --stage decoder --authorized
+python scripts/building_adaptation.py train --plan data/adaptation-plan.json --output data/adaptation-runs --stage lora --authorized
+```
+
+Run plan and train in the DINO environment. The frozen plan binds data,
+review, audit, backbone hashes, code and training options. Default: 256px
+crops, BF16, 12 GiB PyTorch allocator cap, 12 epochs per stage, topology
+weight .1. Decoder and LoRA are separate authorized stages; LoRA requires
+an improved decoder validation loss. Complete matching runs are reused;
+interrupted individual epochs are not resumable. Training does not install
+or promote models automatically. The existing full-chip validation and
+independent holdout procedures remain required; neither a loss improvement
+nor a synthetic test proves real-world accuracy.
