@@ -26,7 +26,8 @@ SCHEMA="building-adaptation-plan-1"
 CODE_FILES=("scripts/building_adaptation.py","vision/building_dino_training.py",
             "vision/building_dino.py","vision/building_learning.py",
             "vision/building_training.py","vision/building_topology_loss.py",
-            "vision/building_reference_review.py","vision/building_dataset.py")
+            "vision/building_reference_review.py","vision/building_dataset.py",
+            "vision/building_robust_learning.py","vision/building_epoch_checkpoint.py")
 SPLITS=("train","validation")
 
 
@@ -147,13 +148,19 @@ def audit(dataset_path,destination,*,tile_size=256):
     return report
 
 
-def plan(dataset,backbone,review,audit_path,output,*,epochs=12):
+def plan(dataset,backbone,review,audit_path,output,*,epochs=12,triage=None,allow_unreviewed=False):
     from vision.building_dino import backbone_identity
     from vision.building_dino_training import DinoOptions,audit_training_support
     ds=load_dataset(dataset)
-    review_data=json.loads(Path(review).read_text(encoding="utf-8"))
-    verified=verify_review(ds,review_data)
     data_audit=read_sealed(audit_path)
+    policy=None;verified=None
+    if triage is not None:
+        if not allow_unreviewed or review is not None:raise ValueError("Use explicit --allow-unreviewed for experimental noisy-label training only.")
+        from vision.building_robust_learning import triage_policy
+        policy=triage_policy(ds,data_audit,json.loads(Path(triage).read_text(encoding="utf-8")))
+    else:
+        if review is None or allow_unreviewed:raise ValueError("Strict plan requires completed review; experimental plan requires triage.")
+        verified=verify_review(ds,json.loads(Path(review).read_text(encoding="utf-8")))
     if data_audit["schema"]!="adaptation-data-audit-1" or data_audit["dataset"]!=ds["fingerprint"] or not all(data_audit["checks"].values()):
         raise ValueError("Require matching fully observed audit with complete courtyard examples in train and validation.")
     if data_audit["tile_size"]!=256:raise ValueError("Audit must use the frozen 256px tile size.")
@@ -177,11 +184,13 @@ def plan(dataset,backbone,review,audit_path,output,*,epochs=12):
     stages=[{"name":"decoder","options":DinoOptions(**options,mode="decoder",learning_rate=.0003).model_dump()},
             {"name":"lora","options":DinoOptions(**options,mode="lora",rank=8,learning_rate=.0001).model_dump()}]
     groups=audit_training_support(ds,DinoOptions.model_validate(stages[0]["options"]))
-    bytes_needed=sum(int(np.prod(r["shape"]))*8*4 for r in data_audit["rows"])
+    bytes_needed=sum(int(np.prod(r["shape"]))*(12 if policy is not None and r["split"]=="train" else 8)*4 for r in data_audit["rows"])
     if bytes_needed>8192*1024**2:raise ValueError("Training cache estimate exceeds 8 GiB budget.")
     result=sealed({"schema":SCHEMA,"dataset":str(Path(dataset).resolve()),"dataset_fingerprint":ds["fingerprint"],
                    "backbone":str(Path(backbone).resolve()),"backbone_identity":backbone_identity(backbone),
-                   "review":str(Path(review).resolve()),"review_sha256":verified["sha256"],
+                   "review":str(Path(review).resolve()) if review else None,"review_sha256":verified["sha256"] if verified else None,
+                   "triage":str(Path(triage).resolve()) if triage else None,"robust_policy":policy,
+                   "human_review_complete":verified is not None,
                    "audit":str(Path(audit_path).resolve()),"audit_sha256":data_audit["sha256"],
                    "code":code_identity(),"stages":stages,"training_groups":groups,
                    "estimated_cache_bytes":bytes_needed,"test_used_for_selection":False,"qualified":False})
@@ -192,7 +201,9 @@ def completed_run(path,p,stage):
     from vision.building_dino_training import check_warm_start
     identity=check_warm_start(path,p["backbone_identity"],p["dataset_fingerprint"],stage["options"]["tile_size"])
     report=json.loads((path/"training.json").read_text(encoding="utf-8"))
-    if report["parameters"]!=stage["options"] or report["reference_review"]["sha256"]!=p["review_sha256"]:
+    review_sha=(report.get("reference_review") or {}).get("sha256")
+    policy_sha=canonical_sha(p["robust_policy"]) if p.get("robust_policy") else None
+    if report["parameters"]!=stage["options"] or review_sha!=p["review_sha256"] or report.get("robust_policy_sha256")!=policy_sha:
         raise ValueError("Existing training run does not match the frozen stage.")
     return identity,report
 
@@ -205,8 +216,16 @@ def train(plan_path,output,*,authorized=False,stage_name="decoder"):
     if p["schema"]!=SCHEMA or p["code"]!=code_identity() or p["backbone_identity"]!=backbone_identity(p["backbone"]):
         raise ValueError("Frozen training plan changed.")
     ds=load_dataset(p["dataset"])
-    review=verify_review(ds,json.loads(Path(p["review"]).read_text(encoding="utf-8")))
-    if ds["fingerprint"]!=p["dataset_fingerprint"] or review["sha256"]!=p["review_sha256"] or read_sealed(p["audit"])["sha256"]!=p["audit_sha256"]:
+    audit_receipt=read_sealed(p["audit"])
+    policy=p.get("robust_policy")
+    if policy is not None:
+        from vision.building_robust_learning import triage_policy
+        if triage_policy(ds,audit_receipt,json.loads(Path(p["triage"]).read_text(encoding="utf-8")))!=policy:
+            raise ValueError("Triage policy changed.")
+    else:
+        review=verify_review(ds,json.loads(Path(p["review"]).read_text(encoding="utf-8")))
+        if review["sha256"]!=p["review_sha256"]:raise ValueError("Review changed.")
+    if ds["fingerprint"]!=p["dataset_fingerprint"] or audit_receipt["sha256"]!=p["audit_sha256"]:
         raise ValueError("Frozen data or review changed.")
     output=Path(output);output.mkdir(parents=True,exist_ok=True)
     index=0 if stage_name=="decoder" else 1
@@ -222,10 +241,12 @@ def train(plan_path,output,*,authorized=False,stage_name="decoder"):
         if report.get("warm_start")!=warm_identity:raise ValueError("Existing run warm start differs.")
     else:
         report=train_dino(p["dataset"],p["backbone"],path,stage["options"],warm_start=warm,
-                          reference_review=p["review"],progress=lambda message:print(message,flush=True))
+                          reference_review=p["review"],robust_policy=policy,
+                          resume_dir=output/(stage["name"]+"-checkpoints"),resume_identity=p["sha256"],
+                          progress=lambda message:print(message,flush=True))
     return {"stage":stage_name,"output":str(path),"best_epoch":report["best_epoch"],
             "validation_improved":report["validation_improved"],"onnx_parity":report["onnx_parity"],
-            "qualified":False,"test_evaluated":False}
+            "qualified":False,"human_review_complete":p["human_review_complete"],"test_evaluated":False}
 
 
 if __name__=="__main__":
@@ -234,6 +255,8 @@ if __name__=="__main__":
     parser.add_argument("--data",type=Path,default=ROOT/"data")
     for name in ("dataset","backbone","review","audit","output","plan"):
         parser.add_argument("--"+name,type=Path)
+    parser.add_argument("--triage",type=Path)
+    parser.add_argument("--allow-unreviewed",action="store_true")
     parser.add_argument("--epochs",type=int,default=12)
     parser.add_argument("--stage",choices=("decoder","lora"),default="decoder")
     parser.add_argument("--authorized",action="store_true")
@@ -246,6 +269,9 @@ if __name__=="__main__":
         result={k:v for k,v in result.items() if k!="rows"}
         result["review"]=str(a.output/"review.json")
     elif a.action=="plan":
-        result=plan(a.dataset,a.backbone,a.review,a.audit,a.output,epochs=a.epochs)
+        result=plan(a.dataset,a.backbone,a.review,a.audit,a.output,epochs=a.epochs,triage=a.triage,allow_unreviewed=a.allow_unreviewed)
+        if result.get("robust_policy"):
+            result={**result,"robust_policy":{k:v for k,v in result["robust_policy"].items() if k!="rows"},
+                    "policy_counts":dict(Counter(str(v["weight"]) for v in result["robust_policy"]["rows"].values()))}
     else:result=train(a.plan,a.output,authorized=a.authorized,stage_name=a.stage)
     print(json.dumps(result,indent=2,allow_nan=False),flush=True)
