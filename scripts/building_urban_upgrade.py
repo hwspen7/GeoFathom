@@ -38,6 +38,7 @@ INFERENCE_FILES = ("vision/building_upgrade_inference.py", "vision/building_upgr
                    "vision/building_stream_instances.py", "vision/building_stream.py",
                    "vision/building_mosaic.py")
 EVALUATION_FILES = ("vision/building_upgrade_geometry.py", "vision/building_upgrade_audit.py",
+                    "vision/building_risk_model.py",
                     "vision/building_urban_fusion.py", "vision/building_urban_metrics.py",
                     "vision/building_geo_export.py", "vision/building_outline.py",
                     "vision/building_urban_outline.py", "vision/building_identity_metrics.py",
@@ -53,8 +54,7 @@ def hashes(paths):
 
 def inference_driver_hash():
     """Changing report/export logic must not invalidate neural predictions."""
-    names = {"source_image", "Producer", "infer", "infer_risk", "inference_identity", "prediction_health",
-             "scene_identity", "risk_identity", "load_scene"}
+    names = {"source_image", "Producer"}
     tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
     return canonical_sha({node.name: ast.dump(node, include_attributes=False)
                           for node in tree.body if getattr(node, "name", None) in names})
@@ -69,6 +69,7 @@ def routing_hash():
         tree = ast.parse((ROOT/path).read_text(encoding="utf-8"))
         material[path] = {node.name: ast.dump(node, include_attributes=False)
                           for node in tree.body if getattr(node, "name", None) in names}
+    material["learned_router"] = hashes(("vision/building_risk_model.py",))
     return canonical_sha(material)
 
 
@@ -143,9 +144,15 @@ def plan(a):
                      "sam_score_threshold": .1, "guided": a.guided,
                      "second_pass": not a.no_second_pass, "risk_gsd_m": .20,
                      "risk_max_regions": 8, "risk_pixel_fraction": .25}
+    router = read_sealed(a.router) if getattr(a, "router", None) is not None else None
+    if router is not None:
+        from vision.building_risk_model import validate_router
+        validate_router(router)
+    configuration["router_sha256"] = router["sha256"] if router is not None else None
     result = sealed({"schema": "geofathom-urban-upgrade-1", "scope": a.scope,
                      "dataset_fingerprint": ds["fingerprint"], "models": models,
                      "pix_variant": originals["pix2poly"][1].get("pix_variant") or "inria",
+                     "router": router,
                      "semantic_bundle_sha256": uni["sha256"], "settings": configuration,
                      "samples": layouts, "qualification": "validation_only",
                      "test_evaluated": False, "model_promoted": False})
@@ -326,7 +333,8 @@ def risk_identity(row, p):
             "route_sha256": routing_hash(),
             "semantic": p["semantic_bundle_sha256"],
             "target": p["settings"]["risk_gsd_m"], "budget": p["settings"]["risk_pixel_fraction"],
-            "maximum_regions": p["settings"]["risk_max_regions"]}
+            "maximum_regions": p["settings"]["risk_max_regions"],
+            "router_sha256": p["settings"].get("router_sha256")}
 
 
 def infer_risk(a):
@@ -348,9 +356,11 @@ def infer_risk(a):
         semantic = unibuild[row["id"]][0]
         pix = load_scene(scenes, row, p, "pix2poly", "detail")[0]
         sam = load_scene(scenes, row, p, "sampolybuild", "detail")[0]
+        context = load_scene(scenes, row, p, "pix2poly", "context")[0] if p.get("router") else np.zeros_like(pix)
         route = risk_regions(pix, sam, semantic["probability"], valid, gsd,
                              maximum_regions=p["settings"]["risk_max_regions"],
-                             pixel_budget=int(valid.size*p["settings"]["risk_pixel_fraction"]))
+                             pixel_budget=int(valid.size*p["settings"]["risk_pixel_fraction"]), router=p.get("router"),
+                             others=(pix, sam, context, np.zeros_like(pix), np.zeros_like(pix)))
         result = np.zeros(valid.shape, np.int32)
         next_id = 1
         measurements = []
@@ -449,7 +459,7 @@ def evaluate(a, ds, rows, p):
             coverage = timed("coverage_only", lambda: recover_coverage(current, fast, fields, gsd)[0])
             compute["coverage_only"] += compute["current"]+fast_seconds
             multiscale = timed("multiscale", lambda: fuse_scales(pix, context, fields)[0])
-            rebuilt, diagnostic = timed("reconstructed", lambda: reconstruct(multiscale, sam, context, fields, rgb, gsd))
+            rebuilt, diagnostic = timed("reconstructed", lambda: reconstruct(multiscale, sam, context, fields, rgb, gsd, router=p.get("router")))
             compute["reconstructed"] += compute["multiscale"]
             risk_final = rebuilt
             began = time.monotonic()
@@ -482,6 +492,17 @@ def evaluate(a, ds, rows, p):
             examples = identity_examples(risk_final, truth, fields["probability"], valid, eligible, gsd,
                                          (pix, sam, context, rebuilt, multiscale))
             examples = [{**e, "split": "validation", "group": row["region"]} for e in examples]
+            from vision.building_risk_model import descriptors
+            from vision.building_identity_metrics import identity_score
+            desc = descriptors(pix, fields["probability"], valid, gsd,
+                               (pix, sam, context, np.zeros_like(pix), np.zeros_like(pix)))
+            positive = identity_score(pix, truth, eligible, .75, minimum_pixels=9, return_matches=True)["matched_prediction_ids"]
+            values = np.unique(np.where(eligible, pix, 0))
+            offset = int(values[0] != 0)
+            correct = {int(values[i-offset]) for i in positive}
+            training = [{**r, "correct75": int(r["instance_id"] in correct), "split": "validation",
+                         "group": row["region"], "sample_id": row["id"]} for r in desc
+                        if (pix == r["instance_id"]).sum() >= 9 and eligible[pix == r["instance_id"]].mean() >= .95]
             if a.vectors:
                 dest = out/"vectors"/f"sample-{index:04d}"
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -498,7 +519,7 @@ def evaluate(a, ds, rows, p):
             from vision.building_identity_metrics import reference_integrity
             source_receipt = a.dataset.parent/"sites"/row["id"]/"receipt.json"
             source_audit = read_sealed(source_receipt)["stats"] if source_receipt.is_file() else {}
-            payload = {"records": scores, "risk": examples, "diagnostics": diagnostic,
+            payload = {"records": scores, "risk": examples, "router_training": training, "diagnostics": diagnostic,
                        "audit": {"sample_id": row["id"], **alignment_diagnostic(fast, truth, eligible, gsd),
                                  "reference_integrity": reference_integrity(truth, eligible),
                                  "reference_source_dates": source_audit.get("source_dates"),
@@ -522,6 +543,8 @@ def evaluate(a, ds, rows, p):
     screens = {name: compare(candidates[name], candidates["coverage_only"])
                for name in ("multiscale", "reconstructed", "risk_refined")}
     report = sealed({"evaluation_sha256": identity["sha256"], "plan_sha256": p["sha256"],
+                     "dataset_fingerprint": ds["fingerprint"],
+                     "models": p["models"], "source_images": {r["id"]: r["image_sha256"] for r in rows},
                      "scope": p["scope"], "samples": len(rows), "core_area_m2": core,
                      "qualification": "validation_only", "test_evaluated": False, "model_promoted": False,
                      "candidates": candidates, "screens_vs_coverage_only": screens,
@@ -589,13 +612,14 @@ def parser():
     p.add_argument("--vectors", action="store_true")
     p.add_argument("--authorized", action="store_true")
     p.add_argument("--plan", type=Path)
+    p.add_argument("--router", type=Path, help="Sealed development-trained failure router.")
     p.add_argument("--model", choices=("pix2poly", "sampolybuild"), default="pix2poly")
     return p
 
 
 if __name__ == "__main__":
     args = parser().parse_args()
-    for key in ("dataset", "results", "study", "data", "output", "plan"):
+    for key in ("dataset", "results", "study", "data", "output", "plan", "router"):
         if getattr(args, key) is not None:
             setattr(args, key, getattr(args, key).resolve())
     if not 100 <= args.sam_max_instances <= 1000:

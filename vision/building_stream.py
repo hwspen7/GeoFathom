@@ -7,7 +7,7 @@ MAX_WINDOWS = 4096
 MAX_ACCUMULATOR_BYTES = 128 * 1024**2
 
 
-def stream_plan(shape, size=512, stride=384):
+def stream_plan(shape, size=512, stride=384, *, maximum_windows=MAX_WINDOWS):
     if (len(shape)!=2 or any(not isinstance(n,(int,np.integer)) or n<1 for n in shape)
             or type(size) is not int or type(stride) is not int or not 1<=stride<size<=1024):
         raise RasterError("Invalid streaming mosaic shape or tile configuration.")
@@ -18,7 +18,9 @@ def stream_plan(shape, size=512, stride=384):
         last=max(0,n-size)
         return last//stride+1+int(last%stride!=0)
     n=count(h)*count(w)
-    if h*w>MAX_SCENE_PIXELS or memory>MAX_ACCUMULATOR_BYTES or n>MAX_WINDOWS:
+    if not MAX_WINDOWS<=maximum_windows<=16384:
+        raise RasterError("Invalid explicit streaming window allowance.")
+    if h*w>MAX_SCENE_PIXELS or memory>MAX_ACCUMULATOR_BYTES or n>maximum_windows:
         raise RasterError("Streaming scene exceeds pixel, accumulator or window budget.")
     return {"height":h,"width":w,"band_rows":band,"windows":n,
             "accumulator_bytes":memory,"tile_size":size,"stride":stride}

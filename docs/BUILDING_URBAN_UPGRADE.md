@@ -98,10 +98,11 @@ scores, regional macro averages, background errors, split/merge diagnostics
 and courtyard outcomes. No automatic promotion, test scoring or reported
 global generalization is performed.
 
-The native reconstruction path supports the frozen chips and an explicit
-16,777,216-pixel resampled grid budget. Larger source scenes continue to use
-the existing disk-streaming tools; this release does not claim full upgraded
-SAM/ensemble accuracy on the separate 8192 stress scenes.
+The chip reconstruction path retains its explicit 16,777,216-pixel resampled
+grid budget. Complete upgraded fusion for the separate 8192 scenes now uses
+the disk-backed path described in [large-scene reconstruction and validation](BUILDING_URBAN_DEEP.md).
+Its synthetic 8192 regression establishes streaming behavior; real pretrained
+large-scene accuracy remains a separate operator GPU measurement.
 
 ## Local regression checks
 

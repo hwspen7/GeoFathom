@@ -16,20 +16,24 @@ MAX_COMPONENTS=500_000
 MAX_SCRATCH_BYTES=4*1024**3
 
 
-def stream_instances(shape,predict,read,write,scratch,*,size=224,stride=168):
+def stream_instances(shape,predict,read,write,scratch,*,size=224,stride=168,
+                     maximum_windows=4096, scratch_budget_bytes=MAX_SCRATCH_BYTES,
+                     split_local_components=True):
     """Spool tiles, link mutual-best overlaps, then relabel row bands in two passes.
 
     Model predictions are evaluated once per observed tile. Disk-backed
     provisional bands permit disconnected fragments to receive distinct
     global IDs without retaining a full-scene label raster in memory.
     """
-    plan=stream_plan(shape,size,stride)
+    plan=stream_plan(shape,size,stride,maximum_windows=maximum_windows)
     h,w=map(int,shape)
     tiles=windows(shape,size,stride)
     cores=core_windows(tiles,shape)
     scratch=Path(scratch)
     required=4*sum(th*tw for _,_,th,tw in tiles)+8*h*w+16*1024**2
-    if required>MAX_SCRATCH_BYTES or shutil.disk_usage(scratch).free<required:
+    if not MAX_SCRATCH_BYTES<=scratch_budget_bytes<=8*1024**3:
+        raise RasterError("Invalid explicit scratch allowance.")
+    if required>scratch_budget_bytes or shutil.disk_usage(scratch).free<required:
         raise RasterError("Insufficient bounded instance-stream scratch space.")
     with TemporaryDirectory(prefix="instance-spool-",dir=scratch) as temp:
         root=Path(temp)
@@ -47,7 +51,14 @@ def stream_instances(shape,predict,read,write,scratch,*,size=224,stride=168):
             ids=np.asarray(predict(rgb)) if valid.any() else np.zeros((th,tw),np.int32)
             if ids.shape!=(th,tw) or ids.dtype!=np.int32 or np.any(ids<0) or int(ids.max())>20000:
                 raise RasterError("Invalid streaming tile instance grid.")
-            ids=label(np.where(valid,ids,0),background=0,connectivity=1).astype(np.int32)
+            values=np.where(valid,ids,0)
+            if split_local_components:
+                ids=label(values,background=0,connectivity=1).astype(np.int32)
+            else:
+                # Already-global IDs can have two arms inside one window and
+                # connect outside it. Do not discard that observed identity.
+                from .building_identity_metrics import compact
+                ids=compact(values)
             if int(ids.max())>20000:
                 raise RasterError("Tile component budget exceeded.")
             for value in np.unique(ids):

@@ -226,7 +226,7 @@ def sam_predict(checkpoint,root,rows,stage,score_threshold,*,max_instances=None)
                                     f"{r['index']:06d}") for r in rows}
 
 
-def isolated_sam_predict(checkpoint,root,rows,stage,score_threshold,seed,identity,*,max_instances=None):
+def isolated_sam_predict(checkpoint,root,rows,stage,score_threshold,seed,identity,*,max_instances=None,profile_cuda=False):
     """Fresh interpreter per bounded batch; never reuse MMEngine global managers."""
     stage=Path(stage).resolve()
     request=stage/"request.json";response=stage/"response.json"
@@ -237,6 +237,8 @@ def isolated_sam_predict(checkpoint,root,rows,stage,score_threshold,seed,identit
         if type(max_instances) is not int or not 100<=max_instances<=1000:
             raise ValueError("Invalid upgraded SAM tile capacity.")
         job["inference_policy"]={"name":"urban-tiled-v1","max_instances":max_instances}
+    if profile_cuda:
+        job["profile_cuda"]=True
     job["sha256"]=canonical_sha(job)
     request.write_text(json.dumps(job,allow_nan=False),encoding="utf-8")
     worker=Path(__file__).resolve().with_name("building_sam_worker.py")

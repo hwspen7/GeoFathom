@@ -305,6 +305,9 @@ learning figures and CPU/CUDA acceptance are described in
 For physical-scale SAM/Pix inference, shared instance stitching, courtyard
 reconstruction and resumable eight-scene/full48 runs, see
 [Incremental urban reconstruction](docs/BUILDING_URBAN_UPGRADE.md).
+Complete disk-backed 8192 fusion, learned risk routing, CUDA kernel evidence,
+threshold studies and frozen geographic validation are described in
+[Large-scene reconstruction and validation](docs/BUILDING_URBAN_DEEP.md).
 
 ## Compute runtime qualification
 

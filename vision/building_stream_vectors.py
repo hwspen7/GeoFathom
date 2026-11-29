@@ -18,7 +18,8 @@ MAX_OBJECT_WINDOW=4_194_304
 MAX_BOX_WORK=536_870_912
 
 
-def export_stream_vectors(source,destination,expected_instances,*,outline=fitted_outline):
+def export_stream_vectors(source,destination,expected_instances,*,outline=fitted_outline,
+                          maximum_object_window=MAX_OBJECT_WINDOW):
     """Scan bounded raster blocks for object boxes, then emit one feature at a time.
 
     Every output native polygon must rasterize to its complete ID support. The
@@ -27,6 +28,8 @@ def export_stream_vectors(source,destination,expected_instances,*,outline=fitted
     """
     if type(expected_instances) is not int or not 0<=expected_instances<=MAX_OBJECTS:
         raise RasterError("Streaming vector instance count exceeds budget.")
+    if not MAX_OBJECT_WINDOW<=maximum_object_window<=16_777_216:
+        raise RasterError("Invalid explicit per-object vector window allowance.")
     n=expected_instances+1
     left=np.full(n,np.iinfo(np.int32).max,np.int32);top=left.copy()
     right=np.full(n,-1,np.int32);bottom=right.copy()
@@ -49,7 +52,7 @@ def export_stream_vectors(source,destination,expected_instances,*,outline=fitted
         widths=right[1:].astype(np.int64)-left[1:]+1
         heights=bottom[1:].astype(np.int64)-top[1:]+1
         work=widths*heights
-        if np.any(work>MAX_OBJECT_WINDOW) or int(work.sum())>MAX_BOX_WORK:
+        if np.any(work>maximum_object_window) or int(work.sum())>MAX_BOX_WORK:
             raise RasterError("Global vector window budget exceeded; raster retained in staged workflow only.")
         with (destination/"footprints.geojson").open("w",encoding="utf-8") as geo, \
              (destination/"footprints-native.json").open("w",encoding="utf-8") as native, \

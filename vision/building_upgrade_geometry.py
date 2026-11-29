@@ -48,7 +48,7 @@ def add_supported(primary, secondary, probability, valid, gsd):
     return compact(result), counts
 
 
-def reconstruct_context(primary, context, corroborator, probability, valid, gsd):
+def reconstruct_context(primary, context, corroborator, probability, valid, gsd, *, minimum_iou=.72):
     """Join seam fragments only when a second instance source agrees.
 
     Neither proximity nor semantic connectivity alone proves building identity.
@@ -57,6 +57,8 @@ def reconstruct_context(primary, context, corroborator, probability, valid, gsd)
     """
     for ids in (primary, context, corroborator):
         checked(ids, probability, valid, gsd)
+    if not .6 <= minimum_iou <= .95:
+        raise ValueError("Invalid whole-object context agreement.")
     result = primary.copy()
     windows = ndi.find_objects(primary)
     evidence_counts = np.bincount(corroborator.ravel())
@@ -75,7 +77,7 @@ def reconstruct_context(primary, context, corroborator, probability, valid, gsd)
         old = np.isin(result[full], owners)
         other = (result[full] > 0) & ~old
         ok = not np.any(proposal & (other | ~valid[full]))
-        ok &= topology(proposal)[0] == 1 and local_iou(old, proposal) >= .72
+        ok &= topology(proposal)[0] == 1 and local_iou(old, proposal) >= minimum_iou
         ok &= not np.any(proposal & hole_mask(old))
         ok &= int((old & ~proposal).sum()) <= .12 * int(old.sum())
         ok &= int((proposal & ~old).sum()) <= .20 * int(old.sum())
@@ -116,7 +118,8 @@ def recover_courtyards(ids, probability, valid, rgb, gsd, *, evidence=(), minimu
     for source in evidence:
         checked(source, probability, valid, gsd)
     result = ids.copy()
-    stats = {"candidates": 0, "recovered": 0, "removed_pixels": 0, "rejected": 0}
+    stats = {"candidates": 0, "recovered": 0, "removed_pixels": 0, "rejected": 0,
+             "shadow_rejected": 0, "corroborated_dark_courtyards": 0}
     minimum = max(9, int(np.ceil(minimum_area_m2 / (gsd[0] * gsd[1]))))
     for j, w in enumerate(ndi.find_objects(ids), 1):
         if w is None:
@@ -139,16 +142,29 @@ def recover_courtyards(ids, probability, valid, rgb, gsd, *, evidence=(), minimu
                   new_topology[1] == old_topology[1]+1 and size <= .35 * int(mask.sum()) and
                   not np.any(ndi.binary_dilation(candidate) & ~valid[full]) and
                   float(probability[full][ring].mean()) >= .65)
-            votes = any(np.mean(hole_mask(source[full] > 0)[candidate]) >= .8 for source in evidence)
+            votes = sum(np.mean(hole_mask(source[full] > 0)[candidate]) >= .8 for source in evidence)
             colors = rgb[full].astype(np.float32) / 255.
-            contrast = float(np.linalg.norm(colors[candidate].mean(0)-colors[ring].mean(0))) if ring.any() else 0.
-            ok &= votes or contrast >= .12
+            inner = np.median(colors[candidate], axis=0)
+            outer = np.median(colors[ring], axis=0) if ring.any() else np.ones(3)
+            chroma = lambda color: color/max(float(color.sum()), .03)
+            chromatic_difference = float(np.linalg.norm(chroma(inner)-chroma(outer)))
+            ratio = inner/np.maximum(outer, .03)
+            illumination_consistent = float(np.std(ratio)/max(float(np.mean(ratio)), .03)) <= .15
+            shadow_like = float(inner.mean()) < .75*float(outer.mean()) and illumination_consistent and chromatic_difference < .06
+            # Multiplicative darkening preserves roof chromaticity. A single
+            # dark patch or one model hole is insufficient to carve that roof.
+            if shadow_like and votes < 2:
+                stats["shadow_rejected"] += 1
+                ok = False
+            contrast = float(np.linalg.norm(inner-outer))
+            ok &= votes >= 2 or (chromatic_difference >= .06 and (votes >= 1 or contrast >= .12))
             if not ok:
                 stats["rejected"] += 1
                 continue
             result[full][candidate] = 0
             mask = opened
             stats["recovered"] += 1
+            stats["corroborated_dark_courtyards"] += int(shadow_like)
             stats["removed_pixels"] += size
     return compact(result), stats
 
@@ -188,7 +204,8 @@ def refine_boundaries(ids, probability, valid, rgb, gsd):
     return compact(result), stats
 
 
-def risk_regions(ids, other, probability, valid, gsd, *, maximum_regions=8, pixel_budget=None):
+def risk_regions(ids, other, probability, valid, gsd, *, maximum_regions=8, pixel_budget=None,
+                 router=None, others=None):
     """Rank uncertain windows within a hard sum-of-ROI-pixels compute budget."""
     checked(ids, probability, valid, gsd)
     checked(other, probability, valid, gsd)
@@ -198,6 +215,11 @@ def risk_regions(ids, other, probability, valid, gsd, *, maximum_regions=8, pixe
     if budget < 0:
         raise ValueError("Negative risk pixel budget.")
     candidates = []
+    learned = {}
+    if router is not None:
+        from .building_risk_model import descriptors, rank_objects
+        sources = others if others is not None else (ids, other, np.zeros_like(ids), np.zeros_like(ids), np.zeros_like(ids))
+        learned = {r["instance_id"]: r for r in rank_objects(descriptors(ids, probability, valid, gsd, sources), router)}
     other_counts = np.bincount(other.ravel())
     for j, w in enumerate(ndi.find_objects(ids), 1):
         if w is None:
@@ -213,13 +235,19 @@ def risk_regions(ids, other, probability, valid, gsd, *, maximum_regions=8, pixe
         weak = float(np.mean(probability[full][edge] < .5))
         unknown = bool(np.any(ndi.binary_dilation(mask) & ~valid[full]))
         rank = .65*(1-agreement)+.35*weak
-        if rank < .25:
+        prediction = learned.get(j)
+        use_model = prediction is not None and prediction["usable"]
+        if use_model:
+            rank = prediction["failure_probability"]
+        if rank < (.05 if use_model else .25):
             continue
         y, x = full[0].start, full[1].start
         h, w0 = full[0].stop-y, full[1].stop-x
         candidates.append({"instance_id": j, "window": [y, x, h, w0], "priority": rank,
                            "model_iou": agreement, "weak_boundary_fraction": weak,
-                           "unknown_adjacent": unknown, "probability_calibrated": False})
+                           "unknown_adjacent": unknown, "probability_calibrated": False,
+                           "routing_method": "region_trained_failure_model" if use_model else "heuristic_fallback",
+                           "failure_probability": prediction["failure_probability"] if use_model else None})
     selected = []
     used = np.zeros(valid.shape, bool)
     consumed = 0
@@ -232,12 +260,16 @@ def risk_regions(ids, other, probability, valid, gsd, *, maximum_regions=8, pixe
         consumed += cost
         selected.append(item)
     return {"regions": selected, "selected_pixels": consumed, "unique_pixels": int(used.sum()), "pixel_budget": budget,
-            "candidate_objects": len(candidates), "qualified": False}
+            "candidate_objects": len(candidates), "learned_ranked_objects": sum(r["usable"] for r in learned.values()),
+            "router_sha256": router["sha256"] if router is not None else None, "qualified": False}
 
 
-def reconstruct(pix, sam, context, semantic, rgb, gsd):
+def reconstruct(pix, sam, context, semantic, rgb, gsd, *, policy=None, router=None):
     """One shared native-grid pipeline for pilot and full-scene evaluation."""
     valid, p = semantic["valid"], semantic["probability"]
+    policy = policy or {}
+    if set(policy)-{"context_min_iou", "courtyard_min_area_m2"}:
+        raise ValueError("Unknown reconstruction policy parameter.")
     for source in (pix, sam, context):
         checked(source, p, valid, gsd)
     from .building_instances import separate_components
@@ -245,12 +277,15 @@ def reconstruct(pix, sam, context, semantic, rgb, gsd):
                                seed_distance=max(2, int(round(2/min(gsd)))), graph=True).astype(np.int32)
     base, additions = add_supported(pix, sam, p, valid, gsd)
     separated, splits = guided_partition(base, sam, semantic, support=.6)
-    globally, merges = reconstruct_context(separated, context, sam, p, valid, gsd)
+    globally, merges = reconstruct_context(separated, context, sam, p, valid, gsd,
+                                           minimum_iou=policy.get("context_min_iou", .72))
     selected, graph = selective_geometry(globally, sam, fast, semantic, gsd, mode="split")
     completed, coverage = add_supported(selected, fast, p, valid, gsd)
     outlined, boundary = refine_boundaries(completed, p, valid, rgb, gsd)
-    courtyards, holes = recover_courtyards(outlined, p, valid, rgb, gsd, evidence=(sam, context))
-    risks = risk_regions(courtyards, sam, p, valid, gsd)
+    courtyards, holes = recover_courtyards(outlined, p, valid, rgb, gsd, evidence=(sam, context),
+                                          minimum_area_m2=policy.get("courtyard_min_area_m2", 2.))
+    risks = risk_regions(courtyards, sam, p, valid, gsd, router=router,
+                         others=(pix, sam, context, np.zeros_like(pix), np.zeros_like(pix)))
     checked(courtyards, p, valid, gsd)
     return courtyards, {"additions": additions, "partition": splits, "context": merges,
                         "graph": graph, "coverage": coverage, "boundary": boundary,

@@ -148,7 +148,7 @@ def courtyard_scene():
     p = np.where(ids > 0, .95, .05).astype(np.float32)
     p[24:40, 24:40] = .05
     rgb = np.full((64, 64, 3), 180, np.uint8)
-    rgb[24:40, 24:40] = 30
+    rgb[24:40, 24:40] = [30, 100, 40]
     return ids, p, np.ones(ids.shape, bool), rgb
 
 
@@ -161,7 +161,7 @@ def test_courtyard_recovery_requires_enclosure_and_image_or_model_evidence():
     unchanged, d = recover_courtyards(ids, p, v, rgb, (.3, .3))
     np.testing.assert_array_equal(unchanged, ids)
     assert d["recovered"] == 0
-    recovered, _ = recover_courtyards(ids, p, v, rgb, (.3, .3), evidence=(out,))
+    recovered, _ = recover_courtyards(ids, p, v, rgb, (.3, .3), evidence=(out, out.copy()))
     np.testing.assert_array_equal(recovered, out)
     # An uncertain region touching invalid source pixels is not a courtyard.
     v[28:32, 28:32] = False

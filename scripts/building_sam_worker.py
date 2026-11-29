@@ -27,6 +27,8 @@ def run(request,response,root,checkpoint,authorized):
         raise ValueError("Invalid SAM batch request hash.")
     rows=job["rows"]
     policy=job.get("inference_policy")
+    if "profile_cuda" in job and type(job["profile_cuda"]) is not bool:
+        raise ValueError("Invalid CUDA measurement request.")
     if policy is not None and (set(policy)!={"name","max_instances"}
             or policy["name"]!="urban-tiled-v1" or type(policy["max_instances"]) is not int
             or not 100<=policy["max_instances"]<=1000):
@@ -54,7 +56,12 @@ def run(request,response,root,checkpoint,authorized):
     try:
         # Only this worker uses the temporary visualizer and evaluator state.
         options={"max_instances":policy["max_instances"]} if policy else {}
-        predictions=sam_predict(checkpoint,root,rows,request.parent,job["score_threshold"],**options)
+        if job.get("profile_cuda"):
+            from vision.building_cuda_evidence import measure_cuda
+            predictions,gpu_evidence=measure_cuda(lambda:sam_predict(checkpoint,root,rows,request.parent,job["score_threshold"],**options))
+        else:
+            predictions=sam_predict(checkpoint,root,rows,request.parent,job["score_threshold"],**options)
+            gpu_evidence=None
         torch.cuda.synchronize()
         peak=torch.cuda.max_memory_allocated()/1024**2
     finally:
@@ -63,6 +70,8 @@ def run(request,response,root,checkpoint,authorized):
         raise ValueError("Incomplete SAM worker predictions.")
     result={"request_sha256":job["sha256"],"predictions":{str(k):v for k,v in predictions.items()},
             "peak_torch_allocated_mib":peak}
+    if gpu_evidence is not None:
+        result["gpu_evidence"]=gpu_evidence
     result["sha256"]=canonical_sha(result)
     with response.open("x",encoding="utf-8") as stream:
         json.dump(result,stream,allow_nan=False)
