@@ -87,11 +87,27 @@ def graph_cut(m,p,rgb,valid,*,band=5):
     if m.size>POLICY["max_local_pixels"]:return None
     inner=ndi.binary_erosion(m,iterations=band)
     outer=ndi.binary_dilation(m,iterations=band)&valid
+    inner&=valid
+    if not inner.any() and (m&valid).any():
+        dist=ndi.distance_transform_edt(m&valid)
+        inner.flat[int(dist.argmax())]=True
     if not inner.any() or not (outer&~inner).any():return None
     q=np.clip(p,.001,.999)
     # Weak shape prior keeps narrow roof features from disappearing.
     unary_fg=-np.log(q)+.35*(~m)
     unary_bg=-np.log1p(-q)+.35*m
+    # Robust local appearance likelihood: the seed and surrounding observed
+    # background may support a roof whose semantic extent is incomplete.
+    rgb=rgb.astype(np.float32)/255.
+    outside=valid&~outer
+    if inner.sum()>=4 and outside.sum()>=8:
+        fc=np.median(rgb[inner],axis=0);bc=np.median(rgb[outside],axis=0)
+        fs=np.maximum(np.median(np.abs(rgb[inner]-fc),axis=0)*1.4826,.06)
+        bs=np.maximum(np.median(np.abs(rgb[outside]-bc),axis=0)*1.4826,.06)
+        df=np.minimum(8.,np.mean(((rgb-fc)/fs)**2,axis=2))
+        db=np.minimum(8.,np.mean(((rgb-bc)/bs)**2,axis=2))
+        if np.linalg.norm(fc-bc)>.08:
+            unary_fg+=.35*df;unary_bg+=.35*db
     index=np.arange(m.size,dtype=np.int32).reshape(m.shape)
     s=m.size;t=s+1
     ids=index.ravel();scale=100
@@ -100,7 +116,6 @@ def graph_cut(m,p,rgb,valid,*,band=5):
     # Source side is foreground: source->pixel cost BG; pixel->sink cost FG.
     bg[inner.ravel()]=1_000_000;fg[(~outer).ravel()]=1_000_000
     rows=[np.full(m.size,s),ids];cols=[ids,np.full(m.size,t)];weights=[bg,fg]
-    rgb=rgb.astype(np.float32)/255.
     for a,b in ((np.s_[:,:-1],np.s_[:,1:]),(np.s_[:-1,:],np.s_[1:,:])):
         cost=np.maximum(1,np.rint(85*np.exp(-np.sum((rgb[a]-rgb[b])**2,axis=2)/.025))).astype(np.int64).ravel()
         x=index[a].ravel();y=index[b].ravel()
@@ -174,6 +189,8 @@ def reconstruction(pool,uni,lora,valid,rgb,gsd):
                 holes.append(fitted if fitted is not None else list(ring.coords))
             poly=Polygon(outer,holes)
             if not poly.is_valid or poly.is_empty:continue
+            bx,by,exx,eyy=poly.bounds
+            if min(bx,by)<0 or exx>local.shape[1] or eyy>local.shape[0]:continue
             alternatives.append(("vector",polygon_mask(poly,local.shape),poly))
         old_holes=hole_mask(local)
         for kind,m2,poly in alternatives:

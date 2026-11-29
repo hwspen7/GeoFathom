@@ -9,7 +9,7 @@ from shapely.geometry import Polygon,box,mapping
 from shapely.affinity import affine_transform
 from rasterio.warp import transform_geom
 from scripts import building_urban_upgrade as u
-from vision.building_candidate_pool import mask,window,clip_candidate,oracle
+from vision.building_candidate_pool import mask,window,clip_candidate,oracle,features
 from vision.building_accuracy import reference_trace,grid_contract,registration_audit
 from vision.building_vector_reconstruction import polygon_of
 from vision.building_dataset import canonical_sha
@@ -72,7 +72,7 @@ def export_vectors(output,row,extent,core,pool,prediction,valid):
     """
     pred,info=prediction;cy,cx,h,w=core;ey,ex=extent[:2]
     cut=pred[cy:cy+h,cx:cx+w]
-    features=[];counts={"continuous":0,"native_polygon":0,"skipped_empty":0}
+    features=[];counts={"continuous":0,"native_polygon":0,"skipped_empty":0,"invalid_vector":0}
     with rasterio.open(row["paths"]["image"]) as src:
         transform=src.transform*Affine.translation(ex+cx,ey+cy);crs=src.crs
     for j,i in enumerate(info["selected_indices"],1):
@@ -90,7 +90,9 @@ def export_vectors(output,row,extent,core,pool,prediction,valid):
             from shapely.geometry import shape,MultiPolygon
             parts=[shape(g) for g,n in shapes(m.astype(np.uint8),mask=m,connectivity=4) if n==1]
             poly=parts[0] if len(parts)==1 else MultiPolygon(parts)
-            if not poly.is_valid:raise ValueError("Invalid raster-derived vector; refuse invalid export.")
+            if not poly.is_valid:
+                counts["invalid_vector"]+=1
+                continue
             counts["native_polygon"]+=1
         world=affine_transform(poly,[transform.a,transform.b,transform.d,transform.e,transform.c,transform.f])
         geo=transform_geom(crs,"EPSG:4326",mapping(world))
@@ -105,7 +107,8 @@ def export_vectors(output,row,extent,core,pool,prediction,valid):
                    "native_grid_transform":list(transform)[:6],"native_crs":str(crs),"qualified":False})
     path=Path(output)/"native-vectors"/report["sha256"]/"vectors.json"
     u.atomic_json(path,report)
-    return {"path":str(path),"sha256":report["sha256"],"counts":counts}
+    return {"path":str(path),"sha256":report["sha256"],"counts":counts,
+            "all_nonempty_instances_exported":counts["invalid_vector"]==0}
 
 
 def alignment_template(row,extent,core):
@@ -114,3 +117,48 @@ def alignment_template(row,extent,core):
         "instances_sha256":row.get("instances_sha256"),"extent":extent,"core":core,
         "reviewer":"","imagery_acquisition":"","reference_acquisition":"","evidence":"",
         "ties":[],"independent_alignment_verified":False}
+
+
+def reference_audit(output,row,extent,core,truth,eligible,views):
+    """Separate numerical grid consistency and physical provenance."""
+    from imagery.store import file_sha256
+    from PIL import Image
+    with rasterio.open(row["paths"]["image"]) as src, rasterio.open(row["paths"]["labels"]) as lab, rasterio.open(row["paths"]["instances"]) as inst:
+        roi=row["roi"]
+        grid=grid_contract(src,lab,inst,roi)
+        transform=src.transform*Affine.translation(roi[1],roi[0])
+        relative=registration_audit(views,truth,eligible,transform,src.crs,radius=12)
+        rgb=np.moveaxis(src.read([1,2,3],window=u.raster_window(row)),0,-1)
+    from vision.building_object_competition import instance_edges
+    overlay=rgb.copy();overlay[instance_edges(np.where(eligible,truth,0))]=[255,80,30]
+    pred=views[-1][1]
+    overlay[instance_edges(pred)&eligible]=[40,230,255]
+    template=alignment_template(row,extent,core)
+    identity=canonical_sha({"template":template,"predicted":canonical_sha(pred.tolist())})
+    path=Path(output)/"reference-controls"/identity;path.mkdir(parents=True,exist_ok=True)
+    template_path=path/"template.json"
+    if not template_path.exists():template_path.write_text(json.dumps(template,indent=2),encoding="utf-8")
+    Image.fromarray(rgb).save(path/"rgb.png")
+    Image.fromarray(overlay).save(path/"overlay.png")
+    return {"grid":grid,"relative_alignment":relative,"physical_alignment_verified":False,
+            "reference_adjusted":False,"control_template":str(template_path),
+            "artifacts":{"rgb":file_sha256(path/"rgb.png"),"overlay":file_sha256(path/"overlay.png")}}
+
+
+def quality_rows(pool,uni,lora,rgb,valid,core,truth,eligible,gsd,area,row):
+    """Use complete in-core candidates only; full-halo features at inference."""
+    q=np.where(valid,.8*np.maximum(uni,0)+.2*np.maximum(lora,0),0.)
+    x=features(pool,q,valid,rgb,gsd)
+    cut=np.unique(truth[eligible&~__import__("scipy").ndimage.binary_erosion(eligible,border_value=0)])
+    cy,cx,h,w=core
+    usable=[];indices=[]
+    for i,c in enumerate(pool):
+        y,z,ch,cw=c["box"]
+        if y<=cy or z<=cx or y+ch>=cy+h or z+cw>=cx+w:continue
+        m=mask(c);ww=(slice(y-cy,y-cy+ch),slice(z-cx,z-cx+cw))
+        if m.sum()<9 or not eligible[ww][m].all() or np.isin(truth[ww][m],cut[cut>0]).any():continue
+        alt=clip_candidate(c,core,eligible)
+        if alt is not None:usable.append(alt);indices.append(i)
+    _,best=oracle(usable,truth,eligible,gsd,core_area_m2=area)
+    return [{"sample_id":row["id"],"region":row["region"],"split":"validation",
+             "features":x[i].tolist(),"correct75":int(b>=.75)} for i,b in zip(indices,best)]

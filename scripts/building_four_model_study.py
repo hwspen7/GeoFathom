@@ -151,7 +151,7 @@ def evaluate(a,ds,rows,p,model,*,capture=False):
                      "lora_evidence_and_proposals":select(combined,q,lora,v,rgb,gsd),
                      "lora_and_overlap_repairs":select(combined+repair,q,lora,v,rgb,gsd)}
         reconstructed=[];joint=[];geometry_info=None;geometry_pool=None
-        if a.reconstruct:
+        if getattr(a,"reconstruct",False):
             from vision.building_vector_reconstruction import reconstruction
             from vision.building_identity_reconstruction import choose,shared_wall_alternatives
             # Start from the stronger old-family pool; weak LoRA remains evidence.
@@ -164,6 +164,8 @@ def evaluate(a,ds,rows,p,model,*,capture=False):
             predictions["native_vector_reconstruction"]=choose(geometry_pool,q,lora,v,rgb,gsd)
             geometry_pool=geometry_pool+joint
             predictions["joint_identity_reconstruction"]=choose(geometry_pool,q,lora,v,rgb,gsd)
+            if getattr(a,"learned_model",None) is not None:
+                predictions["learned_identity_reconstruction"]=choose(geometry_pool,q,lora,v,rgb,gsd,learned=a.learned_model)
         # Reference read happens after every prediction is frozen.
         cut=u.roi_slice(core);core_valid=v[cut]
         with rasterio.open(row["paths"]["labels"]) as src:
@@ -181,9 +183,12 @@ def evaluate(a,ds,rows,p,model,*,capture=False):
                 "core75":urban_score(pred,truth,eligible,gsd,core_area_m2=area),
                 "semantic_boundary":boundary_scores(pred>0,truth>0,eligible),"selection":info}
         if a.reconstruct:
-            from scripts.building_geometry_diagnostics import diagnose,export_vectors
+            from scripts.building_geometry_diagnostics import diagnose,export_vectors,reference_audit,quality_rows
             geometry_info.update(diagnose(pool,reconstructed,joint,geometry_pool,predictions,truth,eligible,core_valid,core,gsd,area))
             geometry_info["vector_artifact"]=export_vectors(a.output,row,extent,core,geometry_pool,predictions["joint_identity_reconstruction"],core_valid)
+            geometry_info["reference_audit"]=reference_audit(a.output,row,extent,core,truth,eligible,
+                [(k,pred[cut]) for k,(pred,_) in predictions.items()])
+            geometry_info["quality_training"]=quality_rows(geometry_pool,q,lora,rgb,v,core,truth,eligible,gsd,area,row)
         record={"sample":row["id"],"region":row["region"],"group":row["group"],"extent":extent,
                 "pool_kind":"resolved_only" if row.get("resolved_only") else "raw_and_resolved",
                 "reconstruction":geometry_info,
@@ -227,12 +232,18 @@ def summary(rows):
 
 def main(a):
     ds,rows,p=u.verify_plan(a)
-    if a.suite:
+    if getattr(a,"suite",False):
         from scripts.building_geometry_diagnostics import suite_rows
         rows=suite_rows(a,ds,p,rows)
     if ds["definition"]["provenance"].get("development_only") is not True or not rows or any(r["split"]!="validation" for r in rows):
         raise ValueError("Use development ROIs only.")
     if any("roi" not in r for r in rows):raise ValueError("Current experiment requires bounded cached ROIs, not full scenes.")
+    if getattr(a,"quality",None) is not None:
+        if not a.reconstruct:raise ValueError("Learned ranker requires reconstruction.")
+        receipt=read_sealed(a.quality)
+        if receipt.get("dataset")!=ds["fingerprint"] or receipt.get("feature_contract")!="geometry-halo-quality-1" or any(r["region"] in receipt["regions"] for r in rows):
+            raise ValueError("Quality model requires same corpus identity and unseen regions.")
+        a.learned_model=receipt
     selection=read_sealed(a.selection)
     if selection.get("test_used_for_selection") is not False:raise ValueError("Require frozen development selection.")
     model=_identity(MODEL)
@@ -254,11 +265,12 @@ def main(a):
     results,cache_stats=evaluate(a,ds,rows,p,model,capture=a.action=="all")
     if _identity(MODEL)!=model:raise ValueError("LoRA identity changed.")
     implementation=u.hashes(EVAL_FILES+(("vision/building_vector_reconstruction.py","vision/building_identity_reconstruction.py",
-        "scripts/building_geometry_diagnostics.py","vision/building_accuracy.py") if a.reconstruct else ()))
+        "scripts/building_geometry_diagnostics.py","vision/building_accuracy.py","vision/building_candidate_quality.py") if a.reconstruct else ()))
     report=sealed({"schema":"four-model-development-1","dataset":ds["fingerprint"],"parent_plan":p["sha256"],
         "selection_sha256":selection["sha256"],"models":{**p["models"],"lora":model},
         "implementation":implementation,"policy":POLICY,"samples":results,"aggregate":summary(results),
-        "cache_stats":cache_stats,"reconstruction_enabled":a.reconstruct,"suite":a.suite,
+        "cache_stats":cache_stats,"reconstruction_enabled":getattr(a,"reconstruct",False),"suite":getattr(a,"suite",False),
+        "learned_ranker":getattr(a,"learned_model",{}).get("sha256"),
         "stratified_aggregate":{kind:summary([row for row in results if row["pool_kind"]==kind]) for kind in sorted({row["pool_kind"] for row in results})},
         "test_evaluated":False,"qualified":False,"model_promoted":False,
         "limitations":["ROI/context study, not full-scene certification.","Oracle relaxes mutual overlap.",
@@ -279,6 +291,7 @@ if __name__=="__main__":
                       ("results",ROOT/"data/building-urban48-results"),("output",ROOT/"data/building-urban48-upgrade")):
         p.add_argument("--"+k,type=Path,default=default)
     p.add_argument("--halo",type=int,default=96)
+    p.add_argument("--quality",type=Path,help="Cross-region supported reconstruction ranker, optional.")
     p.add_argument("--small-pass",action="store_true")
     p.add_argument("--reconstruct",action="store_true",help="Native image graph cut, continuous vector fitting, shared-wall reconstruction and identity selection.")
     p.add_argument("--suite",action="store_true",help="Also run fixed eight-scene resolved-cache pilot; no old external inference.")
