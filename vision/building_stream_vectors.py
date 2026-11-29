@@ -18,7 +18,7 @@ MAX_OBJECT_WINDOW=4_194_304
 MAX_BOX_WORK=536_870_912
 
 
-def export_stream_vectors(source,destination,expected_instances):
+def export_stream_vectors(source,destination,expected_instances,*,outline=fitted_outline):
     """Scan bounded raster blocks for object boxes, then emit one feature at a time.
 
     Every output native polygon must rasterize to its complete ID support. The
@@ -66,7 +66,7 @@ def export_stream_vectors(source,destination,expected_instances):
                 if len(contours)!=1:
                     raise RasterError("Global instance must have exactly one connected support.")
                 original,repair=repair_native_geometry(shape(contours[0][0]),1,mask.astype(np.int32),t)
-                refined,diag=fitted_outline(original,t)
+                refined,diag=outline(original,t)
                 if (not refined.is_valid or refined.is_empty
                         or refined.difference(original).area>max(1e-8,original.area*1e-12)
                         or not np.array_equal(rasterize([(mapping(refined),1)],out_shape=mask.shape,
