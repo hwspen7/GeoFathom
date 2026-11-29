@@ -286,3 +286,39 @@ and unknown-edge exposure. Both versions use the same region-held-out folds,
 the same native ID-level one-to-one correctness targets, and the same
 predicted objects. Reference unknown regions affect correctness eligibility,
 not inference features. These results are diagnostic, not deployment gates.
+
+
+### Object-level refinement, real context, and physical evaluation
+
+```powershell
+python scripts/building_object_refinement.py reuse
+python scripts/building_object_refinement.py all --authorized
+python scripts/building_object_refinement.py validate
+```
+
+The first command is CPU-only, comparing the same sealed 32-chip pilot. The
+second additionally reads real padded windows from audited Open Cities
+source scenes, checks the exact frozen core bytes and georeference, and
+runs Pix2Poly at 15/30 cm scales. Missing source locators (e.g. pixel-only
+Chicago chips) are explicitly unavailable, not invented context. The
+source plan must match the dataset candidate audit. Context is evaluated on
+the same frozen cores with a paired subset report. Network and integrity
+errors fail closed. Per-sample context and metric receipts support restart.
+The third command compares native-only strategies on the full cached
+validation dataset; it performs no new neural inference.
+
+Whole-object arbitration uses semantic support, cross-family agreement and
+scale agreement, preserving entire accepted shapes. Completion admits only
+bounded single-owner expansions with unchanged connectivity/hole counts or
+isolated supported components. Physical area strata report visible area;
+edge/unknown-touching reference instances are tracked, and complete-object
+evaluation ignores unmatched predictions only when most of their observed
+area belongs to excluded references. Existing historical metrics are not
+rewritten. The original minimum-nine-pixel filter is retained alongside an
+unfiltered diagnostic.
+
+Risk feature families and regularization are selected inside nested
+region-held-out folds. Cost routing compares a declared workload proxy and,
+for the all command, actual local timing of four deterministic sample calls
+per model plus measured scale/context work. Estimated seconds are not an
+end-to-end latency guarantee. No test scoring or automatic promotion.
