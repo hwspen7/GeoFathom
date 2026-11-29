@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import time
 from types import SimpleNamespace
 
 import rasterio
@@ -28,6 +27,8 @@ from scripts.building_urban20_data import (prepare,screening,source_metadata,win
     download_image,write)
 from scripts.building_multiregion import MODELS,reference_identity,find_weights,conda_command
 from scripts.building_urban20_study import verify_data
+from scripts.building_urban96_large_eval import evaluate as evaluate_large
+from scripts.building_external_study import read_bundle
 
 COUNTS={"residential":12,"dense":12,"commercial":12,"industrial":12,"campus":8,"hospital":8,
         "traditional":8,"transport":8,"sports":6,"shadow":6,"background":4}
@@ -102,6 +103,7 @@ def run_large(a):
         "windows":large,"models":{n:reference_identity(a.study,n)[0] for n in ("unibuild","pix2poly")},
         "code_sha256":canonical_sha({str(p.relative_to(ROOT)).replace("\\","/"):file_sha256(p) for p in
           [Path(__file__),ROOT/"scripts/building_stream.py",ROOT/"scripts/building_urban20_data.py",
+           ROOT/"scripts/building_urban96_large_eval.py",
            *sorted((ROOT/"vision").glob("building_stream*.py"))]})})
     path=root/"plan.json"
     if path.exists():
@@ -157,12 +159,29 @@ def run_large(a):
                 raise ValueError("Large-scene prediction artifact differs.")
             result[name]={"manifest_sha256":m["sha256"],"seconds":m["seconds"],"mosaic":m["mosaic"],
                           "geometry":m["geometry"]}
-        receipts.append({"scene":w["id"],"size":w["size"],"source_receipt":r["sha256"],"models":result})
+        ref_path=a.dataset/"sites"/w["id"]/"features.geojson"
+        accuracy_identity={"source_sha256":r["image_sha256"],"reference_sha256":file_sha256(ref_path),
+                           "model_receipts":{n:m["manifest_sha256"] for n,m in result.items()},
+                           "plan_sha256":identity["sha256"]}
+        accuracy_path=dest/"accuracy.json"
+        if accuracy_path.exists():
+            accuracy=read_sealed(accuracy_path)
+            if accuracy["identity"]!=accuracy_identity:
+                raise ValueError("Large-scene accuracy inputs differ.")
+        else:
+            print("Bandwise large-scene scoring "+w["id"],flush=True)
+            metrics=evaluate_large(src/"image.tif",dest/"unibuild"/"probability.tif",
+                dest/"pix2poly"/"instances.tif",json.loads(ref_path.read_text(encoding="utf-8")))
+            accuracy=sealed({"identity":accuracy_identity,"metrics":metrics})
+            with TemporaryDirectory(prefix=".score-",dir=dest) as temp:
+                stage=Path(temp)/"accuracy.json";write(stage,accuracy);stage.replace(accuracy_path)
+        receipts.append({"scene":w["id"],"size":w["size"],"source_receipt":r["sha256"],"models":result,
+                         "accuracy_sha256":accuracy["sha256"],"accuracy":accuracy["metrics"]})
     report=sealed({"plan_sha256":identity["sha256"],"scenes":receipts,
         "qualification":"operator_local_streaming_only","test_evaluated":False,
         "limits":["Separate from urban96 accuracy evaluation.",
                   "UniBuild semantic and Pix2Poly global instances only; no large-scene SAM or fused accuracy claims.",
-                  "No ground-truth comparison at large resolution; native tiled service grid is rendered imagery."]})
+                  "Bandwise evaluation uses the same frozen public reference polygons, not independent surveyed truth."]})
     if (root/"report.json").exists():
         if read_sealed(root/"report.json")!=report:
             raise ValueError("Completed large-scene report differs.")
@@ -180,7 +199,8 @@ def run(a):
         # Avoid downloading thousands of tiles when disk space is clearly
         # inadequate. This is a conservative minimum, not a maximum bound.
         a.dataset.parent.mkdir(parents=True,exist_ok=True)
-        if shutil.disk_usage(a.dataset.parent).free<30*1024**3:
+        a.results.parent.mkdir(parents=True,exist_ok=True)
+        if not a.dataset.exists() and min(shutil.disk_usage(a.dataset.parent).free,shutil.disk_usage(a.results.parent).free)<30*1024**3:
             raise ValueError("Keep at least 30 GiB free for the urban96 workflow.")
         spec={"name":"massgis-urban96-v1","core_area_m2":20,
             "source_code_sha256":file_sha256(ROOT/"scripts/building_urban96_sources.py"),
@@ -195,6 +215,11 @@ def run(a):
             if (r["plan_sha256"]!=p["sha256"] or p["dataset_fingerprint"]!=ds["fingerprint"]
                     or r["coverage_sha256"]!=cov["sha256"]):
                 raise ValueError("Completed urban96 study differs.")
+            for n in MODELS:
+                _,m,reader=read_bundle(a.results/n,ds,lazy=True)
+                if p["bundles"][n]!=m["sha256"]:
+                    raise ValueError("Completed urban96 prediction bundle differs.")
+                reader.verify_all()
             for name,digest in r["sample_receipts"].items():
                 if read_sealed(report.parent/"samples"/name)["sha256"]!=digest:
                     raise ValueError("Completed urban96 sample receipt differs.")

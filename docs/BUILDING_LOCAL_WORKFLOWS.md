@@ -437,3 +437,11 @@ and prints tile/pixel/model-window budgets without downloads; `prepare`,
 `study`, and `large` run individual phases. The source is spring leaf-off
 imagery with mixed-vintage roofprint/footprint references; no human review,
 independent global validation or seasonal robustness is implied.
+
+
+The large-scene stage also computes bandwise full-scene UniBuild/Pix2Poly
+semantic F1 and sparse global Pix2Poly instance IoU50/75 and >=20m2 complete
+object diagnostics against the same frozen public polygons. Reference IDs
+are stable across bands; one-row halos prevent artificial band truncation.
+This is still development data, and SAM/fusion are only evaluated in the
+96 standard scenes.

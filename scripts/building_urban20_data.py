@@ -85,7 +85,7 @@ def source_metadata():
     return {"imagery_url":IMAGERY,"labels_url":LABELS,"imagery_item":imagery.get("serviceItemId"),
             "label_item":labels.get("serviceItemId"),"label_last_edit_date":edit,
             "origin":[float(tile["origin"]["x"]),float(tile["origin"]["y"])],
-            "resolutions":{str(z):resolutions[z] for z in (18,19)},
+            "resolutions":{str(z):resolutions[z] for z in (17,18,19,20)},
             "imagery_info":IMAGERY_INFO,"label_info":LABEL_INFO}
 
 
@@ -205,7 +205,9 @@ def labels_from_features(features,valid,t):
         if g.is_empty or not np.isfinite(g.bounds).all():
             raise ValueError("Unlocatable transformed reference geometry.")
         if g.geom_type not in ("Polygon","MultiPolygon") or not g.is_valid:
-            suspect.append(mapping(box(*g.bounds).buffer(abs(t.a)*2).intersection(bounds)))
+            area=box(*g.bounds).buffer(abs(t.a)*2).intersection(bounds)
+            if not area.is_empty:
+                suspect.append(mapping(area))
             continue
         if not g.intersects(bounds):
             continue

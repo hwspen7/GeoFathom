@@ -29,3 +29,13 @@ def test_coverage_is_not_assumed_from_site_count():
     result=screen(receipts)
     assert result["checks"]["exact_96_scenes"]
     assert not result["coverage_screen_passed"]
+
+
+def test_large_sparse_match_keeps_core_and_excludes_clipped():
+    from scripts.building_urban96_large_eval import score_counts
+    a={1:100,2:100,3:25,4:25}
+    b={1:100,2:100,3:25}
+    overlaps={(1,1):100,(2,2):100,(3,3):25}
+    m=score_counts(a,b,overlaps,{2},1.,complete=True)
+    assert m["tp"]==2 and m["fp"]==1 and m["fn"]==0
+    assert m["ignored_predictions"]==1 and m["core"]["reference"]==2
