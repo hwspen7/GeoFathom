@@ -127,7 +127,8 @@ def conservative_completion(primary,fields,gsd=(None,None),*,probability=.8,rela
     if n>60000:
         raise ValueError("Completion component budget exceeded.")
     areas=np.bincount(primary.ravel());expanded=np.zeros_like(areas)
-    isolated=0;extension=0;rejected=0
+    isolated=0;extension=0;rejected=0;next_id=int(out.max())+1
+    owner_windows=ndi.find_objects(primary)
     for j,w0 in enumerate(ndi.find_objects(additions),1):
         if w0 is None:
             continue
@@ -138,7 +139,7 @@ def conservative_completion(primary,fields,gsd=(None,None),*,probability=.8,rela
         if len(owners)==0:
             if mask.sum()>=minimum and p[w][mask].mean()>=max(.9,probability):
                 # An isolated object must be separated from all existing IDs.
-                out[w][mask]=int(out.max())+1;isolated+=1
+                out[w][mask]=next_id;next_id+=1;isolated+=1
             continue
         if len(owners)!=1 or owners[0]>=len(areas):
             rejected+=1;continue
@@ -148,7 +149,12 @@ def conservative_completion(primary,fields,gsd=(None,None),*,probability=.8,rela
             rejected+=1;continue
         # Evaluate topology in complete bounding box of the owner and addition.
         # Padding ensures exterior connectivity is represented.
-        own=out==owner;proposal=own.copy();proposal[w]|=mask
+        old=owner_windows[owner-1]
+        full=tuple(slice(max(0,min(a.start,b.start)-1),min(n,max(a.stop,b.stop)+1))
+                   for a,b,n in zip(old,w,primary.shape))
+        own=out[full]==owner;proposal=own.copy()
+        target=tuple(slice(a.start-b.start,a.stop-b.start) for a,b in zip(w,full))
+        proposal[target]|=mask
         def topo(a):
             _,components=ndi.label(a)
             _,holes=ndi.label(~np.pad(a,1),structure=np.ones((3,3),bool))
@@ -156,6 +162,7 @@ def conservative_completion(primary,fields,gsd=(None,None),*,probability=.8,rela
         if topo(own)!=topo(proposal):
             rejected+=1;continue
         out[w][mask]=owner;expanded[owner]+=count;extension+=count
+        owner_windows[owner-1]=full
     if not np.array_equal(out[primary>0],primary[primary>0]) or np.any((out>0)&~valid):
         raise ValueError("Completion violated original ownership or support.")
     return out,{"expanded_pixels":extension,"isolated_additions":isolated,

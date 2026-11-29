@@ -47,3 +47,10 @@ def test_complete_object_match_precedes_ignore():
     b[:5,5:10]=1;b[5:10,5:10]=2;a[:10,5:10]=1
     s=object_score(a,b,v,complete_only=True,threshold=.5)
     assert s["tp"]==1 and s["ignored_prediction_ids"]==0
+
+
+def test_completion_does_not_fill_existing_hole():
+    a=np.zeros((32,32),np.int32);a[5:20,5:20]=1;a[10:12,10:12]=0
+    f=fields(a.shape);f["probability"][:]=0;f["probability"][10:12,10:12]=1
+    out,_=conservative_completion(a,f)
+    assert np.array_equal(out,a)

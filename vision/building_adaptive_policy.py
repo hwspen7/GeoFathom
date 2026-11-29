@@ -4,7 +4,6 @@ No learned policy produced here is deployment qualified.
 """
 from collections import Counter
 import numpy as np
-from scipy.special import expit
 from sklearn.linear_model import LogisticRegression,Ridge
 from sklearn.metrics import roc_auc_score
 
@@ -38,6 +37,9 @@ def risk_feature_selection(rows,feature_names,target):
     specs={"semantic":(0,),"original8":tuple(range(8)),
            "geometry11":tuple(range(11)),"physical":tuple(range(8))+tuple(range(11,16)),
            "all16":tuple(range(16))}
+    specs={name:indices for name,indices in specs.items() if max(indices)<len(feature_names)}
+    if "original8" not in specs:
+        raise ValueError("Risk selection requires the original eight features.")
     def fit(train,test,indices,c):
         if len(set(y[train]))<2:
             return None

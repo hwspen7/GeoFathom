@@ -24,19 +24,19 @@ sys.path.insert(0,str(ROOT))
 from imagery.store import file_sha256
 from vision.building_dataset import canonical_sha,load_dataset
 from vision.building_study_cache import read_sealed,sealed
-from scripts.building_scale_pilot import inputs,load_grid,SCALES,code_hash as previous_code
-from scripts.building_multiregion import MODELS,conda_command,find_weights
-from scripts.building_urban_audit import inspect,ground_sampling
-from vision.building_context import read_context,crop_instances
-from vision.building_external import vector_consensus,upstream_identity
-from vision.building_scale_adaptive import infer_at_scale,fuse_scales
-from vision.building_instances import separate_components
-from vision.building_object_fusion import object_fusion,conservative_completion
-from vision.building_complete_metrics import object_score
-from vision.building_identity_risk import identity_examples,FEATURES
-from vision.building_adaptive_policy import risk_feature_selection,budgeted_router
-from vision.building_router import structure_features
-from vision.building_study import boundary_scores
+# Keep worker imports scoped: the three upstream Conda environments
+# have different dependencies and do not need the evaluation stack.
+MODELS={
+    "unibuild":("unibuild-full","UniBuild","geofathom-dino"),
+    "pix2poly":("pix2poly-cached-full","Pix2Poly","geofathom-pix2poly"),
+    "sampolybuild":("sampolybuild-full","SAMPolyBuild","geofathom-sampolybuild"),
+}
+def find_weights(data,digest):
+    for p in sorted(Path(data).rglob("*")):
+        if p.is_file() and not p.is_symlink() and p.suffix.lower() in (".pt",".pth",".ckpt",".bin",".safetensors"):
+            if file_sha256(p)==digest:
+                return p.resolve()
+    raise ValueError("No checkpoint matches frozen model hash.")
 
 CONTEXT_SCALES={"context15":.15,"context30":.30}
 FILES=("scripts/building_object_refinement.py","vision/building_context.py",
@@ -60,6 +60,8 @@ def write_json(path,value):
 
 
 def prepare(a):
+    from scripts.building_scale_pilot import inputs,SCALES,code_hash as previous_code
+    from scripts.building_urban_audit import inspect
     ds,models,readers=inputs(a)
     old=read_sealed(a.pilot/"plan.json");report=read_sealed(a.pilot/"report.json")
     if (old["dataset_fingerprint"]!=ds["fingerprint"] or old["original_bundles"]!=models
@@ -106,6 +108,7 @@ def verify_worker(a):
 def setup_model(a,plan,name):
     import torch
     from scripts.building_external_predict import safe_load
+    from vision.building_external import upstream_identity
     model=plan["models"][name]["model"]
     root=(a.data/"upstream"/MODELS[name][1]).resolve()
     ckpt=find_weights(a.data,model["checkpoint_sha256"])
@@ -146,6 +149,8 @@ def context_receipt(path,plan,row,valid):
 def context_worker(a):
     import torch
     from scripts.building_external_predict import pix2poly_loader
+    from vision.building_context import read_context,crop_instances
+    from vision.building_scale_adaptive import infer_at_scale
     from scripts.building_open_cities_prepare import verify,SCHEMA,valid_asset,grid
     plan,rows=verify_worker(a)
     source=verify(json.loads(a.source_plan.read_text(encoding="utf-8")),SCHEMA)
@@ -246,6 +251,8 @@ def benchmark_worker(a):
 
 
 def counts(pred,truth,eligible,gsd):
+    from vision.building_complete_metrics import object_score
+    from vision.building_study import boundary_scores
     a=(pred>0)&eligible;b=(truth>0)&eligible
     tp=int((a&b).sum());fp=int((a&~b).sum());fn=int((b&~a).sum())
     values={"pixel":{"tp":tp,"fp":fp,"fn":fn,"background":int((eligible&~b).sum())},
@@ -293,9 +300,17 @@ def quality(m):
 
 
 def evaluate(a,ds,readers,old,plan):
+    from scripts.building_scale_pilot import load_grid,SCALES
+    from vision.building_external import vector_consensus
+    from vision.building_scale_adaptive import fuse_scales
+    from vision.building_instances import separate_components
+    from vision.building_object_fusion import object_fusion,conservative_completion
+    from vision.building_identity_risk import identity_examples,FEATURES
+    from vision.building_adaptive_policy import risk_feature_selection,budgeted_router
+    from vision.building_router import structure_features
     rows={r["id"]:r for r in ds["samples"] if r["split"]=="validation"}
     pilot_index={r["sample_id"]:i for i,r in enumerate(old["samples"])}
-    results={};risk=[];route=[];context_info=[];scale_seconds=[];context_seconds=[]
+    results={};risk={};route=[];context_info=[];scale_seconds=[];context_seconds=[]
     work=a.output/"samples";work.mkdir(exist_ok=True)
     for i,item in enumerate(plan["samples"]):
         row=rows[item["sample_id"]];key=row["id"];gsd=(item["gsd_x_m"],item["gsd_y_m"])
@@ -338,13 +353,17 @@ def evaluate(a,ds,readers,old,plan):
             add("fast",lambda:fast,fast_seconds)
             add("sam",lambda:sam)
             add("current",lambda:vector_consensus(sam,pix,uni)[0])
-            add("pix_consensus",lambda:vector_consensus(multi,sam,uni)[0])
+            add("pix_consensus_native",lambda:vector_consensus(pix,sam,uni)[0])
             native=add("object_native",lambda:object_fusion(sam,pix,fast,uni,gsd)[0],fast_seconds)
-            obj=add("object_multiscale",lambda:object_fusion(sam,multi,fast,uni,gsd)[0],fast_seconds)
-            add("object_pix_bias",lambda:object_fusion(sam,multi,fast,uni,gsd,geometry_bias=.12)[0],fast_seconds)
-            add("object_strict",lambda:object_fusion(sam,multi,fast,uni,gsd,support=.65,semantic_add=.9)[0],fast_seconds)
             add("completed_native",lambda:conservative_completion(native,uni,gsd)[0],candidates["object_native"][1])
-            add("completed_multiscale",lambda:conservative_completion(obj,uni,gsd)[0],candidates["object_multiscale"][1])
+            add("object_small_native",lambda:object_fusion(sam,pix,fast,uni,gsd,minimum_m2=.05)[0],fast_seconds)
+            obj=None
+            if scales is not None:
+                add("pix_consensus",lambda:vector_consensus(multi,sam,uni)[0])
+                obj=add("object_multiscale",lambda:object_fusion(sam,multi,fast,uni,gsd)[0],fast_seconds)
+                add("object_pix_bias",lambda:object_fusion(sam,multi,fast,uni,gsd,geometry_bias=.12)[0],fast_seconds)
+                add("object_strict",lambda:object_fusion(sam,multi,fast,uni,gsd,support=.65,semantic_add=.9)[0],fast_seconds)
+                add("completed_multiscale",lambda:conservative_completion(obj,uni,gsd)[0],candidates["object_multiscale"][1])
             if ctx is not None:
                 c=add("object_context",lambda:object_fusion(sam,multi,fast,uni,gsd,context=ctx)[0],fast_seconds)
                 add("completed_context",lambda:conservative_completion(c,uni,gsd)[0],candidates["object_context"][1])
@@ -352,13 +371,20 @@ def evaluate(a,ds,readers,old,plan):
             measurements={name:{"sample_id":key,"region":row["region"],"group":row["group"],
                                  "metrics":counts(ids,truth,eligible,gsd),"postprocess_seconds":elapsed}
                           for name,(ids,elapsed) in candidates.items()}
-            examples=[]
-            if scales is not None:
-                examples=identity_examples(fast,truth,p,v,eligible,gsd,(pix,sam,*scales))
+            examples={}
+            # No invented scale agreement: native-only evaluation uses
+            # exactly the first eight features, with original Pix/SAM evidence.
+            others=(pix,sam,*scales) if scales is not None else (pix,sam,*([np.zeros_like(pix)]*3))
+            for n in ("fast","object_native","object_multiscale","object_context"):
+                if n not in candidates:
+                    continue
+                ex=identity_examples(candidates[n][0],truth,p,v,eligible,gsd,others)
+                examples[n]=[{**e,"features":e["features"] if scales is not None else e["features"][:8],
+                              "region":row["region"]} for e in ex]
             with rasterio.open(row["paths"]["image"]) as src:
                 rgb=np.moveaxis(src.read([1,2,3]),0,-1)
             saved=sealed({"plan_sha256":plan["sha256"],"sample_id":key,"measurements":measurements,
-                "risk":[{**e,"region":row["region"]} for e in examples],
+                "risk":examples,
                 "route":{"region":row["region"],"features":structure_features(rgb,v)+
                     [float(gsd[0] or 0),float(gsd[0] is None)],"scores":{n:quality(r["metrics"]) for n,r in measurements.items()}},
                 "context":context,"scale_seconds":scale_time,"context_seconds":ctx_time})
@@ -366,7 +392,9 @@ def evaluate(a,ds,readers,old,plan):
                 stage=Path(temp)/"receipt.json";write_json(stage,saved);stage.replace(path)
         for name,r in saved["measurements"].items():
             results.setdefault(name,[]).append(r)
-        risk.extend(saved["risk"]);route.append(saved["route"])
+        for n,examples in saved["risk"].items():
+            risk.setdefault(n,[]).extend(examples)
+        route.append(saved["route"])
         if saved["context"] is not None:
             context_info.append(saved["context"])
         if saved["scale_seconds"] is not None:
@@ -412,7 +440,8 @@ def evaluate(a,ds,readers,old,plan):
             routing["context_estimated_seconds"]=budgeted_router(paired_routes,cn,cc,sorted(set(cc.values())))
     report=sealed({"plan_sha256":plan["sha256"],"qualification":"validation_only","test_evaluated":False,
         "model_promoted":False,"mode":plan["mode"],"candidates":summaries,"paired_context":paired,
-        "context":context_info,"risk":{k:risk_feature_selection(risk,FEATURES,k) for k in ("correct","correct75")},
+        "context":context_info,"risk":{n:{k:risk_feature_selection(ex,FEATURES if plan["mode"]!="validate" else FEATURES[:8],k)
+                  for k in ("correct","correct75")} for n,ex in risk.items()},
         "routing":routing,"latency_benchmarks":benchmark,"sample_receipts":{p.name:read_sealed(p)["sha256"] for p in sorted(work.glob("*.json"))},
         "limitations":["Physical area is approximate visible native area; clipped objects have lower-bound area.",
             "Complete-object ignore protocol is separate from historical scores.",
@@ -434,6 +463,7 @@ def run(a):
         raise ValueError("Completed report exists; preserve it or choose a fresh output.")
     ds,readers,old,plan=prepare(a)
     if a.action=="all":
+        from scripts.building_multiregion import conda_command
         if not a.authorized:
             raise ValueError("Review model and checkpoint permission before --authorized.")
         common=["--dataset",str(a.dataset),"--data",str(a.data),"--output",str(a.output),
