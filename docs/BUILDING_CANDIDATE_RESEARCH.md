@@ -171,3 +171,64 @@ exposed) and multiregion development. The new identity screen excludes
 all splits of those manifests. Independent source/date, licensing,
 physical nonoverlap, and actual label-completeness review remain required.
 Do not evaluate or tune on the old test again to manufacture a pass.
+
+
+## Native image reconstruction and identity pilot
+
+Use the existing Harvard plan first (no new model inference if its LoRA
+receipt is already cached). Existing four-model results are retained.
+
+```powershell
+$plan = "data/building-urban48-upgrade/plans/7891f480da4d2f4cf8ae982a26f364c3c4c79ed92bf48c80db8dd3b570f36301.json"
+python scripts/building_four_model_study.py evaluate --plan $plan --reconstruct
+python scripts/building_four_model_study.py plan --plan $plan --reconstruct --suite --max-lora-tiles 128
+python scripts/building_four_model_study.py all --plan $plan --reconstruct --suite --max-lora-tiles 128 --authorized
+```
+
+The suite adds the fixed residential, dense urban, industrial, hospital,
+traditional urban, transport, sports and background pilot sites to the
+original ROI. Windows use pre-existing semantic evidence, not reference
+labels. New sites use resolved prediction bundles only; raw vs resolved
+pools have separate aggregate scores. The preflight rejects missing
+legacy receipts, excessive new LoRA tiles and changed model identities.
+No external model recapture or training is implied.
+
+The native reconstruction adds exact integer-capacity binary min-cut,
+RGB appearance likelihoods, orientation-aware continuous segment fitting,
+line intersections and inner-ring checks. A bounded search preserves
+original masks and emits alternatives, not a forced correction. Courtyard
+holes require two-model background support and RGB edge evidence.
+Weak small-roof seeds can expand via observed image contrast. Shared
+walls use two independent exclusive cores and a bounded geodesic
+partition, preserving topology and pixel exclusivity. Identity selection
+deduplicates exact masks and uses area-aware utility; the latter is still
+a heuristic, not a learned estimate of correctness.
+
+The report includes three new ablations, additive oracle ceilings,
+per-reference selected/rejected candidates, independent-control templates,
+relative registration diagnostics, and reproducible WGS84 vector exports
+with native coordinates. Continuous fitted rings are retained when their
+rasterization exactly equals the selected native-grid mask; otherwise
+raster-derived polygons are used. Invalid vector outputs are counted and
+excluded from export, not silently repaired. A fractional vertex is not
+an independently measured subpixel survey position.
+
+Optional candidate ranker:
+
+```powershell
+python scripts/building_geometry_quality.py --report <suite-report.json> --output data/geometry-quality.json
+```
+
+Fitting is refused without at least 200 candidates, four regions, both
+classes in every held-region fold and improved out-of-fold Brier score.
+Use `--quality` only on scenes whose regions were not used for the fit,
+with the same dataset and code identity. This is instance-candidate
+quality learning, not a newly trained neural instance segmentation head.
+
+Independent control templates are blank by design. Supply acquisition
+dates, reviewer, documentary evidence and at least three noncollinear
+fit and three separate check ties from survey or independent orthophoto.
+Then run `scripts/building_geometry_control.py --dataset ... --review ... --output ...`.
+This reports held-out residuals and operator-attested evidence; it never
+applies a reference shift. No autonomous inference of reference truth.
+All studies remain experimental and are not promoted automatically.

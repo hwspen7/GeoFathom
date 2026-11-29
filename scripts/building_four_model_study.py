@@ -238,10 +238,12 @@ def main(a):
     if ds["definition"]["provenance"].get("development_only") is not True or not rows or any(r["split"]!="validation" for r in rows):
         raise ValueError("Use development ROIs only.")
     if any("roi" not in r for r in rows):raise ValueError("Current experiment requires bounded cached ROIs, not full scenes.")
+    implementation=u.hashes(EVAL_FILES+(("vision/building_vector_reconstruction.py","vision/building_identity_reconstruction.py",
+        "scripts/building_geometry_diagnostics.py","vision/building_accuracy.py","vision/building_candidate_quality.py") if a.reconstruct else ()))
     if getattr(a,"quality",None) is not None:
         if not a.reconstruct:raise ValueError("Learned ranker requires reconstruction.")
         receipt=read_sealed(a.quality)
-        if receipt.get("dataset")!=ds["fingerprint"] or receipt.get("feature_contract")!="geometry-halo-quality-1" or any(r["region"] in receipt["regions"] for r in rows):
+        if receipt.get("dataset")!=ds["fingerprint"] or receipt.get("feature_contract")!="geometry-halo-quality-1" or receipt.get("implementation")!=implementation or any(r["region"] in receipt["regions"] for r in rows):
             raise ValueError("Quality model requires same corpus identity and unseen regions.")
         a.learned_model=receipt
     selection=read_sealed(a.selection)
@@ -264,11 +266,14 @@ def main(a):
     if a.action=="all" and not a.authorized:raise ValueError("Explicit --authorized required.")
     results,cache_stats=evaluate(a,ds,rows,p,model,capture=a.action=="all")
     if _identity(MODEL)!=model:raise ValueError("LoRA identity changed.")
-    implementation=u.hashes(EVAL_FILES+(("vision/building_vector_reconstruction.py","vision/building_identity_reconstruction.py",
-        "scripts/building_geometry_diagnostics.py","vision/building_accuracy.py","vision/building_candidate_quality.py") if a.reconstruct else ()))
+    reconstruction_policy=None
+    if getattr(a,"reconstruct",False):
+        from vision.building_vector_reconstruction import POLICY as VECTOR_POLICY
+        from vision.building_identity_reconstruction import POLICY as IDENTITY_POLICY
+        reconstruction_policy={"vector":VECTOR_POLICY,"identity":IDENTITY_POLICY}
     report=sealed({"schema":"four-model-development-1","dataset":ds["fingerprint"],"parent_plan":p["sha256"],
         "selection_sha256":selection["sha256"],"models":{**p["models"],"lora":model},
-        "implementation":implementation,"policy":POLICY,"samples":results,"aggregate":summary(results),
+        "implementation":implementation,"policy":POLICY,"reconstruction_policy":reconstruction_policy,"samples":results,"aggregate":summary(results),
         "cache_stats":cache_stats,"reconstruction_enabled":getattr(a,"reconstruct",False),"suite":getattr(a,"suite",False),
         "learned_ranker":getattr(a,"learned_model",{}).get("sha256"),
         "stratified_aggregate":{kind:summary([row for row in results if row["pool_kind"]==kind]) for kind in sorted({row["pool_kind"] for row in results})},

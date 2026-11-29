@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import numpy as np
+from scipy import ndimage as ndi
 import rasterio
 from rasterio.features import rasterize
 from rasterio.transform import Affine
@@ -105,6 +106,9 @@ def export_vectors(output,row,extent,core,pool,prediction,valid):
     report=sealed({"schema":"native-vector-reconstruction-1",**identity,
                    "geojson":{"type":"FeatureCollection","features":features},
                    "native_grid_transform":list(transform)[:6],"native_crs":str(crs),"qualified":False})
+    # Canonical JSON converts Shapely coordinate tuples to arrays before
+    # comparing immutable receipts on repeated runs.
+    report=sealed(json.loads(json.dumps({k:v for k,v in report.items() if k!="sha256"},allow_nan=False)))
     path=Path(output)/"native-vectors"/report["sha256"]/"vectors.json"
     u.atomic_json(path,report)
     return {"path":str(path),"sha256":report["sha256"],"counts":counts,
@@ -149,7 +153,7 @@ def quality_rows(pool,uni,lora,rgb,valid,core,truth,eligible,gsd,area,row):
     """Use complete in-core candidates only; full-halo features at inference."""
     q=np.where(valid,.8*np.maximum(uni,0)+.2*np.maximum(lora,0),0.)
     x=features(pool,q,valid,rgb,gsd)
-    cut=np.unique(truth[eligible&~__import__("scipy").ndimage.binary_erosion(eligible,border_value=0)])
+    cut=np.unique(truth[eligible&~ndi.binary_erosion(eligible,border_value=0)])
     cy,cx,h,w=core
     usable=[];indices=[]
     for i,c in enumerate(pool):
