@@ -237,3 +237,39 @@ def test_stream_vector_export_preserves_global_ids_holes_and_nodata(tmp_path):
                        out_shape=ids.shape,transform=transform,dtype="int32")
     np.testing.assert_array_equal(restored,np.maximum(ids,0))
     assert d["features"]==2 and len(native["features"][0]["geometry"]["coordinates"])==2
+
+
+def test_stream_topology_audit_checks_integrity_and_source_support(tmp_path):
+    from vision.building_stream_audit import audit,digest,REQUIRED
+    from vision.building_stream_vectors import export_stream_vectors
+    from vision.building_dataset import canonical_sha
+    source=tmp_path/"rgb.tif";root=tmp_path/"result";root.mkdir()
+    ids=np.zeros((32,48),np.int32);ids[2:20,2:20]=1;ids[6:10,6:10]=0
+    ids[2:20,20:30]=2;ids[0]=-1
+    profile=dict(driver="GTiff",width=48,height=32,crs="EPSG:32617",
+                 transform=from_origin(500000,4500000,1,1))
+    with rasterio.open(source,"w",**profile,count=3,dtype="uint8") as ds:
+        ds.write(np.full((3,32,48),128,np.uint8));ds.write_mask((ids>=0).astype(np.uint8)*255)
+    with rasterio.open(root/"instances.tif","w",**profile,count=1,dtype="int32",nodata=-1) as ds:
+        ds.write(ids,1)
+    with rasterio.open(root/"mask.tif","w",**profile,count=1,dtype="uint8",nodata=255) as ds:
+        ds.write(np.where(ids<0,255,ids>0).astype(np.uint8),1)
+    export_stream_vectors(root/"instances.tif",root,2)
+    m={"mode":"streaming_instances","shape":[32,48],"source_sha256":digest(source),
+       "mosaic":{"instances":2,"foreground_pixels":int((ids>0).sum()),
+                 "valid_pixels":int((ids>=0).sum()),"unknown_pixels":int((ids<0).sum())},
+       "artifacts":{k:digest(root/k) for k in REQUIRED}}
+    def seal():
+        m.pop("sha256",None);m["sha256"]=canonical_sha(m)
+        (root/"manifest.json").write_text(json.dumps(m))
+    seal()
+    report=audit(source,root)
+    assert report["passed"] and report["native_overlapping_pairs"]==0
+    json.dumps(report,allow_nan=False)
+    with rasterio.open(root/"mask.tif","r+") as ds:
+        wrong=ds.read(1);wrong[1,1]=1;ds.write(wrong,1)
+    with pytest.raises(ValueError,match="checksum mismatch"):
+        audit(source,root)
+    m["artifacts"]["mask.tif"]=digest(root/"mask.tif");seal()
+    report=audit(source,root)
+    assert not report["passed"] and report["raster_mask_mismatch_pixels"]==1

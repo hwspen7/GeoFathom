@@ -249,3 +249,18 @@ and in-process PyTorch allocator peaks. The figures describe that exact
 operator-local run, not device-wide memory or a synthetic GPU benchmark.
 Use a fresh output directory for each run, retain the source and checkpoint
 hashes, and compare repeated runs before claiming reproducible performance.
+
+
+### Independent streaming artifact audit
+
+Run without model weights or CUDA, using the original source and Precision
+result directory: `python scripts/building_stream_audit.py --source SOURCE.tif
+--result RESULT_DIRECTORY --output NEW_AUDIT.json`. The audit checks sealed
+receipt and byte hashes, original source validity, contiguous IDs, binary
+mask, native support, vector and CSV area attributes, projected overlap and
+geographic round-trip error. The metric gate requires a metre-based
+projected CRS; overlap tolerance is 1e-6 square metres and coordinate
+round-trip tolerance is 0.001 metres. It is not survey or detection accuracy.
+A failed consistency gate returns a nonzero exit code. Invalid or excessive
+inputs fail closed. See docs/BUILDING_STREAM_BENCHMARK_20261128.md for the
+operator-reported Columbus benchmark.
