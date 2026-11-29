@@ -36,7 +36,8 @@ def _sample_inventory(dataset):
 def implementation_hash():
     from scripts.building_urban_upgrade import INFERENCE_FILES, EVALUATION_FILES
     files = set(FILES) | set(INFERENCE_FILES) | set(EVALUATION_FILES)
-    files.update(("vision/building_accuracy.py","vision/building_candidate_pool.py","vision/building_candidate_quality.py",
+    files.update(("vision/building_reference_review.py","vision/building_topology_loss.py","vision/building_dino_training.py",
+                  "scripts/building_reference_review.py","vision/building_accuracy.py","vision/building_candidate_pool.py","vision/building_candidate_quality.py",
                   "scripts/building_candidate_study.py","scripts/building_raw_candidate_adapter.py","scripts/building_raw_sam_worker.py"))
     return canonical_sha({p: file_sha256(ROOT/p) for p in sorted(files)})
 

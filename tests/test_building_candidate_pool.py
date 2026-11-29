@@ -85,3 +85,82 @@ def test_sam_capture_retains_mask_with_no_polygon_and_original_scores():
     assert len(records)==1 and records[0]["rings"]==[]
     assert np.array_equal(decode_mask(records[0]["mask_runs"],[32,32]),m)
     assert records[0]["metadata"]["classification_score"]==pytest.approx(.8)
+
+
+
+def test_registration_sign_and_known_shift_and_grid_roundtrip(tmp_path):
+    import rasterio
+    from rasterio.transform import from_origin
+    from scipy import ndimage as ndi
+    from vision.building_accuracy import shift_surface,grid_contract,offset_metres
+    v=np.ones((96,96),bool);truth=np.zeros(v.shape,np.int32);truth[30:60,25:50]=1
+    pred=ndi.shift(truth,(-5,4),order=0,prefilter=False)
+    d=shift_surface(pred,truth,v)
+    assert d["integer_shift_yx"]==[5,-4] and d["integer_best"]==pytest.approx(1.)
+    assert d["score_modified"] is False and d["gain"]>0
+    path=tmp_path/"image.tif"
+    transform=from_origin(500000,4500000,.4,.4)
+    with rasterio.open(path,"w",driver="GTiff",height=96,width=96,count=1,dtype="int32",
+                       transform=transform,crs="EPSG:32617") as dst:dst.write(truth,1)
+    with rasterio.open(path) as src:
+        grid=grid_contract(src,src,src,[12,8,64,64])
+        assert grid["categorical_raster_roundtrip"] and not grid["physical_alignment_verified"]
+        east,north=offset_metres(src.transform,src.crs,src.shape,5,-4)
+        assert east<0 and north<0
+
+
+def test_expansion_retains_incumbent_and_finds_hole_and_small_target():
+    from vision.building_accuracy import expand_candidates
+    v=np.ones((100,100),bool);roof=np.zeros(v.shape,bool);roof[10:60,10:60]=True
+    p=np.full(v.shape,.05,np.float32);p[roof]=.95;p[25:35,25:35]=.05;p[75:85,75:85]=.9
+    rgb=np.full((*v.shape,3),20,np.uint8);rgb[roof]=[210,180,160];rgb[25:35,25:35]=[30,120,30]
+    c=candidate(roof,family="sam",source="raw",representation="mask",score=.9)
+    extra,diag=expand_candidates([c],p,v,rgb,(.4,.4))
+    assert diag["generated"]["small"]>=1 and diag["generated"]["courtyard"]>=1
+    assert mask(c).all()
+    assert any(e["source"]=="expanded-courtyard" and not mask(e)[20,20] for e in extra)
+    assert diag["reference_labels_used"] is False
+
+
+def test_reference_trace_records_exact_blocker():
+    from vision.building_accuracy import reference_trace
+    v=np.ones((80,80),bool);truth=np.zeros(v.shape,np.int32);truth[20:40,20:40]=93
+    exact=candidate(truth>0,family="pix",source="exact",representation="mask")
+    larger=np.zeros(v.shape,bool);larger[15:45,15:45]=True
+    other=candidate(larger,family="sam",source="other",representation="mask")
+    x=np.zeros((2,len(FEATURES)));x[:,1]=.95;x[1,7]=1
+    ids,d=select_candidates([exact,other],x,v,trace=True)
+    trace=reference_trace([exact,other],truth,v,(.4,.4),d)
+    assert trace[0]["reference_id"]==93 and trace[0]["attribution"]=="selection"
+    assert trace[0]["top_candidates"][0]["blocking_candidates"]==[1]
+
+
+def test_independent_control_points_and_review_gate():
+    from vision.building_reference_review import control_points,review_template,verify_review
+    points=[]
+    for i,(x,y) in enumerate(((0,0),(20,0),(0,20),(40,40),(60,40),(40,60))):
+        points.append({"role":"fit" if i<3 else "check","source":"survey",
+                       "image_xy":[x,y],"reference_xy":[x-2,y+3]})
+    d=control_points(points);assert d["passed"] and d["translation_xy_pixels"]==[-2.,3.]
+    points[-1]["reference_xy"][0]+=10
+    assert not control_points(points)["passed"]
+    ds={"fingerprint":"test", "samples":[{"id":"a","split":"train","image_sha256":"i","labels_sha256":"l","instances_sha256":"s"}]}
+    review=review_template(ds)
+    with pytest.raises(ValueError):verify_review(ds,review)
+    review["rows"][0].update(reviewer="reviewer",review_date="2026-11-29",imagery_acquisition="2025",
+                              reference_acquisition="2025",evidence="manual review",
+                              temporal_consistency=True,roofprint_consistency=True,georeferencing_reviewed=True,
+                              complete_labels_reviewed=True)
+    assert verify_review(ds,review)["operator_attested"]
+
+
+def test_topology_loss_binary_euler_and_gradients():
+    import torch
+    from vision.building_topology_loss import local_euler,topology_loss
+    t=torch.zeros((1,32,32));t[:,4:28,4:28]=1;t[:,10:22,10:22]=0
+    assert local_euler(t).sum().item()==0
+    raw=torch.zeros((1,3,32,32),requires_grad=True)
+    target=torch.zeros((1,5,32,32));target[:,0]=t
+    loss=topology_loss(raw,target);loss.backward()
+    assert torch.isfinite(loss) and torch.isfinite(raw.grad).all()
+    assert raw.grad[0,0,15,15]>0

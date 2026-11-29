@@ -9,7 +9,7 @@ from scipy import ndimage as ndi
 from rasterio.transform import Affine
 from rasterio.features import rasterize, shapes
 from pyproj import Transformer, Geod
-from .building_candidate_pool import candidate, mask, window, pair_iou, validate_pool
+from .building_candidate_pool import candidate, mask, window, validate_pool, MAX_CANDIDATES, MAX_MASK_PIXELS
 from .building_urban_fusion import topology, hole_mask
 
 
@@ -50,7 +50,7 @@ def offset_metres(transform,crs,shape,dy,dx):
 
 def shift_surface(pred,truth,valid,*,radius=12):
     """Fixed interior support, extended integer search and half-pixel soft diagnostic."""
-    if pred.shape!=truth.shape or pred.shape!=valid.shape or not 1<=radius<=16:
+    if pred.shape!=truth.shape or pred.shape!=valid.shape or valid.dtype!=np.bool_ or pred.size>1_048_576 or not 1<=radius<=16:
         raise ValueError("Invalid registration diagnostics.")
     p=(pred>0).astype(np.float32);t=truth>0
     v=ndi.binary_erosion(valid,iterations=radius+1,border_value=0)
@@ -139,21 +139,27 @@ def expand_candidates(pool,p,valid,rgb,gsd,*,max_new=512):
     Keep incumbent candidates intact. New masks are independent alternatives,
     not destructive edits. This is not a learned model or super-resolution.
     """
-    validate_pool(pool,valid.shape)
+    initial_pixels=validate_pool(pool,valid.shape)
     if not 1<=max_new<=2048 or p.shape!=valid.shape or rgb.shape!=(*valid.shape,3):
         raise ValueError("Invalid expansion inputs.")
     gray=rgb.astype(np.float32).mean(2)/255.
     gradient=np.clip(np.hypot(ndi.sobel(gray,0),ndi.sobel(gray,1))/2,0,1)
     edge=valid&~ndi.binary_erosion(valid,border_value=0)
-    new=[];stats=Counter();seen=set()
+    new=[];stats=Counter();seen=set();used_pixels=initial_pixels
     def add(m,w,c,kind):
+        nonlocal used_pixels
+        if len(new)>=max_new or len(pool)+len(new)>=MAX_CANDIDATES:
+            stats["candidate_budget"]+=1;return
         if not m.any() or (m&~valid[w]).any() or topology(m)[0]!=1:return
         q=candidate(m,offset=(w[0].start,w[1].start),family=c["family"],source="expanded-"+kind,
                     representation="generated",score=None,metadata={"parent_source":c["source"],"method":kind})
         if not q:return
         key=(tuple(q["box"]),tuple(q["runs"]))
         if key in seen:return
-        seen.add(key);new.append(q);stats[kind]+=1
+        pixels=q["box"][2]*q["box"][3]
+        if used_pixels+pixels>MAX_MASK_PIXELS:
+            stats["mask_budget"]+=1;return
+        used_pixels+=pixels;seen.add(key);new.append(q);stats[kind]+=1
     # Small native components at several thresholds; not invented image detail.
     coverage=np.zeros(valid.shape,bool)
     for c in pool:

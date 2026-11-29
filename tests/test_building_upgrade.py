@@ -377,6 +377,7 @@ def test_plan_workers_second_pass_evaluation_and_cached_repeat(tmp_path, monkeyp
     from scripts import building_candidate_study as candidate_study
     args.plan=output/"plans"/(report["plan_sha256"]+".json")
     args.quality=None
+    args.accuracy=True
     ds,rows,plan=upgrade.verify_plan(args)
     candidate_study.evaluate(args,ds,rows,plan)
     receipts=list((output/"candidate-studies").glob("*/report.json"))
@@ -384,6 +385,7 @@ def test_plan_workers_second_pass_evaluation_and_cached_repeat(tmp_path, monkeyp
     from vision.building_study_cache import read_sealed
     diagnosis=read_sealed(receipts[0])
     assert not diagnosis["raw_candidates_available"]
+    assert diagnosis["samples"][0]["accuracy"]["grid"]["categorical_raster_roundtrip"]
     assert diagnosis["samples"][0]["resolved_oracle"]["thresholds"]["0.75"]["matched"]==1
     assert len(calls)==original_calls
 

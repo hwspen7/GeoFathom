@@ -70,3 +70,53 @@ regions included in its fit. Training does not update external foundation
 model weights. Fine-tuning, multi-task boundary/topology heads, and
 independent geographic qualification require sufficient audited data and
 real experiments; not established by the synthetic tests or Smoke study.
+
+
+## Accuracy, registration and topology adaptation
+
+Use the **existing** raw candidate receipts on the same frozen plan:
+
+```powershell
+python scripts/building_candidate_study.py evaluate --plan $plan --accuracy
+```
+
+The original baseline, clipped candidate selection and halo selection remain
+separate. The new expanded halo candidate is experimental. It adds bounded
+image-only signed-distance level-set perturbations, enclosed chromatically
+distinct courtyard proposals, and small semantic components at several
+thresholds. No truth or shifted reference is used in proposal generation.
+The expanded oracle measures whether generation improved the available
+selection ceiling. The strict output scores are unchanged in definition.
+This is a native raster ablation, not a continuous vector export or
+super-resolution reconstruction.
+
+Registration uses exact CRS/Affine grid and pixel-center roundtrips, a
+fixed-support +/-12 pixel integer search, half-pixel interpolated sensitivity,
+correct east/north signed geodesic displacement, and local block diagnostics.
+They do not prove reference misregistration. Control point diagnostics accept
+independent survey or orthophoto ties only; separate noncollinear fit/check
+points quantify residuals. They never rewrite a label or shift predictions.
+The annotated reference IDs and candidate dispositions support human review.
+
+Optional finer-scale inference (explicit tile budget; no new physical
+detail from interpolation) is separately planned:
+
+```powershell
+python scripts/building_candidate_study.py plan --plan $plan --small-pass
+python scripts/building_candidate_study.py all --plan $plan --small-pass --accuracy --authorized
+```
+
+For reviewed adaptation, produce a template using
+`scripts/building_reference_review.py template --dataset DATASET --output REVIEW.json`.
+Fill only after checking independent imagery/roofprint dates, labels and
+georeferencing. The frozen source hashes must match. Rejected scenes require
+a new independently reviewed dataset, not silent deletion from a benchmark.
+The existing DINO decoder/LoRA trainer supports
+`--topology-weight 0.1 --reference-review REVIEW.json` (plus the original
+required dataset, backbone and output arguments). The optional objective
+combines local differentiable Euler and enclosed background supervision with
+the existing dense mask/boundary/distance objective. The trainer still
+requires its original minimum training support. No weights are automatically
+downloaded, trained, installed or promoted. Operator review is attestation,
+not an independent certification; the existing disjoint holdout protocol is
+still required and does not automatically qualify this experimental pipeline.
