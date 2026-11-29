@@ -140,3 +140,20 @@ features and retained geometry memory are separately bounded. Issue counts
 are complete for successfully scanned scenes; detail records are capped at
 10000 and truncation is reported. Unknown geometry masking and the original
 scientific qualification limits remain unchanged.
+
+
+### Audit and assemble the complete candidate batch
+
+Run `python scripts/building_candidate_audit.py audit --candidate CANDIDATE/candidate.json --plan PLAN.json`.
+This checks each scene receipt, original reference hash, planned sample identity,
+GeoTIFF bytes, native affine/CRS, image validity, semantic unknown pixels,
+instance support and regional counts. The output is an independently computed
+local consistency report, not an independent accuracy qualification.
+
+Use `assemble --candidate CANDIDATE/candidate.json --plan PLAN.json --development OLD/dataset.json`
+to audit again and copy all candidate chips into the original validation split.
+Original training/validation/test assignments are retained; the combined dataset
+is explicitly development-only and cannot be used as a new holdout. The existing
+external comparison retains prediction arrays in memory and has a 768 MiB
+admission limit. Do not launch the full multi-model comparison until its
+disk-backed evaluation path is available.

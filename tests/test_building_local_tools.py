@@ -196,3 +196,36 @@ def test_reference_cache_reuses_bytes_and_rejects_tampering(tmp_path):
     next(cache.glob("*/reference.geojson")).write_bytes(b"tampered!")
     with pytest.raises(ValueError,match="integrity"):
         cached_reference("https://example.org/labels.geojson","meta",cache,tmp_path/"c",max_bytes=100,fetch=fetch)
+
+
+def test_candidate_audit_native_grid_unknown_and_tamper(tmp_path):
+    import rasterio
+    from rasterio.transform import from_origin
+    from scripts.building_candidate_audit import audit_chip
+    t=from_origin(10,20,1,1)
+    crs=rasterio.crs.CRS.from_epsg(32630)
+    valid=np.ones((32,32),bool);valid[0,0]=False
+    labels=np.zeros((32,32),np.uint8);labels[:2,:2]=1;labels[0,0]=255
+    ids=(labels==1).astype(np.int32)
+    row={"id":"test","source_window":[0,0,32,32],"foreground_pixels":3,
+         "unknown_pixels":1,"overlap_pixels":0,"suspect_reference_pixels":0}
+    for key,values,nodata in (("image",np.zeros((3,32,32),np.uint8),None),
+                               ("labels",labels[None],255),("instances",ids[None],None)):
+        path=tmp_path/(key+".tif")
+        with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True):
+            with rasterio.open(path,"w",driver="GTiff",width=32,height=32,count=len(values),
+                               dtype=values.dtype,crs=crs,transform=t,nodata=nodata) as dst:
+                dst.write(values)
+                if key=="image":
+                    dst.write_mask(valid.astype(np.uint8)*255)
+        row[key]=path.name;row[key+"_sha256"]=file_sha256(path)
+    scene={"grid":{"crs":crs.to_wkt(),"transform":list(t)}}
+    stats=audit_chip(tmp_path,row,scene)
+    assert stats["foreground_pixels"]==3 and stats["unknown_pixels"]==1 and stats["reference_instances"]==1
+    row["source_window"]=[1,0,32,32]
+    with pytest.raises(ValueError,match="grid mismatch"):
+        audit_chip(tmp_path,row,scene)
+    row["source_window"]=[0,0,32,32]
+    (tmp_path/"labels.tif").write_bytes(b"tampered")
+    with pytest.raises(ValueError,match="hash mismatch"):
+        audit_chip(tmp_path,row,scene)
