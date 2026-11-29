@@ -99,7 +99,9 @@ Use `plan --all-scenes` to include all paired scenes (up to 512 chips).
 The plan is hash-sealed. Preparation uses raster window reads of remote
 COGs and downloads bounded GeoJSON references, reprojects explicitly,
 rasterizes instance ownership and masks overlaps/unknown pixels. Invalid
-reference geometry fails closed instead of silent repair. Candidate outputs
+reference polygons with finite projected coordinates are quarantined: their
+native bounding envelopes plus a conservative pixel margin are unknown, not
+repaired labels. Unlocatable references exclude the scene without replacement. Candidate outputs
 include per-chip hashes and original reference hashes. The candidate
 manifest intentionally has no train/test assignments. City-level grouping
 is conservative; no label completeness, independence or model accuracy
@@ -107,3 +109,13 @@ qualification is implied. Review provenance, acquisition alignment and
 label coverage before creating a formal study or holdout. The original full
 COG is not downloaded or byte-hashed; do not describe the metadata digest
 as a full-source checksum.
+
+
+The original sealed pilot plan can be reused after the reference-quarantine
+update. Reports preserve original GeoJSON, list each suspect feature index,
+reason and bounds, count suspect pixels, distinguish planned and retained
+chips, and list excluded scenes. A completely unusable batch saves its
+audit report and exits nonzero. No sample is substituted after labels are read.
+The modern Shapely array transform supports 2.0+ without the deprecated
+ops.transform adapter. Suspect-reference masking is a conservative development
+policy, not correction of authoritative ground truth.

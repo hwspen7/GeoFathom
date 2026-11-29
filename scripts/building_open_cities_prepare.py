@@ -20,8 +20,8 @@ import rasterio
 from rasterio.enums import MergeAlg
 from rasterio.features import rasterize
 from rasterio.windows import Window
+from shapely import transform,is_valid_reason,get_coordinates
 from shapely.geometry import shape,box,mapping
-from shapely.ops import transform
 from shapely.strtree import STRtree
 from pyproj import CRS,Transformer
 
@@ -121,53 +121,97 @@ def download_labels(url,dest):
             out.write(chunk)
 
 
-def reference_geometries(data,crs):
+def reference_geometries(data,crs,*,quarantine=False):
+    """Retain only valid polygons; localize suspect features without repairing truth.
+
+    In quarantine mode, return valid polygons, suspect native envelopes and an
+    explicit audit. If a feature cannot be localized, reject the entire scene.
+    The strict default remains available for reference validation.
+    """
     if data.get("type")!="FeatureCollection" or not isinstance(data.get("features"),list):
         raise ValueError("Expected GeoJSON FeatureCollection.")
-    if len(data["features"])>MAX_FEATURES:
-        raise ValueError("Reference feature budget exceeded.")
-    # RFC 7946 defaults to longitude/latitude. Honor explicit legacy CRS
-    # metadata, but never guess a projected CRS from coordinates.
+    if not 1<=len(data["features"])<=MAX_FEATURES:
+        raise ValueError("Empty scene annotation or reference feature budget exceeded.")
     declared=data.get("crs")
     source=CRS.from_user_input(declared["properties"]["name"] if declared else "OGC:CRS84")
     project=Transformer.from_crs(source,crs,always_xy=True)
-    geometries=[]
+    def project_xy(coords):
+        # Shapely 2.0+ array API, without the deprecated ops.transform adapter.
+        x,y=project.transform(coords[:,0],coords[:,1],errcheck=True)
+        return np.column_stack((x,y))
+    geometries=[];envelopes=[];issues=[]
     for index,feature in enumerate(data["features"],1):
-        g=shape(feature["geometry"])
-        if (g.geom_type not in ("Polygon","MultiPolygon") or not g.is_valid or g.is_empty
-                or not np.isfinite(g.bounds).all() or g.area<=0):
-            raise ValueError(f"Invalid reference polygon {index}; no automatic repair.")
-        if source.is_geographic and not (-180<=g.bounds[0]<=g.bounds[2]<=180 and -90<=g.bounds[1]<=g.bounds[3]<=90):
-            raise ValueError("Reference longitude/latitude outside expected range.")
-        g=transform(project.transform,g)
-        if not g.is_valid or g.is_empty or not np.isfinite(g.bounds).all():
-            raise ValueError("Reference reprojection invalid.")
-        geometries.append(g)
+        try:
+            g=shape(feature["geometry"])
+            coords=get_coordinates(g)
+            if not len(coords) or not np.isfinite(coords).all():
+                raise ValueError("Missing or nonfinite geometry coordinates.")
+            if source.is_geographic and not (-180<=g.bounds[0]<=g.bounds[2]<=180 and -90<=g.bounds[1]<=g.bounds[3]<=90):
+                raise ValueError("Reference longitude/latitude outside expected range.")
+            valid_polygon=(g.geom_type in ("Polygon","MultiPolygon") and g.is_valid
+                           and not g.is_empty and g.area>0)
+            reason=None if valid_polygon else f"{g.geom_type}: {is_valid_reason(g)}; area={g.area}"
+            native=transform(g,project_xy)
+            native_coords=get_coordinates(native)
+            if not len(native_coords) or not np.isfinite(native_coords).all():
+                raise ValueError("Missing or nonfinite projected coordinates.")
+            if reason is None and (not native.is_valid or native.is_empty or native.area<=0):
+                reason="Invalid projected polygon: "+is_valid_reason(native)
+        except Exception as exc:
+            # An unlocatable annotation cannot safely be treated as background.
+            raise ValueError(f"Unlocatable reference feature {index}: {exc}") from exc
+        if reason is not None:
+            if not quarantine:
+                raise ValueError(f"Invalid reference polygon {index}: {reason}")
+            envelope=native.envelope
+            envelopes.append(envelope)
+            issues.append({"feature_index":index,"reason":reason,"native_bounds":list(native.bounds),
+                           "action":"mask_envelope_plus_one_pixel"})
+            continue
+        geometries.append(native)
     if not geometries:
-        raise ValueError("Empty scene annotation; coverage cannot be assumed.")
-    return geometries
+        raise ValueError("No valid reference polygons; coverage cannot be assumed.")
+    return (geometries,envelopes,issues) if quarantine else geometries
 
 
-def raster_reference(geometries,tree,transform_,shape_,valid):
+def raster_reference(geometries,tree,transform_,shape_,valid,*,suspect_tree=None,return_audit=False):
     h,w=shape_
     # All four corners are used for rotated affine grids.
     corners=[transform_*(x,y) for x,y in ((0,0),(w,0),(0,h),(w,h))]
     xs,ys=zip(*corners)
-    indices=sorted(int(i) for i in tree.query(box(min(xs),min(ys),max(xs),max(ys)),predicate="intersects"))
+    extent=box(min(xs),min(ys),max(xs),max(ys))
+    indices=sorted(int(i) for i in tree.query(extent,predicate="intersects"))
     ids=np.zeros(shape_,np.int32);hits=np.zeros(shape_,np.uint32)
     if indices:
         ids=rasterize([(mapping(geometries[i]),i+1) for i in indices],
                       out_shape=shape_,transform=transform_,dtype="int32")
         hits=rasterize([(mapping(geometries[i]),1) for i in indices],
                        out_shape=shape_,transform=transform_,dtype="uint32",merge_alg=MergeAlg.add)
-    unknown=~valid|(hits>1)
+    suspect=np.zeros(shape_,bool)
+    if suspect_tree is not None:
+        # Mask the entire suspect envelope with one pixel of native padding.
+        # This is deliberately conservative, not a repaired reference polygon.
+        padding=float(np.hypot(transform_.a,transform_.d)+np.hypot(transform_.b,transform_.e))
+        query=box(min(xs)-padding,min(ys)-padding,max(xs)+padding,max(ys)+padding)
+        regions=[]
+        for i in suspect_tree.query(query):
+            a,b,c,d=suspect_tree.geometries[int(i)].bounds
+            regions.append((mapping(box(a-padding,b-padding,c+padding,d+padding)),1))
+        if regions:
+            suspect=rasterize(regions,out_shape=shape_,transform=transform_,
+                              all_touched=True,dtype="uint8").astype(bool)
+    unknown=~valid|(hits>1)|suspect
     ids[unknown]=-1
-    return ids,int((hits>1).sum()),len(indices)
+    result=(ids,int((hits>1).sum()),len(indices))
+    return (*result,int(suspect.sum())) if return_audit else result
 
 
-def write_raster(path,values,profile,nodata=None):
-    with rasterio.open(path,"w",**profile,count=values.shape[0],dtype=values.dtype,nodata=nodata) as dst:
-        dst.write(values)
+def write_raster(path,values,profile,nodata=None,valid=None):
+    with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True):
+        with rasterio.open(path,"w",**profile,count=values.shape[0],dtype=values.dtype,nodata=nodata) as dst:
+            dst.write(values)
+            if valid is not None:
+                dst.write_mask(valid.astype(np.uint8)*255)
 
 
 def materialize(plan_path,output,*,opener=rasterio.open,fetch=download_labels):
@@ -192,18 +236,34 @@ def materialize(plan_path,output,*,opener=rasterio.open,fetch=download_labels):
                     raise ValueError("Remote grid or frozen sampling plan changed.")
                 fetch(labels,label_file)
                 label_hash=file_sha256(label_file)
-                geometries=reference_geometries(json.loads(label_file.read_text(encoding="utf-8")),ds.crs)
-                tree=STRtree(geometries)
-                if len(tree.query(box(*ds.bounds),predicate="intersects"))==0:
-                    raise ValueError("No projected reference intersects source grid.")
-                stats=Counter()
+                common={"scene_id":s["scene_id"],"region":s["region"],"group":s["conservative_group"],
+                        "reference_file":label_file.name,"reference_sha256":label_hash,
+                        "acquisition":s["datetime"],"acquisition_date_unverified":s["acquisition_date_unverified"],
+                        "image_license":s["image_license"],"label_license":s["label_license"],
+                        "training_overlap_review":"unknown","status":"unknown"}
+                try:
+                    data=json.loads(label_file.read_text(encoding="utf-8"))
+                    geometries,envelopes,issues=reference_geometries(data,ds.crs,quarantine=True)
+                    tree=STRtree(geometries)
+                    if len(tree.query(box(*ds.bounds),predicate="intersects"))==0:
+                        raise ValueError("No valid projected reference intersects source grid.")
+                except (ValueError,TypeError,KeyError) as exc:
+                    reports.append({**common,"preparation_status":"excluded_unusable_reference",
+                                    "reason":str(exc),"statistics":{"planned_chips":len(s["windows"]),
+                                    "chips":0,"excluded_reference_chips":len(s["windows"])}})
+                    print(f"Excluded {s['region']} / {s['scene_id']}: {exc}",flush=True)
+                    continue
+                suspect_tree=STRtree(envelopes) if envelopes else None
+                stats=Counter(planned_chips=len(s["windows"]))
                 for k,coords in enumerate(s["windows"]):
                     window=Window(*coords)
                     rgb=ds.read([1,2,3],window=window,masked=True)
                     valid=~np.ma.getmaskarray(rgb).any(axis=0)
                     t=ds.window_transform(window)
-                    ids,overlap,candidates=raster_reference(geometries,tree,t,valid.shape,valid)
-                    if not valid.any():
+                    ids,overlap,candidates,suspect_pixels=raster_reference(
+                        geometries,tree,t,valid.shape,valid,suspect_tree=suspect_tree,return_audit=True)
+                    stats["suspect_reference_pixels_in_planned_chips"]+=suspect_pixels
+                    if not (ids>=0).any():
                         stats["fully_unknown_chips"]+=1
                         continue
                     # Dataset contract: nonnegative instance IDs; semantic
@@ -218,40 +278,45 @@ def materialize(plan_path,output,*,opener=rasterio.open,fetch=download_labels):
                          "source_window":coords,"source_image_url":image,"source_labels_sha256":label_hash,
                          "image_metadata_sha256":s["image_metadata_sha256"],
                          "foreground_pixels":int((ids>0).sum()),"unknown_pixels":int((ids<0).sum()),
-                         "overlap_pixels":overlap,"candidate_polygons":candidates}
+                         "overlap_pixels":overlap,"suspect_reference_pixels":suspect_pixels,"candidate_polygons":candidates}
                     for name,values,nodata in (("image",rgb.filled(0),None),("labels",semantic[None],255),
                                                ("instances",instances[None],None)):
                         path=stage/f"{stem}-{name}.tif"
-                        write_raster(path,values,profile,nodata)
+                        write_raster(path,values,profile,nodata,valid=valid if name=="image" else None)
                         row[name]=path.name;row[name+"_sha256"]=file_sha256(path)
                     samples.append(row)
                     stats["chips"]+=1
                     stats["unknown_pixels"]+=row["unknown_pixels"]
                     stats["foreground_pixels"]+=row["foreground_pixels"]
                     stats["overlap_pixels"]+=overlap
-                reports.append({"scene_id":s["scene_id"],"region":s["region"],"group":s["conservative_group"],
-                                "reference_file":label_file.name,"reference_sha256":label_hash,
-                                "reference_features":len(geometries),"statistics":dict(stats),
-                                "acquisition":s["datetime"],"acquisition_date_unverified":s["acquisition_date_unverified"],
-                                "image_license":s["image_license"],"label_license":s["label_license"],
-                                "training_overlap_review":"unknown","status":"unknown"})
-                print(f"Prepared {s['region']} / {s['scene_id']}: {stats['chips']} chips",flush=True)
-        if not samples:
-            raise ValueError("No observed candidate chips.")
+                reports.append({**common,"reference_features":len(data["features"]),
+                                "valid_reference_features":len(geometries),
+                                "quarantined_reference_features":len(issues),"geometry_issues":issues,
+                                "preparation_status":"prepared" if stats["chips"] else "excluded_all_unknown",
+                                "statistics":dict(stats)})
+                print(f"Prepared {s['region']} / {s['scene_id']}: {stats['chips']} chips; "
+                      f"{len(issues)} suspect reference features quarantined",flush=True)
         report=seal({"schema":"geofathom-open-cities-candidates-1","plan_sha256":p["sha256"],
                      "qualified_holdout":False,"samples":samples,"scene_reports":reports,
+                     "planned_chips":sum(len(s["windows"]) for s in p["scenes"]),
+                     "retained_chips":len(samples),"preparation_passed":bool(samples),
+                     "excluded_scenes":sum(r["preparation_status"]!="prepared" for r in reports),
+                     "quarantined_reference_features":sum(r.get("quarantined_reference_features",0) for r in reports),
                      "region_counts":dict(Counter(r["region"] for r in samples)),
                      "source_groups":len({r["group"] for r in samples}),
                      "limitations":["Reference completeness and temporal alignment unverified.",
                                     "City groups are conservative, not independently certified.",
                                     "Source COG bytes not fully downloaded; only metadata and local chip bytes bound.",
-                                    "Reference overlap and invalid imagery masked as unknown.",
+                                    "Reference overlap, invalid imagery and padded suspect geometry envelopes masked as unknown.",
+                                    "Unlocatable or otherwise unusable reference scenes excluded without replacement.",
                                     "No accuracy evaluation or test split assignment performed."]})
         (stage/"candidate.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         stage.replace(output)
     print(json.dumps({"samples":len(samples),"region_counts":report["region_counts"],
                       "source_groups":report["source_groups"],"qualified_holdout":False,
-                      "report":str(output/"candidate.json")},indent=2))
+                      "planned_chips":report["planned_chips"],"excluded_scenes":report["excluded_scenes"],
+                      "quarantined_reference_features":report["quarantined_reference_features"],
+                      "preparation_passed":report["preparation_passed"],"report":str(output/"candidate.json")},indent=2))
     return report
 
 
@@ -284,4 +349,5 @@ if __name__=="__main__":
     else:
         if not a.plan:
             parser.error("prepare requires the frozen --plan path")
-        materialize(a.plan,a.output or root/("candidate-"+stamp))
+        report=materialize(a.plan,a.output or root/("candidate-"+stamp))
+        raise SystemExit(0 if report["preparation_passed"] else 1)

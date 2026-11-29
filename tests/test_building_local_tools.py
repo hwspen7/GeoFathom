@@ -125,3 +125,37 @@ def test_open_cities_sampling_and_reference_raster_contract():
     data["features"][0]["geometry"]=mapping(box(1000,1000,1001,1001))
     with pytest.raises(ValueError,match="longitude"):
         reference_geometries(data,"EPSG:32630")
+
+
+def test_open_cities_invalid_polygon_is_quarantined_not_repaired():
+    from scripts.building_open_cities_prepare import reference_geometries,raster_reference
+    from shapely.geometry import Polygon,box,mapping
+    from shapely.strtree import STRtree
+    from rasterio.transform import from_origin
+    bad=Polygon([(7,7),(9,9),(7,9),(9,7),(7,7)])
+    good=box(1,1,4,4)
+    data={"type":"FeatureCollection","crs":{"properties":{"name":"EPSG:32630"}},
+          "features":[{"geometry":mapping(good)},{"geometry":mapping(bad)}]}
+    assert not bad.is_valid
+    with pytest.raises(ValueError,match="Invalid reference polygon"):
+        reference_geometries(data,"EPSG:32630")
+    geoms,envelopes,issues=reference_geometries(data,"EPSG:32630",quarantine=True)
+    assert len(geoms)==len(envelopes)==len(issues)==1
+    assert issues[0]["feature_index"]==2
+    ids,overlap,n,suspect=raster_reference(geoms,STRtree(geoms),from_origin(0,12,1,1),(12,12),
+        np.ones((12,12),bool),suspect_tree=STRtree(envelopes),return_audit=True)
+    assert ids[4,8]==-1 and ids[9,2]==1 and ids[0,0]==0
+    assert suspect>4 and overlap==0 and n==1
+    data["features"].append({"geometry":None})
+    with pytest.raises(ValueError,match="Unlocatable reference feature 3"):
+        reference_geometries(data,"EPSG:32630",quarantine=True)
+
+
+def test_open_cities_quarantine_uses_new_transform_and_handles_degenerate_geometry():
+    from scripts.building_open_cities_prepare import reference_geometries
+    from shapely.geometry import box,Point,mapping
+    data={"type":"FeatureCollection","features":[{"geometry":mapping(box(-.1,51,.1,51.1))},
+          {"geometry":mapping(Point(0,51))}]}
+    geoms,envelopes,issues=reference_geometries(data,"EPSG:32630",quarantine=True)
+    assert geoms[0].is_valid and envelopes[0].geom_type=="Point"
+    assert issues[0]["action"]=="mask_envelope_plus_one_pixel"
