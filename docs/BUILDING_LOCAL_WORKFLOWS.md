@@ -81,3 +81,29 @@ require completeness, alignment, license and training-overlap review.
 Do not claim a qualified holdout from this inventory. The current pinned P3
 individual-building validation source has 458 annotated CH images only
 (operator-reported smoke result); NY and NZ do not have matching labels.
+
+
+### Open Cities candidate preparation
+
+The inventory's actual region codes include ptn and znz (Pointe-Noire and
+Zanzibar). Use the existing inventory, without redownloading it:
+
+```powershell
+python scripts/building_open_cities_prepare.py plan
+python scripts/building_open_cities_prepare.py prepare --plan data/open-cities/plan-REPLACE.json
+```
+
+The default pilot chooses one scene per city and eight nonoverlapping
+512-pixel native windows per scene, before any label geometry is read.
+Use `plan --all-scenes` to include all paired scenes (up to 512 chips).
+The plan is hash-sealed. Preparation uses raster window reads of remote
+COGs and downloads bounded GeoJSON references, reprojects explicitly,
+rasterizes instance ownership and masks overlaps/unknown pixels. Invalid
+reference geometry fails closed instead of silent repair. Candidate outputs
+include per-chip hashes and original reference hashes. The candidate
+manifest intentionally has no train/test assignments. City-level grouping
+is conservative; no label completeness, independence or model accuracy
+qualification is implied. Review provenance, acquisition alignment and
+label coverage before creating a formal study or holdout. The original full
+COG is not downloaded or byte-hashed; do not describe the metadata digest
+as a full-source checksum.

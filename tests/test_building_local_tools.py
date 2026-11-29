@@ -102,3 +102,26 @@ def test_open_cities_inventory_pairs_only_tier1_metadata():
     data[collection]["links"][0]["href"]="../../test/a.json"
     with pytest.raises(ValueError,match="outside"):
         inventory(root,lambda url:(data[url],"digest"))
+
+
+def test_open_cities_sampling_and_reference_raster_contract():
+    from scripts.building_open_cities_prepare import choose_windows,raster_reference,reference_geometries
+    from shapely.geometry import box,mapping
+    from shapely.strtree import STRtree
+    from rasterio.transform import from_origin
+    a=choose_windows(1024,1024,256,8,"scene")
+    assert a==choose_windows(1024,1024,256,8,"scene") and len({tuple(w) for w in a})==8
+    assert all(x%256==y%256==0 for x,y,_,_ in a)
+    with pytest.raises(ValueError):
+        choose_windows(20,20,256,1,"scene")
+    geoms=[box(1,1,5,5),box(3,3,7,7)]
+    valid=np.ones((8,8),bool);valid[0,0]=False
+    ids,overlap,n=raster_reference(geoms,STRtree(geoms),from_origin(0,8,1,1),(8,8),valid)
+    assert n==2 and overlap==4 and (ids<0).sum()==5
+    assert set(np.unique(ids))=={-1,0,1,2}
+    data={"type":"FeatureCollection","features":[{"geometry":mapping(box(-.1,51,.1,51.1))}]}
+    result=reference_geometries(data,"EPSG:32630")
+    assert len(result)==1 and result[0].is_valid
+    data["features"][0]["geometry"]=mapping(box(1000,1000,1001,1001))
+    with pytest.raises(ValueError,match="longitude"):
+        reference_geometries(data,"EPSG:32630")

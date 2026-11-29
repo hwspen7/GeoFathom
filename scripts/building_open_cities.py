@@ -11,7 +11,7 @@ from urllib.request import Request,urlopen
 ROOTS=("https://data.source.coop/open-cities/ai-challenge/train_tier_1/catalog.json",
        "https://radiantearth.blob.core.windows.net/mlhub/open-cities-ai-challenge/train_tier_1/catalog.json")
 REGIONS={"acc":"Accra","dar":"Dar es Salaam","kam":"Kampala","mon":"Monrovia",
-         "nia":"Niamey","poi":"Pointe-Noire","zan":"Zanzibar"}
+         "nia":"Niamey","poi":"Pointe-Noire","ptn":"Pointe-Noire","zan":"Zanzibar","znz":"Zanzibar"}
 MAX_BYTES=8*1024**2
 
 
