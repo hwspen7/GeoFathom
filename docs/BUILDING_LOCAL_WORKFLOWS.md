@@ -233,3 +233,22 @@ releases all GPU allocations between batches. The reported SAM peak is the
 maximum PyTorch allocated memory among workers in the current invocation only.
 An old SAM workspace must be archived before restarting because its code and
 execution settings differ; completed other model bundles remain reusable.
+
+
+### Urban reference-density diagnostic (no inference)
+
+Run after the complete multi-region comparison:
+```powershell
+python scripts/building_urban_audit.py --contact-sheets
+```
+This verifies the frozen dataset, comparison selection and all per-sample
+work receipts, then recomputes all 53 recipes by reference coverage strata:
+zero, (0,1%), [1%,5%), [5%,20%), and >=20%. It also reports all positive
+chips, >=5% coverage, all chips, per-region results, local geodesic GSD and
+reference instance sizes. Empty-reference chips use background false
+positive rates and unmatched predictions instead of undefined building F1.
+Output includes report.json, ranking.csv, review.csv and optional RGB contact
+sheets. Density is a reference-label proxy, not a verified urban classification;
+review imagery and annotation completeness before constructing a separate
+urban-focused development set. No prior predictions or reports are altered,
+no test scores are read, and no model is promoted.

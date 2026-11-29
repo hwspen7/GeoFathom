@@ -393,3 +393,33 @@ def test_isolated_sam_batch_starts_fresh_worker_and_verifies_response(tmp_path,m
         result,peak=p.isolated_sam_predict(tmp_path/"weights",tmp_path,rows,stage,.3,731+i,{"name":"sampolybuild"})
         assert result=={i:[]} and peak==12.
     assert len(calls)==2 and calls[0]["sha256"]!=calls[1]["sha256"]
+
+
+def test_reference_density_strata_preserve_all_samples():
+    from scripts.building_urban_audit import density_stratum,subset_ids
+    rows=[{"sample_id":str(i),"stratum":density_stratum(v,1000)}
+          for i,v in enumerate((0,1,10,50,200))]
+    s=subset_ids(rows)
+    assert s["all"]==set("01234")
+    assert s["all_positive"]==set("1234")
+    assert s["reference_coverage_ge_5pct"]==set("34")
+    assert s["no_reference_buildings"]=={"0"}
+    assert s["dense"]=={"4"}
+    with pytest.raises(ValueError):
+        density_stratum(0,0)
+
+
+def test_reference_strata_background_reports_false_positives_not_building_f1(tmp_path):
+    from scripts.building_urban_audit import metrics
+    from vision.building_study import score_fields
+    path=tmp_path/"reference.tif"
+    with rasterio.open(path,"w",driver="GTiff",height=32,width=32,count=1,dtype="uint8",
+                       transform=from_origin(500000,4500000,1,1),crs="EPSG:32617") as dst:
+        dst.write(np.zeros((32,32),np.uint8),1)
+    prob=np.zeros((32,32),np.float32);prob[0:4,0:4]=1
+    m,_=score_fields({"valid":np.ones_like(prob,bool),"probability":prob},{"paths":{"labels":path}})
+    r=metrics([{"region":"r","group":"g","metrics":m}])
+    assert r["pixel_f1"] is None and r["object50"] is None and r["balanced"] is None
+    assert r["background_false_positive_pixels"]==16
+    assert r["background_false_positive_rate"]==16/1024
+    assert r["unmatched_objects_per_chip"]==1.
