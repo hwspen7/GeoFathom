@@ -140,6 +140,9 @@ def run(a):
                 "halo": a.halo, "seed": a.seed, "rank": a.rank,
                 "epochs": a.epochs, "crops_per_chip": a.crops_per_chip,
                 "device": a.device, "test_evaluated": False,
+                "train_regions": sorted({r["region"] for r in train}),
+                "train_groups": sorted({r["group"] for r in train}),
+                "train_image_sha256": sorted({r["image_sha256"] for r in train}),
                 "qualified": False, "model_promoted": False}
     if a.action == "validate":
         if a.checkpoint is None:

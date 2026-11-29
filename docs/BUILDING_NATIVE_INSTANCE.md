@@ -13,8 +13,10 @@ supervision. Crop-opened objects are excluded from center/offset supervision.
 The initial decoder uses center votes, connected identity fragments and hole
 evidence. Affinity/corner predictions are auxiliary and are not yet used for
 graph-cut or continuous vector fitting. Native candidates can be passed to
-the existing candidate-pool oracle through native_candidates; the existing
-four-model CLI is not automatically changed.
+the existing candidate-pool oracle through native_candidates. The four-model
+CLI now accepts an explicit --native-checkpoint and --native-backbone. It
+preserves old cache identities, requires training-region/group/image exclusion,
+and reports native-only, old-plus-native, and all-plus-native oracle ablations.
 
 Run from the DINO environment, using the expanded region-disjoint training
 dataset and the licensed local ViT-S/16 weights:
@@ -33,5 +35,16 @@ installed or promoted, no old inference cache is modified. CUDA hardware
 profiling, exact external-model cache/coordinate auditing, human reference
 review, ONNX parity, calibrated four-model fusion, continuous vector
 reconstruction and independent held-region acceptance are still required.
+To compare with the same frozen ROI development plan (retain the prior
+--plan, --suite and --reconstruct options), append:
+
+```powershell
+--native-checkpoint data/native-instance-run-v1 --native-backbone data/backbones/dinov3-vits16 --native-device cuda
+```
+
+Use the existing `all --authorized` command to compute uncached native fields.
+The existing `evaluate` action requires the cache. The new model remains
+part of the same DINO evidence family rather than an independent vote.
+The initial fusion selector is heuristic and not a calibration claim.
 Synthetic tests exercise target generation, gradients and touching-instance
 separation; they cannot establish pretrained performance.

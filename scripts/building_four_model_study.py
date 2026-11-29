@@ -130,6 +130,72 @@ def compare_oracles(base,added,repair,truth,valid,gsd,core_area):
     return reports,gains
 
 
+def load_native_experiment(a, rows):
+    """A new DINO experiment is separate from the legacy three-head runtime."""
+    import torch
+    from safetensors.torch import load_file
+    from vision.building_dino import load_backbone
+    from vision.building_native_instance import NativeDino, HEADS
+    manifest=json.loads((a.native_checkpoint/"report.json").read_text(encoding="utf-8"))
+    weights=a.native_checkpoint/"model.safetensors"
+    if (manifest.get("schema")!="native-instance-experiment-1"
+            or manifest.get("heads")!=list(HEADS)
+            or manifest.get("test_evaluated") is not False
+            or manifest.get("checkpoint_sha256")!=file_sha256(weights)):
+        raise ValueError("Native experiment checkpoint provenance differs.")
+    for key in ("train_regions","train_groups","train_image_sha256"):
+        if not isinstance(manifest.get(key),list) or not manifest[key]:
+            raise ValueError("Native experiment lacks training split provenance.")
+    for row in rows:
+        if (row["region"] in manifest["train_regions"] or row["group"] in manifest["train_groups"]
+                or row["image_sha256"] in manifest["train_image_sha256"]):
+            raise ValueError("Native experiment overlaps training source: "+row["id"])
+    size,halo=manifest["tile_size"],manifest["halo"]
+    if not 64<=size<=512 or size%32 or not 0<=halo<size//2:
+        raise ValueError("Native experiment grid contract differs.")
+    if a.native_device=="cuda" and not torch.cuda.is_available():
+        raise RuntimeError("Native CUDA requested but unavailable.")
+    encoder,identity=load_backbone(a.native_backbone)
+    if identity!=manifest["backbone"]:
+        raise ValueError("Native backbone identity differs.")
+    net=NativeDino(encoder)
+    net.load_state_dict(load_file(str(weights)),strict=True)
+    net.eval().to(a.native_device)
+    a.native_identity={"checkpoint_sha256":manifest["checkpoint_sha256"],
+        "training_dataset":manifest["dataset"],"tile_size":size,"halo":halo,
+        "device":a.native_device,"torch":str(torch.__version__),
+        "manifest_sha256":file_sha256(a.native_checkpoint/"report.json"),
+        "inference":u.hashes(("vision/building_native_instance.py","vision/building_native_experiment.py",
+                              "vision/building_dino.py"))}
+    return net
+
+
+def native_roi(a, row, rgb, valid, extent, *, capture):
+    from vision.building_native_experiment import full_fields
+    from vision.building_native_instance import native_candidates, decode_native
+    from scipy.special import expit
+    cache=PredictionCache(a.output/"cache"/"native-instance")
+    key={"schema":"native-instance-roi-1","source":row["image_sha256"],
+         "extent":extent,"model":a.native_identity}
+    saved=cache.get(key)
+    if saved is None:
+        if not capture:
+            raise ValueError("Missing native instance cache; run all --authorized.")
+        image=np.where(valid[None],np.moveaxis(rgb,-1,0),0)
+        values=full_fields(a.native_net,image,a.native_identity["tile_size"],
+                           a.native_identity["halo"],a.native_device)
+        values=np.concatenate([values,valid[None].astype(np.float32)])
+        cache.put(key,values,{"native_grid":True,"roi_context_only":True})
+    else:
+        values,_=saved
+    if values.shape!=(11,*valid.shape) or not np.array_equal(values[10],valid):
+        raise ValueError("Native cache support differs.")
+    scale=a.native_identity["tile_size"]
+    pred,trace=decode_native(values[:10],valid,offset_scale=scale)
+    candidates,_=native_candidates(values[:10],valid,offset_scale=scale)
+    return candidates,pred,expit(values[0]),trace
+
+
 def evaluate(a,ds,rows,p,model,*,capture=False):
     cache=PredictionCache(a.output/"cache"/"lora-native")
     result=[]
@@ -166,6 +232,14 @@ def evaluate(a,ds,rows,p,model,*,capture=False):
             predictions["joint_identity_reconstruction"]=choose(geometry_pool,q,lora,v,rgb,gsd)
             if getattr(a,"learned_model",None) is not None:
                 predictions["learned_identity_reconstruction"]=choose(geometry_pool,q,lora,v,rgb,gsd,learned=a.learned_model)
+        native=[];native_trace=None
+        if getattr(a,"native_net",None) is not None:
+            candidates,pred,native_p,native_trace=native_roi(a,row,rgb,v,extent,capture=capture)
+            native,limits=append_unique(pool,candidates,v.shape,512)
+            native_trace["admission_limits"]=limits
+            predictions["native_instance_only"]=(pred,native_trace)
+            # Old and new DINO are correlated evidence, not independent votes.
+            predictions["native_instance_fusion"]=select(pool+native,q,native_p,v,rgb,gsd)
         # Reference read happens after every prediction is frozen.
         cut=u.roi_slice(core);core_valid=v[cut]
         with rasterio.open(row["paths"]["labels"]) as src:
@@ -175,6 +249,13 @@ def evaluate(a,ds,rows,p,model,*,capture=False):
         area=ds["definition"]["provenance"]["core_area_m2"]
         oracles,contribution=compare_oracles(clipped_pool(pool,core,core_valid),
             clipped_pool(new,core,core_valid),clipped_pool(repair,core,core_valid),truth,eligible,gsd,area)
+        if native_trace is not None:
+            cn=clipped_pool(native,core,core_valid)
+            cb=clipped_pool(pool,core,core_valid)
+            ca=clipped_pool(new+repair,core,core_valid)
+            for name,candidates in (("native_only",cn),("old_plus_native",cb+cn),
+                                    ("all_plus_native",cb+ca+cn)):
+                oracles[name],_=oracle(candidates,truth,eligible,gsd,core_area_m2=area)
         metrics={}
         for name,(pred,info) in predictions.items():
             pred=pred[cut]
@@ -191,7 +272,7 @@ def evaluate(a,ds,rows,p,model,*,capture=False):
             geometry_info["quality_training"]=quality_rows(geometry_pool,q,lora,rgb,v,core,truth,eligible,gsd,area,row)
         record={"sample":row["id"],"region":row["region"],"group":row["group"],"extent":extent,
                 "pool_kind":"resolved_only" if row.get("resolved_only") else "raw_and_resolved",
-                "reconstruction":geometry_info,
+                "reconstruction":geometry_info,"native_instance":native_trace,
                 "core":core,"old_raw_receipts":receipts,"lora_cache_identity":key,
                 "lora_cache_receipt":read_sealed(cache.path(key)/"receipt.json")["sha256"],
                 "proposals":proposal_stats,"repairs":{**repair_stats,"limits":limits,"accepted":len(repair)},
@@ -262,6 +343,13 @@ def main(a):
     if needed>a.max_lora_tiles:raise ValueError("LoRA tile budget exceeded.")
     print(json.dumps({"samples":workloads,"new_lora_tiles":needed,"new_external_model_tiles":0,
                       "qualified":False}),flush=True)
+    if getattr(a,"native_checkpoint",None) is not None:
+        if a.native_backbone is None:raise ValueError("--native-backbone required.")
+        if a.action!="plan":
+            if a.action=="all" and not a.authorized:raise ValueError("Explicit --authorized required.")
+            a.native_net=load_native_experiment(a,rows)
+        print(json.dumps({"native_checkpoint":str(a.native_checkpoint),
+                          "native_model_requested":True,"qualified":False}),flush=True)
     if a.action=="plan":return
     if a.action=="all" and not a.authorized:raise ValueError("Explicit --authorized required.")
     results,cache_stats=evaluate(a,ds,rows,p,model,capture=a.action=="all")
@@ -273,7 +361,7 @@ def main(a):
         reconstruction_policy={"vector":VECTOR_POLICY,"identity":IDENTITY_POLICY}
     report=sealed({"schema":"four-model-development-1","dataset":ds["fingerprint"],"parent_plan":p["sha256"],
         "selection_sha256":selection["sha256"],"models":{**p["models"],"lora":model},
-        "implementation":implementation,"policy":POLICY,"reconstruction_policy":reconstruction_policy,"samples":results,"aggregate":summary(results),
+        "implementation":implementation,"native_experiment":getattr(a,"native_identity",None),"policy":POLICY,"reconstruction_policy":reconstruction_policy,"samples":results,"aggregate":summary(results),
         "cache_stats":cache_stats,"reconstruction_enabled":getattr(a,"reconstruct",False),"suite":getattr(a,"suite",False),
         "learned_ranker":getattr(a,"learned_model",{}).get("sha256"),
         "stratified_aggregate":{kind:summary([row for row in results if row["pool_kind"]==kind]) for kind in sorted({row["pool_kind"] for row in results})},
@@ -301,6 +389,9 @@ if __name__=="__main__":
     p.add_argument("--reconstruct",action="store_true",help="Native image graph cut, continuous vector fitting, shared-wall reconstruction and identity selection.")
     p.add_argument("--suite",action="store_true",help="Also run fixed eight-scene resolved-cache pilot; no old external inference.")
     p.add_argument("--max-lora-tiles",type=int,default=64)
+    p.add_argument("--native-checkpoint",type=Path,help="Optional trained native-instance experiment directory.")
+    p.add_argument("--native-backbone",type=Path)
+    p.add_argument("--native-device",choices=("cpu","cuda"),default="cuda")
     p.add_argument("--authorized",action="store_true")
     a=p.parse_args()
     if not 0<=a.halo<=256 or not 1<=a.max_lora_tiles<=512:raise ValueError("Invalid ROI inference budget.")
