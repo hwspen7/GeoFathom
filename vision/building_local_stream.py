@@ -9,7 +9,7 @@ import rasterio
 from rasterio.windows import Window
 from .building_upgrade_stream import raster_profile, object_index
 from .building_stream_instances import stream_instances
-from .building_upgrade_geometry import reconstruct, add_supported, selective_geometry
+from .building_upgrade_geometry import reconstruct, add_supported, selective_geometry, recover_courtyards
 from .building_identity_metrics import compact
 
 def fuse_local_disk(source, probability, pix, sam, context, destination, scratch, gsd, *,
@@ -27,7 +27,7 @@ def fuse_local_disk(source, probability, pix, sam, context, destination, scratch
                   "courtyards_recovered": 0, "shadow_rejected": 0,
                   "maximum_window_pixels": 0, "full_scene_array_allocated": False,
                   "object_reconstruction_enabled":bool(object_reconstruction), "object_transactions":0,
-                  "local_courtyards_recovered":0}
+                  "local_courtyards_recovered":0,"consensus_identity_windows":0}
     with ExitStack() as stack:
         stack.enter_context(rasterio.Env(GDAL_CACHEMAX=64*1024**2))
         image = stack.enter_context(rasterio.open(source))
@@ -51,10 +51,11 @@ def fuse_local_disk(source, probability, pix, sam, context, destination, scratch
                 ids = np.unique(src.read(1, window=Window(x, y, w, h)))
                 ids = ids[ids > 0]
                 if len(ids):
-                    bounds[0] = min(bounds[0], int(index["top"][ids].min()))
-                    bounds[1] = min(bounds[1], int(index["left"][ids].min()))
-                    bounds[2] = max(bounds[2], int(index["bottom"][ids].max())+1)
-                    bounds[3] = max(bounds[3], int(index["right"][ids].max())+1)
+                    pad = max(halo, 8)
+                    bounds[0] = min(bounds[0], max(0,int(index["top"][ids].min())-pad))
+                    bounds[1] = min(bounds[1], max(0,int(index["left"][ids].min())-pad))
+                    bounds[2] = max(bounds[2], min(image.height,int(index["bottom"][ids].max())+1+pad))
+                    bounds[3] = max(bounds[3], min(image.width,int(index["right"][ids].max())+1+pad))
             if (bounds[2]-bounds[0])*(bounds[3]-bounds[1]) > 4_194_304:
                 deferred = True
                 statistics["oversized_object_references"] += 1
@@ -77,15 +78,26 @@ def fuse_local_disk(source, probability, pix, sam, context, destination, scratch
 
         def predict(payload):
             rgb, valid, p, arrays, crop, deferred = payload
+            consensus = False
             # Full source IDs are preserved through the final global stitch;
             # uncertain partial context must not merge neighboring buildings.
             if deferred or (not any(a.any() for a in arrays) and not np.any(valid & (p >= .5))):
                 ids = arrays[0]
             else:
                 fields = {"probability": p, "valid": valid}
-                ids, diagnostic = reconstruct(*arrays[:3], fields, rgb, gsd, policy=policy, router=router)
-                statistics["courtyards_recovered"] += diagnostic["courtyards"]["recovered"]
-                statistics["shadow_rejected"] += diagnostic["courtyards"]["shadow_rejected"]
+                # Identical complete independent partitions are stronger identity
+                # evidence than a window-dependent semantic partition. Preserve
+                # their identities; geometry may still recover enclosed holes.
+                consensus = (arrays[0].any() and all(np.array_equal(arrays[0],a) for a in arrays[1:]))
+                if consensus:
+                    ids, holes = recover_courtyards(arrays[0],p,valid,rgb,gsd,
+                        evidence=(arrays[0],arrays[1]),minimum_area_m2=(policy or {}).get("courtyard_min_area_m2",2.))
+                    statistics["consensus_identity_windows"] += 1
+                else:
+                    ids, diagnostic = reconstruct(*arrays[:3], fields, rgb, gsd, policy=policy, router=router)
+                    holes=diagnostic["courtyards"]
+                statistics["courtyards_recovered"] += holes["recovered"]
+                statistics["shadow_rejected"] += holes["shadow_rejected"]
                 if len(arrays) == 4:
                     from .building_instances import separate_components
                     fast = separate_components(valid & (p >= .5), np.maximum(p, 0), seed_distance=6, graph=True).astype(np.int32)
@@ -100,9 +112,10 @@ def fuse_local_disk(source, probability, pix, sam, context, destination, scratch
                        "context":("pix",arrays[2]),"semantic":("semantic",fast)}
                 if len(arrays)==4:
                     views["risk"]=("sam",arrays[3])
-                ids,diag=local_reconstruct(ids,views,fields,rgb,gsd,max_transactions=256)
+                if not consensus:
+                    ids,diag=local_reconstruct(ids,views,fields,rgb,gsd,max_transactions=256)
+                    statistics["object_transactions"]+=sum(diag["accepted"].values())
                 _,ids,geo=optimize_local_geometry(ids,views,fields,rgb,gsd)
-                statistics["object_transactions"]+=sum(diag["accepted"].values())
                 statistics["local_courtyards_recovered"]+=geo["courtyards"].get("recovered",0)
             y, x, h, w = crop
             return compact(ids[y:y+h, x:x+w])
