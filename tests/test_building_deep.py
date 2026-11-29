@@ -341,3 +341,26 @@ def test_real_8192_complete_fusion_is_bounded_and_keeps_connected_arms_and_court
     assert geometry["features"] == 2 and geometry["exact_native_pixel_support"]
     features = json.loads((tmp_path/"footprints-native.json").read_text())["features"]
     assert any(len(f["geometry"]["coordinates"]) == 2 for f in features)
+
+
+
+def test_opt_in_local_disk_fusion_preserves_holes_and_global_identity(tmp_path):
+    from vision.building_local_stream import fuse_local_disk
+    rgb=np.full((128,192,3),180,np.uint8)
+    ids=np.zeros((128,192),np.int32);ids[12:112,16:176]=1
+    p=np.where(ids>0,.95,.05).astype(np.float32)
+    p[45:75,80:110]=.05;rgb[45:75,80:110]=[30,100,40]
+    src=tmp_path/"rgb.tif";write_rgb(src,rgb)
+    paths=[]
+    for name in ("pix","sam","context"):
+        path=tmp_path/(name+".tif");write_grid(path,ids,src);paths.append(path)
+    pro=tmp_path/"p.tif";write_grid(pro,p,src)
+    dest=tmp_path/"fused.tif"
+    diag=fuse_local_disk(src,pro,*paths,dest,tmp_path,(.3,.3),size=64,stride=48,halo=8)
+    with rasterio.open(dest) as ras:
+        out=ras.read(1)
+    assert out[20,20]==out[100,160]>0
+    assert not out[45:75,80:110].any()
+    assert object_index(dest)["objects"]==1
+    assert diag["object_reconstruction_enabled"] and not diag["full_scene_array_allocated"]
+    assert diag["maximum_window_pixels"]<=4_194_304

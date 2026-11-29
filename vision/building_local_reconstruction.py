@@ -11,8 +11,8 @@ from scipy import ndimage as ndi
 from skimage.segmentation import watershed
 from .building_identity_metrics import compact
 from .building_urban_fusion import conflict_groups, region_box, topology, hole_mask, local_iou
-from .building_upgrade_geometry import checked, recover_courtyards
-from .building_object_competition import clean_candidates, evidence_score, partition_agreement
+from .building_upgrade_geometry import checked
+from .building_object_competition import clean_candidates, evidence_score
 
 
 def physical_scale_targets(probability, valid, gsd, *, context_floor=.60):
