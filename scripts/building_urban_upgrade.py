@@ -89,10 +89,17 @@ def atomic_json(path, value):
 def select_samples(rows, scope):
     if scope == "full":
         return list(rows)
+    # The source plan uses bare scene names; the frozen dataset and all
+    # prediction bundles use massgis2025-prefixed sample IDs. Never rename
+    # dataset rows or cached predictions to satisfy pilot selection.
     by_id = {r["id"]: r for r in rows}
-    if not set(PILOT) <= set(by_id):
-        raise ValueError("Pilot requires the frozen Urban48 scene IDs.")
-    return [by_id[key] for key in PILOT]
+    if len(by_id) != len(rows):
+        raise ValueError("Duplicate validation sample IDs.")
+    canonical = ["massgis2025-" + key for key in PILOT]
+    if not set(canonical) <= set(by_id):
+        missing = [key for key in canonical if key not in by_id]
+        raise ValueError("Pilot requires the frozen Urban48 scene IDs; missing: " + ", ".join(missing))
+    return [by_id[key] for key in canonical]
 
 
 def source_image(row):

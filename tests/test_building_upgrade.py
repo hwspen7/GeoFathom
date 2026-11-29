@@ -251,9 +251,21 @@ def test_reconstruction_exports_a_real_courtyard_on_original_crs(tmp_path):
 
 def test_pilot_is_fixed_and_full_scope_does_not_change_cache_identity():
     from scripts.building_urban_upgrade import PILOT, select_samples, scene_identity, parser
-    rows = [{"id": key} for key in reversed(PILOT)]
-    assert [r["id"] for r in select_samples(rows, "pilot")] == list(PILOT)
+    from scripts.building_urban48_sources import SITES
+    # Exercise the actual 48-site manifest naming contract, not IDs
+    # fabricated directly from the selector's internal constants.
+    rows = [{"id": "massgis2025-" + site[0], "split": "validation"}
+            for site in reversed(SITES)]
+    assert len(rows) == 48
+    expected = ["massgis2025-" + key for key in PILOT]
+    assert [r["id"] for r in select_samples(rows, "pilot")] == expected
     assert select_samples(rows, "full") == rows
+    assert all(r["id"].startswith("massgis2025-") for r in rows)
+    import pytest
+    with pytest.raises(ValueError, match="missing: massgis2025-residential-somerville"):
+        select_samples([r for r in rows if r["id"] != expected[0]], "pilot")
+    with pytest.raises(ValueError, match="Duplicate validation sample IDs"):
+        select_samples(rows + [rows[0]], "pilot")
     assert parser().parse_args(["all"]).scope == "pilot"
     from vision.building_external import CATALOG
     p = {"scope": "pilot", "models": {"pix2poly": CATALOG["pix2poly"]},
