@@ -25,7 +25,7 @@ def evidence(uni,lora,valid):
     delta=np.abs(a-b)
     # Use the supplemental model conservatively; disagreements remain visible.
     w=POLICY["lora_max_weight"]*(1-delta)
-    return np.where(valid,(1-w)*a+w*b,0),delta
+    return np.where(valid,a+w*(b-a),0),delta
 
 
 def append_unique(pool,new,shape,limit=512):
