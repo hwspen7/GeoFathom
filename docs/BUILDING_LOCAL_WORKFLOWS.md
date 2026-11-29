@@ -322,3 +322,47 @@ region-held-out folds. Cost routing compares a declared workload proxy and,
 for the all command, actual local timing of four deterministic sample calls
 per model plus measured scale/context work. Estimated seconds are not an
 end-to-end latency guarantee. No test scoring or automatic promotion.
+
+
+### Urban building refinement: primary target >=30 m²
+
+```powershell
+python scripts/building_urban_study.py
+```
+
+No new GPU inference. Reuses all 419 validation samples, the three sealed
+prediction bundles and the previous object-refinement report. Nine policies
+include unchanged Fast, SAM-led Consensus and Completed Native controls.
+Per-sample control scores must match historical receipts. Selective geometry
+replacement handles one-to-one edits, supported splits and conservative
+disconnected merges as transactions with semantic energy, coverage,
+collision, courtyard, topology and crop/unknown guards. Coverage recovery
+adds supported disjoint objects and small single-owner extensions without
+changing primary ownership. Separate candidate and control evaluations
+retain all historical full-scale metrics and explicitly report physical area
+bands <10, 10–30, 30–100, 100–500, 500–2000, 2000–10000 and >=10000 m².
+Primary urban metrics cover >=30 m² complete objects, with visible-area
+diagnostics, small-reference matching, unknown-GSD strata, hole retention
+and split/merge conflict counts. Region-balanced noninferiority guards
+prevent a single region from dominating selection. Eight-feature reliability
+is re-evaluated on identical region-held-out targets; no deletion or
+automatic model promotion.
+
+The operator-local disk mosaic accepts aligned model probability/instance
+rasters (all nodata -1), not reference rasters. It fuses overlapping
+windows and uses the existing global overlap graph to assign connected
+IDs. Optional orthogonal vector fitting uses orientation concentration
+and exact native-cell, inward, topology and displacement guards, falling
+back to the existing arbitrary-direction fit for irregular structures.
+Use `scripts/building_urban_mosaic.py --help` for the explicit inputs.
+This is a bounded operator workflow, not a browser-integrated neural
+inference mode.
+
+For new urban holdout data, use reviewed independent image/instance
+inventories with `prepare_building_holdout.py`, preferably 1024-pixel
+chips where coverage and resolution warrant them. Before predictions,
+run `building_urban_holdout_audit.py --help` to check known-GSD and
+complete core-object support. It does not certify the references or
+download new data, and its planning screen is not qualification. The
+existing holdout protocol must be extended and frozen for any selected
+urban algorithm before test scoring.

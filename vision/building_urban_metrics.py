@@ -56,18 +56,19 @@ def urban_score(pred,truth,valid,gsd,*,threshold=.75,complete_only=True):
     core_fp=int((ac[fp]*gsd[0]*gsd[1]>=30).sum()) if known else 0
     aw,bw=ndi.find_objects(a),ndi.find_objects(b)
     courtyard_ref=courtyard_retained=shape_ref=shape_preserved=0
+    by_ref={int(j):int(i) for i,j in enumerate(match) if j>=0}
     for j in eligible:
         w=bw[j-1];t=b[w]==j
         holes=topology(t)[1]
         courtyard_ref+=int(holes>0)
         shape_ref+=1
-        i=np.flatnonzero(match==j)
-        if not len(i):
+        i=by_ref.get(int(j))
+        if i is None:
             continue
-        pw=aw[i[0]-1]
+        pw=aw[i-1]
         # Compare entire matched masks, not clipped bounding boxes.
         g=tuple(slice(min(x.start,y.start),max(x.stop,y.stop)) for x,y in zip(w,pw))
-        tt=b[g]==j;pp=a[g]==i[0]
+        tt=b[g]==j;pp=a[g]==i
         same=topology(tt)==topology(pp)
         shape_preserved+=int(same)
         courtyard_retained+=int(holes>0 and same and not np.any(pp&hole_mask(tt)))

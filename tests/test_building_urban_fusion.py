@@ -49,3 +49,10 @@ def test_area_scope_keeps_small_reference_and_counts_large_fp():
     assert r["core_tp"]==1 and r["core_fp"]==1 and r["core_fn"]==0
     assert r["sizes"]["10_30"]=={"reference":1,"matched":1}
     assert urban_score(b,a,np.ones(a.shape,bool),(None,None))["core_reference"]==0
+
+
+def test_isolated_prediction_cannot_fill_courtyard():
+    a=np.zeros((64,64),np.int32);a[8:30,8:30]=1;a[12:25,12:25]=0
+    fast=np.zeros_like(a);fast[15:20,15:20]=1
+    out,_=recover_coverage(a,fast,fields(a.shape))
+    assert np.array_equal(out,a)

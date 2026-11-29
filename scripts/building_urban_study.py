@@ -14,13 +14,12 @@ from imagery.store import file_sha256
 from vision.building_dataset import canonical_sha,load_dataset
 from vision.building_study_cache import read_sealed,sealed
 from scripts.building_scale_pilot import inputs
-from scripts.building_urban_audit import inspect
 from scripts.building_object_refinement import counts,summarize,write_json,code_hash as prior_hash
 from vision.building_external import vector_consensus
 from vision.building_instances import separate_components
 from vision.building_object_fusion import object_fusion,conservative_completion
 from vision.building_urban_fusion import selective_geometry,recover_coverage
-from vision.building_urban_metrics import urban_score,BINS
+from vision.building_urban_metrics import urban_score
 from vision.building_identity_risk import identity_examples,FEATURES
 from vision.building_object_risk import structural_calibration
 

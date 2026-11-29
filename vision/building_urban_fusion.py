@@ -98,6 +98,8 @@ def selective_geometry(base,pix,fast,fields,gsd=(None,None),*,mode="balanced"):
         old=np.where(np.isin(a[w],ai),a[w],0)
         new=np.where(np.isin(b[w],bi),b[w],0)
         om=old>0;nm=new>0
+        if len(ai)==len(bi)==1 and np.array_equal(om,nm):
+            continue
         if not om.any() or not nm.any():
             reject("empty");continue
         if np.any(nm&(out[w]>0)&~np.isin(out[w],ai)):
@@ -189,7 +191,10 @@ def recover_coverage(primary,fast,fields,gsd=(None,None),*,support=.85):
         raise ValueError("Invalid recovery support.")
     out=primary.copy();added=0;extended=0;rejected=0;next_id=int(out.max())+1
     areas=np.bincount(out.ravel())
+    if len(gsd)!=2 or (None not in gsd and (not np.isfinite(gsd).all() or min(gsd)<=0)):
+        raise ValueError("Invalid physical scale.")
     physical=None not in gsd
+    protected=hole_mask(primary>0)
     owner_windows=ndi.find_objects(primary)
     # Large complete buildings are prioritized, not tiny high-confidence specks.
     items=ndi.find_objects(fast)
@@ -206,7 +211,7 @@ def recover_coverage(primary,fast,fields,gsd=(None,None),*,support=.85):
             continue
         owners=np.unique(out[w][m]);owners=owners[owners>0]
         if not len(owners):
-            if size>=9 and p[w][m].mean()>=support and topology(m)[0]==1:
+            if size>=9 and p[w][m].mean()>=support and topology(m)[0]==1 and not np.any(m&protected[w]):
                 out[w][m]=next_id;next_id+=1;added+=1
             continue
         if len(owners)!=1 or owners[0]>=len(areas):
@@ -221,7 +226,7 @@ def recover_coverage(primary,fast,fields,gsd=(None,None),*,support=.85):
         candidate&=distance<=(.5 if physical else 2.)
         # Reject expansions adjacent to any other owner and preserve courtyard.
         other=(out[full]>0)&~own
-        candidate&=~ndi.binary_dilation(other)&~hole_mask(own)
+        candidate&=~ndi.binary_dilation(other)&~hole_mask(own)&~protected[full]
         cc,n=ndi.label(candidate)
         for k in range(1,n+1):
             q=cc==k
