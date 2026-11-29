@@ -180,3 +180,24 @@ partially fitted when its 250000-object evidence budget is exceeded.
 Selected native exports reflect evaluation support (including unknown
 reference masks), not deployment predictions. The result remains development
 only; pretraining overlap and source independence are unverified.
+
+
+### Unified local launcher
+
+After assembling the full development dataset, activate geofathom and run:
+```powershell
+python scripts/building_multiregion.py predict --model unibuild --authorized
+python scripts/building_multiregion.py predict --model pix2poly --authorized
+python scripts/building_multiregion.py predict --model sampolybuild --authorized
+python scripts/building_multiregion.py compare
+```
+Or run `python scripts/building_multiregion.py all --authorized` to perform
+these stages in order. The launcher verifies the previous study's exact
+checkpoint hashes and uses geofathom-dino, geofathom-pix2poly and
+geofathom-sampolybuild for each respective model. Override a single model's
+environment with --environment or checkpoint with --checkpoint; permission
+to use the upstream models and weights is still required. Results default
+to data/building-multiregion-results. Re-running after interruption resumes
+matching workspaces and verifies completed prediction bundles instead of
+rerunning them. Do not run concurrent processes on the same workspace.
+No test inference or model promotion is performed by the launcher.

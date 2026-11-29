@@ -335,3 +335,19 @@ def test_resumable_sample_cache_checks_identity_and_bytes(tmp_path):
         stream.write(b"tamper")
     with pytest.raises(ValueError,match="bytes"):
         load_sample(root,0,sha,row,1)
+
+
+def test_multiregion_launcher_verifies_original_checkpoint(tmp_path):
+    from scripts.building_multiregion import reference_identity,find_weights
+    from vision.building_dataset import canonical_sha
+    from imagery.store import file_sha256
+    weights=tmp_path/"model.pt";weights.write_bytes(b"known")
+    bundle=tmp_path/"unibuild-full";bundle.mkdir()
+    model={"name":"unibuild","checkpoint_sha256":file_sha256(weights)}
+    m={"model":model,"settings":{"checkpoint_loading":"weights_only","split":"validation"}}
+    m["sha256"]=canonical_sha(m)
+    (bundle/"manifest.json").write_text(json.dumps(m))
+    assert reference_identity(tmp_path,"unibuild")[0]==model
+    assert find_weights(tmp_path,model["checkpoint_sha256"])==weights.resolve()
+    with pytest.raises(ValueError,match="SHA-256"):
+        find_weights(tmp_path,"wrong",weights)

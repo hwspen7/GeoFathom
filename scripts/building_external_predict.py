@@ -231,6 +231,7 @@ def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=Non
         except metadata.PackageNotFoundError:
             pass
     settings={"source_validity_policy":"zero_rgb_outside_observed_mask","seed_policy":"per_sample_or_sam_batch_index",
+              "prediction_adapter_sha256":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_external.py"),
               "sam_batch_size":16 if name=="sampolybuild" else None,
               "device":device,"torch":str(torch.__version__),"seed":731,"dependencies":versions,
               "tile_size":512 if name=="unibuild" else 224 if name=="pix2poly" else None,
