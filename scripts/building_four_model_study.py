@@ -1,0 +1,261 @@
+"""Incremental four-model ROI experiment: reuse all previous raw model work."""
+import argparse
+from collections import Counter
+import json
+import math
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+import numpy as np
+import rasterio
+from rasterio.windows import Window
+from scipy import ndimage as ndi
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+from scripts import building_urban_upgrade as u
+from scripts import building_candidate_study as raw
+from scripts.building_object_refinement import counts
+from vision.building_candidate_pool import (from_ids,clip_candidate,oracle,features,select_candidates,validate_pool)
+from vision.building_four_model import POLICY,proposals,conflict_alternatives,append_unique,select
+from vision.building_instances import separate_components
+from vision.building_urban_metrics import urban_score
+from vision.building_study import _identity,boundary_scores
+from vision.building_study_cache import sealed,read_sealed
+from vision.building_upgrade_cache import PredictionCache
+from vision.building_dataset import canonical_sha
+from imagery.store import file_sha256
+
+MODEL="geofathom-dino-lora"
+INFERENCE_FILES=("vision/building_prediction.py","vision/semantic.py","vision/tiles.py",
+                 "vision/tiled.py","core/cuda_environment.py")
+EVAL_FILES=("scripts/building_four_model_study.py","vision/building_four_model.py",
+            "vision/building_candidate_pool.py","vision/building_urban_metrics.py",
+            "vision/building_study.py","vision/building_complete_metrics.py")
+
+
+def identity(row,extent,model):
+    import onnxruntime as ort
+    from vision.semantic import _manifest
+    config=_manifest(MODEL)
+    if any(config.get(k+"_channel") is None for k in ("boundary","distance")):
+        raise ValueError("Require the trained three-head LoRA model.")
+    return {"schema":"four-model-lora-roi-1","source":row["image_sha256"],"extent":extent,
+            "model":model,"device":"cuda","augmentation":"flips",
+            "tile_size":config["tile_size"],"halo":config["halo"],
+            "runtime":ort.__version__,"inference":u.hashes(INFERENCE_FILES)}
+
+
+def cached_fields(cache,key,row,rgb,v,*,authorized=False):
+    found=cache.get(key)
+    if found is None:
+        if not authorized:raise ValueError("Missing LoRA cache; run all with --authorized.")
+        from vision.building_prediction import predict_image
+        y,x,h,w=key["extent"]
+        with TemporaryDirectory(prefix=".lora-native-",dir=cache.root) as tmp:
+            chip=Path(tmp)/"native.tif"
+            with rasterio.open(row["paths"]["image"]) as src:
+                transform=src.window_transform(Window(x,y,w,h));crs=src.crs
+            with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True):
+                with rasterio.open(chip,"w",driver="GTiff",width=w,height=h,count=3,dtype="uint8",
+                                   transform=transform,crs=crs) as dst:
+                    dst.write(np.moveaxis(rgb,-1,0));dst.write_mask(v.astype(np.uint8)*255)
+            fields=predict_image(chip,MODEL,device="cuda",augmentation="flips")
+        if _identity(MODEL)!=key["model"]:raise ValueError("Model changed during inference.")
+        if not np.array_equal(fields["valid"],v):raise ValueError("LoRA native support differs.")
+        values=np.stack([fields[n] for n in ("probability","boundary","distance")]+[v]).astype(np.float32)
+        cache.put(key,values,{"roi_context_only":True,"native_grid":True})
+    else:values,_=found
+    if (values.shape!=(4,*v.shape) or values.dtype!=np.float32 or
+            not np.array_equal(values[3],v) or not np.isfinite(values).all()):
+        raise ValueError("LoRA cache grid/support differs.")
+    return dict(zip(("probability","boundary","distance","valid"),[values[0],values[1],values[2],v]))
+
+
+def original_pool(a,ds,rows,p):
+    readers={}
+    for name in u.MODELS:
+        _,receipt,reader=u.read_bundle(a.results/name,ds,lazy=True)
+        if receipt["model"]!=p["models"][name] or (name=="unibuild" and receipt["sha256"]!=p["semantic_bundle_sha256"]):
+            raise ValueError("Frozen old bundle differs.")
+        readers[name]=reader
+    jobs={}
+    for row,name,tag,key,_,_,core in raw.jobs(a,rows,p):
+        path=raw.raw_path(a,key)
+        if not path.exists():raise ValueError("Missing prior raw pool: "+str(path))
+        receipt=read_sealed(path)
+        if receipt["identity"]!=key or receipt["core"]!=core:raise ValueError("Raw cache identity differs.")
+        jobs.setdefault(row["id"],[]).append((key,receipt))
+    for row in rows:
+        rgb,v,gsd,extent,core=raw.context(row,a.halo)
+        pool=[];receipts=[]
+        for key,receipt in jobs[row["id"]]:
+            if key["extent"]!=extent:raise ValueError("Raw halo extent differs.")
+            pool.extend(receipt["candidates"]);receipts.append(receipt["sha256"])
+        fields=u.selected_fields({**row,"roi":extent},readers["unibuild"][row["id"]][0])
+        if not np.array_equal(fields["valid"],v):raise ValueError("UniBuild support differs.")
+        for family,model in (("pix","pix2poly"),("sam","sampolybuild")):
+            ids=u.selected_instances({**row,"roi":extent},readers[model][row["id"]][1])
+            pool.extend(from_ids(ids,family,"halo_original_"+family))
+        q=fields["probability"]
+        ids=separate_components(v&(q>=.5),np.maximum(q,0),seed_distance=6,graph=True)
+        pool.extend(from_ids(ids,"semantic","halo_semantic"))
+        validate_pool(pool,v.shape)
+        yield row,rgb,v,gsd,extent,core,q,pool,receipts
+
+
+def clipped_pool(pool,core,v):
+    return [c for old in pool if (c:=clip_candidate(old,core,v)) is not None]
+
+
+def compare_oracles(base,added,repair,truth,valid,gsd,core_area):
+    reports={}
+    for name,pool in (("old",base),("lora_only",added),("old_plus_lora",base+added),
+                      ("old_plus_lora_plus_repairs",base+added+repair)):
+        reports[name],_=oracle(pool,truth,valid,gsd,core_area_m2=core_area)
+    old={r["reference_id"]:r for r in reports["old"]["references"]}
+    new={r["reference_id"]:r for r in reports["old_plus_lora"]["references"]}
+    end={r["reference_id"]:r for r in reports["old_plus_lora_plus_repairs"]["references"]}
+    gains=[]
+    for i,r in old.items():
+        gains.append({"reference_id":i,"area_m2":r["area_m2"],"courtyard":r["courtyard"],
+                      "old_best":r["best_iou"],"new_best":new[i]["best_iou"],"repaired_best":end[i]["best_iou"],
+                      "new_source":new[i]["best_source"],"repair_source":end[i]["best_source"]})
+    for name in ("old_plus_lora","old_plus_lora_plus_repairs"):
+        for threshold,b in reports["old"]["thresholds"].items():
+            if reports[name]["thresholds"][threshold]["matched"]<b["matched"]:
+                raise ValueError("Additive candidate oracle cannot decrease.")
+    return reports,gains
+
+
+def evaluate(a,ds,rows,p,model,*,capture=False):
+    cache=PredictionCache(a.output/"cache"/"lora-native")
+    result=[]
+    for row,rgb,v,gsd,extent,core,q,pool,receipts in original_pool(a,ds,rows,p):
+        key=identity(row,extent,model)
+        fields=cached_fields(cache,key,row,rgb,v,authorized=capture)
+        lora=fields["probability"]
+        new,fused,delta,proposal_stats=proposals(pool,q,fields,v,gsd)
+        combined=pool+new
+        repairs,repair_stats=conflict_alternatives(combined,q,lora,v)
+        repair,limits=append_unique(combined,repairs,v.shape,POLICY["max_overlap_repairs"])
+        # Same three-source pool, same halo and same core for all ablations.
+        # Original selector is not retroactively modified by the new policy.
+        x=features(pool,q,v,rgb,gsd)
+        original,original_info=select_candidates(pool,x,v,trace=False)
+        predictions={"old_selector":(original,original_info),
+                     "new_selector_without_lora":select(pool,q,lora,v,rgb,gsd,dual=False),
+                     "lora_evidence_only":select(pool,q,lora,v,rgb,gsd),
+                     "lora_evidence_and_proposals":select(combined,q,lora,v,rgb,gsd),
+                     "lora_and_overlap_repairs":select(combined+repair,q,lora,v,rgb,gsd)}
+        # Reference read happens after every prediction is frozen.
+        cut=u.roi_slice(core);core_valid=v[cut]
+        with rasterio.open(row["paths"]["labels"]) as src:
+            eligible=core_valid&(src.read_masks(1,window=u.raster_window(row))>0)
+        with rasterio.open(row["paths"]["instances"]) as src:
+            truth=src.read(1,window=u.raster_window(row))
+        area=ds["definition"]["provenance"]["core_area_m2"]
+        oracles,contribution=compare_oracles(clipped_pool(pool,core,core_valid),
+            clipped_pool(new,core,core_valid),clipped_pool(repair,core,core_valid),truth,eligible,gsd,area)
+        metrics={}
+        for name,(pred,info) in predictions.items():
+            pred=pred[cut]
+            metrics[name]={"metrics":counts(pred,truth,eligible,gsd),
+                "core50":urban_score(pred,truth,eligible,gsd,threshold=.5,core_area_m2=area),
+                "core75":urban_score(pred,truth,eligible,gsd,core_area_m2=area),
+                "semantic_boundary":boundary_scores(pred>0,truth>0,eligible),"selection":info}
+        record={"sample":row["id"],"region":row["region"],"group":row["group"],"extent":extent,
+                "core":core,"old_raw_receipts":receipts,"lora_cache_identity":key,
+                "lora_cache_receipt":read_sealed(cache.path(key)/"receipt.json")["sha256"],
+                "proposals":proposal_stats,"repairs":{**repair_stats,"limits":limits,"accepted":len(repair)},
+                "mean_semantic_disagreement":float(delta[v].mean()) if v.any() else None,
+                "oracles":oracles,"reference_contribution":contribution,"scores":metrics}
+        result.append(record)
+        print(json.dumps({"sample":row["id"],"oracle75":{k:m["thresholds"]["0.75"] for k,m in oracles.items()},
+                          "selected_core75":{k:m["core75"]["core_tp"] for k,m in metrics.items()},
+                          "lora_new":len(new),"repair_new":len(repair)}),flush=True)
+    return result,cache.stats()
+
+
+def summary(rows):
+    output={}
+    for name in rows[0]["scores"]:
+        r=[s["scores"][name] for s in rows];item={}
+        for key in ("pixel","all50","all75","complete50","complete75"):
+            tp,fp,fn=(sum(x["metrics"][key][k] for x in r) for k in ("tp","fp","fn"))
+            item[key]={"tp":tp,"fp":fp,"fn":fn,"f1":2*tp/(2*tp+fp+fn) if tp+fp+fn else None}
+        for key in ("core50","core75"):
+            tp,fp,fn=(sum(x[key][k] for x in r) for k in ("core_tp","core_fp","core_fn"))
+            item[key]={"tp":tp,"fp":fp,"fn":fn,"f1":2*tp/(2*tp+fp+fn) if tp+fp+fn else None,
+                       "courtyard_preserved":sum(x[key]["courtyard_preserved"] for x in r),
+                       "courtyard_reference":sum(x[key]["courtyard_reference"] for x in r)}
+            names=sorted({n for x in r for n in x[key]["sizes"]})
+            item[key]["size_recall"]={}
+            for n in names:
+                total,hit=(sum(x[key]["sizes"].get(n,{}).get(k,0) for x in r) for k in ("reference","matched"))
+                item[key]["size_recall"][n]={"reference":total,"matched":hit,"recall":hit/total if total else None}
+        for key,get in (("instance_boundary",lambda x:x["metrics"]["boundary"]),("semantic_boundary",lambda x:x["semantic_boundary"])):
+            p,t,mp,mt=(sum(get(x)[k] for x in r) for k in ("predicted_boundary_pixels","reference_boundary_pixels",
+                    "matched_predicted_pixels","matched_reference_pixels"))
+            precision=mp/p if p else 0.;recall=mt/t if t else 0.
+            item[key+"_f1"]=2*precision*recall/(precision+recall) if precision+recall else 0.
+        output[name]=item
+    return output
+
+
+def main(a):
+    ds,rows,p=u.verify_plan(a)
+    if ds["definition"]["provenance"].get("development_only") is not True or not rows or any(r["split"]!="validation" for r in rows):
+        raise ValueError("Use development ROIs only.")
+    if any("roi" not in r for r in rows):raise ValueError("Current experiment requires bounded cached ROIs, not full scenes.")
+    selection=read_sealed(a.selection)
+    if selection.get("test_used_for_selection") is not False:raise ValueError("Require frozen development selection.")
+    model=_identity(MODEL)
+    if model not in selection["models"]:raise ValueError("Installed LoRA does not match frozen training-study identity.")
+    workloads=[];cache=PredictionCache(a.output/"cache"/"lora-native")
+    # Preflight all old raw receipts before any neural execution.
+    for row,rgb,v,gsd,extent,core,q,pool,receipts in original_pool(a,ds,rows,p):
+        key=identity(row,extent,model)
+        stride=key["tile_size"]-2*key["halo"]
+        n=math.ceil(v.shape[0]/stride)*math.ceil(v.shape[1]/stride)
+        workloads.append({"sample":row["id"],"tiles":n,"old_raw_pools":len(receipts),
+                          "cached":cache.get(key) is not None})
+    needed=sum(r["tiles"] for r in workloads if not r["cached"])
+    if needed>a.max_lora_tiles:raise ValueError("LoRA tile budget exceeded.")
+    print(json.dumps({"samples":workloads,"new_lora_tiles":needed,"new_external_model_tiles":0,
+                      "qualified":False}),flush=True)
+    if a.action=="plan":return
+    if a.action=="all" and not a.authorized:raise ValueError("Explicit --authorized required.")
+    results,cache_stats=evaluate(a,ds,rows,p,model,capture=a.action=="all")
+    if _identity(MODEL)!=model:raise ValueError("LoRA identity changed.")
+    implementation=u.hashes(EVAL_FILES)
+    report=sealed({"schema":"four-model-development-1","dataset":ds["fingerprint"],"parent_plan":p["sha256"],
+        "selection_sha256":selection["sha256"],"models":{**p["models"],"lora":model},
+        "implementation":implementation,"policy":POLICY,"samples":results,"aggregate":summary(results),
+        "cache_stats":cache_stats,"test_evaluated":False,"qualified":False,"model_promoted":False,
+        "limitations":["ROI/context study, not full-scene certification.","Oracle relaxes mutual overlap.",
+                       "LoRA proposals are dense partitions, not native detector instances.",
+                       "Local reliability is heuristic, not independently calibrated.",
+                       "No new physical image detail or ground-truth correction."]})
+    dest=a.output/"four-model-studies"/report["sha256"]/"report.json"
+    u.atomic_json(dest,report)
+    print(json.dumps({"report":str(dest),"aggregate":report["aggregate"],"qualified":False}),flush=True)
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("action",choices=("plan","all","evaluate"))
+    p.add_argument("--plan",type=Path,required=True)
+    p.add_argument("--selection",type=Path,default=ROOT/"data/building-robust-validation/selection.json")
+    for k,default in (("dataset",ROOT/"data/building-urban48-development/dataset.json"),
+                      ("results",ROOT/"data/building-urban48-results"),("output",ROOT/"data/building-urban48-upgrade")):
+        p.add_argument("--"+k,type=Path,default=default)
+    p.add_argument("--halo",type=int,default=96)
+    p.add_argument("--small-pass",action="store_true")
+    p.add_argument("--max-lora-tiles",type=int,default=64)
+    p.add_argument("--authorized",action="store_true")
+    a=p.parse_args()
+    if not 0<=a.halo<=256 or not 1<=a.max_lora_tiles<=512:raise ValueError("Invalid ROI inference budget.")
+    for k in ("plan","selection","dataset","results","output"):setattr(a,k,getattr(a,k).resolve())
+    main(a)
