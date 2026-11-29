@@ -178,6 +178,8 @@ def plan(dataset,backbone,review,audit_path,output,*,epochs=12,triage=None,allow
             or not all(any(r["objects"].get("courtyard",0)>0 for r in audited if r["split"]==split) for split in SPLITS)
             or not all(sum(r[k] for r in audited if r["split"]=="train")>0 for k in ("foreground_pixels","background_pixels"))):
         raise ValueError("Training evidence does not satisfy required observation and topology support.")
+    if policy is not None and not any(r["split"]=="train" and r["objects"].get("courtyard",0)>0 and policy["rows"][r["id"]]["topology"] for r in audited):
+        raise ValueError("No complete courtyard in eligible topology-training chips.")
     options={"device":"cuda","precision":"bf16","gpu_memory_mib":12000,"tile_size":256,
              "batch_size":2,"accumulation":4,"crops_per_chip":2,"epochs":epochs,
              "cache_mb":8192,"seed":731,"patience":5,"topology_weight":.1}

@@ -151,6 +151,31 @@ def test_tiny_dino_training_lifecycle_and_warm_start(tmp_path,monkeypatch):
     report2=train_dino(dataset,tmp_path/"backbone",second,opt.model_copy(update={"mode":"lora","rank":4}),warm_start=first)
     assert report2["onnx_parity"]["passed"] and report2["lora_modules"] and report2["warm_start"]
     assert json.loads((second/"model.json").read_text())["training"]["warm_start"]
+    # Exercise the real robust DINO loop through checkpoint recovery after
+    # the initial committed epoch. Stop before the first optimizer step.
+    from vision.building_dataset import load_dataset
+    from vision import building_robust_learning as robust
+    policy={"schema":"building-robust-policy-1","dataset":load_dataset(dataset)["fingerprint"],
+            "human_review_complete":False,"rows":{str(i):{"weight":.85 if i==0 else .65,
+                "ignore_boundary_px":0 if i==0 else 2,"topology":i==0} for i in range(2)}}
+    options=opt.model_copy(update={"topology_weight":.1})
+    checkpoint=tmp_path/"robust-checkpoints"
+    third=tmp_path/"robust"
+    original=robust.choose_robust_origin
+    def interrupted(*args):
+        raise RuntimeError("simulated interruption")
+    monkeypatch.setattr(robust,"choose_robust_origin",interrupted)
+    with pytest.raises(RuntimeError,match="simulated interruption"):
+        train_dino(dataset,tmp_path/"backbone",third,options,robust_policy=policy,
+                   resume_dir=checkpoint,resume_identity="c"*64)
+    assert (checkpoint/"epoch-0000/receipt.json").exists()
+    monkeypatch.setattr(robust,"choose_robust_origin",original)
+    report3=train_dino(dataset,tmp_path/"backbone",third,options,robust_policy=policy,
+                       resume_dir=checkpoint,resume_identity="c"*64)
+    assert report3["onnx_parity"]["passed"] and report3["resumed_from_epoch"]==0
+    assert report3["human_review_complete"] is False and report3["robust_policy_sha256"]
+    assert (checkpoint/"epoch-0001/receipt.json").exists()
+
 
 
 def test_dino_cache_crops_release_memory_maps_before_cleanup(tmp_path,monkeypatch):
