@@ -10,9 +10,14 @@ BINS=(("under10",0,10),("10_30",10,30),("30_100",30,100),("100_500",100,500),
       ("500_2000",500,2000),("2000_10000",2000,10000),("over10000",10000,np.inf))
 
 
-def urban_score(pred,truth,valid,gsd,*,threshold=.75,complete_only=True):
+URBAN20_BINS=(("under10",0,10),("10_20",10,20),("20_30",20,30),("30_100",30,100),
+               ("100_500",100,500),("500_2000",500,2000),("2000_10000",2000,10000),
+               ("over10000",10000,np.inf))
+
+
+def urban_score(pred,truth,valid,gsd,*,threshold=.75,complete_only=True,core_area_m2=30):
     if (pred.shape!=truth.shape or valid.shape!=truth.shape or valid.dtype!=np.bool_
-            or not 0<threshold<=1 or any(not np.issubdtype(x.dtype,np.integer) or np.any(x<0) for x in (pred,truth))):
+            or not 0<threshold<=1 or core_area_m2 not in (20,30) or any(not np.issubdtype(x.dtype,np.integer) or np.any(x<0) for x in (pred,truth))):
         raise ValueError("Invalid urban evaluation.")
     if None not in gsd and (not np.isfinite(gsd).all() or min(gsd)<=0):
         raise ValueError("Invalid physical resolution.")
@@ -27,7 +32,7 @@ def urban_score(pred,truth,valid,gsd,*,threshold=.75,complete_only=True):
     known=None not in gsd
     eligible=bp[~np.isin(bp,cut)] if complete_only else bp
     area=bc*gsd[0]*gsd[1] if known else None
-    core=eligible[area[eligible]>=30] if known else np.array([],int)
+    core=eligible[area[eligible]>=core_area_m2] if known else np.array([],int)
     # Match all eligible reference objects first: small real buildings are
     # neither mislabeled FP nor removed to manufacture a high score.
     shared=(a>0)&(b>0)
@@ -45,7 +50,7 @@ def urban_score(pred,truth,valid,gsd,*,threshold=.75,complete_only=True):
     matched=match[match>=0];core_tp=int(np.isin(matched,core).sum())
     sizes={}
     if known:
-        for name,lo,hi in BINS:
+        for name,lo,hi in (URBAN20_BINS if core_area_m2==20 else BINS):
             ids=eligible[(area[eligible]>=lo)&(area[eligible]<hi)]
             sizes[name]={"reference":len(ids),"matched":int(np.isin(matched,ids).sum())}
     else:
@@ -53,7 +58,7 @@ def urban_score(pred,truth,valid,gsd,*,threshold=.75,complete_only=True):
     # Size-specific unmatched predicted objects use their own visible area;
     # matches to small refs do not count as false positives.
     fp=ap[(match[ap]<0)&~np.isin(ap,ignored_pred)]
-    core_fp=int((ac[fp]*gsd[0]*gsd[1]>=30).sum()) if known else 0
+    core_fp=int((ac[fp]*gsd[0]*gsd[1]>=core_area_m2).sum()) if known else 0
     aw,bw=ndi.find_objects(a),ndi.find_objects(b)
     courtyard_ref=courtyard_retained=shape_ref=shape_preserved=0
     by_ref={int(j):int(i) for i,j in enumerate(match) if j>=0}
