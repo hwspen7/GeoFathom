@@ -136,6 +136,22 @@ def sam_single_device_config(cfg):
     return cfg
 
 
+def sam_polygon_output_config(cfg):
+    """Keep official polygon scoring; do not export the unused COCO mask file.
+
+    The pinned upstream metric replaces every 'results' substring in its
+    complete output path when writing masks, including parent directories.
+    Polygon-only serialization avoids that bug without editing upstream code.
+    The official update still computes scores from classification, masks and
+    polygon/mask agreement before accumulating the polygon records.
+    """
+    evaluator=cfg.model_cfg.hyperparameters.evaluator["predict_evaluator"]
+    if evaluator.get("type")!="CocoMetric" or evaluator.get("evaluate") is not False:
+        raise ValueError("Expected the upstream inference-only COCO metric.")
+    evaluator["result_type"]=["polygon"]
+    return cfg
+
+
 def verified_sam_results(path,known,processed,count):
     if len(processed)!=len(known) or set(processed)!=known:
         raise ValueError("SAM prediction did not process each input exactly once.")
@@ -161,9 +177,19 @@ def sam_predict(checkpoint,root,rows,stage,score_threshold):
     class SingleDeviceRunner(original):
         @classmethod
         def from_cfg(cls,cfg):
-            runner=super().from_cfg(sam_single_device_config(cfg))
+            runner=super().from_cfg(sam_polygon_output_config(sam_single_device_config(cfg)))
             metric=runner.model.predict_evaluator
             update=metric.update
+            compute=metric.compute
+            def checked_compute(*args,**kwargs):
+                try:
+                    return compute(*args,**kwargs)
+                except Exception:
+                    # Lightning teardown hashes metric states. Nonempty lists
+                    # of COCO dictionaries can mask the original I/O error.
+                    metric.reset()
+                    raise
+            metric.compute=checked_compute
             def tracked(batch,samples):
                 update(batch,samples)
                 processed.extend(str(sample.img_id) for sample in samples)
@@ -233,6 +259,7 @@ def run(name,upstream,checkpoint,dataset_path,output,device,authorized,limit=Non
     settings={"source_validity_policy":"zero_rgb_outside_observed_mask","seed_policy":"per_sample_or_sam_batch_index",
               "prediction_adapter_sha256":file_sha256(Path(__file__).resolve().parents[1]/"vision/building_external.py"),
               "sam_batch_size":16 if name=="sampolybuild" else None,
+              "sam_serialization":"official_polygon_only" if name=="sampolybuild" else None,
               "device":device,"torch":str(torch.__version__),"seed":731,"dependencies":versions,
               "tile_size":512 if name=="unibuild" else 224 if name=="pix2poly" else None,
               "stride":384 if name=="unibuild" else 168 if name=="pix2poly" else None,

@@ -351,3 +351,18 @@ def test_multiregion_launcher_verifies_original_checkpoint(tmp_path):
     assert find_weights(tmp_path,model["checkpoint_sha256"])==weights.resolve()
     with pytest.raises(ValueError,match="SHA-256"):
         find_weights(tmp_path,"wrong",weights)
+
+
+def test_sam_polygon_output_avoids_upstream_parent_path_replacement():
+    from types import SimpleNamespace
+    from scripts.building_external_predict import sam_polygon_output_config
+    evaluator={"type":"CocoMetric","result_pth":"data/building-multiregion-results/sam-work/results.json",
+               "evaluate":False,"score_thr":.3,"result_type":["mask","polygon"]}
+    original=dict(evaluator)
+    cfg=SimpleNamespace(model_cfg=SimpleNamespace(hyperparameters=SimpleNamespace(
+        evaluator={"predict_evaluator":evaluator})))
+    assert sam_polygon_output_config(cfg) is cfg
+    assert evaluator=={**original,"result_type":["polygon"]}
+    evaluator["evaluate"]=True
+    with pytest.raises(ValueError,match="inference-only"):
+        sam_polygon_output_config(cfg)

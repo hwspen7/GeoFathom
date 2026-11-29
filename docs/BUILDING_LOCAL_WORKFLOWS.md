@@ -201,3 +201,21 @@ to data/building-multiregion-results. Re-running after interruption resumes
 matching workspaces and verifies completed prediction bundles instead of
 rerunning them. Do not run concurrent processes on the same workspace.
 No test inference or model promotion is performed by the launcher.
+
+
+### SAM output path compatibility
+
+The pinned SAMPolyBuild COCO metric constructs its mask filename by replacing
+every occurrence of "results" in the full path. In directories such as
+building-multiregion-results this changes the parent path and raises an I/O
+error after prediction. GeoFathom consumes polygon records only; the adapter
+now requests polygon-only serialization while retaining the upstream update
+and its original mask-derived polygon scores. The upstream checkout is not
+modified. An exception during metric.compute resets accumulated states before
+re-raising, so teardown does not obscure the original failure.
+
+If a first-batch failure occurred before any saved prediction, archive the
+old sampolybuild.work directory before restarting. Its identity binds the old
+adapter hash and cannot be resumed with changed code. Completed UniBuild and
+Pix2Poly bundles can be reused after receipt verification. Do not discard
+any completed bundle.

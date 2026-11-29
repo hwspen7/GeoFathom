@@ -38,7 +38,7 @@ def runtime_settings(settings):
     # hashes, which the protocol independently binds to the current sources.
     keys=("device","torch","dependencies","seed","tile_size","stride","sam_score_threshold",
           "sam_execution","pix_variant","encoder_cache","checkpoint_loading","checkpoint_metadata_policy",
-          "source_validity_policy","seed_policy","sam_batch_size")
+          "source_validity_policy","seed_policy","sam_batch_size","sam_serialization")
     return {k:settings.get(k) for k in keys}
 
 
