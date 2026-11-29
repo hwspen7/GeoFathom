@@ -146,6 +146,69 @@ def roi_window(shape, gsd, probability, valid, *, background=False):
     return list(chosen)
 
 
+def reference_roi(truth, eligible, gsd, *, courtyard=False, background=False):
+    """Select diagnostic coverage using labels, never model performance.
+
+    This is deliberately reference-stratified development sampling, not a
+    prospective accuracy benchmark. Count only complete observed objects.
+    """
+    from scipy import ndimage as ndi
+    if truth.shape!=eligible.shape or eligible.dtype!=np.bool_ or min(gsd)<=0:
+        raise ValueError("Invalid diagnostic reference inventory.")
+    h=min(truth.shape[0],512,max(1,int(120/gsd[1])))
+    w=min(truth.shape[1],512,max(1,int(120/gsd[0])))
+    if background:
+        y,x=(truth.shape[0]-h)//2,(truth.shape[1]-w)//2
+        cut=roi_slice((y,x,h,w))
+        if eligible[cut].mean()>=.95 and not np.any(truth[cut][eligible[cut]]>0):
+            return [y,x,h,w],{"complete_core":0,"complete_courtyards":0,"background":True}
+        return None
+    ids=np.where(eligible,truth,0).astype(np.int32)
+    excluded=set(np.unique(truth[~ndi.binary_erosion(eligible,border_value=0)]))
+    counts=np.bincount(ids.ravel())
+    boxes=[];holes=[]
+    for j,box in enumerate(ndi.find_objects(ids),1):
+        if box is None or j in excluded or counts[j]*gsd[0]*gsd[1]<15:
+            continue
+        y0,x0=box[0].start,box[1].start
+        y1,x1=box[0].stop,box[1].stop
+        if y1-y0>=h-2 or x1-x0>=w-2:
+            continue
+        obj=ids[box]==j
+        hole=ndi.binary_fill_holes(obj)&~obj
+        boxes.append((y0,x0,y1,x1))
+        holes.append(bool(hole.any() and eligible[box][hole].all() and not (ids[box][hole]>0).any()))
+    if not boxes:
+        return None
+    boxes=np.asarray(boxes);holes=np.asarray(holes,bool)
+    ymax,xmax=truth.shape[0]-h,truth.shape[1]-w
+    positions={(int(y),int(x)) for y in np.linspace(0,ymax,5) for x in np.linspace(0,xmax,5)}
+    positions.update((int(np.clip((a+c-h)//2,0,ymax)),int(np.clip((b+d-w)//2,0,xmax)))
+                     for a,b,c,d in boxes)
+    best=None;best_rank=None
+    for y,x in sorted(positions):
+        inside=(boxes[:,0]>y)&(boxes[:,1]>x)&(boxes[:,2]<y+h)&(boxes[:,3]<x+w)
+        count=int(inside.sum());hole_count=int((inside&holes).sum())
+        if (hole_count<1 if courtyard else count<3):
+            continue
+        known=float(eligible[y:y+h,x:x+w].mean())
+        if known<.95:
+            continue
+        rank=(hole_count,count,known) if courtyard else (count,hole_count,known)
+        if best_rank is None or rank>best_rank:
+            best_rank=rank
+            best=([y,x,h,w],{"complete_core":count,"complete_courtyards":hole_count,"background":False})
+    return best
+
+
+def reference_roi_for_row(row, gsd, valid, *, courtyard=False, background=False):
+    with rasterio.open(row["paths"]["labels"]) as src:
+        eligible=valid&(src.read_masks(1)>0)
+    with rasterio.open(row["paths"]["instances"]) as src:
+        truth=src.read(1)
+    return reference_roi(truth,eligible,gsd,courtyard=courtyard,background=background)
+
+
 def roi_slice(roi):
     y,x,h,w = roi
     return (slice(y,y+h),slice(x,x+w))
@@ -202,7 +265,19 @@ def plan(a):
     ds = load_dataset(a.dataset)
     if ds["definition"]["provenance"].get("development_only") is not True:
         raise ValueError("Urban upgrade is development only.")
-    selected = select_samples([r for r in ds["samples"] if r["split"] == "validation"], a.scope)
+    validation = [r for r in ds["samples"] if r["split"] == "validation"]
+    selected = select_samples(validation, a.scope)
+    profile = getattr(a,"roi_profile","legacy")
+    if profile!="legacy" and a.scope not in ROI_SCOPES:
+        raise ValueError("Reference-stratified ROI profiles are diagnostic only.")
+    if profile=="courtyard" and a.scope!="smoke":
+        raise ValueError("Use --scope smoke for the single courtyard diagnostic.")
+    if profile=="complete":
+        keys=("residential-somerville",) if a.scope=="smoke" else ("residential-somerville","dense-lowell-central","industrial-devens","background-worcester-park")
+        by_id={r["id"]:r for r in validation}
+        selected=[by_id["massgis2025-"+k] for k in keys]
+    elif profile=="courtyard":
+        selected=sorted(validation,key=lambda r:r["id"])
     originals = {n: reference_identity(a.study, n) for n in MODELS}
     models = {n: item[0] for n, item in originals.items()}
     # Reuse the already measured semantic model; no redundant neural run.
@@ -218,9 +293,20 @@ def plan(a):
         # fixed pixel field of view for homes and airport terminals alike.
         from scipy import ndimage as ndi
         fields = unibuild[row["id"]][0]
+        inventory=None
         if a.scope in ROI_SCOPES:
-            row = {**row,"roi":roi_window(shape,gsd,fields["probability"],fields["valid"],
-                     background=row["id"].endswith("background-worcester-park"))}
+            if profile=="legacy":
+                roi=roi_window(shape,gsd,fields["probability"],fields["valid"],
+                               background=row["id"].endswith("background-worcester-park"))
+            else:
+                found=reference_roi_for_row(row,gsd,fields["valid"],courtyard=profile=="courtyard",
+                                          background="background-" in row["id"])
+                if found is None:
+                    if profile=="courtyard":
+                        continue
+                    raise ValueError("No sufficiently complete diagnostic ROI in "+row["id"])
+                roi,inventory=found
+            row={**row,"roi":roi}
             shape = tuple(row["roi"][2:])
             fields = selected_fields(row,fields)
         selected_rows.append(row)
@@ -231,10 +317,15 @@ def plan(a):
         context_target = min(3., max(a.context_gsd, span/180.))
         layouts.append({"id": row["id"], "region": row["region"],
                         **({"roi":row["roi"]} if "roi" in row else {}),
+                        **({"reference_inventory":inventory} if inventory is not None else {}),
                         "pix_detail": physical_plan(shape, gsd, getattr(a,"pix_detail_gsd",None) or a.detail_gsd, size=224, stride=168),
                         "pix_context": physical_plan(shape, gsd, context_target, size=224, stride=168),
                         "sam_detail": physical_plan(shape, gsd, a.detail_gsd,
                                                     size=a.sam_tile, stride=a.sam_tile*3//4)})
+        if profile=="courtyard":
+            break
+    if not layouts:
+        raise ValueError("No suitable complete courtyard in the frozen validation scenes.")
     if a.scope in ROI_SCOPES:
         total = sum(r[k]["tiles"] for r in layouts for k in ("pix_detail","pix_context","sam_detail"))
         if total > (24 if a.scope=="smoke" else 96):
@@ -245,7 +336,11 @@ def plan(a):
                      "second_pass": not a.no_second_pass and a.scope not in ROI_SCOPES, "risk_gsd_m": .20,
                      "risk_max_regions": 8, "risk_pixel_fraction": .25}
     if getattr(a,"pix_detail_gsd",None) is not None:
+        if not np.isfinite(a.pix_detail_gsd) or a.pix_detail_gsd<=0:
+            raise ValueError("Pix detail GSD must be positive and finite.")
         configuration["pix_detail_gsd_m"] = a.pix_detail_gsd
+    if profile!="legacy":
+        configuration["roi_profile"]=profile
     router = read_sealed(a.router) if getattr(a, "router", None) is not None else None
     if router is not None:
         from vision.building_risk_model import validate_router
@@ -673,7 +768,9 @@ def evaluate(a, ds, rows, p):
                      "models": p["models"], "source_images": {r["id"]: r["image_sha256"] for r in rows},
                      "scope": p["scope"], "samples": len(rows), "core_area_m2": core,
                      "qualification": p["qualification"], "test_evaluated": False, "model_promoted": False,
-                     **({"roi_windows":{r["id"]:r["roi"] for r in rows}} if p["scope"] in ROI_SCOPES else {}),
+                     **({"roi_windows":{r["id"]:r["roi"] for r in rows},
+                         "roi_profile":p["settings"].get("roi_profile","legacy"),
+                         "roi_reference_inventory":{r["id"]:r.get("reference_inventory") for r in p["samples"]}} if p["scope"] in ROI_SCOPES else {}),
                      "candidates": candidates, "screens_vs_coverage_only": screens,
                      "risk": {k: structural_calibration(risk_examples, k, feature_names=FEATURES)
                               for k in ("correct", "correct75")},
@@ -731,6 +828,8 @@ def parser():
     p.add_argument("--data", type=Path, default=ROOT/"data")
     p.add_argument("--output", type=Path, default=ROOT/"data/building-urban48-upgrade")
     p.add_argument("--detail-gsd", type=float, default=.30)
+    p.add_argument("--roi-profile",choices=("legacy","complete","courtyard"),default="legacy",
+                   help="Reference-stratified diagnostics only; legacy preserves existing crop cache.")
     p.add_argument("--pix-detail-gsd",type=float,help="Change only Pix detail GSD for controlled ablation; SAM and context caches remain valid.")
     p.add_argument("--context-gsd", type=float, default=.60)
     p.add_argument("--sam-tile", type=int, choices=(512, 1024), default=1024)

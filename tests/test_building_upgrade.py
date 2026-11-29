@@ -531,3 +531,21 @@ def test_only_pix_detail_scale_changes_cache_identity():
     p["settings"]["pix_detail_gsd_m"]=.44
     for (n,t),key in keys.items():
         assert (scene_identity(row,p,n,t)!=key)==(n=="pix2poly" and t=="detail")
+
+
+
+def test_reference_diagnostic_roi_requires_complete_objects_and_real_holes():
+    from scripts.building_urban_upgrade import reference_roi,roi_slice
+    truth=np.zeros((512,512),np.int32);valid=np.ones(truth.shape,bool)
+    truth[0:40,0:40]=1  # clipped, must not count
+    truth[100:140,100:140]=2
+    truth[160:200,160:200]=3
+    truth[220:290,220:290]=4
+    truth[235:270,235:270]=0
+    roi,inventory=reference_roi(truth,valid,(.4,.4))
+    assert inventory["complete_core"]==3 and inventory["complete_courtyards"]==1
+    roi2,inventory2=reference_roi(truth,valid,(.4,.4),courtyard=True)
+    assert inventory2["complete_courtyards"]==1
+    assert reference_roi(np.where(truth==1,truth,0),valid,(.4,.4)) is None
+    valid[235:270,235:270]=False
+    assert reference_roi(truth,valid,(.4,.4),courtyard=True) is None

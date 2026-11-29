@@ -139,3 +139,46 @@ are preserved and clipped references remain subject to complete-only
 metrics. Reports are explicitly roi_diagnostic_only, never pass development
 screens or enter policy sweep/router fitting/independent acceptance. Actual
 wall time requires operator measurement.
+
+
+## Collapse diagnosis and adaptive reconstruction
+
+The original smoke crop remains reproducible. Re-evaluate its existing neural
+cache with the new source-health and fallback logic (no model execution):
+
+```powershell
+python scripts/building_urban_upgrade.py evaluate --scope smoke --vectors
+```
+
+The report preserves raw Pix, SAM and context scores and legacy multiscale
+ablation. Reconstruction quarantines severe disagreement with strong semantic
+foreground/background evidence, chooses a viable instance anchor, guards
+foreground and existing holes, and evaluates a separate conservative
+`guarded` candidate against the legacy coverage baseline. These heuristics
+are not truth-based model selection or calibrated accuracy guarantees.
+They can abstain incorrectly when the semantic model is wrong.
+
+For a controlled Pix-only scale ablation on the same crop (SAM and context
+cache identities remain unchanged):
+
+```powershell
+python scripts/building_urban_upgrade.py plan --scope smoke --pix-detail-gsd 0.44
+python scripts/building_urban_upgrade.py all --scope smoke --pix-detail-gsd 0.44 --authorized --vectors
+```
+
+For complete-object and courtyard diagnostics:
+
+```powershell
+python scripts/building_urban_upgrade.py plan --scope smoke --roi-profile complete
+python scripts/building_urban_upgrade.py all --scope smoke --roi-profile complete --authorized --vectors
+python scripts/building_urban_upgrade.py plan --scope smoke --roi-profile courtyard
+python scripts/building_urban_upgrade.py all --scope smoke --roi-profile courtyard --authorized --vectors
+```
+
+The complete profile requires at least three complete 15m² reference objects
+per positive ROI, and the courtyard profile requires at least one enclosed,
+observed reference hole. Crops are selected from frozen labels before new
+predictions, not by score; the original label IDs and ROI provenance are
+preserved. These intentionally reference-stratified diagnostics are never
+eligible for full-scene screening, policy selection or router training.
+The legacy profile preserves the original Longwood crop and cache.
