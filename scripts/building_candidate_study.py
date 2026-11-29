@@ -1,0 +1,306 @@
+"""Explicit raw candidate capture + offline ceiling diagnosis on frozen Urban48 plans."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import numpy as np
+import rasterio
+from scipy import ndimage as ndi
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+from scripts import building_urban_upgrade as u
+from vision.building_candidate_pool import (candidate,mask,from_ids,oracle,features,select_candidates,
+    records_to_candidates,clip_candidate,validate_pool,window)
+from vision.building_candidate_quality import fit_quality
+from vision.building_study_cache import sealed,read_sealed
+from vision.building_upgrade_cache import PredictionCache
+from vision.building_scale_adaptive import resize_observed
+from vision.building_external import windows
+from vision.building_dataset import canonical_sha
+from imagery.store import file_sha256
+
+RAW_FILES=("scripts/building_candidate_study.py","scripts/building_raw_candidate_adapter.py",
+           "scripts/building_raw_sam_worker.py","vision/building_candidate_pool.py",
+           "scripts/building_external_predict.py","vision/building_pix2poly.py",
+           "vision/building_scale_adaptive.py")
+EVAL_FILES=("vision/building_candidate_pool.py","vision/building_candidate_quality.py",
+            "vision/building_upgrade_audit.py","vision/building_urban_metrics.py",
+            "scripts/building_candidate_study.py")
+
+
+def context(row,halo):
+    rgb,valid,gsd=u.source_image(row)
+    y,x,h,w=row.get("roi",[0,0,*valid.shape])
+    yy=max(0,y-halo);xx=max(0,x-halo)
+    ey=min(valid.shape[0],y+h+halo);ex=min(valid.shape[1],x+w+halo)
+    if (ey-yy)*(ex-xx)>1_048_576:
+        raise ValueError("Raw study currently requires a bounded diagnostic ROI.")
+    return rgb[yy:ey,xx:ex],valid[yy:ey,xx:ex],gsd,[yy,xx,ey-yy,ex-xx],[y-yy,x-xx,h,w]
+
+
+def jobs(a,rows,p):
+    for row in rows:
+        rgb,v,gsd,extent,core=context(row,a.halo)
+        for name,tag in (("pix2poly","detail"),("pix2poly","context"),("sampolybuild","detail")):
+            key=u.scene_identity(row,p,name,tag)
+            layout=u.physical_plan(v.shape,gsd,key["target_gsd_m"],size=key["tile_size"],stride=key["stride"])
+            identity={"schema":"raw-candidate-pool-1","source":row["image_sha256"],"extent":extent,
+                "layout":layout,"model":key["model"],"adapter":u.hashes(RAW_FILES),"tag":tag}
+            yield row,name,tag,identity,rgb,v,core
+
+
+def raw_path(a,key):
+    return a.output/"candidate-pools"/canonical_sha(key)/"pool.json"
+
+
+def capture(a,rows,p):
+    if not a.authorized:raise ValueError("Explicit authorization required.")
+    import torch
+    from scripts.building_raw_candidate_adapter import raw_pix_loader,safe_load
+    from vision.building_external import upstream_identity
+    if not torch.cuda.is_available():raise ValueError("CUDA required.")
+    name=a.model
+    root=(a.data/"upstream"/u.MODELS[name][1]).resolve()
+    checkpoint=u.find_weights(a.data,p["models"][name]["checkpoint_sha256"])
+    if upstream_identity(name,root,checkpoint,authorized=True)!=p["models"][name]:
+        raise ValueError("Pinned model identity differs.")
+    safe_load(torch);torch.manual_seed(731);np.random.seed(731)
+    torch.backends.cuda.matmul.allow_tf32=False;torch.backends.cudnn.allow_tf32=False
+    torch.backends.cudnn.benchmark=False
+    predict=None
+    tile_root=a.output/"raw-candidate-tiles"
+    for row,model,tag,key,rgb,v,core in jobs(a,rows,p):
+        if model!=name:continue
+        path=raw_path(a,key)
+        if path.exists():
+            old=read_sealed(path)
+            if old["identity"]!=key:raise ValueError("Raw pool identity differs.")
+            continue
+        layout=key["layout"];shape=tuple(layout["shape"])
+        image,support=resize_observed(rgb,v,shape)
+        tiles=windows(shape,layout["tile_size"],layout["stride"])
+        pool=[];counts=[];new_tiles=0
+        pending=[]
+        def flush():
+            nonlocal predict,new_tiles
+            if not pending:return
+            if name=="pix2poly":
+                if predict is None:
+                    old=Path.cwd();sys.path.insert(0,str(root));os.chdir(root)
+                    try:predict=raw_pix_loader(checkpoint,"cuda",p.get("pix_variant","inria"),True)
+                    finally:os.chdir(old);sys.path.remove(str(root))
+                values=[predict(item[1]) for item in pending]
+            else:
+                values=sam_batch(a,p,root,checkpoint,[item[1] for item in pending])
+            if len(values)!=len(pending):raise ValueError("Incomplete raw candidate batch.")
+            for (tilekey,patch),records in zip(pending,values):
+                u.atomic_json(tile_root/canonical_sha(tilekey)/"records.json",
+                    sealed({"identity":tilekey,"records":records}))
+                new_tiles+=1
+            pending.clear()
+        tilekeys={}
+        for y,x,h,w in tiles:
+            patch=image[y:y+h,x:x+w]
+            if not support[y:y+h,x:x+w].any():continue
+            import hashlib
+            tilekey={"schema":"raw-candidate-tile-1","model":key["model"],"adapter":key["adapter"],
+                "rgb_sha256":hashlib.sha256(np.ascontiguousarray(patch).tobytes()).hexdigest(),
+                "shape":[h,w]}
+            tilekeys[(y,x)]=tilekey
+            receipt=tile_root/canonical_sha(tilekey)/"records.json"
+            if not receipt.exists():
+                pending.append((tilekey,patch.copy()))
+                if len(pending)>=(8 if name=="sampolybuild" else 1):flush()
+        flush()
+        # Native-grid mapping of each mask independently (not a winning ID raster).
+        iy=np.minimum(shape[0]-1,((np.arange(v.shape[0])+.5)*shape[0]/v.shape[0]).astype(int))
+        ix=np.minimum(shape[1]-1,((np.arange(v.shape[1])+.5)*shape[1]/v.shape[1]).astype(int))
+        for y,x,h,w in tiles:
+            tilekey=tilekeys.get((y,x))
+            if tilekey is None:continue
+            receipt=read_sealed(tile_root/canonical_sha(tilekey)/"records.json")
+            if receipt["identity"]!=tilekey:raise ValueError("Raw tile receipt differs.")
+            records=receipt["records"]
+            local,diag=records_to_candidates(records,(h,w),family="pix" if name=="pix2poly" else "sam",
+                                            source=name+"-"+tag,offset=(y,x))
+            counts.append(diag)
+            for c in local:
+                cy,cx,ch,cw=c["box"]
+                ys=np.flatnonzero((iy>=cy)&(iy<cy+ch));xs=np.flatnonzero((ix>=cx)&(ix<cx+cw))
+                if not len(ys) or not len(xs):continue
+                m=mask(c)[np.ix_(iy[ys]-cy,ix[xs]-cx)]&v[np.ix_(ys,xs)]
+                new=candidate(m,offset=(int(ys[0]),int(xs[0])),family=c["family"],source=c["source"],
+                              representation=c["representation"],score=c["native_score"],
+                              metadata={**c["metadata"],"tile":[y,x,h,w],"target_gsd_m":layout["target_gsd_m"]})
+                if new:pool.append(new)
+        validate_pool(pool,v.shape)
+        u.atomic_json(path,sealed({"identity":key,"candidates":pool,"tiles":counts,"new_tiles":new_tiles,
+                                  "core":core,"qualified":False}))
+        print(json.dumps({"pool":str(path),"candidates":len(pool),"new_tiles":new_tiles}),flush=True)
+
+
+def sam_batch(a,p,root,checkpoint,patches):
+    with TemporaryDirectory(prefix=".raw-sam-",dir=a.output) as tmp:
+        stage=Path(tmp);rows=[]
+        for i,patch in enumerate(patches):
+            path=stage/f"tile-{i:03d}.tif";canvas=np.zeros((1024,1024,3),np.uint8)
+            canvas[:patch.shape[0],:patch.shape[1]]=patch
+            with rasterio.open(path,"w",driver="GTiff",width=1024,height=1024,count=3,dtype="uint8",
+                               transform=rasterio.Affine.translation(1,1)) as dst:dst.write(np.moveaxis(canvas,-1,0))
+            rows.append({"index":i,"paths":{"image":str(path)},"image_sha256":file_sha256(path)})
+        job={"rows":rows,"seed":731,"score_threshold":.1,"model":p["models"]["sampolybuild"],
+             "inference_policy":{"name":"urban-tiled-v1","max_instances":p["settings"]["sam_max_instances"]}}
+        job["sha256"]=canonical_sha(job)
+        req=stage/"request.json";res=stage/"response.json"
+        req.write_text(json.dumps(job),encoding="utf-8")
+        subprocess.run([sys.executable,str(ROOT/"scripts/building_raw_sam_worker.py"),"--request",str(req),
+                        "--response",str(res),"--upstream",str(root),"--checkpoint",str(checkpoint),"--authorized"],
+                       cwd=root,check=True)
+        value=read_sealed(res)
+        if value["request_sha256"]!=job["sha256"] or set(value["predictions"])!={str(i) for i in range(len(rows))}:
+            raise ValueError("Raw SAM response mismatch.")
+        return [value["predictions"][str(i)] for i in range(len(rows))]
+
+
+def evaluate(a,ds,rows,p,*,raw=False):
+    from scripts.building_object_refinement import counts
+    from vision.building_urban_metrics import urban_score
+    from vision.building_upgrade_audit import alignment_diagnostic
+    from vision.building_instances import separate_components
+    from vision.building_external import vector_consensus
+    from vision.building_urban_fusion import recover_coverage
+    readers={name:u.read_bundle(a.results/name,ds,lazy=True)[2] for name in u.MODELS}
+    cache=PredictionCache(a.output/"cache"/"scenes")
+    quality=read_sealed(a.quality) if a.quality else None
+    result=[];training=[]
+    raw_jobs={}
+    if raw:
+        for row,name,tag,key,_,_,core in jobs(a,rows,p):
+            raw_jobs.setdefault(row["id"],[]).append((key,core))
+    for row in rows:
+        rgb,v,gsd=u.selected_image(row)
+        fields=u.selected_fields(row,readers["unibuild"][row["id"]][0]);q=fields["probability"]
+        if not np.array_equal(v,fields["valid"]):raise ValueError("Source validity differs.")
+        pix0=u.selected_instances(row,readers["pix2poly"][row["id"]][1])
+        sam0=u.selected_instances(row,readers["sampolybuild"][row["id"]][1])
+        fast=separate_components(v&(q>=.5),np.maximum(q,0),seed_distance=6,graph=True).astype(np.int32)
+        base=recover_coverage(vector_consensus(sam0,pix0,fields)[0],fast,fields,gsd)[0]
+        views=[("pix","original_pix",pix0),("sam","original_sam",sam0),("semantic","unibuild",fast),
+               ("baseline","coverage",base)]
+        for model,tag,family in (("pix2poly","detail","pix"),("pix2poly","context","pix"),("sampolybuild","detail","sam")):
+            ids,_=u.load_scene(cache,row,p,model,tag)
+            views.append((family,model+"-"+tag,ids))
+        old_pool=[c for family,name,ids in views for c in from_ids(ids,family,name)]
+        pool=list(old_pool);raw_receipts=[]
+        if raw:
+            for key,core in raw_jobs[row["id"]]:
+                receipt=read_sealed(raw_path(a,key))
+                if receipt["identity"]!=key:raise ValueError("Raw scene mismatch.")
+                raw_receipts.append(receipt["sha256"])
+                # Keep all halo candidates, then clip ONLY for scoring/selection
+                # on the original frozen ROI. Full masks remain in the pool receipt.
+                for c in receipt["candidates"]:
+                    clipped=clip_candidate(c,core,v)
+                    if clipped:pool.append(clipped)
+        x=features(pool,q,v,rgb,gsd)
+        ids,selection=select_candidates(pool,x,v,quality=quality)
+        with rasterio.open(row["paths"]["labels"]) as src:
+            eligible=v&(src.read_masks(1,window=u.raster_window(row))>0)
+        with rasterio.open(row["paths"]["instances"]) as src:
+            truth=src.read(1,window=u.raster_window(row))
+        core_area=ds["definition"]["provenance"]["core_area_m2"]
+        before,_=oracle(old_pool,truth,eligible,gsd,core_area_m2=core_area)
+        after,best=oracle(pool,truth,eligible,gsd,core_area_m2=core_area)
+        audit=alignment_diagnostic(fast,truth,eligible,gsd)
+        source_receipt=a.dataset.parent/"sites"/row["id"].removeprefix("massgis2025-")/"receipt.json"
+        stats=read_sealed(source_receipt)["stats"] if source_receipt.exists() else {}
+        audit["source_dates"]=stats.get("source_dates")
+        audit["source_types"]=stats.get("source_types")
+        audit["manual_temporal_and_footprint_review_required"]=True
+        scores={}
+        for name,pred in (("coverage_only",base),("candidate_selection",ids)):
+            scores[name]={"metrics":counts(pred,truth,eligible,gsd),
+                          "complete75":urban_score(pred,truth,eligible,gsd,core_area_m2=core_area),
+                          "complete50":urban_score(pred,truth,eligible,gsd,threshold=.5,core_area_m2=core_area)}
+        for i,c in enumerate(pool):
+            w=window(c);m=mask(c)
+            if x[i,9] or m.sum()<9 or not eligible[w][m].all():continue
+            training.append({"sample_id":row["id"],"region":row["region"],"split":row["split"],
+                             "features":x[i].tolist(),"correct75":int(best[i]>=.75)})
+        result.append({"sample":row["id"],"raw_receipts":raw_receipts,"resolved_oracle":before,
+                       "available_oracle":after,"scores":scores,"selection":selection,"reference_audit":audit})
+        print(json.dumps({"sample":row["id"],"resolved_oracle75":before["thresholds"]["0.75"],
+                          "available_oracle75":after["thresholds"]["0.75"],
+                          "courtyard_oracle75":sum(r["courtyard_oracle75"] for r in after["references"])}),flush=True)
+    report=sealed({"schema":"candidate-study-1","dataset":ds["fingerprint"],"plan":p["sha256"],
+                   "implementation":u.hashes(EVAL_FILES),"raw_candidates_available":raw,
+                   "quality_sha256":quality["sha256"] if quality else None,"samples":result,"training":training,
+                   "qualified":False,"model_promoted":False,"test_evaluated":False,
+                   "limitations":["Resolved-raster oracle cannot recover lost raw proposals.",
+                    "Oracle ignores mutual overlaps, and is only a ceiling for selecting existing candidates.",
+                    "Raw masks are captured after upstream detector NMS; pre-NMS logits are not available.",
+                    "Selection is experimental; reference labels are used only after prediction."]})
+    dest=a.output/"candidate-studies"/report["sha256"]/"report.json"
+    u.atomic_json(dest,report);print(json.dumps({"report":str(dest),"qualified":False}),flush=True)
+
+
+def main(a):
+    if a.action=="fit":
+        reports=[read_sealed(p) for p in a.training_report]
+        if not reports or any(r["schema"]!="candidate-study-1" or r["test_evaluated"] or not r["raw_candidates_available"] for r in reports):
+            raise ValueError("Need raw development candidate reports.")
+        if len({r["dataset"] for r in reports})!=1:raise ValueError("Training datasets differ.")
+        rows=[];seen=set()
+        for report in reports:
+            for sample in report["samples"]:
+                if sample["sample"] in seen:raise ValueError("Duplicate training sample across reports.")
+                seen.add(sample["sample"])
+            rows.extend(report["training"])
+        model=fit_quality(rows)
+        if not model["development_supported"]:raise ValueError("Quality learner did not improve held-region Brier score.")
+        dest=a.output/"candidate-quality"/model["sha256"]/"model.json"
+        u.atomic_json(dest,model);print(json.dumps({"model":str(dest),"oof_brier":model["oof_brier"]}),flush=True)
+        return
+    if not a.plan:raise ValueError("Explicit frozen --plan required.")
+    ds,rows,p=u.verify_plan(a)
+    if a.action=="cached":return evaluate(a,ds,rows,p)
+    if a.action=="evaluate":return evaluate(a,ds,rows,p,raw=True)
+    if a.action=="capture":return capture(a,rows,p)
+    specs=[(row["id"],name,tag,key) for row,name,tag,key,*_ in jobs(a,rows,p)]
+    tiles=sum(key["layout"]["tiles"] for _,_,_,key in specs)
+    if tiles> a.max_tiles:raise ValueError(f"Raw capture would use {tiles} tiles; explicit budget {a.max_tiles}.")
+    print(json.dumps({"plan":str(a.plan),"halo_pixels":a.halo,"tiles":tiles,
+                      "cached_pools":sum(raw_path(a,key).exists() for _,_,_,key in specs),
+                      "qualified":False},indent=2),flush=True)
+    if a.action=="plan":return
+    if not a.authorized:raise ValueError("Explicit authorization required.")
+    for name in ("pix2poly","sampolybuild"):
+        args=[str(Path(__file__).resolve()),"capture","--plan",str(a.plan),"--model",name,"--halo",str(a.halo),
+              "--max-tiles",str(a.max_tiles),"--authorized"]
+        for k in ("dataset","results","study","data","output"):args.extend(["--"+k,str(getattr(a,k))])
+        subprocess.run(u.conda_command(u.MODELS[name][2],args),cwd=ROOT,check=True)
+    return evaluate(a,ds,rows,p,raw=True)
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("action",choices=("cached","plan","capture","all","evaluate","fit"))
+    for k,default in (("dataset",ROOT/"data/building-urban48-development/dataset.json"),
+                      ("results",ROOT/"data/building-urban48-results"),("study",ROOT/"data/building-qualification-20261128-144423"),
+                      ("data",ROOT/"data"),("output",ROOT/"data/building-urban48-upgrade")):
+        p.add_argument("--"+k,type=Path,default=default)
+    p.add_argument("--plan",type=Path);p.add_argument("--quality",type=Path)
+    p.add_argument("--training-report",type=Path,action="append",default=[])
+    p.add_argument("--model",choices=("pix2poly","sampolybuild"),default="pix2poly")
+    p.add_argument("--halo",type=int,default=96);p.add_argument("--max-tiles",type=int,default=64)
+    p.add_argument("--authorized",action="store_true")
+    a=p.parse_args()
+    if not 0<=a.halo<=256 or not 1<=a.max_tiles<=512:raise ValueError("Invalid explicit diagnostic budget.")
+    for k in ("dataset","results","study","data","output","plan","quality"):
+        if getattr(a,k) is not None:setattr(a,k,getattr(a,k).resolve())
+    a.output.mkdir(parents=True,exist_ok=True)
+    main(a)
