@@ -350,10 +350,13 @@ def large(a, *, frozen=None):
                 raise ValueError("Risk stage did not publish a verified result.")
             risk_path = stage/"instances.tif"
         start = time.monotonic()
-        diagnostic = fuse_disk(a.source, stages["probability"], stages["pix2poly-detail"],
+        fusion=fuse_disk
+        if settings.get("object_reconstruction",False):
+            from vision.building_local_stream import fuse_local_disk
+            fusion=fuse_local_disk
+        diagnostic = fusion(a.source, stages["probability"], stages["pix2poly-detail"],
             stages["sampolybuild-detail"], stages["pix2poly-context"], dest/"instances.tif", temp, gsd,
-            risk=risk_path, policy=policy, router=router,
-            object_reconstruction=settings.get("object_reconstruction",False))
+            risk=risk_path, policy=policy, router=router)
         geometry = None
         if a.vectors:
             from vision.building_stream_vectors import export_stream_vectors

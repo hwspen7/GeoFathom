@@ -255,7 +255,8 @@ trained scale-selection probabilities.
 Large disk fusion supports explicit `--object-reconstruction` on
 `building_urban_deep.py large`; keep the original route otherwise.
 It uses bounded complete-object halos and the existing stitching layer.
-Neural stages still use the existing content-addressed raw tile cache;
-changes to the stream implementation can invalidate stitched stage receipts.
+The local disk fusion lives in a separate module; existing raw and stitched
+neural prediction identities are unchanged. Risk-stage receipts may change
+with routing code; existing raw tiles remain reusable.
 Do not run a real large GPU experiment until local accuracy and independent
 qualification support it.

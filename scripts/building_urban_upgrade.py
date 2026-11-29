@@ -39,7 +39,7 @@ INFERENCE_FILES = ("vision/building_upgrade_inference.py", "vision/building_upgr
                    "vision/building_external.py", "vision/building_scale_adaptive.py",
                    "vision/building_stream_instances.py", "vision/building_stream.py",
                    "vision/building_mosaic.py")
-EVALUATION_FILES = ("vision/building_local_reconstruction.py", "vision/building_object_competition.py", "vision/building_upgrade_geometry.py", "vision/building_upgrade_audit.py",
+EVALUATION_FILES = ("vision/building_local_stream.py", "vision/building_local_reconstruction.py", "vision/building_object_competition.py", "vision/building_upgrade_geometry.py", "vision/building_upgrade_audit.py",
                     "vision/building_risk_model.py",
                     "vision/building_urban_fusion.py", "vision/building_urban_metrics.py",
                     "vision/building_geo_export.py", "vision/building_outline.py",
