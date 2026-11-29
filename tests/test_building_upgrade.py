@@ -372,6 +372,20 @@ def test_plan_workers_second_pass_evaluation_and_cached_repeat(tmp_path, monkeyp
     changed = upgrade.main(args)
     assert changed["evaluation_sha256"] != report["evaluation_sha256"]
     assert len(calls) == original_calls
+    # The new oracle works on existing sealed scene caches without another
+    # model invocation, including the empty-background validation sample.
+    from scripts import building_candidate_study as candidate_study
+    args.plan=output/"plans"/(report["plan_sha256"]+".json")
+    args.quality=None
+    ds,rows,plan=upgrade.verify_plan(args)
+    candidate_study.evaluate(args,ds,rows,plan)
+    receipts=list((output/"candidate-studies").glob("*/report.json"))
+    assert len(receipts)==1
+    from vision.building_study_cache import read_sealed
+    diagnosis=read_sealed(receipts[0])
+    assert not diagnosis["raw_candidates_available"]
+    assert diagnosis["samples"][0]["resolved_oracle"]["thresholds"]["0.75"]["matched"]==1
+    assert len(calls)==original_calls
 
 
 def test_upgraded_sam_worker_passes_capacity_after_request_validation(tmp_path, monkeypatch):

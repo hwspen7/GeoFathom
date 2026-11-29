@@ -69,3 +69,19 @@ def test_quality_fit_geographic_holdout_and_ood_fallback():
         fit_quality([{**r,"split":"test"} for r in rows])
     with pytest.raises(ValueError):
         fit_quality(rows[:60])
+
+
+
+def test_sam_capture_retains_mask_with_no_polygon_and_original_scores():
+    import torch
+    from scripts.building_raw_candidate_adapter import capture_sam_instances
+    m=np.zeros((32,32),bool);m[3:29,3:29]=True;m[10:20,10:20]=False
+    class FakePred(dict):
+        def __len__(self):
+            return len(self["scores"])
+    pred=FakePred(scores=torch.tensor([.8,.05]),masks=torch.from_numpy(np.stack([m,m])),
+                  polygons=[None,None],mask_scores=torch.tensor([.7,.6]))
+    records=capture_sam_instances(pred,.1)
+    assert len(records)==1 and records[0]["rings"]==[]
+    assert np.array_equal(decode_mask(records[0]["mask_runs"],[32,32]),m)
+    assert records[0]["metadata"]["classification_score"]==pytest.approx(.8)

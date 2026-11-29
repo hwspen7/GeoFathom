@@ -196,6 +196,8 @@ def evaluate(a,ds,rows,p,*,raw=False):
         readers[name]=reader
     cache=PredictionCache(a.output/"cache"/"scenes")
     quality=read_sealed(a.quality) if a.quality else None
+    if quality is not None and quality.get("dataset")!=ds["fingerprint"]:
+        raise ValueError("Quality learner dataset identity differs.")
     if quality is not None and any(row["region"] in quality["regions"] for row in rows):
         raise ValueError("Learned quality evaluation requires regions not used in its fit.")
     result=[];training=[]
@@ -273,9 +275,11 @@ def evaluate(a,ds,rows,p,*,raw=False):
             scores[name]={"metrics":counts(pred,truth,eligible,gsd),
                           "complete75":urban_score(pred,truth,eligible,gsd,core_area_m2=core_area),
                           "complete50":urban_score(pred,truth,eligible,gsd,threshold=.5,core_area_m2=core_area)}
+        cut_ids=np.unique(truth[eligible&~ndi.binary_erosion(eligible,border_value=0)])
+        cut_ids=cut_ids[cut_ids>0]
         for i,c in enumerate(pool):
             w=window(c);m=mask(c)
-            if x[i,9] or m.sum()<9 or not eligible[w][m].all():continue
+            if x[i,9] or m.sum()<9 or not eligible[w][m].all() or np.isin(truth[w][m],cut_ids).any():continue
             training.append({"sample_id":row["id"],"region":row["region"],"split":row["split"],
                              "features":x[i].tolist(),"correct75":int(best[i]>=.75)})
         by_source={}
@@ -315,6 +319,7 @@ def evaluate(a,ds,rows,p,*,raw=False):
                     "Selection is experimental; reference labels are used only after prediction."]})
     dest=a.output/"candidate-studies"/report["sha256"]/"report.json"
     u.atomic_json(dest,report);print(json.dumps({"report":str(dest),"qualified":False}),flush=True)
+    return report
 
 
 def main(a):
