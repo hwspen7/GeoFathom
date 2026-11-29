@@ -277,3 +277,12 @@ changes the original evaluation. Region-held-out risk and routing are
 diagnostic, never deployment qualification. Per-scale predictions are
 sealed and reused after interruption. The original 419-image report and
 all model bundles remain unchanged.
+
+
+The pilot additionally compares the original eight risk features with sixteen
+identity-aware features, including agreement at three physical scales,
+approximate physical area, GSD availability, shape compactness, crop-edge
+and unknown-edge exposure. Both versions use the same region-held-out folds,
+the same native ID-level one-to-one correctness targets, and the same
+predicted objects. Reference unknown regions affect correctness eligibility,
+not inference features. These results are diagnostic, not deployment gates.

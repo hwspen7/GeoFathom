@@ -113,15 +113,16 @@ def structural_examples(ids,truth,probability,valid,precision,sam):
     return out
 
 
-def structural_calibration(rows,target="correct"):
+def structural_calibration(rows,target="correct",*,feature_names=None):
     """Regularized group-held-out logistic quality model, with same-fold baseline."""
     if any(r["split"]!="validation" for r in rows) or target not in ("correct","correct75"):
         raise ValueError("Structural risk calibration is validation only.")
     if not rows:
         return {"evaluated":False,"reason":"No complete three-model labeled evidence."}
+    feature_names=tuple(RISK_FEATURES if feature_names is None else feature_names)
     x=np.asarray([r["features"] for r in rows],float)
     y=np.asarray([r[target] for r in rows],float);groups=np.asarray([r["group"] for r in rows])
-    if x.shape!=(len(rows),len(RISK_FEATURES)) or not np.isfinite(x).all() or not np.isin(y,[0,1]).all():
+    if x.shape!=(len(rows),len(feature_names)) or not np.isfinite(x).all() or not np.isin(y,[0,1]).all():
         raise ValueError("Invalid structural risk evidence.")
     if len(set(groups))<4 or len(set(y))<2:
         return {"evaluated":False,"reason":"Insufficient groups or outcome classes."}
@@ -153,7 +154,7 @@ def structural_calibration(rows,target="correct"):
     from sklearn.metrics import roc_auc_score
     a,b=brier(baseline),brier(candidate)
     auc0=float(roc_auc_score(y,baseline));auc1=float(roc_auc_score(y,candidate))
-    return {"evaluated":True,"qualified":False,"features":list(RISK_FEATURES),"target":target,
+    return {"evaluated":True,"qualified":False,"features":list(feature_names),"target":target,
             "objects":len(rows),"groups":len(set(groups)),"baseline_group_macro_brier":a,
             "structural_group_macro_brier":b,"baseline_pooled_auc":auc0,"structural_pooled_auc":auc1,
             "development_improvement":bool(b<a and auc1>auc0),

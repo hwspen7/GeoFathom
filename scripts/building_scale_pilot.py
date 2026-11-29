@@ -30,7 +30,7 @@ SCALES={"native_graph":None,"gsd15":.15,"gsd30":.30}
 FILES=("scripts/building_scale_pilot.py","vision/building_scale_adaptive.py","vision/building_identity_metrics.py",
        "vision/building_stream_instances.py","vision/building_stream.py","vision/building_external.py",
        "scripts/building_external_predict.py","vision/building_pix2poly.py","vision/building_study.py",
-       "vision/building_object_risk.py","vision/building_router.py","scripts/building_urban_audit.py")
+       "vision/building_object_risk.py","vision/building_identity_risk.py","vision/building_router.py","scripts/building_urban_audit.py")
 
 
 def code_hash():
@@ -151,9 +151,10 @@ def infer(a):
                 if path.exists():
                     load_grid(path,p["sha256"],row,name,valid.shape,valid);continue
                 print(f"Scale {i+1}/{len(p['samples'])} {name}: {row['id']}",flush=True)
-                torch.manual_seed(731+i*10+j);np.random.seed(731+i*10+j)
                 if predict is None:
+                    torch.manual_seed(731);np.random.seed(731)
                     predict=pix2poly_loader(checkpoint,"cuda",p["pix_variant"],p["encoder_cache"])
+                torch.manual_seed(731+i*10+j);np.random.seed(731+i*10+j)
                 path.parent.mkdir(parents=True,exist_ok=True)
                 with TemporaryDirectory(prefix=".scale-",dir=path.parent) as temp:
                     stage=Path(temp)/"result";stage.mkdir()
@@ -200,7 +201,8 @@ def evaluate(a,dataset,models,readers,p):
         raise ValueError("Pilot evaluation inputs changed.")
     lookup={r["id"]:r for r in dataset["samples"] if r["split"]=="validation"}
     records={};audit=[];risk={};route=[]
-    from vision.building_object_risk import structural_examples,structural_calibration
+    from vision.building_object_risk import structural_calibration
+    from vision.building_identity_risk import identity_examples,FEATURES
     from vision.building_router import structure_features
     for i,item in enumerate(p["samples"]):
         row=lookup[item["sample_id"]];key=row["id"]
@@ -244,9 +246,11 @@ def evaluate(a,dataset,models,readers,p):
                 row_scores[name]=2*pixel*obj/(pixel+obj) if pixel+obj else 0.
             else:
                 row_scores[name]=1-m["confusion_matrix"][0][1]/max(1,m["classes"][0]["support"])
-        for name,precision in (("original",pix),("multiscale",multi)):
-            examples=structural_examples(fast,truth,prob,eligible,precision,sam)
-            risk.setdefault(name,[]).extend({**e,"group":row["region"],"split":"validation"} for e in examples)
+        examples=identity_examples(fast,truth,prob,v,eligible,(item["gsd_x_m"],item["gsd_y_m"]),
+                                   (pix,sam,native,scale15,scale30))
+        for name,n in (("original",8),("multiscale_physical",len(FEATURES))):
+            risk.setdefault(name,[]).extend({**e,"features":e["features"][:n],
+                "group":row["region"],"split":"validation"} for e in examples)
         with rasterio.open(row["paths"]["image"]) as src:
             rgb=np.moveaxis(src.read([1,2,3]),0,-1)
         gsd=item["gsd_x_m"]
@@ -256,15 +260,16 @@ def evaluate(a,dataset,models,readers,p):
         print(f"Evaluate {i+1}/{len(p['samples'])}: {key}",flush=True)
     results={name:{"all":summarize(rows),"regions":{r:summarize([v for v in rows if v["region"]==r])
                      for r in sorted({v["region"] for v in rows})}} for name,rows in records.items()}
-    calibration={name:{"iou50":structural_calibration(rows),"iou75":structural_calibration(rows,"correct75")}
-                 for name,rows in risk.items()}
+    calibration={name:{"iou50":structural_calibration(rows,feature_names=FEATURES[:len(rows[0]["features"])]),
+                       "iou75":structural_calibration(rows,"correct75",feature_names=FEATURES[:len(rows[0]["features"])])}
+                 if rows else {"evaluated":False,"reason":"No eligible object evidence."} for name,rows in risk.items()}
     report=sealed({"plan_sha256":p["sha256"],"qualification":"validation_only","test_evaluated":False,
         "model_promoted":False,"reference_integrity":audit,"candidates":results,
         "risk_region_held_out":calibration,"routing":routing_diagnostic(route),"records":records,
         "limits":["Pilot selection uses reference density; not independent holdout.",
                   "Resampling cannot recover image context outside native chip.",
                   "Legacy scoring and identity scoring are separate; no metric substitution.",
-                  "Risk calibration is diagnostic and retains legacy connected-component targets.",
+                  "Risk calibration uses ID-level targets and region-held-out fits; no deletion policy.",
                   "No automatic model promotion; confirm gains on complete validation and independent holdout."]})
     path=a.output/"report.json"
     with path.open("x",encoding="utf-8") as stream:

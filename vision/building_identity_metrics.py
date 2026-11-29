@@ -10,7 +10,7 @@ def compact(ids):
     return (inv.reshape(ids.shape)+(0 if values[0]==0 else 1)).astype(np.int32)
 
 
-def identity_score(pred,truth,valid,threshold=.5,*,minimum_pixels=1,complete_only=False):
+def identity_score(pred,truth,valid,threshold=.5,*,minimum_pixels=1,complete_only=False,return_matches=False):
     if (pred.shape!=truth.shape or pred.shape!=valid.shape or valid.dtype!=np.bool_
             or not 0<threshold<=1 or minimum_pixels<1 or any(not np.issubdtype(a.dtype,np.integer)
             or np.any(a<0) for a in (pred,truth))):
@@ -39,15 +39,17 @@ def identity_score(pred,truth,valid,threshold=.5,*,minimum_pixels=1,complete_onl
         matches=maximum_bipartite_matching(graph,perm_type="column")
         tp=int((matches>=0).sum())
         matched_ref=matches[matches>=0]
+        matched_pred=np.flatnonzero(matches>=0)
     else:
-        tp=0;matched_ref=np.array([],int)
+        tp=0;matched_ref=np.array([],int);matched_pred=np.array([],int)
     fp=len(ap)-tp;fn=len(bp)-tp
     groups={}
     for name,lo,hi in (("small",1,64),("medium",64,256),("large",256,np.inf)):
         ids=bp[(bc[bp]>=lo)&(bc[bp]<hi)]
         groups[name]={"reference_count":len(ids),"matched_reference":int(np.isin(matched_ref,ids).sum())}
     return {"tp":tp,"fp":fp,"fn":fn,"f1":2*tp/(2*tp+fp+fn) if tp+fp+fn else None,
-            "reference_truncated_ids":len(truncated),"size_breakdown":groups}
+            "reference_truncated_ids":len(truncated),"size_breakdown":groups,
+            **({"matched_prediction_ids":matched_pred.tolist()} if return_matches else {})}
 
 
 def reference_integrity(truth,valid):

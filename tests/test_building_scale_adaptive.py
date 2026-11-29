@@ -50,3 +50,18 @@ def test_fragmented_reference_identity_and_truncation():
 def test_empty_reference_undefined_f1():
     ids=np.zeros((32,32),np.int32);v=np.ones_like(ids,bool)
     assert identity_score(ids,ids,v)["f1"] is None
+
+
+def test_identity_risk_features_use_source_support_and_fragmented_reference():
+    from vision.building_identity_risk import identity_examples,FEATURES
+    pred=np.zeros((32,32),np.int32);pred[4:16,4:16]=1
+    truth=pred.copy();truth[9:11,4:16]=0
+    valid=np.ones(pred.shape,bool);eligible=valid.copy();eligible[9:11,4:16]=False
+    p=np.full(pred.shape,.8,np.float32)
+    result=identity_examples(pred,truth,p,valid,eligible,(.1,.1),(pred,)*5)
+    assert len(result)==1 and len(result[0]["features"])==len(FEATURES)
+    assert result[0]["correct"]==result[0]["correct75"]==1
+    assert np.allclose(result[0]["features"][6:11],1)
+    assert result[0]["features"][12]==1
+    missing=identity_examples(pred,truth,p,valid,eligible,(None,None),(pred,)*5)
+    assert missing[0]["features"][11:13]==[0.,0.]
