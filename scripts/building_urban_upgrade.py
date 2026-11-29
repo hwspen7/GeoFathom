@@ -33,6 +33,8 @@ from scripts.building_multiregion import reference_identity, find_weights, conda
 PILOT = ("residential-somerville", "dense-lowell-central", "industrial-devens",
          "hospital-longwood", "traditional-back-bay", "transport-logan",
          "sports-gillette", "background-worcester-park")
+ROI_SCOPES = {"smoke": ("hospital-longwood",),
+              "quick": ("hospital-longwood", "dense-lowell-central", "industrial-devens", "background-worcester-park")}
 INFERENCE_FILES = ("vision/building_upgrade_inference.py", "vision/building_upgrade_cache.py",
                    "vision/building_external.py", "vision/building_scale_adaptive.py",
                    "vision/building_stream_instances.py", "vision/building_stream.py",
@@ -95,7 +97,7 @@ def select_samples(rows, scope):
     by_id = {r["id"]: r for r in rows}
     if len(by_id) != len(rows):
         raise ValueError("Duplicate validation sample IDs.")
-    canonical = ["massgis2025-" + key for key in PILOT]
+    canonical = ["massgis2025-" + key for key in ROI_SCOPES.get(scope, PILOT)]
     if not set(canonical) <= set(by_id):
         missing = [key for key in canonical if key not in by_id]
         raise ValueError("Pilot requires the frozen Urban48 scene IDs; missing: " + ", ".join(missing))
@@ -118,6 +120,84 @@ def source_image(row):
     return rgb, valid, gsd
 
 
+def roi_window(shape, gsd, probability, valid, *, background=False):
+    """Fixed ~120m observed crop, chosen without reference labels.
+
+    Select from a fixed 3x3 lattice using semantic support only, or use
+    the center on an intended background site. No truth-driven selection.
+    """
+    if probability.shape != tuple(shape) or valid.shape != tuple(shape) or min(gsd) <= 0:
+        raise ValueError("Invalid ROI source fields.")
+    h = min(shape[0], 512, max(1, int(120 / gsd[1])))
+    w = min(shape[1], 512, max(1, int(120 / gsd[0])))
+    ys = sorted({0, (shape[0]-h)//2, shape[0]-h})
+    xs = sorted({0, (shape[1]-w)//2, shape[1]-w})
+    options = [(y,x,h,w) for y in ys for x in xs]
+    if background:
+        options = [((shape[0]-h)//2,(shape[1]-w)//2,h,w)]
+    def score(v):
+        y,x,h,w = v
+        observed = valid[y:y+h,x:x+w]
+        positive = probability[y:y+h,x:x+w] >= .65
+        return (float(observed.mean()) >= .95, float((positive & observed).mean()), float(observed.mean()))
+    chosen = max(options, key=score)
+    if not valid[roi_slice(chosen)].any():
+        raise ValueError("No observed pixels in diagnostic ROI.")
+    return list(chosen)
+
+
+def roi_slice(roi):
+    y,x,h,w = roi
+    return (slice(y,y+h),slice(x,x+w))
+
+
+def raster_window(row):
+    if "roi" not in row:
+        return None
+    y,x,h,w = row["roi"]
+    return rasterio.windows.Window(x,y,w,h)
+
+
+def selected_image(row):
+    rgb,valid,gsd = source_image(row)
+    if "roi" in row:
+        cut = roi_slice(row["roi"])
+        return rgb[cut],valid[cut],gsd
+    return rgb,valid,gsd
+
+
+def selected_fields(row, fields):
+    if "roi" not in row:
+        return fields
+    cut = roi_slice(row["roi"])
+    shape = fields["valid"].shape
+    return {k: v[cut] if isinstance(v,np.ndarray) and v.shape[:2] == shape else v
+            for k,v in fields.items()}
+
+
+def selected_instances(row, ids):
+    if "roi" not in row:
+        return ids
+    from skimage.measure import label
+    # A clipped object can contain disconnected visible fragments. Relabel
+    # these for candidate geometry only; reference IDs remain unchanged.
+    return label(ids[roi_slice(row["roi"])],background=0,connectivity=1).astype(np.int32)
+
+
+def vector_source(row, rgb, valid, directory):
+    if "roi" not in row:
+        return row["paths"]["image"]
+    path = directory/"roi-source.tif"
+    with rasterio.open(row["paths"]["image"]) as src:
+        profile = {"driver":"GTiff","count":3,"dtype":"uint8",
+                   "width":rgb.shape[1],"height":rgb.shape[0],"crs":src.crs,
+                   "transform":src.window_transform(raster_window(row))}
+    with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True):
+        with rasterio.open(path,"w",**profile) as dst:
+            dst.write(np.moveaxis(rgb,-1,0));dst.write_mask(valid.astype(np.uint8)*255)
+    return path
+
+
 def plan(a):
     ds = load_dataset(a.dataset)
     if ds["definition"]["provenance"].get("development_only") is not True:
@@ -130,26 +210,39 @@ def plan(a):
     if uni["model"] != models["unibuild"]:
         raise ValueError("Semantic bundle differs from the pinned checkpoint.")
     layouts = []
+    selected_rows = []
     for row in selected:
         with rasterio.open(row["paths"]["image"]) as src:
             shape, gsd = src.shape, ground_sampling(src)
         # Coarse context must fit unusually long roofs rather than using one
         # fixed pixel field of view for homes and airport terminals alike.
         from scipy import ndimage as ndi
-        probability = unibuild[row["id"]][0]["probability"]
+        fields = unibuild[row["id"]][0]
+        if a.scope in ROI_SCOPES:
+            row = {**row,"roi":roi_window(shape,gsd,fields["probability"],fields["valid"],
+                     background=row["id"].endswith("background-worcester-park"))}
+            shape = tuple(row["roi"][2:])
+            fields = selected_fields(row,fields)
+        selected_rows.append(row)
+        probability = fields["probability"]
         components, _ = ndi.label(probability >= .65)
         span = max((max((w[0].stop-w[0].start)*gsd[1], (w[1].stop-w[1].start)*gsd[0])
                     for w in ndi.find_objects(components) if w is not None), default=0.)
         context_target = min(3., max(a.context_gsd, span/180.))
         layouts.append({"id": row["id"], "region": row["region"],
+                        **({"roi":row["roi"]} if "roi" in row else {}),
                         "pix_detail": physical_plan(shape, gsd, a.detail_gsd, size=224, stride=168),
                         "pix_context": physical_plan(shape, gsd, context_target, size=224, stride=168),
                         "sam_detail": physical_plan(shape, gsd, a.detail_gsd,
                                                     size=a.sam_tile, stride=a.sam_tile*3//4)})
+    if a.scope in ROI_SCOPES:
+        total = sum(r[k]["tiles"] for r in layouts for k in ("pix_detail","pix_context","sam_detail"))
+        if total > (24 if a.scope=="smoke" else 96):
+            raise ValueError("Diagnostic ROI tile budget exceeded; use a coarser detail GSD.")
     configuration = {"detail_gsd_m": a.detail_gsd, "context_gsd_m": a.context_gsd,
                      "sam_tile": a.sam_tile, "sam_max_instances": a.sam_max_instances,
                      "sam_score_threshold": .1, "guided": a.guided,
-                     "second_pass": not a.no_second_pass, "risk_gsd_m": .20,
+                     "second_pass": not a.no_second_pass and a.scope not in ROI_SCOPES, "risk_gsd_m": .20,
                      "risk_max_regions": 8, "risk_pixel_fraction": .25}
     router = read_sealed(a.router) if getattr(a, "router", None) is not None else None
     if router is not None:
@@ -161,11 +254,11 @@ def plan(a):
                      "pix_variant": originals["pix2poly"][1].get("pix_variant") or "inria",
                      "router": router,
                      "semantic_bundle_sha256": uni["sha256"], "settings": configuration,
-                     "samples": layouts, "qualification": "validation_only",
+                     "samples": layouts, "qualification": "roi_diagnostic_only" if a.scope in ROI_SCOPES else "validation_only",
                      "test_evaluated": False, "model_promoted": False})
     path = a.output/"plans"/(result["sha256"]+".json")
     atomic_json(path, result)
-    return ds, selected, result, path
+    return ds, selected_rows, result, path
 
 
 def inference_identity(p, name):
@@ -191,6 +284,7 @@ def scene_identity(row, p, name, tag, *, routing_sha=None):
             target = item["pix_context"]["target_gsd_m"]
     size = settings["sam_tile"] if name == "sampolybuild" else 224
     return {"schema": "building-upgraded-scene-1", "image_sha256": row["image_sha256"],
+            **({"roi":row["roi"],"roi_contract":"physical-diagnostic-v1"} if "roi" in row else {}),
             "model": inference_identity(p, name), "target_gsd_m": target,
             "tile_size": size, "stride": size*3//4,
             "inference_sha256": hashes(INFERENCE_FILES), "guided": settings["guided"],
@@ -268,7 +362,19 @@ def verify_plan(a):
     if ds["fingerprint"] != p["dataset_fingerprint"] or p["schema"] != "geofathom-urban-upgrade-1":
         raise ValueError("Upgrade plan or dataset differs.")
     rows = {r["id"]: r for r in ds["samples"] if r["split"] == "validation"}
-    return ds, [rows[r["id"]] for r in p["samples"]], p
+    selected = []
+    for item in p["samples"]:
+        row = rows[item["id"]]
+        if p["scope"] in ROI_SCOPES:
+            y,x,h,w = item["roi"]
+            with rasterio.open(row["paths"]["image"]) as src:
+                if min(y,x)<0 or min(h,w)<1 or y+h>src.height or x+w>src.width:
+                    raise ValueError("ROI lies outside frozen source.")
+            row = {**row,"roi":item["roi"]}
+        elif "roi" in item:
+            raise ValueError("Full-scene plan cannot contain diagnostic crops.")
+        selected.append(row)
+    return ds, selected, p
 
 
 def prediction_health(ids, probability, valid):
@@ -306,8 +412,8 @@ def infer(a):
                 print(f"{a.model} {i+1}/{len(rows)} {row['id']} {tag}: cached", flush=True)
                 continue
             if rgb is None:
-                rgb, valid, gsd = source_image(row)
-                semantic = unibuild[row["id"]][0]
+                rgb, valid, gsd = selected_image(row)
+                semantic = selected_fields(row, unibuild[row["id"]][0])
                 if not np.array_equal(semantic["valid"], valid):
                     raise ValueError("Semantic and source observed support differ.")
             print(f"{a.model} {i+1}/{len(rows)} {row['id']} {tag}", flush=True)
@@ -359,8 +465,8 @@ def infer_risk(a):
         key = risk_identity(row, p)
         if routed.get(key) is not None:
             continue
-        rgb, valid, gsd = source_image(row)
-        semantic = unibuild[row["id"]][0]
+        rgb, valid, gsd = selected_image(row)
+        semantic = selected_fields(row, unibuild[row["id"]][0])
         pix = load_scene(scenes, row, p, "pix2poly", "detail")[0]
         sam = load_scene(scenes, row, p, "sampolybuild", "detail")[0]
         context = load_scene(scenes, row, p, "pix2poly", "context")[0] if p.get("router") else np.zeros_like(pix)
@@ -443,10 +549,10 @@ def evaluate(a, ds, rows, p):
             payload = saved[1]
         else:
             start = time.monotonic()
-            rgb, valid, gsd = source_image(row)
-            fields = readers["unibuild"][row["id"]][0]
-            pix_original = readers["pix2poly"][row["id"]][1]
-            sam_original = readers["sampolybuild"][row["id"]][1]
+            rgb, valid, gsd = selected_image(row)
+            fields = selected_fields(row, readers["unibuild"][row["id"]][0])
+            pix_original = selected_instances(row, readers["pix2poly"][row["id"]][1])
+            sam_original = selected_instances(row, readers["sampolybuild"][row["id"]][1])
             pix, pd = load_scene(scenes, row, p, "pix2poly", "detail")
             sam, sd = load_scene(scenes, row, p, "sampolybuild", "detail")
             context, cd = load_scene(scenes, row, p, "pix2poly", "context")
@@ -484,9 +590,9 @@ def evaluate(a, ds, rows, p):
             compute["risk_refined"] = compute["reconstructed"]+time.monotonic()-began
             candidates = dict(zip(names, (current, coverage, pix, sam, multiscale, rebuilt, risk_final)))
             with rasterio.open(row["paths"]["labels"]) as src:
-                eligible = valid & (src.read_masks(1) > 0)
+                eligible = valid & (src.read_masks(1,window=raster_window(row)) > 0)
             with rasterio.open(row["paths"]["instances"]) as src:
-                truth = src.read(1)
+                truth = src.read(1,window=raster_window(row))
             scores = {}
             for name, ids in candidates.items():
                 scores[name] = {"sample_id": row["id"], "region": row["region"], "group": row["group"],
@@ -517,14 +623,14 @@ def evaluate(a, ds, rows, p):
                     stage = Path(temp)/"result"
                     stage.mkdir()
                     diagnostic["vector_export"] = export_footprints(stage, risk_final, valid,
-                        row["paths"]["image"], probability=fields["probability"], outline_mode="orthogonal")
+                        vector_source(row,rgb,valid,Path(temp)), probability=fields["probability"], outline_mode="orthogonal")
                     if dest.exists():
                         # A vector export completed before a sample checkpoint.
                         import shutil
                         shutil.rmtree(dest)
                     stage.replace(dest)
             from vision.building_identity_metrics import reference_integrity
-            source_receipt = a.dataset.parent/"sites"/row["id"]/"receipt.json"
+            source_receipt = a.dataset.parent/"sites"/row["id"].removeprefix("massgis2025-")/"receipt.json"
             source_audit = read_sealed(source_receipt)["stats"] if source_receipt.is_file() else {}
             payload = {"records": scores, "risk": examples, "router_training": training, "diagnostics": diagnostic,
                        "audit": {"sample_id": row["id"], **alignment_diagnostic(fast, truth, eligible, gsd),
@@ -549,11 +655,17 @@ def evaluate(a, ds, rows, p):
         candidates[name] = {"all": summarize_urban(rr), "regions": regions, "macro": macro(regions)}
     screens = {name: compare(candidates[name], candidates["coverage_only"])
                for name in ("multiscale", "reconstructed", "risk_refined")}
+    if p["scope"] in ROI_SCOPES:
+        # Local, image-selected crops cannot pass full-scene development gates.
+        for screen in screens.values():
+            screen["development_screen_passed"] = False
+            screen["scope"] = "roi_diagnostic_only"
     report = sealed({"evaluation_sha256": identity["sha256"], "plan_sha256": p["sha256"],
                      "dataset_fingerprint": ds["fingerprint"],
                      "models": p["models"], "source_images": {r["id"]: r["image_sha256"] for r in rows},
                      "scope": p["scope"], "samples": len(rows), "core_area_m2": core,
-                     "qualification": "validation_only", "test_evaluated": False, "model_promoted": False,
+                     "qualification": p["qualification"], "test_evaluated": False, "model_promoted": False,
+                     **({"roi_windows":{r["id"]:r["roi"] for r in rows}} if p["scope"] in ROI_SCOPES else {}),
                      "candidates": candidates, "screens_vs_coverage_only": screens,
                      "risk": {k: structural_calibration(risk_examples, k, feature_names=FEATURES)
                               for k in ("correct", "correct75")},
@@ -604,7 +716,7 @@ def main(a):
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("action", choices=("plan", "all", "evaluate", "infer", "infer-risk"))
-    p.add_argument("--scope", choices=("pilot", "full"), default="pilot")
+    p.add_argument("--scope", choices=("smoke", "quick", "pilot", "full"), default="pilot")
     p.add_argument("--dataset", type=Path, default=ROOT/"data/building-urban48-development/dataset.json")
     p.add_argument("--results", type=Path, default=ROOT/"data/building-urban48-results")
     p.add_argument("--study", type=Path, default=ROOT/"data/building-qualification-20261128-144423")

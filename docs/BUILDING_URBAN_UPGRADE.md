@@ -113,3 +113,29 @@ python -m pytest -q tests/test_building_upgrade.py tests/test_building_external.
 Synthetic regression checks establish behavior and cache integrity. Actual
 pretrained model accuracy and GPU throughput require the pilot/full commands
 with the operator's existing imagery and checkpoints.
+
+
+## Bounded local diagnostics (Smoke / Quick)
+
+```powershell
+python scripts/building_urban_upgrade.py plan --scope smoke
+python scripts/building_urban48.py upgrade --scope smoke --authorized
+python scripts/building_urban_upgrade.py plan --scope quick
+python scripts/building_urban48.py upgrade --scope quick --authorized --vectors
+python scripts/building_urban_upgrade.py evaluate --scope quick --vectors
+```
+
+Smoke uses a local Longwood hospital crop; Quick adds Lowell dense, Devens
+industrial and Worcester background crops. Each crop covers up to 120 m
+per side and 512 native pixels per side. A fixed 3x3 candidate lattice and
+frozen UniBuild semantic support select positive-site crops without labels;
+the background crop is fixed at center. The plan records exact windows and
+caps the basic neural tile count at 24/96. Risk second-pass inference is
+disabled in these two diagnostic scopes. Raw tiles and scene crops have
+verified cache identities; Smoke's crop is reused in Quick. Pilot/Full
+continue unchanged. Cropped old model predictions are local baselines, not
+a claim of equivalent full-scene context. The original reference identities
+are preserved and clipped references remain subject to complete-only
+metrics. Reports are explicitly roi_diagnostic_only, never pass development
+screens or enter policy sweep/router fitting/independent acceptance. Actual
+wall time requires operator measurement.

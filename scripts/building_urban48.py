@@ -106,7 +106,7 @@ def run(a):
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("action",choices=("plan","prepare","study","large","all","upgrade"))
-    p.add_argument("--scope",choices=("pilot","full"),default="pilot",help="Incremental upgrade scope.")
+    p.add_argument("--scope",choices=("smoke","quick","pilot","full"),default="pilot",help="Incremental upgrade scope.")
     p.add_argument("--vectors",action="store_true",help="Export guarded footprints during incremental upgrade.")
     p.add_argument("--dataset",type=Path,default=ROOT/"data/building-urban48-development")
     p.add_argument("--results",type=Path,default=ROOT/"data/building-urban48-results")

@@ -407,6 +407,8 @@ def sweep(a):
     if ds["definition"]["provenance"].get("development_only") is not True:
         raise ValueError("Threshold sweeps require a development dataset.")
     plans = [read_sealed(p) for p in a.plans]
+    if any(p.get("qualification")!="validation_only" for p in plans):
+        raise ValueError("ROI diagnostics cannot select full-scene policies.")
     sample_ids = [s["id"] for s in plans[0]["samples"]]
     if any(p["dataset_fingerprint"] != ds["fingerprint"] or [s["id"] for s in p["samples"]] != sample_ids for p in plans):
         raise ValueError("Scale experiments must use identical frozen scenes and labels.")

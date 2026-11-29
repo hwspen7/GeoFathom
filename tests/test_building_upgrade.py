@@ -461,3 +461,37 @@ def test_active_risk_pass_caches_work_and_rejects_roi_truncated_building(tmp_pat
     previous = len(calls)
     upgrade.infer_risk(args)
     assert len(calls) == previous
+
+
+
+def test_bounded_diagnostic_scopes_and_native_roi():
+    from scripts.building_urban48_sources import SITES
+    from scripts.building_urban_upgrade import (select_samples, roi_window, roi_slice,
+        selected_fields, selected_instances, scene_identity, parser, ROI_SCOPES)
+    from vision.building_upgrade_inference import physical_plan
+    from vision.building_external import CATALOG
+    rows=[{"id":"massgis2025-"+s[0]} for s in SITES]
+    smoke=select_samples(rows,"smoke")
+    quick=select_samples(rows,"quick")
+    assert len(smoke)==1 and len(quick)==4 and quick[0]==smoke[0]
+    assert parser().parse_args(["all","--scope","smoke"]).scope=="smoke"
+    for gsd in ((.22,.22),(.44,.44),(.88,.88)):
+        v=np.ones((1024,1024),bool)
+        p=np.zeros(v.shape,np.float32)
+        p[700:,700:]=1
+        roi=roi_window(v.shape,gsd,p,v)
+        assert roi==roi_window(v.shape,gsd,p,v)
+        assert p[roi_slice(roi)].mean()>0
+        shape=roi[2:]
+        assert sum(physical_plan(shape,gsd,target,size=size,stride=stride)["tiles"]
+                   for target,size,stride in ((.3,224,168),(.6,224,168),(.3,1024,768)))<=24
+        row={**smoke[0],"roi":roi,"image_sha256":"image"}
+        fields=selected_fields(row,{"valid":v,"probability":p})
+        assert fields["valid"].shape==tuple(shape)
+        ids=selected_instances(row,p.astype(np.int32))
+        assert ids.shape==tuple(shape)
+        plan={"models":{"pix2poly":CATALOG["pix2poly"]},"settings":{"detail_gsd_m":.3,"sam_tile":1024,"guided":False}}
+        assert scene_identity(row,plan,"pix2poly","detail")!=scene_identity(
+            {"image_sha256":"image"},plan,"pix2poly","detail")
+    roi=roi_window(v.shape,(.44,.44),p,v,background=True)
+    assert roi[0]==(1024-roi[2])//2
