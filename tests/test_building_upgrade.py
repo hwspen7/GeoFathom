@@ -593,3 +593,19 @@ def test_native_scale_key_is_bound_to_selected_physical_plan():
        "settings":{"detail_gsd_m":.3,"context_gsd_m":.6,"sam_tile":1024,"guided":False,"pix_scale_policy":"native"},
        "samples":[{"id":"scene","pix_detail":{"target_gsd_m":.44}}]}
     assert scene_identity({"id":"scene","image_sha256":"image"},p,"pix2poly","detail")["target_gsd_m"]==.44
+
+
+
+def test_competition_quarantines_full_scene_proposal_without_losing_local_objects():
+    from vision.building_object_competition import compete
+    v=np.ones((100,100),bool)
+    old=np.zeros(v.shape,np.int32);old[10:30,10:30]=1
+    good=old.copy();good[60:80,60:80]=2
+    p=np.where(good>0,.95,.05).astype(np.float32)
+    rgb=np.zeros((*v.shape,3),np.uint8)
+    giant=np.ones_like(old)
+    result,d=compete(old,{"context":("pix",giant),"pix":("pix",good),"sam":("sam",good)},
+                    {"valid":v,"probability":p},rgb,(.4,.4))
+    assert d["input_rejections"]["context"]["near_full_scene_object"]==1
+    assert result.max()==2 and d["accepted"]["addition"]==1
+    assert np.array_equal(result>0,good>0)

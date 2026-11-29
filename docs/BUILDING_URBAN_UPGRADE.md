@@ -182,3 +182,37 @@ predictions, not by score; the original label IDs and ROI provenance are
 preserved. These intentionally reference-stratified diagnostics are never
 eligible for full-scene screening, policy selection or router training.
 The legacy profile preserves the original Longwood crop and cache.
+
+
+## Object-level competition and cache-only replay
+
+```powershell
+python scripts/building_urban_object_study.py --vectors
+```
+
+The entry point preflights all previously measured Smoke caches (Longwood
+0.30m and 0.44m, complete-reference and courtyard crops), then evaluates
+new policies without running any neural model. It prints one aggregate
+report path. Two Longwood scales are the same crop, not independent samples.
+
+The stable legacy coverage partition remains the incumbent. Complete local
+overlap components are compared by symmetric one-to-one assignment, strong
+semantic evidence, image edges and independent family agreement. Pix scales
+count once; SAM and UniBuild each count once. Unsupported splits/merges,
+cut/unknown objects, courtyard filling, excessive loss, oversized conflicts
+and near-tied incompatible proposals are rejected. The legacy reconstructed
+and guarded variants remain separate ablations. Object competition, boundary
+and courtyard results are scored independently; optional exports contain the
+object-courtyard diagnostic candidate, not a promoted default.
+
+To compare the two already cached scales on the same footprint, use
+`evaluate --plan PLAN --alternate-plan OTHER_PLAN`. For new development
+runs `--pix-scale-policy native` uses the source GSD for detail while
+context remains roof-extent-adaptive. This is an experimental scale policy,
+not a guarantee that native is optimal for every object. Existing fixed
+scale plans and raw neural cache identities are unchanged.
+
+The local candidate is intentionally conservative and bounded. Reference
+labels never enter object competition. Its surrogate scores are not
+calibrated accuracy. Full48 and independent geographic acceptance still
+require real measured evidence; no candidate is automatically promoted.

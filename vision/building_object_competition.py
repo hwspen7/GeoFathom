@@ -61,7 +61,7 @@ def evidence_score(ids, families, p, valid, gradient):
             "family_agreement":votes,"semantic":semantic,"boundary":boundary}
 
 
-def overlap_components(arrays, *, max_nodes=64):
+def overlap_components(arrays):
     """Every overlapping object participates; no low-overlap ownership leak."""
     parent={}
     def find(x):
@@ -87,10 +87,11 @@ def overlap_components(arrays, *, max_nodes=64):
     return sorted(groups.values(),key=lambda nodes:min(nodes))
 
 
-def clean_candidates(ids,p,valid,gsd,*,allow_partial=False):
+def clean_candidates(ids,p,valid,gsd):
     """Remove only strongly contradicted proposals; never modify incumbent."""
     out=ids.copy()
     reject=Counter()
+    observed=max(1,int(valid.sum()))
     for j,w in enumerate(ndi.find_objects(ids),1):
         if w is None:
             continue
@@ -98,6 +99,8 @@ def clean_candidates(ids,p,valid,gsd,*,allow_partial=False):
         n=int(m.sum())
         if n<9:
             reason="tiny"
+        elif n>=.90*observed and float((p[w][m]<=.25).mean())>=.10:
+            reason="near_full_scene_object"
         elif float(p[w][m].mean())<.35 or float((p[w][m]<=.25).mean())>.60:
             reason="semantic_contradiction"
         elif topology(m)[0]!=1:
@@ -138,7 +141,7 @@ def compete(incumbent, views, fields, rgb, gsd, *, margin=.035,
     next_id=int(result.max())+1
     rejected=Counter();accepted=Counter();source_counts=Counter()
     diagnostics=[]
-    groups=overlap_components(arrays,max_nodes=max_nodes)
+    groups=overlap_components(arrays)
     for nodes in groups:
         if len(nodes)>max_nodes:
             rejected["component_budget"]+=1;continue
@@ -172,13 +175,13 @@ def compete(incumbent, views, fields, rgb, gsd, *, margin=.035,
                 rejected["collision"]+=1;continue
             if ((oldmask|nm)&cut_edge[w]).any():
                 rejected["cut_or_unknown"]+=1;continue
-            if (nm&hole_mask(oldmask)).any():
+            if (nm&hole_mask(oldmask)).any() or any((nm&hole_mask(old==i)).any() for i in range(1,int(old.max())+1)):
                 rejected["existing_hole"]+=1;continue
             if oldmask.any():
                 if local_iou(oldmask,nm)<.55 or (oldmask&~nm).sum()>.18*oldmask.sum():
                     rejected["foreground_loss"]+=1;continue
                 # Never erase an incumbent object entirely without identity evidence.
-                if any(not np.any((old==i)&nm) for i in range(1,int(old.max())+1)):
+                if any(((old==i)&nm).sum()<.70*(old==i).sum() for i in range(1,int(old.max())+1)):
                     rejected["lost_incumbent"]+=1;continue
             if any(topology(new==j)[0]!=1 for j in range(1,int(new.max())+1)):
                 rejected["disconnected"]+=1;continue
@@ -248,9 +251,14 @@ def refine_objects(ids,views,fields,rgb,gsd):
             rejected+=1;continue
         result[full][old]=0;result[full][new]=j;accepted+=1
     # Only one view per independent family may vote on a shadow-like hole.
-    family={}
+    from .building_upgrade_geometry import model_health
+    family={};scores={}
     for _,(name,source) in views.items():
-        family.setdefault(name,source)
+        cleaned,_=clean_candidates(source,p,v,gsd)
+        health=model_health(cleaned,p,v)
+        score=health["evidence_score"]
+        if health["usable"] and score is not None and score>scores.get(name,-1.):
+            family[name]=cleaned;scores[name]=score
     court,cd=recover_courtyards(result,p,v,rgb,gsd,evidence=tuple(family.values()))
     return result,court,{"boundary":{"proposed":bd,"accepted_objects":accepted,"rejected_objects":rejected},
                          "courtyards":cd,"independent_families":list(family)}

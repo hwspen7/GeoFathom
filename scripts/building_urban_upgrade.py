@@ -637,8 +637,8 @@ def evaluate(a, ds, rows, p):
                 or alt["semantic_bundle_sha256"]!=p["semantic_bundle_sha256"]
                 or [(x["id"],x.get("roi")) for x in alt["samples"]]!=[(x["id"],x.get("roi")) for x in p["samples"]]):
             raise ValueError("Alternate scale plan must match frozen source, ROI and model identities.")
-    if len(alternatives)>3:
-        raise ValueError("At most three alternate scale plans.")
+    if len(alternatives)>3 or len({alt["sha256"] for alt in alternatives})!=len(alternatives):
+        raise ValueError("At most three distinct alternate scale plans.")
     core = ds["definition"]["provenance"]["core_area_m2"]
     identity = sealed({"plan_sha256": p["sha256"], "original_bundles": models,
                        "inference_sha256": hashes(INFERENCE_FILES),
@@ -722,6 +722,9 @@ def evaluate(a, ds, rows, p):
                 views["sam_risk"]=("sam",extra[0])
             objects,object_diag=timed("object_competition",lambda:compete(coverage,views,fields,rgb,gsd))
             boundary,court,refine_diag=timed("object_courtyard",lambda:refine_objects(objects,views,fields,rgb,gsd))
+            compute["object_courtyard"]+=compute["object_competition"]
+            # Combined boundary/courtyard wall time is recorded together, not fabricated for the boundary ablation.
+            diagnostic["object_refinement_seconds_combined"]=compute["object_courtyard"]-compute["object_competition"]
             diagnostic["object_competition"]=object_diag
             diagnostic["object_refinement"]=refine_diag
             candidates = dict(zip(names, (current, coverage, pix, sam, context, multiscale, rebuilt, risk_final, guarded,
@@ -886,6 +889,7 @@ def parser():
 
 if __name__ == "__main__":
     args = parser().parse_args()
+    args.alternate_plan=[p.resolve() for p in args.alternate_plan]
     for key in ("dataset", "results", "study", "data", "output", "plan", "router"):
         if getattr(args, key) is not None:
             setattr(args, key, getattr(args, key).resolve())
