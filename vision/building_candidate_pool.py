@@ -249,7 +249,7 @@ def features(pool,p,valid,rgb,gsd):
     return np.asarray(rows,dtype=float).reshape(-1,len(FEATURES))
 
 
-def select_candidates(pool,x,valid,*,quality=None,minimum_pixels=9):
+def select_candidates(pool,x,valid,*,quality=None,minimum_pixels=9,trace=False):
     """Whole masks, no residual fragments. Experimental selection, no labels."""
     from .building_candidate_quality import predict_quality
     validate_pool(pool,valid.shape)
@@ -257,13 +257,13 @@ def select_candidates(pool,x,valid,*,quality=None,minimum_pixels=9):
         raise ValueError("Candidate feature layout differs.")
     raw=.40*x[:,1]+.45*x[:,7]+.10*x[:,4]+.05*np.where(x[:,6]>0,x[:,5],.5)
     scores=raw if quality is None else predict_quality(quality,x,raw)
-    ids=np.zeros(valid.shape,np.int32);reject=Counter();selected=[];eligible=[]
+    ids=np.zeros(valid.shape,np.int32);reject=Counter();selected=[];eligible=[];dispositions={}
     for i in range(len(pool)):
         c=pool[i];w=window(c);m=mask(c);n=int(m.sum())
         if n<minimum_pixels or x[i,1]<.35 or x[i,2]>.6:
-            reject["weak_or_tiny"]+=1;continue
+            reject["weak_or_tiny"]+=1;dispositions[i]="weak_or_tiny";continue
         if (m&~valid[w]).any() or topology(m)[0]!=1:
-            reject["unknown_or_disconnected"]+=1;continue
+            reject["unknown_or_disconnected"]+=1;dispositions[i]="unknown_or_disconnected";continue
         eligible.append(i)
     chosen,optimization=optimize_conflicts(pool,eligible,scores)
     reject["whole_object_conflict"]+=len(eligible)-len(chosen)
@@ -272,7 +272,18 @@ def select_candidates(pool,x,valid,*,quality=None,minimum_pixels=9):
         if (ids[w][m]>0).any():raise ValueError("Conflict optimizer returned overlapping masks.")
         ids[w][m]=len(selected)+1
         selected.append({"candidate_index":i,"source":c["source"],"score":float(scores[i])})
-    return ids,{"selected":selected,"rejected":dict(reject),"learned":quality is not None,"optimization":optimization,"qualified":False}
+    detail=[]
+    if trace:
+        accepted=set(chosen)
+        for i,c in enumerate(pool):
+            reason=dispositions.get(i,"selected" if i in accepted else "whole_object_conflict")
+            blocking=[]
+            if reason=="whole_object_conflict":
+                blocking=[j for j in chosen if pair_iou(c,pool[j])>0]
+            detail.append({"candidate_index":i,"reason":reason,"score":float(scores[i]),
+                           "blocking_candidates":blocking})
+    return ids,{"selected":selected,"rejected":dict(reject),"learned":quality is not None,"optimization":optimization,
+                **({"dispositions":detail} if trace else {}),"qualified":False}
 
 
 

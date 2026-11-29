@@ -28,7 +28,7 @@ RAW_FILES=("scripts/building_raw_candidate_adapter.py",
            "scripts/building_raw_sam_worker.py",
            "scripts/building_external_predict.py","vision/building_pix2poly.py",
            "vision/building_scale_adaptive.py")
-EVAL_FILES=("vision/building_candidate_pool.py","vision/building_candidate_quality.py",
+EVAL_FILES=("vision/building_accuracy.py","vision/building_candidate_pool.py","vision/building_candidate_quality.py",
             "vision/building_upgrade_audit.py","vision/building_urban_metrics.py",
             "scripts/building_candidate_study.py")
 
@@ -200,6 +200,7 @@ def evaluate(a,ds,rows,p,*,raw=False):
         raise ValueError("Quality learner dataset identity differs.")
     if quality is not None and any(row["region"] in quality["regions"] for row in rows):
         raise ValueError("Learned quality evaluation requires regions not used in its fit.")
+    accuracy=getattr(a,"accuracy",False)
     result=[];training=[]
     raw_jobs={}
     if raw:
@@ -233,8 +234,8 @@ def evaluate(a,ds,rows,p,*,raw=False):
                     clipped=clip_candidate(c,core,v)
                     if clipped:pool.append(clipped)
         x=features(pool,q,v,rgb,gsd)
-        ids,selection=select_candidates(pool,x,v,quality=quality)
-        halo_ids=None;halo_selection=None
+        ids,selection=select_candidates(pool,x,v,quality=quality,trace=accuracy)
+        halo_ids=None;halo_selection=None;expanded_ids=None;expanded_selection=None;expanded_pool=None;expansion=None
         if raw:
             extent,core=selection_context
             rgb_h,v_h,gsd_h,actual,actual_core=context(row,a.halo)
@@ -250,8 +251,26 @@ def evaluate(a,ds,rows,p,*,raw=False):
             fast_h=separate_components(v_h&(fields_h["probability"]>=.5),np.maximum(fields_h["probability"],0),seed_distance=6,graph=True).astype(np.int32)
             halo_pool.extend(from_ids(fast_h,"semantic","halo_semantic"))
             hx=features(halo_pool,fields_h["probability"],v_h,rgb_h,gsd_h)
-            whole,halo_selection=select_candidates(halo_pool,hx,v_h,quality=quality)
+            whole,halo_selection=select_candidates(halo_pool,hx,v_h,quality=quality,trace=accuracy)
             halo_ids=u.selected_instances({"roi":core},whole)
+            if accuracy:
+                from vision.building_accuracy import expand_candidates
+                generated,expansion=expand_candidates(halo_pool,fields_h["probability"],v_h,rgb_h,gsd_h)
+                combined=halo_pool+generated
+                ex=features(combined,fields_h["probability"],v_h,rgb_h,gsd_h)
+                pred,expanded_selection=select_candidates(combined,ex,v_h,quality=quality,trace=True)
+                expanded_ids=u.selected_instances({"roi":core},pred)
+                expanded_pool=[];index_map={}
+                for i,c in enumerate(combined):
+                    clipped=clip_candidate(c,core,v)
+                    if clipped:
+                        index_map[i]=len(expanded_pool);expanded_pool.append(clipped)
+                def remap(items):
+                    return [{**d,"candidate_index":index_map[d["candidate_index"]],
+                             **({"blocking_candidates":[index_map[j] for j in d.get("blocking_candidates",[]) if j in index_map]} if "blocking_candidates" in d else {})}
+                            for d in items if d["candidate_index"] in index_map]
+                expanded_selection={**expanded_selection,"selected":remap(expanded_selection["selected"]),
+                                    "dispositions":remap(expanded_selection["dispositions"])}
         with rasterio.open(row["paths"]["labels"]) as src:
             eligible=v&(src.read_masks(1,window=u.raster_window(row))>0)
         with rasterio.open(row["paths"]["instances"]) as src:
@@ -268,9 +287,24 @@ def evaluate(a,ds,rows,p,*,raw=False):
         audit["source_dates"]=stats.get("source_dates")
         audit["source_types"]=stats.get("source_types")
         audit["manual_temporal_and_footprint_review_required"]=True
+        accuracy_details=None
+        if accuracy:
+            from vision.building_accuracy import grid_contract,registration_audit,reference_trace
+            with rasterio.open(row["paths"]["image"]) as image,rasterio.open(row["paths"]["labels"]) as labels,rasterio.open(row["paths"]["instances"]) as instances:
+                roi=row.get("roi",[0,0,*v.shape])
+                grid=grid_contract(image,labels,instances,roi)
+                transform=image.transform*rasterio.Affine.translation(roi[1],roi[0])
+                alignment=registration_audit([(name,pred) for _,name,pred in views],truth,eligible,transform,image.crs)
+            accuracy_details={"grid":grid,"registration":alignment,
+                              "candidate_trace":reference_trace(pool,truth,eligible,gsd,selection,minimum_area=core_area)}
+            if expanded_pool is not None:
+                ex_oracle,_=oracle(expanded_pool,truth,eligible,gsd,core_area_m2=core_area)
+                accuracy_details.update({"expanded_oracle":ex_oracle,"expansion":expansion,
+                    "expanded_trace":reference_trace(expanded_pool,truth,eligible,gsd,expanded_selection,minimum_area=core_area)})
         scores={}
         evaluation_views=[("coverage_only",base),("candidate_selection",ids)]
         if halo_ids is not None:evaluation_views.append(("halo_candidate_selection",halo_ids))
+        if expanded_ids is not None:evaluation_views.append(("expanded_halo_selection",expanded_ids))
         for name,pred in evaluation_views:
             scores[name]={"metrics":counts(pred,truth,eligible,gsd),
                           "complete75":urban_score(pred,truth,eligible,gsd,core_area_m2=core_area),
@@ -294,21 +328,37 @@ def evaluate(a,ds,rows,p,*,raw=False):
         from PIL import Image
         from vision.building_object_competition import instance_edges
         audit_identity=canonical_sha({"plan":p["sha256"],"sample":row["id"],"raw_receipts":raw_receipts,
-                                      "implementation":u.hashes(EVAL_FILES),"quality":quality["sha256"] if quality else None})
+                                      "implementation":u.hashes(EVAL_FILES),"quality":quality["sha256"] if quality else None,"accuracy":accuracy})
         audit_dir=a.output/"candidate-audits"/audit_identity
         audit_dir.mkdir(parents=True,exist_ok=True)
         Image.fromarray(rgb).save(audit_dir/"rgb.png")
         overlay=rgb.copy();overlay[instance_edges(np.where(eligible,truth,0))]=[255,80,30]
         overlay[instance_edges(ids)&eligible]=[40,230,255]
         Image.fromarray(overlay).save(audit_dir/"reference-vs-candidate.png")
-        audit["artifacts"]={name:file_sha256(audit_dir/name) for name in ("rgb.png","reference-vs-candidate.png")}
+        names=["rgb.png","reference-vs-candidate.png"]
+        if accuracy:
+            from PIL import ImageDraw
+            annotated=Image.fromarray(overlay).resize((rgb.shape[1]*3,rgb.shape[0]*3),Image.Resampling.NEAREST)
+            draw=ImageDraw.Draw(annotated)
+            for item in accuracy_details["candidate_trace"]:
+                yy,xx=np.where(truth==item["reference_id"])
+                if len(yy):draw.text((int(xx.mean()*3),int(yy.mean()*3)),str(item["reference_id"]),fill="yellow",stroke_width=1,stroke_fill="black")
+            annotated.save(audit_dir/"reference-ids.png");names.append("reference-ids.png")
+            if expanded_ids is not None:
+                overlay2=rgb.copy();overlay2[instance_edges(np.where(eligible,truth,0))]=[255,80,30]
+                overlay2[instance_edges(expanded_ids)&eligible]=[40,230,255]
+                Image.fromarray(overlay2).save(audit_dir/"expanded-halo.png");names.append("expanded-halo.png")
+        audit["artifacts"]={name:file_sha256(audit_dir/name) for name in names}
         audit["artifact_directory"]=str(audit_dir)
         result.append({"sample":row["id"],"raw_receipts":raw_receipts,"resolved_oracle":before,
                        "raw_only_oracle":raw_only,"oracle_by_source":by_source,"halo_selection":halo_selection,
-                       "available_oracle":after,"scores":scores,"selection":selection,"reference_audit":audit})
+                       "available_oracle":after,"scores":scores,"selection":selection,"reference_audit":audit,
+                       **({"accuracy":accuracy_details} if accuracy else {})})
         print(json.dumps({"sample":row["id"],"resolved_oracle75":before["thresholds"]["0.75"],
                           "available_oracle75":after["thresholds"]["0.75"],
-                          "courtyard_oracle75":sum(r["courtyard_oracle75"] for r in after["references"])}),flush=True)
+                          "courtyard_oracle75":sum(r["courtyard_oracle75"] for r in after["references"]),
+                          **({"expanded_oracle75":accuracy_details["expanded_oracle"]["thresholds"]["0.75"],
+                              "expansion":expansion} if accuracy and expanded_pool is not None else {})}),flush=True)
     report=sealed({"schema":"candidate-study-1","dataset":ds["fingerprint"],"plan":p["sha256"],
                    "implementation":u.hashes(EVAL_FILES),"raw_candidates_available":raw,
                    "quality_sha256":quality["sha256"] if quality else None,"samples":result,"training":training,
@@ -376,6 +426,7 @@ if __name__=="__main__":
     p.add_argument("--model",choices=("pix2poly","sampolybuild"),default="pix2poly")
     p.add_argument("--halo",type=int,default=96);p.add_argument("--max-tiles",type=int,default=64)
     p.add_argument("--authorized",action="store_true")
+    p.add_argument("--accuracy",action="store_true",help="Extended registration, per-candidate trace and image-only proposal expansion.")
     a=p.parse_args()
     if not 0<=a.halo<=256 or not 1<=a.max_tiles<=512:raise ValueError("Invalid explicit diagnostic budget.")
     for k in ("dataset","results","study","data","output","plan","quality"):
