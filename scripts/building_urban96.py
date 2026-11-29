@@ -93,14 +93,16 @@ def plan96(a):
     return result
 
 
-def run_large(a):
+def run_large(a,*,large_scenes=LARGE_SCENES,core_area_m2=20):
     ds,cov=verify_data(SimpleNamespace(dataset=a.dataset/"dataset.json"))
     plan=read_sealed(a.dataset/"plan.json")
     metadata=plan["sources"]
-    large=[large_window(w,LARGE_SCENES[w["id"]],metadata) for w in plan["windows"] if w["id"] in LARGE_SCENES]
+    if ds["definition"]["provenance"]["core_area_m2"]!=core_area_m2:
+        raise ValueError("Large-scene core threshold differs.")
+    large=[large_window(w,large_scenes[w["id"]],metadata) for w in plan["windows"] if w["id"] in large_scenes]
     root=a.results/"large-stream";root.mkdir(parents=True,exist_ok=True)
     identity=sealed({"dataset_fingerprint":ds["fingerprint"],"coverage_sha256":cov["sha256"],
-        "windows":large,"models":{n:reference_identity(a.study,n)[0] for n in ("unibuild","pix2poly")},
+        "windows":large,"core_area_m2":core_area_m2,"models":{n:reference_identity(a.study,n)[0] for n in ("unibuild","pix2poly")},
         "code_sha256":canonical_sha({str(p.relative_to(ROOT)).replace("\\","/"):file_sha256(p) for p in
           [Path(__file__),ROOT/"scripts/building_stream.py",ROOT/"scripts/building_urban20_data.py",
            ROOT/"scripts/building_urban96_large_eval.py",
@@ -171,15 +173,15 @@ def run_large(a):
         else:
             print("Bandwise large-scene scoring "+w["id"],flush=True)
             metrics=evaluate_large(src/"image.tif",dest/"unibuild"/"probability.tif",
-                dest/"pix2poly"/"instances.tif",json.loads(ref_path.read_text(encoding="utf-8")))
+                dest/"pix2poly"/"instances.tif",json.loads(ref_path.read_text(encoding="utf-8")),core_area_m2=core_area_m2)
             accuracy=sealed({"identity":accuracy_identity,"metrics":metrics})
             with TemporaryDirectory(prefix=".score-",dir=dest) as temp:
                 stage=Path(temp)/"accuracy.json";write(stage,accuracy);stage.replace(accuracy_path)
         receipts.append({"scene":w["id"],"size":w["size"],"source_receipt":r["sha256"],"models":result,
                          "accuracy_sha256":accuracy["sha256"],"accuracy":accuracy["metrics"]})
     report=sealed({"plan_sha256":identity["sha256"],"scenes":receipts,
-        "qualification":"operator_local_streaming_only","test_evaluated":False,
-        "limits":["Separate from urban96 accuracy evaluation.",
+        "qualification":"operator_local_streaming_only","core_area_m2":core_area_m2,"test_evaluated":False,
+        "limits":["Separate from standard urban accuracy evaluation.",
                   "UniBuild semantic and Pix2Poly global instances only; no large-scene SAM or fused accuracy claims.",
                   "Bandwise evaluation uses the same frozen public reference polygons, not independent surveyed truth."]})
     if (root/"report.json").exists():

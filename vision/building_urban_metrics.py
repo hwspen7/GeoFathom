@@ -15,9 +15,24 @@ URBAN20_BINS=(("under10",0,10),("10_20",10,20),("20_30",20,30),("30_100",30,100)
                ("over10000",10000,np.inf))
 
 
+URBAN15_BINS=(("under15",0,15),("15_30",15,30),("30_100",30,100),
+              ("100_500",100,500),("500_2000",500,2000),("2000_10000",2000,10000),
+              ("over10000",10000,np.inf))
+
+
+def area_bins(core_area_m2):
+    if core_area_m2==15:
+        return URBAN15_BINS
+    if core_area_m2==20:
+        return URBAN20_BINS
+    if core_area_m2==30:
+        return BINS
+    raise ValueError("Unsupported core area.")
+
+
 def urban_score(pred,truth,valid,gsd,*,threshold=.75,complete_only=True,core_area_m2=30):
     if (pred.shape!=truth.shape or valid.shape!=truth.shape or valid.dtype!=np.bool_
-            or not 0<threshold<=1 or core_area_m2 not in (20,30) or any(not np.issubdtype(x.dtype,np.integer) or np.any(x<0) for x in (pred,truth))):
+            or not 0<threshold<=1 or core_area_m2 not in (15,20,30) or any(not np.issubdtype(x.dtype,np.integer) or np.any(x<0) for x in (pred,truth))):
         raise ValueError("Invalid urban evaluation.")
     if None not in gsd and (not np.isfinite(gsd).all() or min(gsd)<=0):
         raise ValueError("Invalid physical resolution.")
@@ -50,7 +65,7 @@ def urban_score(pred,truth,valid,gsd,*,threshold=.75,complete_only=True,core_are
     matched=match[match>=0];core_tp=int(np.isin(matched,core).sum())
     sizes={}
     if known:
-        for name,lo,hi in (URBAN20_BINS if core_area_m2==20 else BINS):
+        for name,lo,hi in area_bins(core_area_m2):
             ids=eligible[(area[eligible]>=lo)&(area[eligible]<hi)]
             sizes[name]={"reference":len(ids),"matched":int(np.isin(matched,ids).sum())}
     else:

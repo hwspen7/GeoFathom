@@ -18,14 +18,14 @@ from imagery.store import file_sha256
 from scripts.building_urban20_data import labels_from_features
 from scripts.building_urban_audit import ground_sampling
 from vision.building_study_cache import sealed
-from vision.building_urban_metrics import URBAN20_BINS
+from vision.building_urban_metrics import area_bins
 
 
 def f1(tp,fp,fn):
     return 2*tp/(2*tp+fp+fn) if tp+fp+fn else None
 
 
-def score_counts(pred,ref,intersections,clipped,area,*,threshold=.75,complete=False):
+def score_counts(pred,ref,intersections,clipped,area,*,threshold=.75,complete=False,core_area_m2=20):
     if not np.isfinite(area) or area<=0 or not 0<threshold<=1:
         raise ValueError("Invalid large-scene area or threshold.")
     ap=sorted(i for i,n in pred.items() if i>0 and n>=9)
@@ -48,11 +48,11 @@ def score_counts(pred,ref,intersections,clipped,area,*,threshold=.75,complete=Fa
     else:
         pairs={}
     fp=[i for i in ap if i not in pairs and ignored[i]<.5*pred[i]]
-    matched=set(pairs.values());core=[j for j in bp if ref[j]*area>=20]
+    matched=set(pairs.values());core=[j for j in bp if ref[j]*area>=core_area_m2]
     tp=len(matched);nfp=len(fp);fn=len(bp)-tp
-    core_tp=sum(j in matched for j in core);core_fp=sum(pred[i]*area>=20 for i in fp)
+    core_tp=sum(j in matched for j in core);core_fp=sum(pred[i]*area>=core_area_m2 for i in fp)
     bins={}
-    for name,lo,hi in URBAN20_BINS:
+    for name,lo,hi in area_bins(core_area_m2):
         selected=[j for j in bp if lo<=ref[j]*area<hi]
         n=len(selected);m=sum(j in matched for j in selected)
         bins[name]={"reference":n,"matched":m,"recall":m/n if n else None}
@@ -68,7 +68,7 @@ def add_counts(counter,values):
     counter.update({int(i):int(k) for i,k in zip(ids,n)})
 
 
-def evaluate(source,probability,instances,features,*,band_rows=256):
+def evaluate(source,probability,instances,features,*,band_rows=256,core_area_m2=20):
     """Compute full-scene semantic and instance metrics from native bands."""
     if not 32<=band_rows<=512:
         raise ValueError("Unsupported evaluation band height.")
@@ -114,7 +114,7 @@ def evaluate(source,probability,instances,features,*,band_rows=256):
                 pixels[name].update({"tp":int((foreground&target).sum()),"fp":int((foreground&~target).sum()),
                                       "fn":int((~foreground&target).sum())})
     result={name:{**dict(c),"f1":f1(c["tp"],c["fp"],c["fn"])} for name,c in pixels.items()}
-    objects={k:score_counts(pred,ref,intersections,clipped,gsd[0]*gsd[1],threshold=t,complete=c)
+    objects={k:score_counts(pred,ref,intersections,clipped,gsd[0]*gsd[1],threshold=t,complete=c,core_area_m2=core_area_m2)
              for k,t,c in (("all50",.5,False),("all75",.75,False),("complete50",.5,True),("complete75",.75,True))}
     return {"known_pixels":known,"gsd_m":list(gsd),"reference_ids":len(ref),
             "reference_edge_or_unknown_ids":len(clipped),"pixel":result,"pix2poly_objects":objects,

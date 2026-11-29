@@ -6,15 +6,15 @@ from .building_identity_metrics import compact
 from .building_urban_fusion import hole_mask,topology
 
 
-def corroborated_core_recovery(base,sam,pix,fast,fields,gsd,*,support=.85,agreement=.45):
-    """Add a whole observed >=20m² candidate only with two-family evidence.
+def corroborated_core_recovery(base,sam,pix,fast,fields,gsd,*,support=.85,agreement=.45,core_area_m2=20):
+    """Add a whole observed core-area candidate only with two-family evidence.
 
     Existing geometry and ownership are immutable. Semantic support does not
     imply calibrated confidence. Small incumbent objects remain unchanged.
     Unknown GSD falls back to no new area-specific additions.
     """
     v,p=validate_fields([base,sam,pix,fast],fields)
-    if len(gsd)!=2 or not .5<=support<=1 or not .3<=agreement<=1:
+    if core_area_m2 not in (15,20,30) or len(gsd)!=2 or not .5<=support<=1 or not .3<=agreement<=1:
         raise ValueError("Invalid core recovery settings.")
     if None in gsd:
         return base.copy(),{"added":0,"unknown_gsd":True}
@@ -30,7 +30,7 @@ def corroborated_core_recovery(base,sam,pix,fast,fields,gsd,*,support=.85,agreem
             if w is None:
                 continue
             m=b[w]==j;area=m.sum()*gsd[0]*gsd[1]
-            if area<20 or agree[j]<agreement or p[w][m].mean()<support:
+            if area<core_area_m2 or agree[j]<agreement or p[w][m].mean()<support:
                 continue
             if np.any(m&(protected[w]|edge[w])) or topology(m)[0]!=1:
                 continue

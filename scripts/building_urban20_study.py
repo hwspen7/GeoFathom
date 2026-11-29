@@ -46,7 +46,7 @@ def verify_data(a):
     cov=read_sealed(a.dataset.parent/"coverage.json");plan=read_sealed(a.dataset.parent/"plan.json")
     provenance=ds["definition"]["provenance"]
     if (cov["dataset_fingerprint"]!=ds["fingerprint"] or cov["plan_sha256"]!=plan["sha256"]
-            or provenance.get("development_only") is not True or provenance.get("core_area_m2")!=20
+            or provenance.get("development_only") is not True or provenance.get("core_area_m2") not in (15,20)
             or provenance.get("source_plan_sha256")!=plan["sha256"]
             or not cov["coverage_screen_passed"] or not all(cov["checks"].values())):
         raise ValueError("Urban dataset failed the pre-inference coverage screen. Inspect coverage.json before GPU work.")
@@ -84,6 +84,9 @@ def compare(a,b):
 
 
 def evaluate(a,ds,coverage):
+    core=ds["definition"]["provenance"]["core_area_m2"]
+    if coverage.get("core_area_m2",20)!=core:
+        raise ValueError("Coverage core threshold differs.")
     readers={};models={}
     for n in MODELS:
         actual,m,r=read_bundle(a.results/n,ds,lazy=True)
@@ -94,9 +97,9 @@ def evaluate(a,ds,coverage):
     rows=[r for r in ds["samples"] if r["split"]=="validation"]
     identity=sealed({"schema":"geofathom-urban20-study-1","dataset_fingerprint":ds["fingerprint"],
         "coverage_sha256":coverage["sha256"],"bundles":models,"code_sha256":code_hash(),
-        "policies":list(NAMES),"core_area_m2":20,"sample_ids":[r["id"] for r in rows],
+        "policies":list(NAMES),"core_area_m2":core,"sample_ids":[r["id"] for r in rows],
         "test_evaluated":False,"qualification":"validation_only"})
-    out=a.results/"urban20-study";out.mkdir(parents=True,exist_ok=True)
+    out=a.results/f"urban{core}-study";out.mkdir(parents=True,exist_ok=True)
     path=out/"plan.json"
     if path.exists():
         if read_sealed(path)!=identity:
@@ -144,12 +147,12 @@ def evaluate(a,ds,coverage):
                 add(n,lambda source=source:recover_coverage(candidates[source][0],fast,uni,gsd),
                     candidates[source][1]+(candidates["fast"][1] if source=="current" else 0))
             for n,source in (("core_evidence","current"),("core_evidence_graph","selective_graph")):
-                add(n,lambda source=source:corroborated_core_recovery(candidates[source][0],sam,pix,fast,uni,gsd),
+                add(n,lambda source=source:corroborated_core_recovery(candidates[source][0],sam,pix,fast,uni,gsd,core_area_m2=core),
                     candidates[source][1]+(candidates["fast"][1] if source=="current" else 0))
             records={}
             for n,(ids,elapsed) in candidates.items():
                 metrics=counts(ids,truth,eligible,gsd)
-                urban={k:urban_score(ids,truth,eligible,gsd,threshold=t,complete_only=c,core_area_m2=20)
+                urban={k:urban_score(ids,truth,eligible,gsd,threshold=t,complete_only=c,core_area_m2=core)
                        for k,t,c in (("complete50",.5,True),("complete75",.75,True),
                                      ("visible50",.5,False),("visible75",.75,False))}
                 records[n]={"sample_id":key,"region":row["region"],"group":row["group"],
@@ -185,7 +188,7 @@ def evaluate(a,ds,coverage):
         "candidates":results,"screens":screens,"risk":calibration,
         "sample_receipts":{p.name:read_sealed(p)["sha256"] for p in sorted(work.glob("*.json"))},
         "limitations":["MassGIS public roofprint references are mixed-vintage and AI-assisted, not independent surveyed truth.",
-            "All urban labels remain included in full-scale metrics. The >=20m2 complete subset is the primary development metric.",
+            f"All urban labels remain included in full-scale metrics. The >={core}m2 complete subset is the primary development metric.",
             "Intended scene labels are not independently verified; five Massachusetts metro areas do not establish global generalization.",
             "No automatic model promotion or test evaluation."]})
     write_json(out/"report.json",report)

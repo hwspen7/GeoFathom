@@ -35,7 +35,7 @@ from vision.building_dataset import canonical_sha,load_dataset,freeze_dataset
 from vision.building_study_cache import sealed,read_sealed
 from scripts.building_urban_audit import ground_sampling
 from scripts.building_urban20_sources import SITES,IMAGERY,LABELS,IMAGERY_INFO,LABEL_INFO
-from vision.building_urban_metrics import URBAN20_BINS
+from vision.building_urban_metrics import URBAN20_BINS,area_bins
 from vision.building_urban_fusion import topology
 
 LIMIT=32*1024**2
@@ -229,12 +229,12 @@ def labels_from_features(features,valid,t):
         "source_dates":dict(source_dates),"native_id_to_source_objectid":source_ids}
 
 
-def inventory(ids,eligible,gsd):
+def inventory(ids,eligible,gsd,*,core_area_m2=20):
     ref,n=np.unique(ids[ids>0],return_counts=True)
     edge=eligible&~ndi.binary_erosion(eligible,border_value=0)
     clipped=np.unique(ids[edge]);complete=~np.isin(ref,clipped)
     area=n*gsd[0]*gsd[1];bins={}
-    for name,lo,hi in URBAN20_BINS:
+    for name,lo,hi in area_bins(core_area_m2):
         match=(area>=lo)&(area<hi)
         bins[name]={"visible":int(match.sum()),"complete":int((match&complete).sum())}
     windows=ndi.find_objects(ids);courtyards=0;large_courtyards=0
@@ -242,9 +242,9 @@ def inventory(ids,eligible,gsd):
         m=ids[windows[j-1]]==j
         if topology(m)[1]:
             courtyards+=1
-            if m.sum()*gsd[0]*gsd[1]>=20:
+            if m.sum()*gsd[0]*gsd[1]>=core_area_m2:
                 large_courtyards+=1
-    return {"area_bins":bins,"core_complete":int(((area>=20)&complete).sum()),
+    return {"area_bins":bins,"core_complete":int(((area>=core_area_m2)&complete).sum()),
             "reference_ids":len(ref),"complete_ids":int(complete.sum()),
             "complete_courtyard_buildings":courtyards,"core_complete_courtyard_buildings":large_courtyards,
             "foreground_fraction":float((ids>0).sum()/max(1,eligible.sum())),
@@ -265,7 +265,7 @@ def review_sheet(rgb,ids,eligible,path):
     canvas.save(path,quality=91)
 
 
-def build_site(w,stage,cache):
+def build_site(w,stage,cache,*,core_area_m2=20):
     from rasterio.transform import Affine
     t=Affine(*w["transform"]);size=w["size"]
     rgb,valid,tile_hashes=download_image(w,cache)
@@ -283,7 +283,7 @@ def build_site(w,stage,cache):
             dst.write(ids,1)
     with rasterio.open(stage/"image.tif") as src:
         gsd=ground_sampling(src)
-    stats.update(inventory(ids,eligible,gsd));stats["gsd_m"]=list(gsd)
+    stats.update(inventory(ids,eligible,gsd,core_area_m2=core_area_m2));stats["gsd_m"]=list(gsd)
     review_sheet(rgb,ids,eligible,stage/"review.jpg")
     return {"window":w,"tile_hashes":tile_hashes,"stats":stats,
         "files":{p.name:file_sha256(p) for p in stage.iterdir()}}
@@ -324,7 +324,8 @@ def screening(receipts):
             "checks":checks,"coverage_screen_passed":all(checks.values())}
 
 
-def prepare(a,*,sites_spec=SITES,screen=screening,extra_plan=None):
+def prepare(a,*,sites_spec=SITES,screen=screening,extra_plan=None,core_area_m2=20):
+    area_bins(core_area_m2)
     if not a.authorized:
         raise ValueError("Review source usage conditions before --authorized.")
     old=load_dataset(a.development)
@@ -332,7 +333,8 @@ def prepare(a,*,sites_spec=SITES,screen=screening,extra_plan=None):
         ds=load_dataset(a.output/"dataset.json");r=read_sealed(a.output/"coverage.json")
         frozen=read_sealed(a.output/"plan.json")
         if (frozen["old_dataset"]!=old["fingerprint"] or frozen.get("extra_plan")!=extra_plan
-                or r["plan_sha256"]!=frozen["sha256"] or r["dataset_fingerprint"]!=ds["fingerprint"]):
+                or r["plan_sha256"]!=frozen["sha256"] or r["dataset_fingerprint"]!=ds["fingerprint"]
+                or ds["definition"]["provenance"]["core_area_m2"]!=core_area_m2):
             raise ValueError("Completed urban dataset identity differs.")
         expected=[window_for(site,frozen["sources"]) for site in sites_spec]
         if frozen["windows"]!=expected:
@@ -367,7 +369,7 @@ def prepare(a,*,sites_spec=SITES,screen=screening,extra_plan=None):
             print(f"Acquire urban scene {i+1}/{len(windows)}: {w['id']}",flush=True)
             with TemporaryDirectory(prefix=".site-",dir=sites) as temp:
                 stage=Path(temp)/"result";stage.mkdir()
-                r=sealed({"plan_sha256":plan["sha256"],**build_site(w,stage,cache)})
+                r=sealed({"plan_sha256":plan["sha256"],**build_site(w,stage,cache,core_area_m2=core_area_m2)})
                 write(stage/"receipt.json",r);stage.replace(dest)
         receipts.append(verify_site(dest,plan["sha256"],w))
         print(f"Verified {w['id']}: {receipts[-1]['stats']['core_complete']} complete core references",flush=True)
@@ -397,12 +399,12 @@ def prepare(a,*,sites_spec=SITES,screen=screening,extra_plan=None):
             rows.append(new)
         p=freeze_dataset(stage,rows,provenance={"development_only":True,"qualified_holdout":False,
             "replaces_validation_of":old["fingerprint"],"source_plan_sha256":plan["sha256"],
-            "core_area_m2":20,"training_overlap_review":"unknown",
+            "core_area_m2":core_area_m2,"training_overlap_review":"unknown",
             "reference_status":"public roofprints, mixed vintages and AI-assisted updates; operator visual review required",
             "source_metadata":metadata,"scene_receipts":{r["window"]["id"]:r["sha256"] for r in receipts},
             "coverage_screen_passed":coverage["coverage_screen_passed"]})
         ds=load_dataset(p)
-        result=sealed({"plan_sha256":plan["sha256"],"dataset_fingerprint":ds["fingerprint"],
+        result=sealed({"core_area_m2":core_area_m2,"plan_sha256":plan["sha256"],"dataset_fingerprint":ds["fingerprint"],
             "counts":ds["counts"],"regions":ds["regions"],**coverage,"sites":[{"window":r["window"],"stats":r["stats"]} for r in receipts],
             "qualification":"development_only","test_predictions_evaluated":False,
             "limitations":["Intended scene categories are not confirmed land-use labels.",
