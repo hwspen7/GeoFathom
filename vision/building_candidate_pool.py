@@ -74,7 +74,7 @@ def validate_pool(pool,shape):
         total+=h*w
         if total>MAX_MASK_PIXELS:
             raise ValueError("Candidate mask budget exceeded.")
-        if c["family"] not in ("pix","sam","semantic","baseline"):
+        if c["family"] not in ("pix","sam","semantic","baseline","lora"):
             raise ValueError("Unknown model family.")
         if not mask(c).any():
             raise ValueError("Empty candidate.")
