@@ -15,15 +15,16 @@ from scipy import ndimage as ndi
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from vision.building_dataset import load_dataset
-from vision.building_holdout import source_audit,check_development_isolation
+from vision.building_holdout import source_audit,check_development_isolation,check_prospective_isolation
 from vision.building_study_cache import sealed
 from scripts.building_urban_audit import ground_sampling
 from vision.building_urban_metrics import BINS
 
 
-def run(development,dataset,audit,output):
+def run(development,dataset,audit,output,*,exclude=()):
     dev=load_dataset(development);ds=load_dataset(dataset)
     check_development_isolation(ds,dev)
+    prospective=check_prospective_isolation(ds,[dev,*[load_dataset(p) for p in exclude]]) if exclude else None
     provenance=source_audit(ds,json.loads(Path(audit).read_text(encoding="utf-8")))
     regions={}
     for row in ds["samples"]:
@@ -61,7 +62,7 @@ def run(development,dataset,audit,output):
             "at_least_100_complete_core_objects_per_region":all(r["core_complete_reference"]>=100 for r in regions.values()),
             "operator_reviewed_training_disjoint":provenance["status"]=="operator_reviewed_disjoint_not_independently_verified"}
     result=sealed({"dataset_fingerprint":ds["fingerprint"],"development_fingerprint":dev["fingerprint"],
-        "provenance":provenance,"regions":regions,"planning_checks":checks,
+        "provenance":provenance,"regions":regions,"planning_checks":checks,"prospective_isolation":prospective,
         "planning_screen_passed":all(checks.values()),"qualified_holdout":False,"test_predictions_evaluated":False,
         "limitations":["Counts only; source representativeness, acquisition dates and label completeness require independent review.",
         "Planning thresholds are engineering targets, not statistical confidence guarantees.",
@@ -75,4 +76,5 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("development","dataset","audit","output"):
         p.add_argument("--"+name,type=Path,required=True)
-    a=p.parse_args();run(a.development,a.dataset,a.audit,a.output)
+    p.add_argument("--exclude",type=Path,action="append",default=[],help="Previously exposed research manifest; excludes all splits, including prior test.")
+    a=p.parse_args();run(a.development,a.dataset,a.audit,a.output,exclude=a.exclude)

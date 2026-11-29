@@ -104,3 +104,25 @@ def check_model(protocol,identity,settings):
     model=protocol["models"][identity["name"]]
     if model["identity"]!=identity or model["runtime"]!=runtime_settings(settings):
         raise ValueError("Holdout model/runtime differs from the frozen protocol.")
+
+
+def check_prospective_isolation(dataset,used_datasets):
+    """All rows of prior research manifests are already exposed, including tests.
+
+    This is a conservative identity check, not a geographic proof against
+    aliases, undetected overlapping acquisitions or foundation pretraining.
+    """
+    test=[r for r in dataset["samples"] if r["split"]=="test"]
+    if not test or not used_datasets:raise ValueError("Require prospective test rows and prior research manifests.")
+    def hashes(rows):
+        return {r[k] for r in rows for k in ("image_sha256","source_image_sha256") if r.get(k)}
+    for used in used_datasets:
+        previous=used["samples"]
+        for key in ("region","group"):
+            a={str(r[key]).strip().casefold() for r in test}
+            b={str(r[key]).strip().casefold() for r in previous}
+            if a&b:raise ValueError("Prospective test repeats previously exposed "+key+": "+", ".join(sorted(a&b)))
+        if hashes(test)&hashes(previous):raise ValueError("Prospective test repeats previously exposed imagery.")
+    return {"prior_fingerprints":[x["fingerprint"] for x in used_datasets],
+            "all_prior_splits_excluded":True,"identity_checks_passed":True,
+            "physical_nonoverlap_independently_verified":False}

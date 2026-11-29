@@ -17,6 +17,7 @@ POLICY={"thresholds":[.35,.5,.65],"minimum_pixels":9,"small_area_m2":[15.,100.],
 
 
 def evidence(uni,lora,valid):
+    if valid.ndim!=2 or valid.dtype!=np.bool_:raise ValueError("Expected boolean native support.")
     for p in (uni,lora):
         if p.shape!=valid.shape or not np.isfinite(p[valid]).all() or np.any((p[valid]<0)|(p[valid]>1)):
             raise ValueError("Invalid semantic evidence on native support.")
@@ -49,6 +50,7 @@ def proposals(base,uni,lora,valid,gsd):
     """
     q=lora["probability"];fused,delta=evidence(uni,q,valid)
     if min(gsd)<=0 or not np.isfinite(gsd).all():raise ValueError("Known positive native GSD required.")
+    if valid.size>1_048_576:raise ValueError("Proposal experiment exceeds native ROI budget.")
     boundary=lora["boundary"];distance=lora["distance"]
     if any(a.shape!=valid.shape or not np.isfinite(a[valid]).all() for a in (boundary,distance)):
         raise ValueError("Invalid LoRA auxiliary heads.")

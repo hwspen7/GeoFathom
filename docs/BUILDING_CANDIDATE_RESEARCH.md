@@ -120,3 +120,54 @@ requires its original minimum training support. No weights are automatically
 downloaded, trained, installed or promoted. Operator review is attestation,
 not an independent certification; the existing disjoint holdout protocol is
 still required and does not automatically qualify this experimental pipeline.
+
+
+## Incremental four-model development experiment
+
+Use the exact existing Urban48 ROI plan and halo. This workflow never
+runs Pix2Poly, SAMPolyBuild or UniBuild. It requires their existing sealed
+raw pools and original bundle receipts; missing cache entries stop before
+LoRA inference. The installed LoRA must match the frozen learning-study
+selection manifest (not a promoted production model).
+
+```powershell
+$plan = "data/building-urban48-upgrade/plans/7891f480da4d2f4cf8ae982a26f364c3c4c79ed92bf48c80db8dd3b570f36301.json"
+python scripts/building_four_model_study.py plan --plan $plan
+python scripts/building_four_model_study.py all --plan $plan --authorized
+```
+
+Use the previous plan's exact path and `--halo`/ `--small-pass` if those
+were changed during raw capture. The default 64 LoRA core-tile budget is
+explicit; flips imply multiple actual forward passes. Only new LoRA native
+ROI predictions are cached, binding source hash, extent, model/manifest,
+ONNX runtime and inference code. The old raw adapter identity is unchanged.
+Repeat `evaluate` to recompute geometry/metrics without neural inference.
+
+Five matched ablations: original selector, new selector without LoRA,
+dual semantic evidence without new proposals, LoRA dense independent
+connected/adaptive and native small-object candidates, and bounded
+topology-preserving overlap repair. Compare the same old full halo pool,
+core and eligible references in all cases. Oracle comparisons keep all
+unselected proposals and report per-reference IoU gains; they are relaxed
+ceilings, not production recall. The actual selected masks never overlap.
+Small candidates are admitted with corroboration and no old-union
+coverage veto. No interpolation creates new detail. The overlap repair
+only offers alternatives removing at most 4% of an outer edge while
+preserving components and the exact hole mask. It never replaces original
+candidates or removes holes. All fixed scoring parameters remain
+development hypotheses; no ground-truth features enter selection.
+
+Reports include pooled pixel and object counts, complete/core F1,
+physical-size recall, semantic/instance boundaries, courtyard preservation,
+per-reference complementarity, original raw receipt IDs and new LoRA
+cache IDs. This first experiment is bounded ROI only; passing it does
+not qualify a model or prove independent cross-region gain.
+
+For a future prospective holdout use
+`scripts/building_urban_holdout_audit.py` with the Urban48 development
+manifest and repeat `--exclude` for every previously exposed corpus,
+including building-training-expanded (its Kitsap/Tyrol test is now
+exposed) and multiregion development. The new identity screen excludes
+all splits of those manifests. Independent source/date, licensing,
+physical nonoverlap, and actual label-completeness review remain required.
+Do not evaluate or tune on the old test again to manufacture a pass.
