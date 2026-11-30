@@ -525,8 +525,8 @@ def test_live_planning_benchmark_oracle_distinguishes_correctness_and_outages():
     context=ResearchContext(area=region())
     def response(steps):
         return {"status":"requires_approval","plan_sha256":"a"*64,"plan":{"title":"Fixture","steps":steps}}
-    assert score(cases["area_zh"],200,response([{"id":"a","tool":"measure"}]),context)["passed"]
-    assert not score(cases["area_zh"],200,response([{"id":"a","tool":"measure"},{"id":"b","tool":"topology_qa"}]),context)["passed"]
+    assert score(cases["area_en_alt"],200,response([{"id":"a","tool":"measure"}]),context)["passed"]
+    assert not score(cases["area_en_alt"],200,response([{"id":"a","tool":"measure"},{"id":"b","tool":"topology_qa"}]),context)["passed"]
     assert score(cases["missing_dem"],422,{"detail":"Unavailable tool inputs: terrain_summary: dem"},context)["passed"]
     assert not score(cases["missing_dem"],502,{"detail":"Unavailable tool inputs"},context)["passed"]
     assert not score(cases["missing_dem"],422,{"detail":"Not a GIS plan error"},context)["passed"]
