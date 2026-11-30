@@ -76,6 +76,8 @@ def assess(project,run):
     from jobs.queue import get_job
     document=report(project,run)
     if document["status"] not in TERMINAL:raise ValueError("Finish the analysis before assessing its findings.")
+    from .research_experiments import recognize,evaluate
+    family=recognize(document["plan"]);experiment_evidence={}
     plans={s["id"]:s for s in document["plan"]["steps"]};findings=[];unresolved=[];predictors=[]
     for section in document["sections"]:
         sid=section["step"];tool=section["tool"]
@@ -86,6 +88,17 @@ def assess(project,run):
         evidence=verify_result(Step.model_validate(plans[sid]),document["context"],job)
         if evidence["output_sha256"]!=section["output_sha256"] or evidence["metrics"]!=section["metrics"] or evidence["limitations"]!=section["limitations"]:
             raise ValueError("Analysis assessment evidence differs from verified results.")
+        if family:
+            from .research_tools import payload_for
+            step=Step.model_validate(plans[sid])
+            expected_kind,expected_payload=payload_for(step,document["context"],{})
+            submitted=job["payload"].get("_research_receipt",{})
+            clean={k:v for k,v in job["payload"].items() if k!="_research_receipt"}
+            if (job["kind"]!=expected_kind or canonical_hash(clean)!=canonical_hash(expected_payload) or
+                    submitted.get("run_id")!=run or submitted.get("plan_sha256")!=document["plan_sha256"]):
+                raise ValueError("Experiment execution identity differs from the approved protocol.")
+            experiment_evidence[sid]={"status":"completed","result":job["result"],
+                                      "metrics":evidence["metrics"],"output_sha256":evidence["output_sha256"]}
         metrics=evidence["metrics"];kind,statement,next_action=finding(tool,metrics)
         if tool=="terrain_optical_association":predictors.append({"step":sid,"params":plans[sid]["params"],"metrics":metrics,"result":job["result"],"output_sha256":evidence["output_sha256"]})
         keys=[k for k in PRIMARY.get(tool,tuple(sorted(metrics))[:3]) if k in metrics]
@@ -106,5 +119,6 @@ def assess(project,run):
         if any(x["tool"]=="terrain_optical_association" for x in unresolved):
             result["adaptive_comparison"]={"status":"incomplete","preferred_step":None,"candidates":[],"reason":"A planned predictor did not complete verification; no preference issued.","qualification":"No independent accuracy claim."}
         else:result["adaptive_comparison"]=compare_predictors(predictors)
+    if family:result["controlled_experiment"]=evaluate(family,experiment_evidence)
     result["assessment_sha256"]=canonical_hash(result)
     return result
