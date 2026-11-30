@@ -320,6 +320,14 @@ def action(project_id:str,run_id:str,action:Literal["advance","cancel","retry"],
     except (StorageError,ValueError) as error:
         raise _fail(error) from error
 
+@router.get("/runs/{run_id}/assessment")
+def copilot_assessment(project_id:str,run_id:str,request:Request,
+                       token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_assessment import assess
+    try:return assess(project_id,run_id)
+    except (StorageError,ValueError,KeyError,TypeError,OverflowError) as error:raise _fail(error) from error
+
 @router.get("/runs/{run_id}/evidence/{step_id}")
 def step_evidence(project_id:str,run_id:str,step_id:str,request:Request,
                   token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):

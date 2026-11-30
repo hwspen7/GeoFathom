@@ -1981,3 +1981,33 @@ def test_guided_readiness_validates_optical_roles_and_actual_asset(client,tmp_pa
     offsite=raster(tmp_path,"guided-offsite",np.zeros((1,64,64),np.float32),x_offset=1000)
     ctx=ResearchContext.model_validate({"area":region(),"dem_id":offsite,"dem_meters_confirmed":True})
     assert readiness(pid,ctx,"hydrology_research")["status"]=="incompatible_inputs"
+
+
+def test_copilot_assessment_distinguishes_execution_from_accuracy(client,tmp_path):
+    pid=project(client);add_feature(client,pid,region(10,10,20,20),"test polygon")
+    _,run=approve(client,pid,{"area":region()},"vector_review")
+    done=drive(client,pid,run["id"]);assert done["status"]=="completed"
+    endpoint=root(pid)+"/runs/"+run["id"]+"/assessment"
+    result=get(client,endpoint);report=get(client,root(pid)+"/runs/"+run["id"]+"/report")
+    assert result["accuracy_status"]=="not_independently_established"
+    assert result["completed_steps"]==result["planned_steps"]==4
+    assert result["report_sha256"]==report["report_sha256"]
+    assert canonical_hash({k:v for k,v in result.items() if k!="assessment_sha256"})==result["assessment_sha256"]
+    for finding in result["findings"]:
+        original=next(s for s in report["sections"] if s["step"]==finding["step"])
+        assert finding["output_sha256"]==original["output_sha256"]
+        assert all(f["value"]==original["metrics"][f["metric"]] for f in finding["facts"])
+    assert client.get(endpoint).status_code==403
+    from storage.database import _connect
+    with _connect() as conn:
+        row=conn.execute("UPDATE gis_job_results SET content=? WHERE job_id=?",("{}",done["steps"]["area"]["job_id"]))
+        assert row.rowcount==1
+    assert client.get(endpoint,headers=TOKEN).status_code==422
+
+
+@pytest.mark.parametrize("skill,phrase",[(.1,"improves"),(0.,"does not improve"),(-.2,"does not improve")])
+def test_copilot_predictive_skill_is_not_accuracy(skill,phrase):
+    from intelligence.research_assessment import finding
+    kind,statement,next_action=finding("terrain_optical_association",{"cv_skill":skill})
+    assert kind=="predictive_comparison" and phrase in statement
+    assert "causation" in next_action and "separate geographic region" in next_action

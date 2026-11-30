@@ -202,3 +202,11 @@ The operator must select the recommendation, create a fresh sealed proposal
 and approve execution. Advanced free-form planning remains available.
 A recommendation is not measured intent accuracy; live held-out intent tests
 are required before reporting accuracy. No fallback to an unrelated task.
+
+
+Completed runs now have a deterministic /runs/{id}/assessment endpoint and
+overview panel. Each finding rechecks its actual job receipt, result hash,
+metrics and limitations. Findings distinguish descriptive quantities,
+numerical sensitivity, predictive baseline comparisons and reference
+comparisons. Failed or skipped steps remain unresolved; a successful
+execution is never displayed as independently validated accuracy.

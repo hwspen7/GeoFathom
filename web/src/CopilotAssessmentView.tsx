@@ -1,0 +1,20 @@
+import {useEffect,useState} from 'react';
+import {researchAssessment,type CopilotAssessment} from './api';
+export default function CopilotAssessmentView({projectId,token,runId,status,onInspect}:{projectId:string;token:string;runId:string;status:string;onInspect:(step:string)=>void}){
+ const [data,setData]=useState<CopilotAssessment|null>(null),[error,setError]=useState('');
+ useEffect(()=>{let disposed=false;setData(null);setError('');researchAssessment(projectId,token,runId).then(v=>{if(!disposed)setData(v);}).catch(e=>{if(!disposed)setError(e instanceof Error?e.message:String(e));});return()=>{disposed=true;};},[projectId,token,runId,status]);
+ return <section className="research-step" aria-label="Scientific analysis findings">
+ <strong>Analysis findings</strong>
+ {error&&<p role="alert">{error}</p>}
+ {!data&&!error&&<p>Verifying analysis evidence…</p>}
+ {data&&<><p>{data.completed_steps}/{data.planned_steps} completed analyses · {data.execution_status}</p>
+ <p>Independent accuracy: {data.accuracy_status.replaceAll('_',' ')}</p>
+ {data.criteria.map(h=><p key={h.id}>{h.statement} — {h.status.replaceAll('_',' ')}</p>)}
+ {data.unresolved.length>0&&<p>Unresolved: {data.unresolved.map(x=>x.step+' ('+x.status+')').join(', ')}</p>}
+ {data.findings.map(f=><details key={f.step}><summary>{f.step.replaceAll('_',' ')} · {f.kind.replaceAll('_',' ')}</summary>
+ <p>{f.statement}</p><dl>{f.facts.map(x=><div key={x.metric}><dt>{x.metric.replaceAll('_',' ')}</dt><dd>{x.value.toLocaleString(undefined,{maximumFractionDigits:6})}</dd></div>)}</dl>
+ {f.limitations.map((l,j)=><p key={j}>{l}</p>)}<p><strong>Next:</strong> {f.next_action}</p>
+ <button type="button" onClick={()=>onInspect(f.step)}>Inspect evidence</button></details>)}
+ <p>{data.qualification}</p></>}
+ </section>;
+}

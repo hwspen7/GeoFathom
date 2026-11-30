@@ -1,6 +1,7 @@
 import {useEffect,useState,useRef} from 'react';
 import {createPortal} from 'react-dom';
 import ResearchEvidenceView from './ResearchEvidenceView';
+import CopilotAssessmentView from './CopilotAssessmentView';
 import {recommendResearchWorkflow,type CopilotIntent,listResearchClouds,uploadResearchCloud,type ResearchCloud,proposeRevision,approveRevision,type RevisionProposal,type RevisionReceipt,reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,type ResearchHoldoutResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
 
 interface Props {
@@ -117,6 +118,7 @@ export default function ResearchAgentPanel(p:Props){
     <progress max={1} value={run.progress} aria-label="Research progress"/>
     <div className="research-metrics"><div><small>Completed</small><strong>{Object.values(run.steps).filter(s=>s.status==='completed').length}/{run.plan.steps.length}</strong></div><div><small>Failed / blocked</small><strong>{Object.values(run.steps).filter(s=>['failed','blocked'].includes(s.status)).length}</strong></div><div><small>Progress</small><strong>{Math.round(run.progress*100)}%</strong></div></div>
     <div className="research-tabs" role="group" aria-label="Research result view">{(['overview','evidence','exports'] as const).map(t=><button type="button" key={t} aria-pressed={resultTab===t} onClick={()=>setResultTab(t)}>{t==='overview'?'Overview':t==='evidence'?'Evidence':'Export'}</button>)}</div>
+    {resultTab==='overview'&&terminal(run.status)&&p.projectId&&token&&<CopilotAssessmentView key={run.id+run.status} projectId={p.projectId} token={token} runId={run.id} status={run.status} onInspect={sid=>{setSelectedStep(sid);setResultTab('evidence');}}/>}
     {resultTab==='overview'&&receipt&&<section aria-label="DAG revision lineage" className="research-step"><strong>Revision {receipt.round}</strong><p>Reused checkpoints: {Object.keys(receipt.checkpoints).join(', ')||'None'}</p><p>New jobs: {receipt.new_jobs} · model passes: {receipt.model_passes} · lineage jobs: {receipt.cumulative_new_jobs}/12 · lineage model passes: {receipt.cumulative_model_passes}/12</p><p>{receipt.qualification}</p><details><summary>Parent evidence identity</summary><p>{receipt.parent_report_sha256}</p></details></section>}
     {resultTab==='overview'&&revisionEligible&&<section aria-label="Dynamic DAG revision" className="research-step">
       <button type="button" aria-expanded={showRevision} disabled={busy} onClick={()=>setShowRevision(v=>!v)}>Dynamic DAG revision</button>
