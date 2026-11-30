@@ -1755,3 +1755,18 @@ def test_cross_domain_spatial_folds_exclude_all_buffer_neighbors():
         assert not np.any(train&binary_dilation(test,iterations=2))
         hits+=test
     assert np.array_equal(hits,valid.astype(int))
+
+
+def test_seasonal_break_on_native_dated_raster(client,tmp_path):
+    pid=project(client);days=[30.*j for j in range(16)]
+    yy,xx=np.indices((64,64))
+    stack=np.stack([.01*d+np.sin(2*np.pi*d/120.)+(8. if j>=8 else 0.)+.001*xx for j,d in enumerate(days)]).astype(np.float32)
+    context={"area":region(4,4,12,12),"image_id":raster(tmp_path,"seasonal-break",stack),
+             "raster_config":{"mode":"timeseries","bands":list(range(1,17)),"unit":"index",
+                              "semantics_confirmed":True,"times_days":days}}
+    run=_revision_root(client,pid,context,[{"id":"breaks","tool":"raster_seasonal_break",
+           "params":{"period":120.,"min_segment":6,"bic_threshold":6.}}])
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    m=done["steps"]["breaks"]["metrics"]
+    assert m["eligible_pixels"]==64 and m["break_pixels"]==64 and m["break_fraction"]==1.
