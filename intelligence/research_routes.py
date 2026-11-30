@@ -553,6 +553,28 @@ def approve_revision(project_id:str,run_id:str,body:RevisionApproval,request:Req
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:
         raise _fail(error) from error
 
+class CampaignApproval(Strict):
+    plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.get("/runs/{run_id}/campaign")
+def campaign_review(project_id:str,run_id:str,request:Request,
+                    token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_campaign import preview
+    try:return preview(project_id,run_id)
+    except (StorageError,ValueError,TypeError,KeyError,OSError,OverflowError) as error:raise _fail(error) from error
+
+
+@router.post("/runs/{run_id}/campaign/approve",status_code=201)
+def campaign_approve(project_id:str,run_id:str,body:CampaignApproval,request:Request,
+                     token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_campaign import approve
+    try:return approve(project_id,run_id,body.plan_sha256)
+    except (StorageError,ValueError,TypeError,KeyError,OSError,OverflowError) as error:raise _fail(error) from error
+
+
 @router.post("/runs/{run_id}/{action}")
 def action(project_id:str,run_id:str,action:Literal["advance","cancel","retry"],request:Request,
            token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
