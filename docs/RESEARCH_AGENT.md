@@ -425,3 +425,35 @@ independent geographic replication, uncertainty estimation for these
 comparisons and adaptive experimental campaigns remain separate work.
 Scientific CI requires adversarial protocol tests and each of the four
 real GeoTIFF workflow cases, plus the controlled landscape browser workflow.
+
+
+## Full factorial scientific experiments
+
+POST `/projects/{project_id}/research/experiments/factorial/prepare`
+and the Advanced Plan panel prepare three fixed full 2x2 designs:
+runoff_factorial (50/100 mm rainfall by CN 60/80), routing_factorial
+(D8/MFD by none/fill conditioning), savi_factorial (soil L 0.25/0.75
+by selection threshold 0.2/0.4). Every design has exactly four independent
+arms. max_jobs must be an integer in [4,24]; unused allowance does not
+authorize more jobs. Preparation is read-only with respect to execution,
+and missing inputs can be supplied using the existing design assessment.
+The normalized four-arm graph is sealed through the usual approval process.
+
+The terminal assessment reuses actual job verification, checks expected
+payload and run/plan receipts, and compares source SHA-256, native support
+digest, valid pixel count and cell area. All four arms must pass; no
+partial contrast is reported. Bounds and monotonicity of runoff versus
+rainfall/CN and SAVI selection versus threshold are checked. Main effects
+are the average high-minus-low conditional differences; the interaction
+is the unscaled difference of differences y11-y10-y01+y00. The two
+conditional effects for each factor are retained, with the original
+verified arm values and hashes. These are descriptive contrasts, not
+ANOVA, replicated estimates, causal effects, or independent accuracy.
+The Results view presents contrasts and a conservative recommendation
+for additional levels or independent replication, not autonomous
+execution. General multi-factor search and adaptive campaign orchestration
+remain separate work.
+
+Scientific release acceptance requires the factorial protocol tests,
+three separately named actual GeoTIFF integration cases, and the runoff
+browser approval/assessment workflow.
