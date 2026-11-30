@@ -168,10 +168,13 @@ def fit(rows):
 
 
 def select(pool,p,valid,threshold):
-    """Expected F1 utility: maximize sum(p - F1/2), not raw confidence."""
+    """Threshold-relative utility; validation chooses the operating point.
+
+    Fit scores are not assumed calibrated and the graph is not exact F1.
+    """
     p=np.asarray(p,float)
     if p.shape!=(len(pool),) or not np.isfinite(p).all() or np.any((p<0)|(p>1)) or not 0<threshold<1:
-        raise ValueError("Invalid native quality probabilities")
+        raise ValueError("Invalid native quality scores")
     best={}
     for i,c in enumerate(pool):
         if p[i]<=threshold or ndi.label(mask(c))[1]!=1:continue

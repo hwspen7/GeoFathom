@@ -1,0 +1,47 @@
+# Building extraction recovery, cache-first
+
+Do not update files while the previous GPU job is running. After it completes,
+retain the original `data/building-proposal-learning` directory unchanged.
+
+```powershell
+conda activate geofathom-dino
+python -u scripts/building_native_recovery.py --trained data/building-proposal-learning/trained --output data/building-native-recovery-audit --audit-only
+```
+
+This reads the original cached proposals and reports actual individual/union
+performance, original learned raw/corrected outputs, native candidate oracle
+and size-specific ceiling on the original 387-reference validation split. It
+does not fit a new neural network. Remove `--audit-only` and use a fresh output
+directory to evaluate a small CPU quality model trained on the independent
+training groups. No checkpoint is overwritten or deployed. Its training-weighted
+scores are not calibrated probabilities; validation selects a working threshold.
+
+The historical three legacy models can be added to the same training cache
+without rerunning SAM3, HiSup or PolyWorld:
+
+```powershell
+python -u scripts/building_legacy_capture.py all --authorized
+```
+
+This step performs NEW inference on the training/validation chips for the
+missing legacy families using exact previously reviewed weights and existing
+environments. It is optional until the audit shows an actual need. It is
+resumable. The original network is scored on its original families even after
+legacy cache addition. If a checkpoint or environment is missing, stop at the
+reported blocker rather than installing arbitrary dependencies.
+
+For a no-inference comparison of the old and new families on the existing
+frozen Massachusetts ROIs:
+
+```powershell
+$baseline = "data/building-urban48-upgrade/four-model-studies/71bed99f234188b8afa2a758e846a1993d6a3a1294ebc740ebf1bde9d94425f9/report.json"
+$plan = "data/building-urban48-upgrade/plans/$((Get-Content $baseline -Raw | ConvertFrom-Json).parent_plan).json"
+python -u scripts/building_frozen_recovery.py --baseline-report $baseline --plan $plan --report data/building-native-frozen-comparison.json
+```
+
+This compares both directions of the previously validated consensus and fixed
+fusion policies, adds independent semantic proposals at small seed sizes, and
+tests cross-family intersection/union recovery. It does not tune against
+Massachusetts labels. No inference claim is made for unobserved structures,
+off-nadir footprints, or unavailable models. A validation improvement is not a
+held-out test result. Production promotion is deliberately not automatic.

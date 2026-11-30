@@ -1,0 +1,147 @@
+"""Frozen Massachusetts comparison: historical consensus, new experts and recovery.
+
+Read the exact sealed existing model outputs and old raw receipts; no neural
+inference or model fitting is performed. Fixed policies, not ROI-tuned recipes.
+"""
+import argparse,json,sys
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+import numpy as np
+import rasterio
+from scripts import building_urban_upgrade as u
+from scripts.building_expert_study import frozen,manifest
+from scripts.building_four_model_study import original_pool,clipped_pool
+from vision.building_experts import EXPERTS,layout,place,deduplicate,independent_prediction
+from vision.building_candidate_pool import validate_pool,oracle,MAX_MASK_PIXELS,MAX_CANDIDATES,mask
+from vision.building_external import vector_consensus,corroborated_additions
+from vision.building_instances import separate_components
+from vision.building_native_recovery import evidence,semantic_partitions,select
+from vision.building_study_cache import sealed,read_sealed
+from vision.building_urban_metrics import urban_score
+from vision.building_proposal_correction import unique_pool
+
+
+def bounded_add(base,added):
+    budget=MAX_MASK_PIXELS-sum(c["box"][2]*c["box"][3] for c in base)
+    result=list(base);dropped=0
+    for c in added:
+        n=c["box"][2]*c["box"][3]
+        if len(result)>=MAX_CANDIDATES or n>budget:dropped+=1;continue
+        result.append(c);budget-=n
+    return unique_pool(result),dropped
+
+
+def fixed_semantic_select(pool,rgb,q,valid):
+    p,x,_=evidence(pool,rgb,valid)
+    score=[]
+    for c,f in zip(p,x):
+        from vision.building_candidate_pool import window
+        support=float(q[window(c)][mask(c)].mean())
+        # Semantic evidence is one source, not a veto: an independent
+        # polygon agreement can admit a candidate missed by the semantic head.
+        peer=f[15]
+        native=f[11]
+        s=.45*support+.35*peer+.10*native+.10*min(1.,f[9]*4)
+        if c["metadata"].get("tile_edge",False):s-=.05
+        score.append(np.clip(s,0.,1.))
+    return select(p,score,valid,.35)[0]
+
+
+def run(a):
+    if a.report.exists():raise ValueError("Choose a fresh frozen comparison report")
+    ds,rows,plan=frozen(a)
+    baseline=read_sealed(a.baseline_report)
+    readers={}
+    for name in ("pix2poly","sampolybuild"):
+        _,r,reader=u.read_bundle(a.results/name,ds,lazy=True)
+        if r["model"]!=plan["models"][name]:raise ValueError("Historical model differs")
+        readers[name]=reader
+    experts={}
+    for name in a.models:
+        directory=a.workspace/name
+        m=manifest(directory,name);c=read_sealed(directory/"completed.json")
+        if (m["dataset"]!=ds["fingerprint"] or m["plan"]!=plan["sha256"] or m["halo"]!=a.halo
+                or not m["suite"] or c["input"]!=m["sha256"] or c["tiles"]!=len(m["tiles"])):
+            raise ValueError("New expert receipt scope differs")
+        ident=c["identity"]
+        if "training" in ident and any(r["region"] in ident["training"]["train_regions"] or
+                r["group"] in ident["training"]["train_groups"] or r["image_sha256"] in ident["training"]["train_image_sha256"] for r in rows):
+            raise ValueError("Expert training overlaps frozen evaluation")
+        experts[name]=(directory,m,ident)
+    records=[]
+    area=ds["definition"]["provenance"]["core_area_m2"]
+    for row,rgb,valid,gsd,extent,core,q,base,receipts in original_pool(a,ds,rows,plan,baseline=baseline):
+        q=np.where(valid,q,0)
+        old={k:u.selected_instances({**row,"roi":extent},r[row["id"]][1]) for k,r in readers.items()}
+        fields={"valid":valid,"probability":q}
+        semantic=separate_components(valid&(q>=.5),q,seed_distance=6,graph=True)
+        pred={"pix_native":old["pix2poly"],"sam_native":old["sampolybuild"],"unibuild":semantic,
+              "sam_consensus":vector_consensus(old["sampolybuild"],old["pix2poly"],fields)[0],
+              "pix_consensus":vector_consensus(old["pix2poly"],old["sampolybuild"],fields)[0],
+              "corroborated":corroborated_additions(old["pix2poly"],semantic,old["sampolybuild"],fields)[0],
+              "old_fixed_fusion":fixed_semantic_select(base,rgb,q,valid)}
+        allpool=list(base)
+        for name,(directory,m,ident) in experts.items():
+            ts=[t for t in m["tiles"] if t["sample"]==row["id"]]
+            if [tuple(t["tile"]) for t in ts]!=layout(valid.shape,m["tile_size"],m["stride"]):
+                raise ValueError("Frozen expert tile coverage differs")
+            candidates=[]
+            for t in ts:
+                if t["extent"]!=extent or t["core"]!=core or t["source"]!=row["image_sha256"]:
+                    raise ValueError("Expert tile source differs")
+                saved=read_sealed(directory/"predictions"/("%06d.json"%t["tile_id"]))
+                if saved["identity"]!=ident or saved["tile"]!=t:raise ValueError("Expert prediction receipt differs")
+                validate_pool(saved["candidates"],(m["tile_size"],m["tile_size"]))
+                candidates.extend(place(saved["candidates"],t["tile"],valid,name))
+            pool=deduplicate(candidates,valid.shape)
+            if name=="loft":pool=[c for c in pool if c["source"].split("@")[0]=="footprint"]
+            pred[name]=independent_prediction(pool,valid)[0]
+            allpool+=pool
+        validate_pool(allpool,valid.shape)
+        pred["all_fixed_fusion"]=fixed_semantic_select(allpool,rgb,q,valid)
+        added=semantic_partitions(q,valid)
+        semantic_pool,skip=bounded_add(allpool,added)
+        pred["semantic_recovery"]=fixed_semantic_select(semantic_pool,rgb,q,valid)
+        _,_,geometry=evidence(semantic_pool,rgb,valid,recover=True)
+        full,skip2=bounded_add(semantic_pool,geometry)
+        pred["native_geometry_recovery"]=fixed_semantic_select(full,rgb,q,valid)
+        cut=u.roi_slice(core)
+        with rasterio.open(row["paths"]["labels"]) as src:
+            eligible=valid[cut]&(src.read_masks(1,window=u.raster_window(row))>0)
+        with rasterio.open(row["paths"]["instances"]) as src:
+            truth=src.read(1,window=u.raster_window(row))
+        actual={k:{str(t):urban_score(v[cut],truth,eligible,gsd,threshold=t,core_area_m2=area)
+                   for t in (.5,.75,.9)} for k,v in pred.items()}
+        pools={"old":base,"all":allpool,"semantic_recovery":semantic_pool,"native_geometry_recovery":full}
+        ors={k:oracle(clipped_pool(v,core,valid[cut]),truth,eligible,gsd,core_area_m2=area)[0] for k,v in pools.items()}
+        records.append({"sample":row["id"],"actual":actual,"oracle":ors,"budget_drops":skip+skip2})
+        print(json.dumps({"sample":row["id"],"oracle75":{k:v["thresholds"]["0.75"] for k,v in ors.items()}}),flush=True)
+    total={}
+    for k in records[0]["actual"]:
+        total[k]={}
+        for t in ("0.5","0.75","0.9"):
+            tp,fp,fn=(sum(r["actual"][k][t]["core_"+n] for r in records) for n in ("tp","fp","fn"))
+            total[k][t]={"tp":tp,"fp":fp,"fn":fn,"f1":2*tp/max(1,2*tp+fp+fn)}
+    result=sealed({"schema":"frozen-native-recovery-comparison","dataset":ds["fingerprint"],"plan":plan["sha256"],
+        "historical":baseline["sha256"],"experts":{k:v[2] for k,v in experts.items()},"aggregate":total,
+        "samples":records,"fixed_policy":True,"test_evaluated":False,"model_promoted":False,"qualified":False})
+    u.atomic_json(a.report,result)
+    print(json.dumps(total,indent=2))
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--dataset",type=Path,default=ROOT/"data/building-urban48-development/dataset.json")
+    p.add_argument("--results",type=Path,default=ROOT/"data/building-urban48-results")
+    p.add_argument("--output",type=Path,default=ROOT/"data/building-urban48-upgrade")
+    p.add_argument("--workspace",type=Path,default=ROOT/"data/building-proposal-learning/evaluation")
+    p.add_argument("--baseline-report",type=Path,required=True)
+    p.add_argument("--plan",type=Path,required=True)
+    p.add_argument("--report",type=Path,required=True)
+    p.add_argument("--models",nargs="+",choices=tuple(EXPERTS),default=["sam3","hisup","polyworld"])
+    p.add_argument("--halo",type=int,default=96)
+    p.set_defaults(suite=True,small_pass=False)
+    a=p.parse_args()
+    if len(set(a.models))!=len(a.models):p.error("Duplicate models")
+    run(a)
