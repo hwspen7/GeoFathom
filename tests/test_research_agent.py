@@ -1155,3 +1155,52 @@ def test_revision_fails_closed_when_approved_parent_evidence_changes(client):
     assert finished["steps"]["qa"]["status"]=="failed"
     assert len(list_jobs(pid))==2
     assert client.get(root(pid)+"/runs/"+child["id"]+"/report",headers=TOKEN).status_code==422
+
+
+@pytest.mark.parametrize("scenario",["repair_schema","repair_scope","persistent_invalid","abstain","repair_abstain","stale_parent"])
+def test_revision_provider_repair_is_bounded_and_never_executes_invalid_work(client,monkeypatch,scenario):
+    from jobs.queue import list_jobs
+    from storage.database import _connect
+    pid=project(client)
+    parent=_revision_root(client,pid,{"area":region()},[
+        {"id":"area","tool":"measure"},{"id":"select","tool":"spatial_select","depends_on":["area"]}])
+    assert drive(client,pid,parent["id"])["status"]=="completed"
+    valid={"title":"Selection summary","reason":"Summarize verified selection.",
+           "evidence_steps":["select"],"reuse":["select"],
+           "steps":[{"id":"stats","tool":"spatial_statistics","depends_on":["select"],"params":{"source_step":"select"}}]}
+    envelope={"allowed_tools":["spatial_statistics"],"max_new_jobs":1,"max_model_passes":0}
+    calls=[]
+    class Model:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="bounded-revision")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt);calls.append(data)
+            if len(calls)==1:
+                assert data["effective_new_job_limit"]==1
+                assert data["effective_model_pass_limit"]==0
+                assert data["historical_step_ids"]==["area","select"]
+                if scenario=="abstain":return {"steps":[]}
+                if scenario=="stale_parent":
+                    with _connect() as c:
+                        state=json.loads(c.execute("SELECT state FROM research_runs WHERE id=?",(parent["id"],)).fetchone()["state"])
+                        state["area"]["metrics"]["area_m2"]*=2
+                        c.execute("UPDATE research_runs SET state=? WHERE id=?",(json.dumps(state),parent["id"]))
+                    return valid
+                if scenario=="repair_scope":return {**valid,"steps":[{"id":"outside","tool":"topology_qa"}]}
+                return {"unexpected":"private malformed provider content"}
+            assert len(calls)==2
+            assert "validation_issues" in data and "private malformed provider content" not in prompt
+            if scenario=="persistent_invalid":return {"still":"invalid"}
+            if scenario=="repair_abstain":return {"steps":[]}
+            return valid
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Model())
+    endpoint=root(pid)+"/runs/"+parent["id"]+"/replan"
+    response=client.post(endpoint,json={"envelope":envelope,"execute":scenario not in ("repair_schema","repair_scope","stale_parent")},headers=TOKEN)
+    if scenario in ("repair_schema","repair_scope"):
+        assert response.status_code==200,response.text
+        assert response.json()["proposal"]["planner"]["schema_repaired"] is True
+        assert response.json()["run"] is None
+    else:
+        assert response.status_code==422,response.text
+    assert len(calls)==(1 if scenario in ("abstain","stale_parent") else 2)
+    assert len(list_jobs(pid))==2
+    assert len(engine.list_runs(pid))==1

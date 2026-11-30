@@ -22,7 +22,7 @@ jobs:
       - name: Compile and exercise research workflow, queue and existing assistant
         run: |
           python -m compileall -q intelligence jobs core
-          python -m pytest -q tests/test_research_agent.py tests/test_agent.py tests/test_background_jobs.py tests/test_job_leases.py tests/test_input_snapshots.py
+          python -m pytest -q tests/test_research_agent.py tests/test_agent.py tests/test_background_jobs.py tests/test_job_leases.py tests/test_input_snapshots.py tests/test_workspace.py tests/test_cartography.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

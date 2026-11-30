@@ -211,10 +211,34 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
                 "Reuse completed dependencies instead of recomputing them. Only use the allowed tools, frozen inputs and authorized budget. "
                 "Do not lower original reference criteria, invent evidence, change the research question, or claim success. "
                 "Reason is an untested proposal, not a scientific finding. If no useful revision is possible, return an empty steps list.")
-        raw=await provider.complete_json(system,json.dumps(data,ensure_ascii=False))
-        patch=revision.Patch.model_validate(raw)
-        proposal,_=await run_in_threadpool(revision.prepare,project_id,run_id,body.envelope,patch,snapshot)
-        proposal["planner"]={"mode":"dynamic_revision","provider":provider.settings.llm_provider,"model":provider.settings.llm_model}
+        # One bounded repair attempt; never submit work for an invalid patch.
+        # Do not echo arbitrary provider values, paths or raw validation errors.
+        prompt=json.dumps(data,ensure_ascii=False)
+        for attempt in range(2):
+            raw=await provider.complete_json(system,prompt)
+            if isinstance(raw,dict) and raw.get("steps")==[]:
+                raise ValueError("Research model abstained: no supported revision proposed.")
+            try:
+                patch=revision.Patch.model_validate(raw)
+                proposal,_=await run_in_threadpool(revision.prepare,project_id,run_id,body.envelope,patch,snapshot)
+                break
+            except StorageError:
+                raise
+            except ValueError as error:
+                if attempt:raise ValueError("Research revision remains invalid after one repair.") from error
+                if isinstance(error,ValidationError):
+                    issues=[{"path":list(e["loc"]),"type":e["type"]} for e in error.errors(include_input=False,include_context=False,include_url=False)][:20]
+                else:
+                    issues=[{"type":"invalid_revision","message":"Check the evidence, frozen inputs, dependency graph, allowed tools, unique identities and remaining budgets."}]
+                prompt=json.dumps({"original_request":data,"validation_issues":issues,
+                    "instruction":"Return a corrected complete patch within the original envelope, or empty steps to abstain."},ensure_ascii=False)
+        # Even a preview must be bound to the same current parent evidence.
+        # create() repeats this check under the durable approval protocol.
+        current,_=await run_in_threadpool(revision.prepare,project_id,run_id,body.envelope,patch)
+        if current["plan_sha256"]!=proposal["plan_sha256"]:
+            raise ValueError("Parent evidence changed during revision planning.")
+        proposal["planner"]={"mode":"dynamic_revision","provider":provider.settings.llm_provider,
+                             "model":provider.settings.llm_model,"schema_repaired":bool(attempt)}
         if body.execute:
             # Explicit operator preauthorization of the bounded envelope.
             run=await run_in_threadpool(revision.create,project_id,run_id,body.envelope,patch,proposal["plan_sha256"])

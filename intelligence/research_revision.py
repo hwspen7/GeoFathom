@@ -12,7 +12,7 @@ from pydantic import Field,model_validator
 from storage.database import _connect,_now,StorageError
 from jobs.reproducibility import canonical_hash
 from .research_plan import Strict,Step,Plan,ResearchContext,TOOLS,freeze_context,seal,route_models
-from .research_intelligence import capabilities,validate_capability
+from .research_intelligence import capabilities,validate_capability,input_requirements
 from .research_tools import payload_for,verify_result
 from . import research_executor as engine
 
@@ -192,6 +192,9 @@ def prompt_data(project,parent_id,envelope):
     parent,document=_snapshot(project,parent_id)
     prior=parent["context"].get("revision_receipt",{})
     if prior.get("round",0)>=MAX_ROUNDS:raise ValueError("Revision lineage round limit reached.")
+    remaining_jobs=MAX_ADDITIONAL_JOBS-prior.get("cumulative_new_jobs",0)
+    remaining_passes=MAX_ADDITIONAL_MODEL_PASSES-prior.get("cumulative_model_passes",0)
+    if remaining_jobs<=0:raise ValueError("Revision lineage job budget exhausted.")
     old=Plan.model_validate(parent["plan"])
     available=capabilities(_supplied(parent["context"]))
     rows=[]
@@ -208,7 +211,13 @@ def prompt_data(project,parent_id,envelope):
     from .research_plan import catalog
     data={"original_question":parent["context"]["question"],"previous_steps":rows,
           "available":available,"tools":[t for t in catalog() if t["name"] in envelope.allowed_tools],
-          "envelope":envelope.model_dump(mode="json"),"remaining_lineage_jobs":MAX_ADDITIONAL_JOBS-prior.get("cumulative_new_jobs",0),
+          "envelope":envelope.model_dump(mode="json"),"remaining_lineage_jobs":remaining_jobs,
+          "remaining_lineage_model_passes":remaining_passes,
+          "effective_new_job_limit":min(remaining_jobs,envelope.max_new_jobs),
+          "effective_model_pass_limit":min(remaining_passes,envelope.max_model_passes),
+          "historical_step_ids":sorted(set(prior.get("historical_step_ids",[]))|{s.id for s in old.steps}),
+          "original_reference_thresholds":prior.get("reference_thresholds") or sorted({s.params["iou_threshold"] for s in old.steps if s.tool=="building_reference_validation"}),
+          "unavailable_tool_inputs":input_requirements(available),
           "patch_schema":Patch.model_json_schema()}
     return data,(parent,document)
 
