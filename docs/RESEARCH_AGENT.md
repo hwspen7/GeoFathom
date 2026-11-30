@@ -321,3 +321,37 @@ The existing source-approval and native-grid preflight remain mandatory.
 The endpoint is available to API clients; guided UI, automatic role-based
 discovery and asset acquisition are not yet integrated. Dedicated unit
 and API contract cases are required by scientific acceptance CI.
+
+
+## Explicit horizontal raster harmonization
+
+Sources includes an explicit raster alignment operation, backed by
+POST `/projects/{project_id}/research/data/align`. Select a local
+single-band source and a projected metric template, approve both
+SHA-256 input hashes, categorical/continuous semantics, nearest or
+strict bilinear sampling and a minimum valid-template fraction.
+Both files are snapshotted and checked against their approved hashes.
+The target projection is subject to the existing ground-distance scale gate.
+The operation produces a new catalog GeoTIFF and a receipt, never a
+research run or an automatic replacement of existing source selections.
+
+The implementation transforms target pixel centers into source CRS.
+Categorical codes use nearest only; bilinear requires every
+positive-weight source neighbor to be valid. No interpolation across
+NoData holes is allowed. Source units, declared vertical references
+and acquisition tags are retained, not converted or independently
+verified. The target raster contributes its grid only, not its values
+or valid mask. Both inputs are bounded to 1,000,000 cells and 64 MiB,
+north-up affine self-contained GeoTIFFs; scaled source bands, complex
+values and compound CRS are rejected. Output validity is measured
+over the complete template, not the selected study AOI. No
+anti-aliasing or area-conservative aggregation is implemented, and
+upsampling does not increase native information content. Multiband
+reflectance/QA stacks, vertical datum conversion, and remote scene
+acquisition remain separate work. Scientific grid/pixel validation
+and explicit plan approval are still required after alignment.
+
+The product qualification gate requires real raster numerical fixtures,
+API authorization and hash-drift contracts and a browser workflow.
+These tests establish controlled numerical/software behavior, not
+field accuracy or live cross-region qualification.
