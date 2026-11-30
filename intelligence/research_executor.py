@@ -26,6 +26,9 @@ def _schema(c):
         owner TEXT, expires REAL NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
     c.execute("CREATE INDEX IF NOT EXISTS research_runs_project ON research_runs(project_id,created_at)")
+    c.execute("""CREATE TABLE IF NOT EXISTS research_holdout_claims(
+        parent_run_id TEXT PRIMARY KEY REFERENCES research_runs(id) ON DELETE CASCADE,
+        holdout_run_id TEXT NOT NULL UNIQUE REFERENCES research_runs(id) ON DELETE CASCADE)""")
     c.execute("""CREATE TABLE IF NOT EXISTS research_autonomous(
         run_id TEXT PRIMARY KEY REFERENCES research_runs(id) ON DELETE CASCADE)""")
 
@@ -53,7 +56,15 @@ def create(project, plan, supplied, approved_hash, question, autonomous=False, p
     context["question"]=question
     if parent_run_id:
         from .research_intelligence import prior_evidence,parent_receipt
-        context["parent_research"]=parent_receipt(prior_evidence(project,parent_run_id))
+        parent=prior_evidence(project,parent_run_id)
+        if parent["plan"].get("holdout"):
+            raise ValueError("Holdout results cannot be used as an automatic planning parent.")
+        context["parent_research"]=parent_receipt(parent)
+        if plan.holdout:
+            from .research_holdout import prepare_receipt
+            context["holdout_receipt"]=prepare_receipt(project,parent,supplied,context,plan)
+    elif plan.holdout:
+        raise ValueError("Holdout requires its completed calibration parent.")
     digest = seal(project,plan,context)
     if approved_hash != digest:
         raise ValueError("Plan or data changed; preview and approve the current plan again.")
@@ -68,10 +79,14 @@ def create(project, plan, supplied, approved_hash, question, autonomous=False, p
         if c.execute("SELECT COUNT(*) FROM research_runs WHERE project_id=? AND status NOT IN ('completed','failed','cancelled')",
                      (project,)).fetchone()[0] >= 8:
             raise StorageError("Too many active research runs in this project.")
+        if plan.holdout and c.execute("SELECT 1 FROM research_holdout_claims WHERE parent_run_id=?",(parent_run_id,)).fetchone():
+            raise ValueError("This calibration parent already has an approved holdout run.")
         c.execute("""INSERT INTO research_runs(id,project_id,plan,context,plan_sha256,state,status,created_at,updated_at)
                   VALUES(?,?,?,?,?,?,'ready',?,?)""",
                   (uid,project,plan.model_dump_json(),json.dumps(context,allow_nan=False),
                    digest,json.dumps(state),now,now))
+        if plan.holdout:
+            c.execute("INSERT INTO research_holdout_claims(parent_run_id,holdout_run_id) VALUES(?,?)",(parent_run_id,uid))
         if autonomous:
             c.execute("INSERT INTO research_autonomous(run_id) VALUES(?)",(uid,))
     return get(project,uid)
@@ -331,6 +346,8 @@ def retry(project,run):
         row=_row(c,project,run)
         if row["status"]!="failed" or (row["owner"] and row["expires"]>time.time()):
             raise ValueError("Only terminal failed research runs may be retried.")
+        if json.loads(row["plan"]).get("holdout"):
+            raise ValueError("Holdout is a one-shot evaluation; retry is not permitted.")
         if json.loads(row["plan"]).get("optimization"):
             raise ValueError("Optimization trials have a fixed budget; approve a new campaign instead of retrying.")
         state=json.loads(row["state"])
@@ -364,7 +381,7 @@ def report(project,run):
                 raise StorageError("Recorded scientific result missing or altered; cannot issue report.")
             # Recompute metrics for decision-bearing plans from the actual output.
             # Preserve legacy report serialization for historical parent hashes.
-            if record["plan"].get("hypotheses") or record["plan"].get("model_selection") or record["plan"].get("optimization"):
+            if record["plan"].get("hypotheses") or record["plan"].get("model_selection") or record["plan"].get("optimization") or record["plan"].get("holdout"):
                 from .research_plan import Step
                 try:verified=verify_result(Step.model_validate(step),record["context"],job)
                 except (ValueError,TypeError,KeyError,OverflowError) as error:
@@ -372,13 +389,15 @@ def report(project,run):
                 if verified["metrics"]!=node["metrics"]:
                     raise StorageError("Recorded scientific metrics differ from verified job output.")
             section.update({k:node[k] for k in ("metrics","limitations","verification","accuracy_validation","output_sha256","artifacts")})
-            if (record["plan"].get("optimization") or record["plan"].get("model_selection") or {}).get("protocol")=="paired_reference_v1" and step["tool"]=="building_reference_validation":
+            if (record["plan"].get("holdout") or (record["plan"].get("optimization") or record["plan"].get("model_selection") or {}).get("protocol")=="paired_reference_v1") and step["tool"]=="building_reference_validation":
                 from .research_statistics import validate_cohort
                 cohort=job["result"].get("comparison_evidence")
                 if cohort is not None:
                     try:validate_cohort(cohort,node["metrics"],step["params"]["iou_threshold"])
                     except (ValueError,TypeError,KeyError) as error:
                         raise StorageError("Paired reference evidence failed revalidation.") from error
+                    if record["plan"].get("holdout") and job["result"]["source_job_id"]!=record["steps"]["extract"]["job_id"]:
+                        raise StorageError("Holdout validation is not bound to its locked extraction job.")
                     upstream=_read_child(project,job["result"]["source_job_id"])
                     if (not upstream or upstream["status"]!="completed" or
                         canonical_hash(upstream["result"])!=job["result"]["source_output_sha256"] or
@@ -429,6 +448,15 @@ def report(project,run):
         except (ValueError,KeyError,TypeError,OverflowError) as error:
             raise StorageError("Optimization report failed evidence verification.") from error
         document["optimization"]["qualification"]="Adaptive search on the same calibration reference; not independent validation. Trial and model-pass budgets count reserved work; observed latency includes queue time and is not GPU execution time. No automatic promotion."
+    if record["plan"].get("holdout"):
+        from .research_holdout import evaluate_holdout
+        receipt=record["context"]["holdout_receipt"]
+        parent=get(project,receipt["parent_run_id"])
+        if parent["plan"].get("holdout") or not parent["plan"].get("optimization"):
+            raise StorageError("Holdout parent is not a calibration run.")
+        if report(project,parent["id"])["report_sha256"]!=receipt["parent_report_sha256"]:
+            raise StorageError("Calibration evidence changed after holdout approval.")
+        document["holdout_validation"]=evaluate_holdout(receipt,sections,record["status"])
     document["report_sha256"]=canonical_hash(document)
     return document
 

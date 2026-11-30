@@ -73,6 +73,15 @@ def markdown_report(document):
         for row in (opt.get("comparison") or {}).get("candidates",[]):
             lines.append("- "+_text(row["step"])+": F1 "+str(row.get("f1"))+"; precision "+str(row.get("precision"))+"; recall "+str(row.get("recall")))
         lines.append("")
+    if document.get("holdout_validation"):
+        h=document["holdout_validation"]
+        lines.extend(["## Locked geographic holdout","","Decision: "+h["status"],_text(h["qualification"]),"",
+                      "Parent report SHA-256: "+h["parent_report_sha256"],""])
+        if h.get("reason"):lines.append(_text(h["reason"]))
+        lines.extend(["| Metric | Calibration | Holdout | Difference |","|---|---:|---:|---:|"])
+        for key,value in h["calibration_metrics"].items():
+            lines.append("| "+_text(key)+" | "+str(value)+" | "+str(h["candidate"].get(key,"unavailable"))+" | "+str(h["holdout_minus_calibration"].get(key,"unavailable"))+" |")
+        lines.append("")
     return "\n".join(lines)+"\n"
 
 def csv_report(document):

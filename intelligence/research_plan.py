@@ -31,6 +31,7 @@ class ResearchContext(Strict):
     model_ids: list[str] = Field(default_factory=list, max_length=4)
     reference_layer_id: str | None = Field(default=None,max_length=100)
     reference_complete_confirmed: bool = False
+    holdout_unused_confirmed: bool = False
     network_layer_id: str | None = Field(default=None,max_length=100)
     network_topology_confirmed: bool = False
     max_pixels: int = Field(default=16_777_216, ge=1, le=100_000_000)
@@ -198,6 +199,7 @@ class Plan(Strict):
     hypotheses: list[Hypothesis] = Field(default_factory=list,max_length=6)
     model_selection: ModelSelection | None = None
     optimization: OptimizationPolicy | None = None
+    holdout: bool = False
     @model_validator(mode="after")
     def graph(self):
         by_id = {s.id:s for s in self.steps}
@@ -227,6 +229,12 @@ class Plan(Strict):
             for criterion in hypothesis.criteria:
                 if criterion.step not in by_id or criterion.metric not in GATE_METRICS.get(by_id[criterion.step].tool,set()):
                     raise ValueError("Hypothesis must reference a registered metric of a planned step.")
+        if self.holdout:
+            if self.optimization or self.model_selection or self.hypotheses or set(by_id)!={"extract","validate"}:
+                raise ValueError("Holdout requires exactly one locked extraction and validation pair.")
+            if (by_id["extract"].tool!="building_extraction" or by_id["validate"].tool!="building_reference_validation" or
+                by_id["extract"].depends_on or by_id["validate"].depends_on!=["extract"] or any(s.when for s in self.steps)):
+                raise ValueError("Invalid holdout workflow.")
         if self.optimization and (self.model_selection or self.hypotheses):
             raise ValueError("Optimization uses its own preregistered objectives, not independent selection or hypotheses.")
         selection=self.optimization or self.model_selection

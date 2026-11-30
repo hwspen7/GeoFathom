@@ -1435,14 +1435,14 @@ export function queueRemoteExperiment(projectId:string,payload:Record<string,unk
 }
 
 
-export type ResearchPreset='site_assessment'|'building_inventory'|'change_detection'|'vector_review'|'terrain_research'|'network_review'|'building_optimization';
+export type ResearchPreset='site_assessment'|'building_inventory'|'change_detection'|'vector_review'|'terrain_research'|'network_review'|'building_optimization'|'building_holdout';
 export interface ResearchContext {
   area:GeoJSON.Geometry;
   image_id:string|null;dem_id:string|null;after_image_id:string|null;
   dem_meters_confirmed:boolean;model_ids:string[];
   spectral_bands:{index:'ndvi'|'ndwi';first_band:number;second_band:number}|null;
   full_image_spectral_confirmed:boolean;
-  reference_layer_id?:string|null;reference_complete_confirmed?:boolean;
+  reference_layer_id?:string|null;reference_complete_confirmed?:boolean;holdout_unused_confirmed?:boolean;
   memory_mb?:number;
   network_layer_id?:string|null;network_topology_confirmed?:boolean;
 }
@@ -1456,7 +1456,9 @@ export interface ResearchDecisions {
 }
 export interface ResearchOptimizationPolicy extends ResearchModelSelection {max_trials:number;patience:number;minimum_gain:number;small_recall_target:number|null;minimum_small_references:number;max_model_passes?:number|null;resource_tie_break?:boolean}
 export interface ResearchOptimizationResult {status:string;stop_reason:string|null;diagnosis:string|null;trial_budget:number;reserved_trials:number;completed_trials:number;job_budget:number;incumbent:string|null;trials:{validation:string;extraction:string;round:number;reason:string}[];comparison:ResearchDecisions['model_selection'];qualification:string;model_pass_budget?:number;reserved_model_passes?:number;observed_job_latency_seconds?:number;pareto_steps?:string[];objective_history?:{step:string;deficits:Record<string,number>;maximum_deficit:number;total_deficit:number;rank_score:number;meaningful_gain:boolean;rounds_without_gain:number}[]}
+export interface ResearchHoldoutResult {status:string;reason:string|null;candidate:{precision?:number;recall?:number;f1?:number;references?:number;predictions?:number;valid_fraction?:number;size_strata?:{size:string;references:number;matched:number;recall:number|null}[]};calibration_metrics:Record<string,number>;holdout_minus_calibration:Record<string,number>;parent_report_sha256:string;qualification:string}
 export interface ResearchPlan {
+  holdout?:boolean;
   optimization?:ResearchOptimizationPolicy|null;
   hypotheses?:ResearchHypothesis[];model_selection?:ResearchModelSelection|null;
   title:string;steps:{id:string;tool:string;depends_on:string[];params:Record<string,unknown>;when?:{source_step:string;metric:string;operator:string;threshold:number}|null}[];

@@ -20,7 +20,7 @@ class PlanRequest(Strict):
     context: ResearchContext
     model_id: str | None = Field(default=None,max_length=63)
     parent_run_id: str | None = Field(default=None,max_length=36)
-    preset: Literal["site_assessment","building_inventory","change_detection","vector_review","terrain_research","network_review","building_optimization"] | None = None
+    preset: Literal["site_assessment","building_inventory","change_detection","vector_review","terrain_research","network_review","building_optimization","building_holdout"] | None = None
 
 class ApproveRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)
@@ -73,9 +73,16 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
     try:
         await run_in_threadpool(get_project,project_id)
         parent=await run_in_threadpool(intelligence.prior_evidence,project_id,body.parent_run_id) if body.parent_run_id else None
-        if parent and body.preset:
+        if parent and parent["plan"].get("holdout"):
+            raise ValueError("Holdout results cannot be used as an automatic planning parent.")
+        if body.preset=="building_holdout":
+            from .research_holdout import locked_plan,prepare_receipt
+            if not parent:raise ValueError("Select a completed calibration parent for holdout validation.")
+            candidate=locked_plan(parent)
+            planner={"mode":"locked_holdout","preset":body.preset}
+        elif parent and body.preset:
             raise ValueError("Follow-up planning requires a language model, not an explicit preset.")
-        if body.preset:
+        elif body.preset:
             candidate=preset(body.preset)
             planner={"mode":"explicit_preset","preset":body.preset}
         else:
@@ -117,7 +124,11 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                 intelligence.validate_capability(candidate,available)
             planner={"mode":"language_model","model_id":body.model_id,"provider":provider.settings.llm_provider,
                      "model":provider.settings.llm_model,"schema_repaired":repaired}
+        if candidate.holdout and body.preset!="building_holdout":
+            raise ValueError("Use the explicit locked holdout workflow; a language model cannot design its parameters.")
         frozen=await run_in_threadpool(freeze_context,project_id,body.context,candidate)
+        if candidate.holdout:
+            frozen["holdout_receipt"]=await run_in_threadpool(prepare_receipt,project_id,parent,body.context,frozen,candidate)
         frozen["question"]=body.question
         if parent:frozen["parent_research"]=intelligence.parent_receipt(parent)
         return {"plan":candidate.model_dump(mode="json"),"context":frozen,

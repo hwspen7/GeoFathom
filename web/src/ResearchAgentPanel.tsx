@@ -1,6 +1,6 @@
 import {useEffect,useState,useRef} from 'react';
 import {createPortal} from 'react-dom';
-import {reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
+import {reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,type ResearchHoldoutResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
 
 interface Props {
  projectId:string|null;modelId:string;area:GeoJSON.Geometry|null;
@@ -18,6 +18,8 @@ export default function ResearchAgentPanel(p:Props){
  const [preset,setPreset]=useState<ResearchPreset|''>(''),[models,setModels]=useState<VisionModel[]>([]),[assets,setAssets]=useState<RasterAsset[]>([]);
  const [modelIds,setModelIds]=useState<string[]>([]),[image,setImage]=useState(''),[dem,setDem]=useState(''),[after,setAfter]=useState('');
  const [reference,setReference]=useState(''),[referenceConfirmed,setReferenceConfirmed]=useState(false),[memory,setMemory]=useState('64');
+ const [holdoutConfirmed,setHoldoutConfirmed]=useState(false);
+ const [holdoutResult,setHoldoutResult]=useState<ResearchHoldoutResult|null>(null);
  const [network,setNetwork]=useState(''),[networkConfirmed,setNetworkConfirmed]=useState(false);
  const [inputTab,setInputTab]=useState<'question'|'sources'|'history'>('question');
  const [resultTab,setResultTab]=useState<'overview'|'evidence'|'exports'>('overview');
@@ -36,6 +38,7 @@ export default function ResearchAgentPanel(p:Props){
  const revision=useRef(0);
  const areaKey=JSON.stringify(p.area);
  useEffect(()=>{invalidate();},[areaKey,p.modelId,p.imageId,p.demId]);
+ useEffect(()=>{setHoldoutConfirmed(false);},[areaKey,image,reference,memory,JSON.stringify(modelIds)]);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
  useEffect(()=>{
    if(!open)return;
@@ -67,7 +70,7 @@ export default function ResearchAgentPanel(p:Props){
      dem_meters_confirmed:meter,model_ids:modelIds.slice(),
      spectral_bands:spectral?{index,first_band:Number(first),second_band:Number(second)}:null,
      full_image_spectral_confirmed:spectral,reference_layer_id:reference||null,
-     reference_complete_confirmed:referenceConfirmed,memory_mb:Number(memory),network_layer_id:network||null,network_topology_confirmed:networkConfirmed};
+     reference_complete_confirmed:referenceConfirmed,holdout_unused_confirmed:preset==='building_holdout'&&holdoutConfirmed,memory_mb:Number(memory),network_layer_id:network||null,network_topology_confirmed:networkConfirmed};
  }
  function invalidate(){revision.current++;setProposal(null);setApprovedInput(null);}
  const validArea=p.area&&['Polygon','MultiPolygon'].includes(p.area.type);
@@ -75,15 +78,16 @@ export default function ResearchAgentPanel(p:Props){
  useEffect(()=>{setReview(null);setReviewQuestion('');setShowReview(false);},[run?.id,run?.status]);
  const hasDecisions=Boolean(run?.plan.hypotheses?.length||run?.plan.model_selection);
  const hasOptimization=Boolean(run?.plan.optimization);
+ const hasHoldout=Boolean(run?.plan.holdout);
  useEffect(()=>{
-   setDecisions(null);setOptimizationResult(null);setDecisionError('');
-   if(!p.projectId||!token||!run||(!hasDecisions&&!hasOptimization)||!terminal(run.status))return;
+   setDecisions(null);setOptimizationResult(null);setHoldoutResult(null);setDecisionError('');
+   if(!p.projectId||!token||!run||(!hasDecisions&&!hasOptimization&&!hasHoldout)||!terminal(run.status))return;
    let disposed=false;
    researchReport(p.projectId,token,run.id).then(value=>{
-     if(!disposed){setDecisions((value.decisions as ResearchDecisions|undefined)??null);setOptimizationResult((value.optimization as ResearchOptimizationResult|undefined)??null);}
+     if(!disposed){setDecisions((value.decisions as ResearchDecisions|undefined)??null);setOptimizationResult((value.optimization as ResearchOptimizationResult|undefined)??null);setHoldoutResult((value.holdout_validation as ResearchHoldoutResult|undefined)??null);}
    }).catch(e=>{if(!disposed)setDecisionError(message(e));});
    return()=>{disposed=true;};
- },[p.projectId,token,run?.id,run?.status,hasDecisions,hasOptimization,decisionRefresh]);
+ },[p.projectId,token,run?.id,run?.status,hasDecisions,hasOptimization,hasHoldout,decisionRefresh]);
  const execution=run&&<section aria-label="Research execution" className="research-results unified-result-summary">
     <div className="section-heading">Research results</div><h3>{run.plan.title}</h3>
     <p role="status" className="research-status">Research status: {run.status}</p>
@@ -106,8 +110,9 @@ export default function ResearchAgentPanel(p:Props){
         {optimizationResult.pareto_steps&&<p>Non-dominated candidates: {optimizationResult.pareto_steps.join(', ')||'None'}</p>}
         {Boolean(optimizationResult.objective_history?.length)&&<details><summary>Objective convergence</summary>{optimizationResult.objective_history?.map(h=><div key={h.step} className="research-step"><strong>{h.step}</strong><p>Maximum deficit: {h.maximum_deficit.toFixed(4)} · Total deficit: {h.total_deficit.toFixed(4)}</p><p>{h.meaningful_gain?'Meaningful improvement':'Baseline or no meaningful improvement'} · Stale rounds: {h.rounds_without_gain}</p><dl>{Object.entries(h.deficits).map(([k,v])=><div key={k}><dt>{k.replaceAll('_',' ')}</dt><dd>{v.toFixed(4)}</dd></div>)}</dl></div>)}</details>}
         {optimizationResult.comparison?.candidates.map(c=><div key={c.step} className="research-step"><strong>{c.step}</strong><p>F1: {c.f1?.toFixed(4)??'unavailable'} · P: {c.precision?.toFixed(4)??'unavailable'} · R: {c.recall?.toFixed(4)??'unavailable'}</p>{c.size_strata?.map(g=><p key={g.size}>{g.size.replaceAll('_',' ')}: {g.matched}/{g.references}</p>)}</div>)}
-        <p>{optimizationResult.qualification}</p></>}
+        <p>{optimizationResult.qualification}</p>{run.status==='completed'&&optimizationResult.incumbent&&['target_met','plateau','trial_budget_exhausted','model_pass_budget_exhausted','search_exhausted'].includes(optimizationResult.stop_reason??'')&&<button type="button" disabled={busy} onClick={()=>{setParentRun(run.id);setPreset('building_holdout');setQuestion('Evaluate the locked calibrated candidate on geographically separate holdout data.');setModelIds((run.context.models as {id:string}[]).map(m=>m.id));setMemory(String(run.context.memory_mb));setImage('');setReference('');setReferenceConfirmed(false);setHoldoutConfirmed(false);setInputTab('sources');setOpen(true);invalidate();}}>Prepare geographic holdout</button>}</>}
     </section>}
+    {resultTab==='overview'&&hasHoldout&&<section aria-label="Geographic holdout" className="research-step"><strong>Locked geographic holdout</strong><p>One approved evaluation; no retuning.</p>{terminal(run.status)&&!holdoutResult&&!decisionError&&<p>Verifying holdout evidence…</p>}{decisionError&&<><p role="alert">{decisionError}</p><button type="button" onClick={()=>setDecisionRefresh(v=>v+1)}>Reload holdout evidence</button></>}{holdoutResult&&<><p>{holdoutResult.status.replaceAll('_',' ')}</p>{holdoutResult.reason&&<p>{holdoutResult.reason}</p>}<dl>{['precision','recall','f1'].map(k=><div key={k}><dt>{k}</dt><dd>{holdoutResult.calibration_metrics[k].toFixed(4)} → {holdoutResult.candidate[k as 'precision'|'recall'|'f1']?.toFixed(4)??'unavailable'}</dd></div>)}</dl>{holdoutResult.candidate.size_strata?.map(g=><p key={g.size}>{g.size.replaceAll('_',' ')}: {g.matched}/{g.references}</p>)}<p>{holdoutResult.qualification}</p></>}</section>}
     {resultTab==='overview'&&hasDecisions&&<section aria-label="Research decisions" className="research-step">
       <strong>Research decisions</strong>
       {!terminal(run.status)&&<p>Criteria are fixed at approval. Awaiting verified results.</p>}
@@ -139,7 +144,8 @@ export default function ResearchAgentPanel(p:Props){
     {resultTab==='exports'&&<div className="research-export"><p>Verified results and source identities, with explicit scientific limitations.</p><button type="button" disabled={busy} onClick={()=>void perform(async()=>{const report=await researchReport(p.projectId!,token,run.id);if(alive.current)saveJson(report,'research-'+run.id+'.json');})}>Download research report</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'markdown'))}>Download Markdown report</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'csv'))}>Download scientific metrics CSV</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'zip'))}>Download reproducibility bundle</button></div>}
     {!terminal(run.status)&&<><button type="button" disabled={busy} onClick={()=>void perform(async()=>{const value=await researchAction(p.projectId!,token,run.id,'cancel');if(alive.current){setRun(value);setPaused(false);}})}>Cancel research</button>{paused&&<button type="button" disabled={busy} onClick={()=>{setError('');setPaused(false);}}>Resume monitoring</button>}</>}
     {run.status==='failed'&&run.plan.optimization&&<p>Trial budget is sealed. Review the evidence and approve a new campaign instead of retrying.</p>}
-    {run.status==='failed'&&!run.plan.optimization&&<button type="button" disabled={busy} onClick={()=>void perform(async()=>{const value=await researchAction(p.projectId!,token,run.id,'retry');if(alive.current){setRun(value);setPaused(false);}})}>Retry failed steps</button>}
+    {run.status==='failed'&&run.plan.holdout&&<p>Holdout is a one-shot evaluation; retry is not permitted.</p>}
+    {run.status==='failed'&&!run.plan.optimization&&!run.plan.holdout&&<button type="button" disabled={busy} onClick={()=>void perform(async()=>{const value=await researchAction(p.projectId!,token,run.id,'retry');if(alive.current){setRun(value);setPaused(false);}})}>Retry failed steps</button>}
     {error&&<p role="alert">{error}</p>}
  </section>;
  function previewStep(jobId:string){return perform(async()=>{const job=await getGISJob(p.projectId!,jobId);const data=job.result as {features?:GeoJSON.Feature[];results?:{geometry:GeoJSON.Geometry}[]};if(alive.current)p.onPreview((data.features??data.results??[]).map(f=>f.geometry).filter((g):g is GeoJSON.Geometry=>Boolean(g)));});}
@@ -150,12 +156,12 @@ export default function ResearchAgentPanel(p:Props){
     <label>Operator token<input aria-label="Research operator token" type="password" autoComplete="off" value={token} onChange={e=>{setToken(e.target.value);setPaused(true);}}/></label>
     <div className="research-tabs" role="group" aria-label="Research input view">{(['question','sources','history'] as const).map(t=><button type="button" key={t} aria-pressed={inputTab===t} onClick={()=>setInputTab(t)}>{t==='question'?'Plan':t==='sources'?'Sources':'History'}</button>)}</div>
     <div className="research-input-page" hidden={inputTab!=='question'}>
-    {parentRun&&<div className="research-step"><strong>Follow-up research</strong><p>Uses verified metrics from the selected historical run. Current input sources still require confirmation.</p><button type="button" onClick={()=>{setParentRun(null);invalidate();}}>Start independent research</button></div>}
+    {parentRun&&<div className="research-step"><strong>{preset==='building_holdout'?'Locked geographic holdout':'Follow-up research'}</strong><p>{preset==='building_holdout'?'Select a new disjoint map area, different imagery and separate reference layer. The calibrated parameters are locked.':'Uses verified metrics from the selected historical run. Current input sources still require confirmation.'}</p><button type="button" onClick={()=>{setParentRun(null);setPreset('');setHoldoutConfirmed(false);invalidate();}}>Start independent research</button></div>}
     <label>Research question<textarea aria-label="Research question" rows={3} maxLength={2000} value={question} onChange={e=>{setQuestion(e.target.value);invalidate();}}/></label>
-    <label>Planning<select aria-label="Research planning mode" value={preset} onChange={e=>{setPreset(e.target.value as ResearchPreset|'');if(e.target.value)setParentRun(null);invalidate();}}>
+    <label>Planning<select aria-label="Research planning mode" value={preset} onChange={e=>{setPreset(e.target.value as ResearchPreset|'');if(e.target.value!=='building_holdout')setParentRun(null);setHoldoutConfirmed(false);invalidate();}}>
       <option value="">Selected language model</option><option value="vector_review">Project vector review</option>
       <option value="site_assessment">Site assessment (DEM)</option><option value="building_inventory">Building candidate inventory</option>
-      <option value="change_detection">Spectral change study</option><option value="terrain_research">Terrain sensitivity and Moran I</option><option value="network_review">Network topology review</option><option value="building_optimization">Adaptive building calibration</option>
+      <option value="change_detection">Spectral change study</option><option value="terrain_research">Terrain sensitivity and Moran I</option><option value="network_review">Network topology review</option><option value="building_optimization">Adaptive building calibration</option>{parentRun&&preset==='building_holdout'&&<option value="building_holdout">Locked geographic holdout</option>}
     </select></label>
     <p>{validArea?'Selected polygon will be frozen at planning.':'Select a polygon study area on the map.'}</p>
     </div><div className="research-input-page" hidden={inputTab!=='sources'}>
@@ -175,6 +181,7 @@ export default function ResearchAgentPanel(p:Props){
       <label>Second band<input type="number" min={1} max={64} value={second} onChange={e=>{setSecond(e.target.value);invalidate();}}/></label></>}
     <label>Reference layer<select aria-label="Research reference layer ID" value={reference} onChange={e=>{setReference(e.target.value);setReferenceConfirmed(false);invalidate();}}><option value="">None</option>{p.layers.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
     {reference&&<label className="gis-check"><input type="checkbox" checked={referenceConfirmed} onChange={e=>{setReferenceConfirmed(e.target.checked);invalidate();}}/> Confirm intended reference completeness</label>}
+    {preset==='building_holdout'&&<label className="gis-check"><input type="checkbox" checked={holdoutConfirmed} onChange={e=>{setHoldoutConfirmed(e.target.checked);invalidate();}}/> Confirm holdout imagery and references were not used in training or calibration</label>}
     <label>Pre-noded network layer<select aria-label="Research network layer ID" value={network} onChange={e=>{setNetwork(e.target.value);setNetworkConfirmed(false);invalidate();}}><option value="">None</option>{p.layers.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
     {network&&<label className="gis-check"><input type="checkbox" checked={networkConfirmed} onChange={e=>{setNetworkConfirmed(e.target.checked);invalidate();}}/> Confirm pre-noded edges and direction semantics (missing direction means both)</label>}
     <label>Raster memory budget (MiB)<select value={memory} onChange={e=>{setMemory(e.target.value);invalidate();}}>{[32,64,128,256,512].map(v=><option key={v} value={v}>{v}</option>)}</select></label>
@@ -193,10 +200,11 @@ export default function ResearchAgentPanel(p:Props){
       {Boolean(proposal.plan.hypotheses?.length)&&<div className="research-step"><strong>Preregistered criteria</strong>{proposal.plan.hypotheses?.map(h=><div key={h.id}><p>{h.statement}</p>{h.criteria.map((c,i)=><p key={i}>{c.step}.{c.metric} {c.operator} {c.threshold}</p>)}</div>)}</div>}
       {proposal.plan.model_selection&&<div className="research-step"><strong>Reference-based model comparison</strong><p>Validation steps: {proposal.plan.model_selection.validation_steps.join(', ')}</p><p>Minimum precision {proposal.plan.model_selection.minimum_precision}; recall {proposal.plan.model_selection.minimum_recall}; F1 {proposal.plan.model_selection.minimum_f1}; tie tolerance {proposal.plan.model_selection.tie_tolerance}.</p>{proposal.plan.model_selection.protocol&&<><p>Minimum references: {proposal.plan.model_selection.minimum_references}; predictions: {proposal.plan.model_selection.minimum_predictions}; valid image fraction: {proposal.plan.model_selection.minimum_valid_fraction}.</p><p>Confidence level: {proposal.plan.model_selection.confidence_level}; ranking: {proposal.plan.model_selection.ranking?.replaceAll('_',' ')}.</p></>}<p>Rank eligible candidates by the approved score on common support. No automatic promotion.</p></div>}
       {proposal.plan.optimization&&<div className="research-step"><strong>Approved optimization budget</strong><p>{proposal.plan.optimization.validation_steps.length} candidate pairs; at most {proposal.plan.optimization.max_trials} trials / {2*proposal.plan.optimization.max_trials} jobs.</p><p>Target F1 {proposal.plan.optimization.minimum_f1}; precision {proposal.plan.optimization.minimum_precision}; recall {proposal.plan.optimization.minimum_recall}.</p><p>Minimum gain {proposal.plan.optimization.minimum_gain}; patience {proposal.plan.optimization.patience}; minimum references {proposal.plan.optimization.minimum_references}; minimum predictions {proposal.plan.optimization.minimum_predictions}; valid image fraction {proposal.plan.optimization.minimum_valid_fraction}.</p>{proposal.plan.optimization.small_recall_target!==null&&<p>Small-building recall target {proposal.plan.optimization.small_recall_target}; minimum small references {proposal.plan.optimization.minimum_small_references}.</p>}<p>Model-pass budget: {proposal.plan.optimization.max_model_passes??2*proposal.plan.optimization.max_trials}. One per single route, two per ensemble; not GPU seconds.</p><p>Ranking: {proposal.plan.optimization.ranking}; confidence: {proposal.plan.optimization.confidence_level}; tie tolerance: {proposal.plan.optimization.tie_tolerance}. Prioritize reducing the largest objective deficit, then total deficit; model cost breaks otherwise equal decisions. Only the approved pairs may run. Calibration is not held-out validation.</p></div>}
+      {proposal.plan.holdout&&<p>One evaluation using the locked calibration winner and unchanged criteria. No parameter search or retry. Review the new source manifest before approval.</p>}
       <details><summary>Frozen input manifest</summary><pre style={{maxHeight:220,overflow:'auto',whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(proposal.context,null,2)}</pre></details>
       <button type="button" disabled={busy||Boolean(run&&!terminal(run.status))} onClick={()=>void perform(async()=>{
         const value=await approveResearch(p.projectId!,token,approvedInput.question,approvedInput.context,proposal);
-        if(alive.current){setRun(value);setPaused(false);setResultTab('overview');setSelectedStep('');setParentRun(null);invalidate();}
+        if(alive.current){setRun(value);setPaused(false);setResultTab('overview');setSelectedStep('');setParentRun(null);if(proposal.plan.holdout){setPreset('');setHoldoutConfirmed(false);}invalidate();}
       })}>Approve and execute research</button>
     </section>}
     </div><div className="research-input-page" hidden={inputTab!=='history'}>

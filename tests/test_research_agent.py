@@ -82,12 +82,12 @@ def add_feature(client,pid,geometry,name):
     assert r.status_code==201,r.text
     return r.json()["id"]
 
-def raster(tmp_path,name,array):
+def raster(tmp_path,name,array,x_offset=0):
     from imagery.store import store_upload
     p=tmp_path/(name+".tif")
     with rasterio.open(p,"w",driver="GTiff",width=array.shape[2],height=array.shape[1],
                        count=array.shape[0],dtype=str(array.dtype),crs="EPSG:32617",
-                       transform=from_origin(500000,4500000,1,1)) as ds:
+                       transform=from_origin(500000+x_offset,4500000,1,1)) as ds:
         ds.write(array)
         if array.shape[0]==1:ds.update_tags(VERTICAL_UNIT="meter",VERTICAL_DATUM="NAVD88")
     return store_upload(p,p.name)["id"]
@@ -767,6 +767,49 @@ def test_real_adaptive_calibration_preserves_budget_and_selects_recall_variant(c
     md=client.get(root(pid)+"/runs/"+uid+"/report?format=markdown",headers=TOKEN)
     assert md.status_code==200 and "Adaptive calibration" in md.text and "target_met" in md.text
     assert engine.advance(pid,uid)["status"]=="completed" and len(list_jobs(pid))==4
+    if autonomous:
+        # A geographically separate raster contains only the large building.
+        # The locked calibrated model must report lower holdout recall, rather
+        # than tune thresholds again to conceal the missed reference.
+        from storage.workspace import add_layer,add_in_layer
+        other=add_layer(pid,"Independent geographic holdout")["id"]
+        add_in_layer(pid,[{"name":"Small holdout","geometry":region(212,12,218,18)},
+                          {"name":"Large holdout","geometry":region(238,34,250,46)}],other)
+        separate=image.copy();separate[0,12:18,12:18]=0
+        hold_context={**context,"area":region(204,4,260,60),"image_id":raster(tmp_path,"holdout",separate,200),
+                      "reference_layer_id":other,"holdout_unused_confirmed":True}
+        request={"question":"Evaluate the frozen winner on new data.","context":hold_context,
+                 "preset":"building_holdout","parent_run_id":uid}
+        for changes in ({"holdout_unused_confirmed":False},{"reference_layer_id":layer},
+                        {"area":context["area"],"image_id":context["image_id"]},{"memory_mb":128}):
+            rejected=client.post(root(pid)+"/plan",json={**request,"context":{**hold_context,**changes}},headers=TOKEN)
+            assert rejected.status_code==422,rejected.text
+        draft=post(client,root(pid)+"/plan",request)
+        assert draft["planner"]["mode"]=="locked_holdout" and draft["plan"]["holdout"]
+        assert draft["plan"]["steps"][0]["params"]==parsed.steps[4].params
+        assert draft["context"]["holdout_receipt"]["parent_report_sha256"]==report["report_sha256"]
+        approval={"question":request["question"],"context":hold_context,"plan":draft["plan"],
+                  "plan_sha256":draft["plan_sha256"],"parent_run_id":uid}
+        changed=deepcopy(approval);changed["plan"]["steps"][0]["params"]["probability_threshold"]=.1
+        assert client.post(root(pid)+"/runs",json=changed,headers=TOKEN).status_code==422
+        # Two concurrent approvals cannot create two evaluations of one parent.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses=list(pool.map(lambda _:client.post(root(pid)+"/runs",json=approval,headers=TOKEN),range(2)))
+        assert sorted(r.status_code for r in responses)==[201,422]
+        held=next(r.json() for r in responses if r.status_code==201)
+        final=drive(client,pid,held["id"])
+        assert final["status"]=="completed",final["steps"]
+        outcome=get(client,root(pid)+"/runs/"+held["id"]+"/report")["holdout_validation"]
+        assert outcome["status"]=="targets_not_met"
+        assert outcome["candidate"]["recall"]==pytest.approx(.5)
+        assert outcome["holdout_minus_calibration"]["recall"]==pytest.approx(-.5)
+        assert len(list_jobs(pid))==6
+        assert client.post(root(pid)+"/plan",json=request,headers=TOKEN).status_code==422
+        # Holdout metrics must not feed the automatic calibration planner.
+        follow={"question":"Tune parameters using the holdout results.","context":hold_context,"parent_run_id":held["id"]}
+        assert client.post(root(pid)+"/plan",json=follow,headers=TOKEN).status_code==422
+        exported=client.get(root(pid)+"/runs/"+held["id"]+"/report?format=markdown",headers=TOKEN)
+        assert exported.status_code==200 and "Locked geographic holdout" in exported.text
 
 def test_optimization_policy_rejects_budget_duplicates_and_unapproved_work():
     from intelligence.research_plan import preset
