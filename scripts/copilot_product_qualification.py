@@ -26,11 +26,14 @@ REQUIRED={
  "controlled_experiment":["test_controlled_protocol_and_deltas","test_controlled_experiment_fails_closed","test_controlled_experiment_invariants","test_controlled_protocol_rejects_changed_design","test_controlled_experiment_real_raster_workflow[routing]","test_controlled_experiment_real_raster_workflow[connectivity]","test_controlled_experiment_real_raster_workflow[vegetation_threshold]","test_controlled_experiment_real_raster_workflow[spatial_neighborhood]"],
  "factorial_experiments":["test_factorial_exact_contrasts","test_factorial_rejects_unverified_arm","test_factorial_budget_never_truncates","test_factorial_graph_identity","test_factorial_physical_invariants","test_factorial_real_raster_workflow[runoff_factorial]","test_factorial_real_raster_workflow[routing_factorial]","test_factorial_real_raster_workflow[savi_factorial]"],
  "adaptive_campaign":["test_campaign_linear_sampled_stop","test_campaign_refines_nonlinear_axis_and_stops_at_budget","test_campaign_savi_threshold_axis_and_tie_break","test_campaign_rejects_incomplete_or_invalid_midpoint","test_campaign_rejects_changed_graph","test_campaign_rejects_unnecessary_quarter_round","test_campaign_root_without_complete_evidence_is_inconclusive","test_adaptive_campaign_real_dem_reuses_jobs_and_stops","test_adaptive_campaign_real_savi_rejects_drift_and_concurrent_approval"],
+ "native_optical_stack":["test_optical_stack_calibration_and_nested_qa","test_optical_stack_same_asset_and_common_nodata","test_optical_stack_rejects_invalid_inputs","test_optical_stack_quality_scheme_parity","test_research_native_optical_stack_api_and_ndvi"],
  "verified_delivery":["test_native_preview_support_and_verified_evidence_endpoint","test_copilot_assessment_distinguishes_execution_from_accuracy"],
 }
 # Exact collected cardinalities for bounded adversarial protocol suites.
 # A single passing parameterization must not satisfy an entire required family.
 REQUIRED_CASE_COUNTS={
+    "test_optical_stack_rejects_invalid_inputs":14,
+    "test_optical_stack_quality_scheme_parity":3,
     "test_rejects_invalid_metadata":21,
     "test_request_bounds":15,
     "test_invalid_policy":7,
