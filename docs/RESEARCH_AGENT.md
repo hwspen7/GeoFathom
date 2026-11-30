@@ -530,3 +530,48 @@ Release qualification additionally checks the full collected cardinality
 of required parameterized protocol suites. Missing cases, duplicate case
 names, or any failed/skipped required case block acceptance; merely
 passing one representative parameterization is insufficient.
+
+
+## Approved public acquisition and multiresolution optical assembly
+
+The Sources panel now exposes a Sentinel-2 L2A public scene discovery,
+asset resolve and explicit raw-download workflow. It calls the existing
+bounded discovery page, then resolves the selected item/role through the
+fixed Earth Search v1 catalog. Only the exact registered HTTPS Sentinel
+COG origins, item paths and physical band filenames are accepted. The
+manifest SHA-256 binds the selection and declared catalog calibration.
+Download re-resolves that manifest, rejects redirects, encoded/partial
+responses and files over 256 MiB, verifies GeoTIFF structure and expected
+native resolution, records the downloaded bytes' SHA-256, and publishes a
+managed raw asset. It does not assign reflectance or research approval.
+Only v1 sentinel-2-l2a legacy COG asset paths are currently supported;
+JP2-only records, Collection 1's separate bucket, beta v2, DEM, SAR and
+LiDAR sources are not supported by this acquisition endpoint.
+
+POST `/data/assemble` (under the project research prefix) accepts an
+explicit projected template, WGS84 bounding envelope, 2–7 optical roles,
+one binary or Sentinel SCL QA source, immutable source digests, one
+declared acquisition day, per-band metadata or explicit calibration, and
+minimum common valid coverage. Known downloaded bands must match their
+catalog role, item and UTC acquisition day; when complete catalog
+calibration exists, it must agree with the selected calibration.
+Operator attestation is required for locally supplied data. The original
+native optical stack path remains unchanged for same-grid, integer-nested
+QA use cases. This new path uses explicit nearest target-center sampling
+across grids and CRS, bounded native windows, and common support across
+all selected reflectance bands and QA. It emits identity-scaled physical
+reflectance bands, an independent binary common mask, source/output hashes,
+band calibration and resolution, common mask digest, and an unapproved
+optical-config suggestion. The projected target envelope is not an exact
+AOI polygon clip. The one-million-cell target limit, four-million-cell
+source-window limit and 1 GiB snapshot cap are explicit.
+
+The catalog metadata may be incomplete or incorrect; a successful transfer
+or consistent metadata is not independently validated calibration. No
+native resolution is added, no anti-aliasing, subpixel co-registration,
+cloud-free guarantee, independent accuracy or time-series fusion is
+established. A separate research approval and native preflight are needed.
+Unit tests use actual GeoTIFF fixtures and simulated HTTP transport;
+the API integration case carries the downloaded bytes through assembly
+and real NDVI evaluation. A live public-source smoke test and independently
+validated scenes remain required for production qualification.
