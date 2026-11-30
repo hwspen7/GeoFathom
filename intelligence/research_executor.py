@@ -34,6 +34,11 @@ def _schema(c):
         holdout_run_id TEXT NOT NULL UNIQUE REFERENCES research_runs(id) ON DELETE CASCADE)""")
     c.execute("""CREATE TABLE IF NOT EXISTS research_autonomous(
         run_id TEXT PRIMARY KEY REFERENCES research_runs(id) ON DELETE CASCADE)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS research_approval_requests(
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        request_id TEXT NOT NULL, request_sha256 TEXT NOT NULL,
+        run_id TEXT NOT NULL UNIQUE REFERENCES research_runs(id) ON DELETE CASCADE,
+        PRIMARY KEY(project_id,request_id))""")
 
 def _row(c, project, run):
     _required_project(c,project)
@@ -54,7 +59,23 @@ def _decode(row):
 def _job_id(run, step, attempt):
     return str(uuid5(UUID(run), step+":"+str(attempt)))
 
-def create(project, plan, supplied, approved_hash, question, autonomous=False, parent_run_id=None):
+def _approval_replay(c,project,request_id,digest):
+    if request_id is None:return None
+    row=c.execute("SELECT request_sha256,run_id FROM research_approval_requests WHERE project_id=? AND request_id=?",(project,request_id)).fetchone()
+    if row is None:return None
+    if row["request_sha256"]!=digest:raise ValueError("Approval request ID was already used with different inputs.")
+    return _decode(_row(c,project,row["run_id"]))
+
+
+def create(project, plan, supplied, approved_hash, question, autonomous=False, parent_run_id=None, request_id=None):
+    request_digest=canonical_hash({"plan":plan.model_dump(mode="json"),"context":supplied.model_dump(mode="json"),
+                                  "approved_hash":approved_hash,"question":question,"autonomous":autonomous,"parent":parent_run_id})
+    if request_id is not None:
+        request_id=str(UUID(request_id))
+        with _connect() as c:
+            _required_project(c,project);_schema(c)
+            existing=_approval_replay(c,project,request_id,request_digest)
+            if existing is not None:return existing
     context = freeze_context(project,supplied,plan)
     context["question"]=question
     if parent_run_id:
@@ -79,6 +100,8 @@ def create(project, plan, supplied, approved_hash, question, autonomous=False, p
         _required_project(c,project)
         _schema(c)
         c.execute("BEGIN IMMEDIATE")
+        existing=_approval_replay(c,project,request_id,request_digest)
+        if existing is not None:return existing
         if c.execute("SELECT COUNT(*) FROM research_runs WHERE project_id=? AND status NOT IN ('completed','failed','cancelled')",
                      (project,)).fetchone()[0] >= 8:
             raise StorageError("Too many active research runs in this project.")
@@ -92,6 +115,8 @@ def create(project, plan, supplied, approved_hash, question, autonomous=False, p
             c.execute("INSERT INTO research_holdout_claims(parent_run_id,holdout_run_id) VALUES(?,?)",(parent_run_id,uid))
         if autonomous:
             c.execute("INSERT INTO research_autonomous(run_id) VALUES(?)",(uid,))
+        if request_id is not None:
+            c.execute("INSERT INTO research_approval_requests VALUES(?,?,?,?)",(project,request_id,request_digest,uid))
     return get(project,uid)
 
 def get(project,run):
@@ -172,6 +197,16 @@ def _finish(step,context,node,job):
     else:
         node["status"]=job["status"]
         node["progress"]=job.get("progress",0)
+
+def _verified_checkpoint(project,step,context,node):
+    job=_read_child(project,node["job_id"])
+    if not job or job["status"]!="completed" or canonical_hash(job["result"])!=node["output_sha256"]:
+        raise ValueError("Completed checkpoint evidence is missing or changed.")
+    verified=verify_result(step,context,job)
+    if any(verified[k]!=node[k] for k in ("metrics","output_sha256","limitations")):
+        raise ValueError("Completed checkpoint metrics or limitations changed.")
+    return verified
+
 
 def condition_receipt(project,step,state):
     """Evaluate only a verified and still intact direct dependency."""
@@ -272,6 +307,13 @@ def advance(project,run):
                 _publish(project,run,owner,state,status)
                 return get(project,run)
         if not cancelling:
+            # Revalidate completed direct prerequisites before launching work.
+            by_id={step.id:step for step in plan.steps}
+            required={dep for step in plan.steps if state[step.id]["status"]=="pending" for dep in step.depends_on if state[dep]["status"]=="completed"}
+            for dep in sorted(required):
+                try:_verified_checkpoint(project,by_id[dep],context,state[dep])
+                except (ValueError,TypeError,KeyError,OverflowError) as error:
+                    state[dep].update(status="failed",error="Checkpoint verification: "+str(error)[:240])
             # Fixed point for dependent failures, independent branches may proceed.
             changed=True
             while changed:
@@ -362,6 +404,13 @@ def cancel(project,run):
 
 def retry(project,run):
     """Explicit retry, with stable successful checkpoints and bounded attempts."""
+    record=get(project,run)
+    if record["status"]!="failed":raise ValueError("Only terminal failed research runs may be retried.")
+    plan=Plan.model_validate(record["plan"])
+    if seal(project,plan,record["context"])!=record["plan_sha256"]:raise ValueError("Frozen plan identity changed.")
+    for step in plan.steps:
+        if record["steps"][step.id]["status"]=="completed":
+            _verified_checkpoint(project,step,record["context"],record["steps"][step.id])
     with _connect() as c:
         c.execute("BEGIN IMMEDIATE")
         row=_row(c,project,run)
@@ -374,6 +423,9 @@ def retry(project,run):
         if json.loads(row["plan"]).get("optimization"):
             raise ValueError("Optimization trials have a fixed budget; approve a new campaign instead of retrying.")
         state=json.loads(row["state"])
+        if state!=record["steps"] or row["plan_sha256"]!=record["plan_sha256"]:raise ValueError("Research state changed during retry verification.")
+        if c.execute("SELECT COUNT(*) FROM research_runs WHERE project_id=? AND status NOT IN ('completed','failed','cancelled')",(project,)).fetchone()[0]>=8:
+            raise StorageError("Too many active research runs in this project.")
         for step,node in state.items():
             if node["status"] in ("failed","blocked"):
                 if node["attempt"]>=MAX_ATTEMPTS:

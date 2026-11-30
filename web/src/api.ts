@@ -1512,9 +1512,9 @@ export function proposeResearch(projectId:string,token:string,question:string,co
   return request(researchPath(projectId)+'/plan',{method:'POST',headers:researchHeaders(token),
     body:JSON.stringify({question,context,model_id:modelId||null,preset,parent_run_id:parentRunId,preset_options:presetOptions})});
 }
-export function approveResearch(projectId:string,token:string,question:string,context:ResearchContext,proposal:ResearchProposal):Promise<ResearchRun>{
+export function approveResearch(projectId:string,token:string,question:string,context:ResearchContext,proposal:ResearchProposal,requestId?:string):Promise<ResearchRun>{
   return request(researchPath(projectId)+'/runs',{method:'POST',headers:researchHeaders(token),
-    body:JSON.stringify({question,context,plan:proposal.plan,plan_sha256:proposal.plan_sha256,autonomous:true,parent_run_id:(proposal.context.parent_research as {run_id:string}|undefined)?.run_id??null})});
+    body:JSON.stringify({question,context,plan:proposal.plan,plan_sha256:proposal.plan_sha256,autonomous:true,request_id:requestId??null,parent_run_id:(proposal.context.parent_research as {run_id:string}|undefined)?.run_id??null})});
 }
 export interface CopilotAssessment {
  execution_status:string;completed_steps:number;planned_steps:number;accuracy_status:string;question?:string;

@@ -46,6 +46,7 @@ export default function ResearchAgentPanel(p:Props){
  const [opticalConfirmed,setOpticalConfirmed]=useState(false),[opticalBands,setOpticalBands]=useState<Record<string,string>>({}),[qaBand,setQaBand]=useState(''),[qaScheme,setQaScheme]=useState<'sentinel_clear'|'landsat_clear'|'binary'>('binary'),[clearAttested,setClearAttested]=useState(false);
  useEffect(()=>{setOpticalConfirmed(false);setClearAttested(false);},[image,after]);
  const [meter,setMeter]=useState(false),[spectral,setSpectral]=useState(false),[index,setIndex]=useState<'ndvi'|'ndwi'>('ndvi'),[first,setFirst]=useState('4'),[second,setSecond]=useState('3');
+ const approvalRequest=useRef<string|null>(null);
  const [proposal,setProposal]=useState<ResearchProposal|null>(null),[approvedInput,setApprovedInput]=useState<{question:string;context:ResearchContext}|null>(null);
  const [run,setRun]=useState<ResearchRun|null>(null),[history,setHistory]=useState<{id:string;status:string;created_at:string}[]>([]);
  const [busy,setBusy]=useState(false),[paused,setPaused]=useState(false),[error,setError]=useState('');
@@ -91,7 +92,7 @@ export default function ResearchAgentPanel(p:Props){
      reference_complete_confirmed:referenceConfirmed,holdout_unused_confirmed:preset==='building_holdout'&&holdoutConfirmed,memory_mb:Number(memory),network_layer_id:network||null,network_topology_confirmed:networkConfirmed};
  }
  useEffect(()=>{setParameterValues({});},[preset]);
- function invalidate(){revision.current++;setIntent(null);setReadiness(null);setProposal(null);setApprovedInput(null);}
+ function invalidate(){approvalRequest.current=null;revision.current++;setIntent(null);setReadiness(null);setProposal(null);setApprovedInput(null);}
  const validArea=p.area&&['Polygon','MultiPolygon'].includes(p.area.type);
  const ready=Boolean(p.projectId&&token&&validArea&&question.trim().length>=2&&!busy);
  useEffect(()=>{setReview(null);setReviewQuestion('');setShowReview(false);},[run?.id,run?.status]);
@@ -273,7 +274,7 @@ export default function ResearchAgentPanel(p:Props){
       const input={question:question.trim(),context:context()};
       const generation=revision.current;
       const value=await proposeResearch(p.projectId!,token,input.question,input.context,p.modelId,preset||null,parentRun,numericOptions(preset,parameterValues));
-      if(alive.current&&revision.current===generation){setApprovedInput(input);setProposal(value);}
+      if(alive.current&&revision.current===generation){approvalRequest.current=crypto.randomUUID();setApprovedInput(input);setProposal(value);}
     })}>Propose research plan</button>
     {proposal&&approvedInput&&<section aria-label="Proposed research plan">
       <h4>{proposal.plan.title}</h4>
@@ -285,7 +286,7 @@ export default function ResearchAgentPanel(p:Props){
       {proposal.plan.holdout&&<p>One evaluation using the locked calibration winner and unchanged criteria. No parameter search or retry. Review the new source manifest before approval.</p>}
       <details><summary>Frozen input manifest</summary><pre style={{maxHeight:220,overflow:'auto',whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(proposal.context,null,2)}</pre></details>
       <button type="button" disabled={busy||Boolean(run&&!terminal(run.status))} onClick={()=>void perform(async()=>{
-        const value=await approveResearch(p.projectId!,token,approvedInput.question,approvedInput.context,proposal);
+        const value=await approveResearch(p.projectId!,token,approvedInput.question,approvedInput.context,proposal,approvalRequest.current??undefined);
         if(alive.current){setRun(value);setPaused(false);setResultTab('overview');setSelectedStep('');setParentRun(null);if(proposal.plan.holdout){setPreset('');setHoldoutConfirmed(false);}invalidate();}
       })}>Approve and execute research</button>
     </section>}

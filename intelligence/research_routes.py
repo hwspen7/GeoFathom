@@ -83,6 +83,7 @@ class ApproveRequest(Strict):
     context: ResearchContext
     plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     autonomous: bool = False
+    request_id: str | None = Field(default=None,pattern=r"^[0-9a-fA-F-]{36}$")
     parent_run_id: str | None = Field(default=None,max_length=36)
 
 class ReviewRequest(Strict):
@@ -231,7 +232,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
 def start(project_id:str,body:ApproveRequest,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
     _operator(request,token)
     try:
-        return executor.create(project_id,body.plan,body.context,body.plan_sha256,body.question,body.autonomous,body.parent_run_id)
+        return executor.create(project_id,body.plan,body.context,body.plan_sha256,body.question,body.autonomous,body.parent_run_id,body.request_id)
     except (StorageError,ValueError,TypeError,OSError) as error:
         raise _fail(error) from error
 

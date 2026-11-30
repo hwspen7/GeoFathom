@@ -22,7 +22,13 @@ jobs:
       - name: Compile and exercise research workflow, queue and existing assistant
         run: |
           python -m compileall -q intelligence jobs core
-          python -m pytest -q tests/test_research_agent.py tests/test_copilot_intent_benchmark.py tests/test_terrain_reduction.py tests/test_research_map.py tests/test_research_adaptive.py tests/test_agent.py tests/test_background_jobs.py tests/test_job_leases.py tests/test_input_snapshots.py tests/test_workspace.py tests/test_cartography.py tests/test_gpu_watchdog.py tests/test_isolation.py tests/test_isolation_error_coverage.py tests/test_terrain_multiflow.py tests/test_terrain_conditioning.py tests/test_terrain_scientific_methods.py
+          python -m pytest -q --junitxml=research-python-junit.xml tests/test_research_agent.py tests/test_copilot_intent_benchmark.py tests/test_terrain_reduction.py tests/test_research_map.py tests/test_research_adaptive.py tests/test_agent.py tests/test_background_jobs.py tests/test_job_leases.py tests/test_input_snapshots.py tests/test_workspace.py tests/test_cartography.py tests/test_gpu_watchdog.py tests/test_isolation.py tests/test_isolation_error_coverage.py tests/test_terrain_multiflow.py tests/test_terrain_conditioning.py tests/test_terrain_scientific_methods.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: research-python-qualification
+          path: research-python-junit.xml
+          if-no-files-found: warn
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

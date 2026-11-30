@@ -2094,3 +2094,69 @@ def test_adaptive_natural_diagnosis_common_support_and_verified_comparison(clien
     assert len(compare["candidates"])==2
     assert all(row["output_sha256"]==done["steps"][row["step"]]["output_sha256"] for row in compare["candidates"])
     assert report["accuracy_status"]=="not_independently_established"
+
+
+def test_production_approval_idempotent_concurrent_replay_and_project_isolation(client,monkeypatch):
+    monkeypatch.setenv("GEOFATHOM_EXTERNAL_WORKER","1")
+    pid=project(client);other=project(client,"Other project")
+    ctx={"area":region()};draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":ctx,"preset":"vector_review"})
+    request_id=str(uuid4());body={"question":QUESTION,"context":ctx,"plan":draft["plan"],"plan_sha256":draft["plan_sha256"],"request_id":request_id}
+    # Same client request delivered many times, including concurrent deliveries.
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        replies=list(pool.map(lambda _:post(client,root(pid)+"/runs",body,201),range(12)))
+    assert len({r["id"] for r in replies})==1
+    uid=replies[0]["id"]
+    assert len(engine.list_runs(pid))==1
+    post(client,root(pid)+"/runs",{**body,"autonomous":True},422)
+    post(client,root(pid)+"/runs",{**body,"question":"Different user question"},422)
+    # A replay is recovery of the original approval, never a new approval
+    # of the changed project.
+    add_feature(client,pid,region(10,10,20,20),"Changed after approval")
+    assert post(client,root(pid)+"/runs",body,201)["id"]==uid
+    assert len(engine.list_runs(pid))==1
+    assert get(client,root(other)+"/runs")["runs"]==[]
+    draft2=post(client,root(other)+"/plan",{"question":QUESTION,"context":ctx,"preset":"vector_review"})
+    other_run=post(client,root(other)+"/runs",{**body,"plan":draft2["plan"],"plan_sha256":draft2["plan_sha256"]},201)
+    assert other_run["id"]!=uid
+    engine.cancel(pid,uid)
+    assert post(client,root(pid)+"/runs",body,201)["status"]=="cancelled"
+    assert len(engine.list_runs(pid))==1
+
+
+def test_production_recovery_after_enqueue_before_publication(client,monkeypatch):
+    monkeypatch.setenv("GEOFATHOM_EXTERNAL_WORKER","1")
+    pid=project(client);_,run=approve(client,pid,{"area":region()});uid=run["id"]
+    original=engine._publish
+    def crash(*args,**kwargs):
+        raise RuntimeError("Simulated orchestrator exit before publication")
+    monkeypatch.setattr(engine,"_publish",crash)
+    with pytest.raises(RuntimeError,match="Simulated orchestrator exit"):
+        engine.advance(pid,uid)
+    from jobs.queue import list_jobs
+    first=list_jobs(pid);assert len(first)==2
+    assert all(n["status"]=="pending" for n in engine.get(pid,uid)["steps"].values())
+    monkeypatch.setattr(engine,"_publish",original)
+    restored=engine.advance(pid,uid)
+    assert {j["id"] for j in first}=={j["id"] for j in list_jobs(pid)}
+    assert sum(n["status"]=="queued" for n in restored["steps"].values())==2
+    assert engine.cancel(pid,uid)["status"]=="cancelled"
+
+
+def test_production_retry_refuses_corrupted_successful_checkpoint(client,monkeypatch):
+    monkeypatch.setenv("GEOFATHOM_EXTERNAL_WORKER","1")
+    pid=project(client);_,run=approve(client,pid,{"area":region()});uid=run["id"]
+    add_feature(client,pid,region(10,10,20,20),"Unapproved change")
+    from jobs.queue import _worker,list_jobs
+    from storage.database import database_path,_connect
+    for _ in range(12):
+        state=engine.advance(pid,uid)
+        if state["status"] in engine.TERMINAL:break
+        for n in state["steps"].values():
+            if n["status"]=="queued":_worker(n["job_id"],str(database_path().resolve()))
+    assert state["status"]=="failed" and state["steps"]["area"]["status"]=="completed"
+    area=state["steps"]["area"]["job_id"];count=len(list_jobs(pid))
+    with _connect() as c:
+        assert c.execute("UPDATE gis_job_results SET content=? WHERE job_id=?",("{}",area)).rowcount==1
+    with pytest.raises(ValueError,match="checkpoint evidence"):
+        engine.retry(pid,uid)
+    assert engine.get(pid,uid)["status"]=="failed" and len(list_jobs(pid))==count
