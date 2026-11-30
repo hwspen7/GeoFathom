@@ -79,7 +79,9 @@ def analysis_snapshot(kind,payload):
     if size>budget*1024*1024 or shutil.disk_usage(root).free<size+32*1024*1024:
         raise StorageError("Not enough snapshot disk budget or free disk space.")
     with TemporaryDirectory(prefix="geofathom-snapshot-",dir=root) as directory:
-        base=Path(directory)
+        # Canonicalize the private root as well as its children: Windows temp
+        # paths can contain short-name aliases, and operators may use relative paths.
+        base=Path(directory).resolve()
         paths={}
         hashes={}
         expected={source:_identity(source) for source in [*originals.values(),*models.values()]}

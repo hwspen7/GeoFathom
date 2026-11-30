@@ -25,7 +25,7 @@ _DEFAULT_ROOT = Path(__file__).resolve().parent.parent / "data" / "vision-models
 
 def model_directory():
     from storage.snapshots import model_override
-    return model_override() or Path(os.getenv("GEOFATHOM_VISION_MODELS_DIR") or _DEFAULT_ROOT).expanduser().resolve()
+    return Path(model_override() or os.getenv("GEOFATHOM_VISION_MODELS_DIR") or _DEFAULT_ROOT).expanduser().resolve()
 
 
 def _manifest(identifier):
