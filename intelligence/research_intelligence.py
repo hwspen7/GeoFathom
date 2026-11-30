@@ -108,6 +108,7 @@ def safe_decisions(document):
                                 "preferred_steps":decisions["model_selection"]["preferred_steps"],
                                 "candidates":[{k:v for k,v in c.items() if k not in ("output_sha256","reason")} for c in decisions["model_selection"]["candidates"]],
                                 "paired_recall":decisions["model_selection"].get("paired_recall",[]),
+                                "spatial_block_recall":decisions["model_selection"].get("spatial_block_recall"),
                                 "scope":decisions["model_selection"]["scope"]}
                                if decisions.get("model_selection") else None),
             "qualification":decisions["qualification"]}
@@ -122,6 +123,7 @@ def safe_optimization(document):
             "reserved_trials":opt["reserved_trials"],"trial_budget":opt["trial_budget"],
             "reserved_model_passes":opt["reserved_model_passes"],"model_pass_budget":opt["model_pass_budget"],
             "pareto_steps":opt["pareto_steps"],"objective_history":opt["objective_history"],
+            "spatial_block_recall":comparison.get("spatial_block_recall"),
             "candidates":[{k:v for k,v in c.items() if k not in ("output_sha256","reason")}
                           for c in comparison.get("candidates",[])],
             "qualification":opt["qualification"]}

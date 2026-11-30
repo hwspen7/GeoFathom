@@ -6,6 +6,20 @@ def _text(value):
     text=str(value).replace("\r"," ").replace("\n"," ")
     return "".join("\\"+c if c in "\\*_{}[]()<>#!|~"+chr(96) else c for c in text)
 
+def _spatial_block_lines(selection):
+    block=selection.get("spatial_block_recall")
+    if not block:return []
+    lines=["","#### Spatial block recall sensitivity","",_text(block["qualification"]),"",
+           "| Candidate pair | Scale (m) | Occupied blocks | Informative blocks | Exact p | Holm p | Status |",
+           "|---|---:|---:|---:|---:|---:|---|"]
+    for row in block["comparisons"]:
+        lines.append("| "+_text(row["a"]+" vs "+row["b"])+" | "+str(row["scale_m"])+" | "+
+                     str(row["blocks"])+" | "+str(row["informative_blocks"])+" | "+
+                     str(row.get("p_block_exact","unavailable"))+" | "+str(row.get("p_block_holm","unavailable"))+
+                     " | "+_text(row.get("reason",row["status"]))+" |")
+    return lines+[""]
+
+
 def markdown_report(document):
     lines=["# "+_text(document["title"]),"",
            "Status: "+document["status"]+" · Complete: "+str(document["complete"]).lower(),"",
@@ -57,6 +71,7 @@ def markdown_report(document):
                         lines.append("- "+_text(group["size"])+": "+str(group["matched"])+"/"+str(group["references"]))
                 for pair in selection.get("paired_recall",[]):
                     lines.extend(["","- "+_text(pair["a"]+" vs "+pair["b"])+": recall difference "+str(pair["recall_difference_b_minus_a"])+", exact p "+str(pair["p_exact"])+", Holm p "+str(pair["p_holm"])])
+            lines.extend(_spatial_block_lines(selection))
             lines.append("")
     if document.get("optimization"):
         opt=document["optimization"]
@@ -72,6 +87,7 @@ def markdown_report(document):
             lines.append("- "+_text(row["step"])+": maximum objective deficit "+str(row["maximum_deficit"])+", total deficit "+str(row["total_deficit"])+", meaningful gain "+str(row["meaningful_gain"]))
         for row in (opt.get("comparison") or {}).get("candidates",[]):
             lines.append("- "+_text(row["step"])+": F1 "+str(row.get("f1"))+"; precision "+str(row.get("precision"))+"; recall "+str(row.get("recall")))
+        lines.extend(_spatial_block_lines(opt.get("comparison") or {}))
         lines.append("")
     if document.get("holdout_validation"):
         h=document["holdout_validation"]

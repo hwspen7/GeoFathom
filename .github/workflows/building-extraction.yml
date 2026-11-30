@@ -2,7 +2,7 @@ name: Building extraction
 
 on:
   push:
-    branches: [feature/ai-building-extraction]
+    branches: [feature/ai-building-extraction, feature/ai-research-agent]
   pull_request:
     branches: [main]
     paths: ['vision/**', 'jobs/**', 'storage/snapshots.py', 'tests/test_building*.py', 'pyproject.toml', 'scripts/building*.py', 'scripts/Building-Local.ps1', 'web/src/GeoAIAnalysisPanel.tsx', 'web/src/BuildingResearchPanel.tsx', 'web/src/api.ts', 'web/e2e/building-*.spec.ts', '.github/workflows/building-extraction.yml']
@@ -42,7 +42,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: web
       - name: Real browser inference, map preview, save, figures and downloads
-        run: npx playwright test e2e/building-extraction.spec.ts e2e/building-research.spec.ts e2e/geoai.spec.ts e2e/shortcut-workbench.spec.ts e2e/spacetime-science.spec.ts e2e/terrain-workbench.spec.ts e2e/polygon-closure.spec.ts --workers=1
+        run: npx playwright test e2e/building-extraction.spec.ts e2e/building-research.spec.ts e2e/geoai.spec.ts e2e/shortcut-workbench.spec.ts e2e/spacetime-science.spec.ts e2e/terrain-workbench.spec.ts e2e/polygon-closure.spec.ts --workers=1 --retries=0
         working-directory: web
       - uses: actions/upload-artifact@v4
         if: always()

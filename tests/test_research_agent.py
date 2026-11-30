@@ -306,6 +306,9 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
     assert csv.status_code==md.status_code==200
     assert "candidate_union_area_m2" in csv.text and signature in md.text
     assert "not a verified building census" in md.text
+    assert "Spatial block recall sensitivity" in md.text
+    from intelligence.research_intelligence import safe_decisions
+    assert safe_decisions(report)["model_selection"]["spatial_block_recall"]==spatial
     assert report["sections"][1]["evidence"]["artifact_manifest"]["footprints.geojson"]["sha256"]
     assert len(get(client,root(pid)+"/runs")["runs"])==1
     assert get(client,root(pid)+"/runs/"+run["id"])["status"]=="completed"
@@ -770,6 +773,9 @@ def test_real_adaptive_calibration_preserves_budget_and_selects_recall_variant(c
     assert get(client,root(pid)+"/runs/"+uid+"/report")["report_sha256"]==report["report_sha256"]
     md=client.get(root(pid)+"/runs/"+uid+"/report?format=markdown",headers=TOKEN)
     assert md.status_code==200 and "Adaptive calibration" in md.text and "target_met" in md.text
+    assert "Spatial block recall sensitivity" in md.text and "Insufficient occupied" in md.text
+    from intelligence.research_intelligence import safe_optimization
+    assert safe_optimization(report)["spatial_block_recall"]==opt["comparison"]["spatial_block_recall"]
     assert engine.advance(pid,uid)["status"]=="completed" and len(list_jobs(pid))==4
     if autonomous:
         # A geographically separate raster contains only the large building.
@@ -785,13 +791,14 @@ def test_real_adaptive_calibration_preserves_budget_and_selects_recall_variant(c
         request={"question":"Evaluate the frozen winner on new data.","context":hold_context,
                  "preset":"building_holdout","parent_run_id":uid}
         for changes in ({"holdout_unused_confirmed":False},{"reference_layer_id":layer},
-                        {"area":context["area"],"image_id":context["image_id"]},{"memory_mb":128}):
+                        {"area":context["area"],"image_id":context["image_id"]},{"memory_mb":128},{"max_pixels":8192}):
             rejected=client.post(root(pid)+"/plan",json={**request,"context":{**hold_context,**changes}},headers=TOKEN)
             assert rejected.status_code==422,rejected.text
         draft=post(client,root(pid)+"/plan",request)
         assert draft["planner"]["mode"]=="locked_holdout" and draft["plan"]["holdout"]
         assert draft["plan"]["steps"][0]["params"]==parsed.steps[4].params
         assert draft["context"]["holdout_receipt"]["parent_report_sha256"]==report["report_sha256"]
+        assert draft["context"]["holdout_receipt"]["expected_small_reference_count"]==1
         approval={"question":request["question"],"context":hold_context,"plan":draft["plan"],
                   "plan_sha256":draft["plan_sha256"],"parent_run_id":uid}
         changed=deepcopy(approval);changed["plan"]["steps"][0]["params"]["probability_threshold"]=.1
