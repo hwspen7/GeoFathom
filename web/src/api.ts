@@ -1502,6 +1502,19 @@ export interface ResearchAlignmentResult {
 export function alignResearchRaster(projectId:string,token:string,body:ResearchAlignmentRequest):Promise<ResearchAlignmentResult>{
  return request(researchPath(projectId)+'/data/align',{method:'POST',headers:researchHeaders(token),body:JSON.stringify(body)});
 }
+export interface ResearchDesign {
+ status:'designed'|'clarification'|'unsupported';clarification:string|null;plan:ResearchPlan|null;
+ assessment:{status:'needs_inputs'|'incompatible_design'|'incompatible_inputs'|'ready_for_review';
+ requirements:{key:string;status:'declared'|'missing';steps:string[];catalog_hints:string[]}[];
+ conflicts:string[];dependency_layers:string[][];qualification:string;diagnostic?:string}|null;
+ execution_authorized:false;proposal:ResearchProposal|null;design_sha256?:string;
+}
+export function designResearch(projectId:string,token:string,question:string,context:ResearchContext,modelId:string):Promise<ResearchDesign>{
+ return request(researchPath(projectId)+'/design',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,context,model_id:modelId||null})});
+}
+export function assessResearchDesign(projectId:string,token:string,question:string,context:ResearchContext,plan:ResearchPlan,prepare=false):Promise<ResearchDesign>{
+ return request(researchPath(projectId)+'/design/assess',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,context,plan,prepare})});
+}
 export interface CopilotReadiness {
  task:ResearchPreset;title:string;scope:string;step_count:number;tools:string[];
  missing:{key:string;instruction:string}[];status:'needs_inputs'|'incompatible_inputs'|'ready_for_review';
