@@ -392,3 +392,36 @@ design, field accuracy or exhaustive physical role compatibility.
 Automatic downloading and autonomous iterative experiment design
 remain separate work. CI requires fixture-based design contract tests;
 live provider generalization requires independent evaluation.
+
+
+## Controlled one-factor scientific experiments
+
+Advanced scientific design now offers four fixed, versioned-by-source
+controlled protocols via POST `/projects/{project_id}/research/experiments/prepare`:
+routing (D8, D-infinity, MFD; fill conditioning, MFD exponent 1.1),
+connectivity (4/8; patch count), vegetation_threshold (NDVI 0.2/0.3/0.4;
+selected fraction), and spatial_neighborhood (rook/queen global Moran,
+99 permutations and seed 42; observed statistic). The first arm is a
+reference, not a preferred method. The provider is not called. The exact
+normalized graph is checked before preparation. The existing data-independent
+design assessment and sealed approval lifecycle apply; no job starts before
+approval. Changing an input requires reassessment.
+
+The terminal assessment recognizes only exact protocol graphs, revalidates
+the actual completed jobs, recomputes expected payloads from frozen context,
+and checks the approved run and plan receipt identities. Every arm must
+have matching source bytes, valid-cell support digest, valid count and
+cell area, and finite bounded metrics. Missing or failed arms, mismatches,
+and violated patch-count or NDVI-threshold monotonicity yield an inconclusive
+comparison without a partial ranking. A valid result supplies raw arm
+metrics and signed differences from the declared reference. The existing
+verified assessment endpoint and Results panel expose the comparison.
+Historical report serialization is unchanged.
+
+These are controlled descriptive sensitivity protocols, not independent
+accuracy, hypothesis significance, causal claims, model promotion or
+arbitrary autonomous experiment synthesis. General-purpose factorial designs,
+independent geographic replication, uncertainty estimation for these
+comparisons and adaptive experimental campaigns remain separate work.
+Scientific CI requires adversarial protocol tests and each of the four
+real GeoTIFF workflow cases, plus the controlled landscape browser workflow.
