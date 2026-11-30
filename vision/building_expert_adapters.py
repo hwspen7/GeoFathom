@@ -219,4 +219,7 @@ def load(name, upstream, checkpoint, device, auxiliary=None):
     os.chdir(upstream)
     if name == "acpv":
         return acpv(checkpoint, device, auxiliary or {})
+    if name in ("rsprompter","polyrcnn","polyworld"):
+        from .building_additional_adapters import rsprompter, polyrcnn, polyworld
+        return {"rsprompter":rsprompter,"polyrcnn":polyrcnn,"polyworld":polyworld}[name](checkpoint,device,auxiliary or {})
     return {"hisup": hisup, "sam3": sam3, "loft": loft}[name](checkpoint, device)

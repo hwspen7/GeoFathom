@@ -1,0 +1,115 @@
+"""Additional upstream-specific inference paths; no bundled checkpoints."""
+import numpy as np
+from .building_candidate_pool import candidate
+from .building_experts import from_polygon
+
+
+def rsprompter(checkpoint, device, auxiliary):
+    from mmengine.config import Config
+    from mmdet.apis import init_detector, inference_detector
+    from pathlib import Path
+    cfg = Config.fromfile("configs/rsprompter/rsprompter_anchor-whu.py")
+    sam = str(auxiliary["sam"])
+    # The published config expects a local Hugging Face SAM base model.
+    # Repoint all three SAM consumers to the same reviewed local artifact.
+    for node in (cfg.model.backbone, cfg.model.shared_image_embedding,
+                 cfg.model.roi_head.mask_head.mask_decoder):
+        node.hf_pretrain_name = str(Path(sam).parent)
+        node.init_cfg = dict(type="Pretrained", checkpoint=sam)
+    cfg.model.neck.feature_aggregator.in_channels = str(Path(sam).parent)
+    model = init_detector(cfg, str(checkpoint), device=device)
+    def predict(rgb):
+        result = inference_detector(model, rgb[:,:,::-1].copy()).pred_instances.cpu()
+        masks = result.masks.numpy()
+        scores = result.scores.numpy()
+        labels = result.labels.numpy()
+        if masks.shape != (len(scores),*rgb.shape[:2]) or len(labels)!=len(scores):
+            raise ValueError("RSPrompter native mask layout differs")
+        out = []
+        for m,score,label in zip(masks,scores,labels):
+            if label != 0 or score < .1:
+                continue
+            c = candidate(m, family="rsprompter", source="whu-anchor",
+                          representation="mask",score=float(score))
+            if c is not None:
+                out.append(c)
+        return out
+    return predict
+
+
+def polyrcnn(checkpoint, device, auxiliary):
+    import torch
+    from detectron2.config import get_cfg
+    from detectron2.modeling import build_model
+    from polyrcnn import add_polyrcnn_config
+    cfg = get_cfg()
+    add_polyrcnn_config(cfg)
+    cfg.merge_from_file("configs/polyrcnn.res50.100pro.aicrowd.yaml")
+    cfg.MODEL.DEVICE = device
+    cfg.MODEL.WEIGHTS = ""
+    cfg.MODEL.ROI_HEADS.SCORE_THRESH_TEST = .1
+    model = build_model(cfg)
+    raw = torch.load(str(checkpoint),map_location="cpu",weights_only=True)
+    model.load_state_dict({k.removeprefix("module."):v for k,v in raw["model"].items()},strict=True)
+    model.to(device).eval()
+    def predict(rgb):
+        h,w = rgb.shape[:2]
+        x = torch.from_numpy(np.ascontiguousarray(rgb.transpose(2,0,1))).float()
+        with torch.inference_mode():
+            r = model([{"image":x,"height":h,"width":w}])[0]["instances"].to("cpu")
+        scores = r.scores.numpy()
+        corners = r.corner_scores.numpy()
+        polygons = r.pred_polygons.numpy().reshape(len(scores),corners.shape[1],2)
+        out = []
+        for p,c,score in zip(polygons,corners,scores):
+            if score < .1:
+                continue
+            # Preserve threshold alternatives; never turn corner queries into
+            # detector boxes or use annotated proposals.
+            for threshold in (.2,.4):
+                obj = from_polygon(p[c>threshold],(h,w),"polyrcnn",
+                                   "res50-corners-"+str(threshold),float(score))
+                if obj is not None:
+                    out.append(obj)
+        return out
+    return predict
+
+
+def polyworld(checkpoint, device, auxiliary):
+    import torch
+    from skimage.transform import resize
+    from models.backbone import R2U_Net, NonMaxSuppression, DetectionBranch
+    from models.matching import OptimalMatching
+    if device != "cuda":
+        raise ValueError("Official PolyWorld uses CUDA-specific graph operators")
+    backbone, head, matching = R2U_Net(), DetectionBranch(), OptimalMatching()
+    for module,path in ((backbone,checkpoint),(head,auxiliary["seg-head"]),
+                        (matching,auxiliary["matching"])):
+        module.load_state_dict(torch.load(str(path),map_location="cpu",weights_only=True),strict=True)
+        module.to(device).train()
+    suppression = NonMaxSuppression().to(device)
+    # Official code uses batch statistics at inference. Restore running
+    # statistics after each tile to eliminate cache-order dependence.
+    modules = (backbone,head,matching)
+    buffers = [(b,b.detach().clone()) for m in modules for b in m.buffers()]
+    def predict(rgb):
+        x = resize(rgb,(320,320,3),anti_aliasing=True,preserve_range=True).astype(np.float32)/255.
+        x = torch.from_numpy(np.ascontiguousarray(x.transpose(2,0,1)))[None].to(device)
+        try:
+            with torch.no_grad():
+                f = backbone(x)
+                _, graph = suppression(head(f))
+                polygons = matching.predict(x,f,graph)[0]
+        finally:
+            with torch.no_grad():
+                for b,initial in buffers:
+                    b.copy_(initial)
+        out = []
+        for polygon in polygons:
+            # Upstream COCO conversion emits coordinates on the 300px
+            # CrowdAI source grid (verify against official demo before admission).
+            c = from_polygon(polygon,rgb.shape[:2],"polyworld","crowdai-graph",None)
+            if c is not None:
+                out.append(c)
+        return out
+    return predict

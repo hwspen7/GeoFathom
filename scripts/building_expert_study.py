@@ -42,6 +42,12 @@ def prepare(a):
     if directory.exists():
         raise ValueError("Expert workspace already exists")
     # Reject over-budget work before writing the first image.
+    if "gsd_range" in spec:
+        lo,hi = spec["gsd_range"]
+        for r in rows:
+            gsd = context(r,a.halo)[2]
+            if min(gsd)<lo or max(gsd)>hi:
+                raise ValueError("Expert requires original source GSD within "+str(spec["gsd_range"])+" m; do not downsample this benchmark to simulate a sensor")
     total = sum(len(layout(context(r, a.halo)[1].shape, spec["tile"], spec["stride"])) for r in rows)
     if total > a.max_tiles:
         raise ValueError("Expert tile budget exceeded")
@@ -100,10 +106,16 @@ def identity(a, m):
                 "mode": EXPERTS[a.model]["mode"], "device": a.device,
                 "implementation": u.hashes(("vision/building_experts.py",
                                              "vision/building_expert_adapters.py",
-                                             "scripts/building_expert_study.py"))}
+                                             "scripts/building_expert_study.py",
+                                             "vision/building_additional_adapters.py"))}
     material["auxiliary"] = {key: file_sha256(path) for key, path in a.auxiliary.items()}
-    if a.model == "acpv" and set(a.auxiliary) != {"vae", "vmamba"}:
-        raise ValueError("ACPV requires explicit local VAE and VMamba auxiliary weights")
+    required = set(EXPERTS[a.model].get("auxiliary", []))
+    if a.model == "acpv":
+        required = {"vae","vmamba"}
+    if set(a.auxiliary) != required:
+        raise ValueError("Required auxiliary files: "+", ".join(sorted(required)))
+    if a.model == "polyfootnet" and not a.upstream_revision:
+        raise ValueError("PolyFootNet requires a real released checkpoint and reviewed source revision")
     if a.upstream is not None:
         head = subprocess.check_output(["git", "-C", str(a.upstream), "rev-parse", "HEAD"], text=True).strip()
         changed = subprocess.check_output(["git", "-C", str(a.upstream), "status", "--porcelain",
@@ -173,13 +185,13 @@ def capture(a):
             rgb = np.asarray(Image.open(directory / "images" / row["file"]).convert("RGB"))
             candidates = predict(rgb)
         elif mode == "coco":
-            candidates = coco_candidates(outputs[str(row["tile_id"])], (size, size))
+            candidates = coco_candidates(outputs[str(row["tile_id"])], (size, size), family=a.model)
         else:
             rec = outputs[str(row["tile_id"])]
             path = (a.predictions.parent / rec["file"]).resolve()
             if not path.is_relative_to(a.predictions.parent.resolve()) or file_sha256(path) != rec["sha256"]:
                 raise ValueError("Probability tile bytes differ")
-            candidates = probability_candidates(np.load(path, allow_pickle=False), (size, size))
+            candidates = probability_candidates(np.load(path, allow_pickle=False), (size, size), family=a.model)
         save_tile(directory, ident, row, candidates, size)
         print(json.dumps({"model": a.model, "tile": row["tile_id"], "candidates": len(candidates)}), flush=True)
     if file_sha256(a.checkpoint) != ident["checkpoint_sha256"]:
@@ -324,8 +336,8 @@ def main():
     aux = {}
     for entry in a.auxiliary:
         key, sep, value = entry.partition("=")
-        if not sep or key not in ("vae", "vmamba") or key in aux or not value:
-            p.error("Use unique --auxiliary vae=PATH vmamba=PATH")
+        if not sep or key not in ("vae", "vmamba", "sam", "seg-head", "matching", "detector", "backbone") or key in aux or not value:
+            p.error("Use unique --auxiliary NAME=PATH entries")
         aux[key] = Path(value).resolve()
         if not aux[key].is_file():
             p.error("Auxiliary weights not found")
