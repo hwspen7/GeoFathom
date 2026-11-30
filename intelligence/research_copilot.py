@@ -78,4 +78,5 @@ def readiness(project,context,task,options=None):
     except (ValueError,StorageError,OSError,TypeError,KeyError) as error:
         # Diagnostics remain local to the authenticated operator.
         return {**base,"status":"incompatible_inputs","diagnostic":str(error)[:300]}
-    return {**base,"status":"ready_for_review","sources":sorted(set(frozen.get("assets",{}))|set(frozen.get("cloud_assets",{}))),"native_grids":grids}
+    from .research_adaptive import advice
+    return {**base,"status":"ready_for_review","sources":sorted(set(frozen.get("assets",{}))|set(frozen.get("cloud_assets",{}))),"native_grids":grids,"adaptive_advice":advice(task,candidate,grids)}

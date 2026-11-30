@@ -2073,3 +2073,24 @@ def test_guided_parameters_are_sealed_and_readiness_uses_actual_options(client,t
     run=post(client,root(pid)+"/runs",{"question":"Screen relative drainage height","context":ctx,"plan":proposal["plan"],"plan_sha256":proposal["plan_sha256"]},code=201)
     done=drive(client,pid,run["id"])
     assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+
+
+def test_adaptive_natural_diagnosis_common_support_and_verified_comparison(client,tmp_path):
+    pid=project(client);yy,xx=np.indices((64,64))
+    z=(100.+xx+yy*.2).astype(np.float32)
+    dem=raster(tmp_path,"adaptive-dem",z[None])
+    signal=(z-z.min())/300.
+    image=raster(tmp_path,"adaptive-optical",np.stack([np.full(z.shape,.2),.2+signal]).astype(np.float32))
+    ctx={"area":region(),"dem_id":dem,"image_id":image,"dem_meters_confirmed":True,
+         "optical_config":{"bands":{"red":1,"nir":2},"reflectance_confirmed":True,"clear_attested":True}}
+    ready=post(client,root(pid)+"/copilot/readiness/natural_site_diagnosis",{"context":ctx,"options":{"block_cells":8,"buffer_cells":2}})
+    assert ready["status"]=="ready_for_review" and ready["adaptive_advice"][0]["candidates"]
+    assert all(c["options"]["buffer_cells"]==2 for c in ready["adaptive_advice"][0]["candidates"])
+    _,run=approve(client,pid,ctx,"natural_site_diagnosis")
+    done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    report=get(client,root(pid)+"/runs/"+run["id"]+"/assessment")
+    compare=report["adaptive_comparison"]
+    assert compare["status"] in ("exploratory_preference","inconclusive","stop_no_baseline_gain")
+    assert len(compare["candidates"])==2
+    assert all(row["output_sha256"]==done["steps"][row["step"]]["output_sha256"] for row in compare["candidates"])
+    assert report["accuracy_status"]=="not_independently_established"

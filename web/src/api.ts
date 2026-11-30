@@ -1494,6 +1494,7 @@ export interface CopilotReadiness {
  task:ResearchPreset;title:string;scope:string;step_count:number;tools:string[];
  missing:{key:string;instruction:string}[];status:'needs_inputs'|'incompatible_inputs'|'ready_for_review';
  diagnostic?:string;sources?:string[];qualification:string;
+ adaptive_advice?:{kind:string;message:string;candidates:{options:Record<string,number>;block_size_m?:number[];buffer_size_m?:number[];minimum_training_cells?:number;minimum_validation_cells?:number;contributing_area_m2?:number;ensemble_cell_steps?:number}[]}[];
  native_grids?:{step:string;tool:string;roles:string[];shape:number[];crs:string;window_pixels:number;resolution_m:number[];pixel_budget:number}[];
 }
 export function checkResearchReadiness(projectId:string,token:string,task:ResearchPreset,context:ResearchContext,options:Record<string,number>={}):Promise<CopilotReadiness>{
@@ -1520,6 +1521,7 @@ export interface CopilotAssessment {
  findings:{step:string;tool:string;kind:string;statement:string;facts:{metric:string;value:number}[];limitations:string[];next_action:string;output_sha256:string}[];
  unresolved:{step:string;tool:string;status:string}[];
  criteria:{id:string;statement:string;status:string}[];
+ adaptive_comparison?:{status:string;preferred_step:string|null;reason:string;qualification:string;candidates:{step:string;predictor:string;cv_skill:number;cv_rmse:number;output_sha256:string}[]};
  qualification:string;report_sha256:string;assessment_sha256:string;
 }
 export function researchAssessment(projectId:string,token:string,runId:string):Promise<CopilotAssessment>{

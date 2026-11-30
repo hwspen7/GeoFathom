@@ -76,7 +76,7 @@ def assess(project,run):
     from jobs.queue import get_job
     document=report(project,run)
     if document["status"] not in TERMINAL:raise ValueError("Finish the analysis before assessing its findings.")
-    plans={s["id"]:s for s in document["plan"]["steps"]};findings=[];unresolved=[]
+    plans={s["id"]:s for s in document["plan"]["steps"]};findings=[];unresolved=[];predictors=[]
     for section in document["sections"]:
         sid=section["step"];tool=section["tool"]
         if section["status"]!="completed":
@@ -87,6 +87,7 @@ def assess(project,run):
         if evidence["output_sha256"]!=section["output_sha256"] or evidence["metrics"]!=section["metrics"] or evidence["limitations"]!=section["limitations"]:
             raise ValueError("Analysis assessment evidence differs from verified results.")
         metrics=evidence["metrics"];kind,statement,next_action=finding(tool,metrics)
+        if tool=="terrain_optical_association":predictors.append({"step":sid,"params":plans[sid]["params"],"metrics":metrics,"result":job["result"],"output_sha256":evidence["output_sha256"]})
         keys=[k for k in PRIMARY.get(tool,tuple(sorted(metrics))[:3]) if k in metrics]
         facts=[{"metric":k,"value":metrics[k]} for k in keys
                if not isinstance(metrics[k],bool) and isinstance(metrics[k],(int,float)) and isfinite(metrics[k])]
@@ -100,5 +101,10 @@ def assess(project,run):
             "findings":findings,"unresolved":unresolved,"criteria":decisions,
             "accuracy_status":"not_independently_established",
             "qualification":"Completed calculations and satisfied operational criteria do not establish scientific truth, causality or independent geographic accuracy."}
+    from .research_adaptive import compare_predictors
+    if len(predictors)>=2:
+        if any(x["tool"]=="terrain_optical_association" for x in unresolved):
+            result["adaptive_comparison"]={"status":"incomplete","preferred_step":None,"candidates":[],"reason":"A planned predictor did not complete verification; no preference issued.","qualification":"No independent accuracy claim."}
+        else:result["adaptive_comparison"]=compare_predictors(predictors)
     result["assessment_sha256"]=canonical_hash(result)
     return result

@@ -43,7 +43,8 @@ def map_preview(p,area):
     from affine import Affine
     from pyproj import Transformer
     from shapely.geometry import shape,Polygon,mapping
-    from shapely.ops import transform
+    from shapely.ops import transform,unary_union
+    from shapely import make_valid
     validate_preview(p,p["valid_pixels"])
     grid=p["grid"];affine=Affine(*grid["affine"][:6])
     forward=Transformer.from_crs("EPSG:4326",grid["crs"],always_xy=True)
@@ -62,7 +63,15 @@ def map_preview(p,area):
         if clipped.geom_type=="GeometryCollection":
             from shapely.ops import unary_union
             clipped=unary_union([g for g in clipped.geoms if g.geom_type in ("Polygon","MultiPolygon")])
-        geo=transform(inverse.transform,clipped)
+        # Reprojection can collapse sub-ULP slivers at coincident edges.
+        # Repair polygonal display geometry only; preserve every block count.
+        def polygonal(g):
+            if g.geom_type in ("Polygon","MultiPolygon"):return g
+            if hasattr(g,"geoms"):return unary_union([polygonal(part) for part in g.geoms])
+            return Polygon()
+        geo=polygonal(make_valid(transform(inverse.transform,clipped)))
+        geo=polygonal(make_valid(geo.intersection(shape(area))))
+        if geo.is_empty or geo.area<=0:raise ValueError("Preview block lost its polygonal display footprint.")
         west,south,east,north=geo.bounds
         if not geo.is_valid or not all(math.isfinite(v) for v in geo.bounds) or not -180<=west<=east<=180 or not -85.051129<=south<=north<=85.051129 or east-west>180:
             raise ValueError("Preview cannot be displayed safely in the current Web Mercator map.")

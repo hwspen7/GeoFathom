@@ -81,8 +81,12 @@ def execute(path,second,payload,check):
         stack,c2,g2,dx,dy=read(second,area,{"mode":"continuous","bands":[1]},cap,check)
         if grid!=g2 or not np.array_equal(covered,c2):raise ValueError("Terrain and optical sources require exactly aligned native AOI grids.")
         z=stack[0];dem_valid=np.isfinite(z)
+        slope=derivatives(z,dem_valid,dx,dy)["slope_map"]
+        # Explicit common-support comparison excludes edge cells lacking
+        # a complete derivative stencil even for elevation and flow.
+        if opts.get("common_terrain_support",False):valid &= np.isfinite(slope)
         if opts["predictor"]=="elevation":x=z
-        elif opts["predictor"]=="slope":x=derivatives(z,dem_valid,dx,dy)["slope_map"]
+        elif opts["predictor"]=="slope":x=slope
         else:
             from .research_nature import _condition,_flow
             working,_=_condition(z,dem_valid,dx,dy,"fill",check)

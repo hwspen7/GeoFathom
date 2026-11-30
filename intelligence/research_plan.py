@@ -241,6 +241,7 @@ class SpatialFoldArgs(Strict):
     buffer_cells: int=Field(default=1,ge=0,le=16)
 
 class TerrainOpticalArgs(SpatialFoldArgs):
+    common_terrain_support: bool=False
     index: OpticalIndex="ndvi"
     predictor: Literal["elevation","slope","log_flow"]="elevation"
     soil_l: float=Field(default=.5,ge=0,le=1)
@@ -854,11 +855,11 @@ def preset(name):
             {"id":"drainage","tool":"hydrology_flow","params":{"routing":"d8"}},
             {"id":"routing_review","tool":"hydrology_sensitivity","depends_on":["drainage"]},
             {"id":"vegetation","tool":"optical_profile","params":{"index":"ndvi"}},
-            {"id":"elevation_association","tool":"terrain_optical_association","depends_on":["terrain","vegetation"]},
-            {"id":"drainage_association","tool":"terrain_optical_association","depends_on":["drainage","vegetation"],"params":{"predictor":"log_flow"}}]),
+            {"id":"elevation_association","tool":"terrain_optical_association","depends_on":["terrain","vegetation"],"params":{"common_terrain_support":True}},
+            {"id":"drainage_association","tool":"terrain_optical_association","depends_on":["drainage","vegetation"],"params":{"predictor":"log_flow","common_terrain_support":True}}]),
         "terrain_ecology": ("Terrain–optical ecology association", [
-            {"id":"elevation","tool":"terrain_optical_association"},{"id":"slope","tool":"terrain_optical_association","params":{"predictor":"slope"}},
-            {"id":"drainage","tool":"terrain_optical_association","params":{"predictor":"log_flow"}}]),
+            {"id":"elevation","tool":"terrain_optical_association","params":{"common_terrain_support":True}},{"id":"slope","tool":"terrain_optical_association","params":{"predictor":"slope","common_terrain_support":True}},
+            {"id":"drainage","tool":"terrain_optical_association","params":{"predictor":"log_flow","common_terrain_support":True}}]),
         "landcover_model": ("Spatially blocked land-cover baseline", [{"id":"classifier","tool":"landcover_classification"}]),
         "lidar_research": ("Point cloud quality and local geometry", [
             {"id":"quality","tool":"lidar_quality"},{"id":"geometry","tool":"lidar_geometry"}]),
