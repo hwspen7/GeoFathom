@@ -148,6 +148,8 @@ def infer(net,pool,rgb,valid,device,*,threshold=.55,batch=16):
         raise ValueError("Invalid inference budget")
     validate_pool(pool,valid.shape)
     pool=unique_pool(pool)
+    from .building_candidate_pool import MAX_CANDIDATES, MAX_MASK_PIXELS
+    budget=MAX_MASK_PIXELS-sum(c["box"][2]*c["box"][3] for c in pool)
     proposals=[];scores=[];extra=[]
     net.eval()
     with torch.inference_mode():
@@ -172,7 +174,9 @@ def infer(net,pool,rgb,valid,device,*,threshold=.55,batch=16):
                 refined=candidate(new,offset=(sl[0].start,sl[1].start),family=c["family"],source=c["source"]+"@learned",
                     representation="derived_mask",score=c["native_score"],metadata={**c["metadata"],"learned_correction":True})
                 if refined is not None:
-                    proposals.append(refined);scores.append(float(p[0]*p[2]));extra.append(refined)
+                    n=refined["box"][2]*refined["box"][3]
+                    if len(pool)+len(extra)<MAX_CANDIDATES and n<=budget:
+                        proposals.append(refined);scores.append(float(p[0]*p[2]));extra.append(refined);budget-=n
     # Whole-object assignment, exact geometry duplicate suppression across
     # families. No independent vote from the same mask or augmented view.
     best={}
@@ -189,3 +193,35 @@ def infer(net,pool,rgb,valid,device,*,threshold=.55,batch=16):
         c=proposals[j];out[window(c)][mask(c)]=i
     return out,extra,{"selected":len(chosen),"original":len(pool),"refined":len(extra),
                       "threshold":threshold,"optimization":trace}
+
+
+def load_reviewed(directory, identities, rows, device):
+    from pathlib import Path
+    from imagery.store import file_sha256
+    from .building_study_cache import read_sealed
+    from safetensors.torch import load_file
+    import torch
+    path=Path(directory)
+    r=read_sealed(path/"report.json")
+    if (r["schema"]!=SCHEMA or r["size"]!=SIZE or r["features"]!=list(FEATURES)
+            or r["test_evaluated"] is not False or r["checkpoint_sha256"]!=file_sha256(path/"model.safetensors")
+            or r["learner_sha256"]!=file_sha256(Path(__file__))):
+        raise ValueError("Proposal learner checkpoint contract differs")
+    seen=set(r["train_regions"])|set(r["validation_regions"])
+    if any(x["region"] in seen or x["group"] in r["seen_groups"] or x["image_sha256"] in r["seen_images"] for x in rows):
+        raise ValueError("Proposal learner overlaps training or model-selection geography")
+    keys=("checkpoint_sha256","upstream_revision","implementation","auxiliary","scales","tile_size","stride")
+    admitted=set()
+    for tr in r["captures"]:
+        name=tr["model"]
+        if name not in identities:continue
+        if any(tr.get(k)!=identities[name].get(k) for k in keys):
+            raise ValueError("Proposal model capture differs from training: "+name)
+        admitted.add(name)
+    if not admitted:
+        raise ValueError("No evaluated expert has a matching trained proposal head")
+    if device=="cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA unavailable")
+    net=build_model()
+    net.load_state_dict(load_file(str(path/"model.safetensors")),strict=True)
+    return net.to(device).eval(),r,admitted

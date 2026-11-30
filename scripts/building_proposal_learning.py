@@ -28,7 +28,10 @@ def capture(a,ds):
     if a.device!="cuda" or not torch.cuda.is_available():
         raise RuntimeError("Real CUDA required")
     a.auxiliary={k:Path(v).resolve() for k,v in (x.split("=",1) for x in a.auxiliary)}
-    ident=identity(a,{"sha256":ds["fingerprint"]})
+    size=a.tile_size if a.tile_size is not None else spec["tile"]
+    stride=a.stride if a.stride is not None else spec["stride"]
+    if not 64<=size<=1024 or not 0<stride<=size:raise ValueError("Invalid training detail grid")
+    ident=identity(a,{"sha256":ds["fingerprint"],"tile_size":size,"stride":stride})
     ident.update(scales=a.scales,torch=str(torch.__version__),cuda=torch.version.cuda,
                  capture_code=hashes(("scripts/building_proposal_learning.py","vision/building_experts.py")))
     root,digest=open_workspace(a.output,{"schema":"proposal-training-capture","identity":ident},True)
@@ -53,8 +56,8 @@ def capture(a,ds):
                 raise ValueError("Invalid native RGB")
             rgb=rgb.astype(np.uint8)
             pool=[]
-            for tile in layout(valid.shape,spec["tile"],spec["stride"]):
-                patch=tile_rgb(rgb,valid,tile,spec["tile"])
+            for tile in layout(valid.shape,size,stride):
+                patch=tile_rgb(rgb,valid,tile,size)
                 candidates=predict(patch) if a.scales==[1.] else scaled_candidates(predict,patch,a.model,a.scales)
                 pool.extend(place(candidates,tile,valid,a.model))
             pool=deduplicate(pool,valid.shape)
@@ -137,6 +140,7 @@ def train(a,ds):
         "seen_groups":sorted({r["group"] for r in allrows}),
         "seen_images":sorted({r["image_sha256"] for r in allrows}),
         "checkpoint_sha256":file_sha256(a.output/"model.safetensors"),"threshold":best_threshold,
+        "learner_sha256":file_sha256(ROOT/"vision/building_proposal_correction.py"),
         "best_validation_f1_75":best,"history":history,"test_evaluated":False,"qualified":False})
     atomic_json(a.output/"report.json",report)
     print(json.dumps(report,indent=2))
@@ -153,6 +157,8 @@ def main():
     p.add_argument("--checkpoint",type=Path)
     p.add_argument("--checkpoint-sha256")
     p.add_argument("--auxiliary",nargs="*",default=[])
+    p.add_argument("--tile-size",type=int)
+    p.add_argument("--stride",type=int)
     p.add_argument("--scales",type=float,nargs="+",choices=(.5,1.,2.),default=[1.])
     p.add_argument("--captures",type=Path,nargs="+")
     p.add_argument("--epochs",type=int,default=12)
@@ -169,6 +175,7 @@ def main():
         if not all((a.model,a.upstream,a.checkpoint,a.checkpoint_sha256,a.upstream_revision)):
             p.error("Explicit model, upstream, revision and reviewed checkpoint required")
         if len(set(a.scales))!=len(a.scales):p.error("Duplicate scales")
+        if (a.tile_size is not None or a.stride is not None) and a.model!="sam3":p.error("Custom detail grid requires SAM3")
     elif not a.captures:p.error("Provide complete real expert capture directories")
     if a.captures:a.captures=[x.resolve() for x in a.captures]
     ds=load_dataset(a.dataset)

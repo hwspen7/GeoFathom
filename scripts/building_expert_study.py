@@ -41,6 +41,10 @@ def prepare(a):
     directory = a.workspace / a.model
     if directory.exists():
         raise ValueError("Expert workspace already exists")
+    size = a.tile_size if a.tile_size is not None else spec["tile"]
+    stride = a.stride if a.stride is not None else spec["stride"]
+    if not 64<=size<=1024 or not 0<stride<=size:
+        raise ValueError("Invalid detail grid")
     # Reject over-budget work before writing the first image.
     if "gsd_range" in spec:
         lo,hi = spec["gsd_range"]
@@ -48,7 +52,7 @@ def prepare(a):
             gsd = context(r,a.halo)[2]
             if min(gsd)<lo or max(gsd)>hi:
                 raise ValueError("Expert requires original source GSD within "+str(spec["gsd_range"])+" m; do not downsample this benchmark to simulate a sensor")
-    total = sum(len(layout(context(r, a.halo)[1].shape, spec["tile"], spec["stride"])) for r in rows)
+    total = sum(len(layout(context(r, a.halo)[1].shape, size, stride)) for r in rows)
     if total > a.max_tiles:
         raise ValueError("Expert tile budget exceeded")
     directory.mkdir(parents=True)
@@ -56,10 +60,10 @@ def prepare(a):
     records = []
     for row in rows:
         rgb, valid, gsd, extent, core = context(row, a.halo)
-        for tile in layout(valid.shape, spec["tile"], spec["stride"]):
+        for tile in layout(valid.shape, size, stride):
             name = "tile-%06d.png" % len(records)
             file = directory / "images" / name
-            Image.fromarray(tile_rgb(rgb, valid, tile, spec["tile"])).save(file)
+            Image.fromarray(tile_rgb(rgb, valid, tile, size)).save(file)
             records.append({"tile_id": len(records)+1, "file": name, "sample": row["id"],
                             "source": row["image_sha256"], "extent": extent, "core": core,
                             "tile": list(tile), "image_sha256": file_sha256(file)})
@@ -67,7 +71,7 @@ def prepare(a):
         raise ValueError("Expert tile budget exceeded")
     receipt = sealed({"schema": "building-expert-input", "model": a.model,
                       "dataset": ds["fingerprint"], "plan": plan["sha256"], "halo": a.halo,
-                      "suite": a.suite, "tile_size": spec["tile"], "stride": spec["stride"],
+                      "suite": a.suite, "tile_size": size, "stride": stride,
                       "tiles": records})
     u.atomic_json(directory / "inputs.json", receipt)
     return {"workspace": str(directory), "tiles": len(records), "model": a.model,
@@ -109,6 +113,8 @@ def identity(a, m):
                                              "vision/building_expert_adapters.py",
                                              "scripts/building_expert_study.py",
                                              "vision/building_additional_adapters.py","vision/building_satlas.py"))}
+    material["tile_size"] = m.get("tile_size", EXPERTS[a.model]["tile"])
+    material["stride"] = m.get("stride", EXPERTS[a.model]["stride"])
     material["auxiliary"] = {key: file_sha256(path) for key, path in a.auxiliary.items()}
     required = set(EXPERTS[a.model].get("auxiliary", []))
     if a.model == "acpv":
@@ -269,6 +275,10 @@ def score(a):
     from vision.building_expert_quality import diagnostic, calibration_rows, scene_features, fuse
     identities = {k:x[2] for k,x in experts.items()}
     calibration = read_sealed(a.calibration) if a.calibration else None
+    learner = None
+    if a.proposal_checkpoint:
+        from vision.building_proposal_correction import load_reviewed
+        learner = load_reviewed(a.proposal_checkpoint, identities, rows, a.device)
     records = []
     fit_rows = []
     for row, rgb, valid, gsd, extent, core, q, base, old_receipts in original_pool(a, ds, rows, plan, baseline=baseline):
@@ -291,6 +301,20 @@ def score(a):
             # Do not mix roof and shifted footprint as independent detections.
             primary = [c for c in pools[model] if c["source"].split("@")[0] == "footprint"] if model == "loft" else pools[model]
             independent[model] = independent_prediction(primary, valid)[0]
+        from vision.building_candidate_pool import features, select_candidates
+        from vision.building_proposal_correction import unique_pool
+        old_pool = unique_pool(base)
+        independent["old_selected"], _ = select_candidates(old_pool,features(old_pool,q,valid,rgb,gsd),valid)
+        primary_pool = unique_pool(list(base)+[c for name,p in pools.items() for c in p
+            if name!="loft" or c["source"].split("@")[0]=="footprint"])
+        independent["all_experts_evidence"], _ = select_candidates(primary_pool,features(primary_pool,q,valid,rgb,gsd),valid)
+        learned_extra=[];learned_trace=None
+        if learner is not None:
+            from vision.building_proposal_correction import infer
+            net,receipt,admitted=learner
+            admitted_pool=unique_pool([c for k,p in pools.items() if k in admitted for c in p
+                if k!="loft" or c["source"].split("@")[0]=="footprint"])
+            independent["learned_experts"], learned_extra, learned_trace = infer(net,admitted_pool,rgb,valid,a.device,threshold=receipt["threshold"])
         refinement = None
         derived = []
         if a.refine_sam3:
@@ -325,6 +349,15 @@ def score(a):
                 alternatives["loft_roof"] = [c for c in cp if c["source"].split("@")[0] == "roof"]
                 alternatives["loft_footprint"] = [c for c in cp if c["source"].split("@")[0] == "footprint"]
         alternatives["all_experts"] = union
+        if learner is not None:
+            alternatives["learned_experts_pool"] = clipped_pool(admitted_pool,core,valid[cut]) + clipped_pool(learned_extra,core,valid[cut])
+            from vision.building_candidate_pool import MAX_CANDIDATES, MAX_MASK_PIXELS
+            added=[];budget=MAX_MASK_PIXELS-sum(c["box"][2]*c["box"][3] for c in union)
+            for c in clipped_pool(learned_extra,core,valid[cut]):
+                n=c["box"][2]*c["box"][3]
+                if len(union)+len(added)<MAX_CANDIDATES and n<=budget:
+                    added.append(c);budget-=n
+            alternatives["all_experts_learned"] = union + added
         if a.refine_sam3:
             cd = clipped_pool(derived, core, valid[cut])
             alternatives["sam3_refined"] = alternatives["sam3"] + cd
@@ -350,7 +383,7 @@ def score(a):
                    for k, v in independent.items()}
         records.append({"sample": row["id"], "pool_kind": "resolved_only" if row.get("resolved_only") else "raw_and_resolved",
                         "old_raw_receipts": old_receipts, "oracle": report, "independent": metrics,
-                        "diagnostics":diagnostic_rows,"sam3_refinement":refinement})
+                        "diagnostics":diagnostic_rows,"sam3_refinement":refinement,"learned_selection":learned_trace})
         print(json.dumps({"sample": row["id"], "oracle75": {k: v["thresholds"]["0.75"]
                          for k, v in report.items()}}), flush=True)
     aggregate = {}
@@ -368,6 +401,8 @@ def score(a):
     report = sealed({"schema": "building-expert-admission", "plan": plan["sha256"],
                      "dataset": ds["fingerprint"], "models": {k: x[2] for k,x in experts.items()},
                      "aggregate_oracle75": aggregate, "aggregate_actual":actual, "samples": records,
+                     "proposal_learning_sha256": learner[1]["sha256"] if learner is not None else None,
+                     "learned_families":sorted(learner[2]) if learner is not None else [],
                      "sam3_refinement_sha256": file_sha256(ROOT/"vision/building_sam3_refine.py") if a.refine_sam3 else None,
                      "historical_baseline_sha256": baseline["sha256"] if baseline else None,
                      "calibration_rows":fit_rows,"calibration_sha256":calibration["sha256"] if calibration else None,
@@ -388,6 +423,9 @@ def main():
     p.add_argument("--output", type=Path, default=ROOT/"data/building-urban48-upgrade")
     p.add_argument("--plan", type=Path)
     p.add_argument("--calibration", type=Path)
+    p.add_argument("--proposal-checkpoint", type=Path, help="Reviewed disjoint-region proposal correction model")
+    p.add_argument("--tile-size",type=int,help="SAM3 detail tile size on native grid")
+    p.add_argument("--stride",type=int,help="SAM3 detail stride on native grid")
     p.add_argument("--refine-sam3", action="store_true", help="Label-free offline SAM3 refinement ablation")
     p.add_argument("--expert-workspace", action="append", default=[], metavar="MODEL=PATH", help="Read selected expert from separate sealed workspace")
     p.add_argument("--baseline-report", type=Path, help="Reuse exact old raw receipt identities from a sealed four-model study.")
@@ -407,6 +445,9 @@ def main():
     p.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     p.add_argument("--authorized", action="store_true")
     a = p.parse_args()
+    if (a.tile_size is not None or a.stride is not None) and (a.action!="prepare" or a.model!="sam3"):
+        p.error("Custom native tile grid requires SAM3 prepare")
+    if a.proposal_checkpoint is not None and a.action!="score":p.error("Proposal checkpoint requires score")
     a.expert_workspaces = {}
     for item in a.expert_workspace:
         name,sep,path = item.partition("=")
@@ -422,7 +463,7 @@ def main():
         p.error("--limit is for bounded capture only")
     if not 0 <= a.halo <= 256 or not 1 <= a.max_tiles <= 4096:
         raise ValueError("Invalid expert budget")
-    for key in ("workspace", "dataset", "results", "output", "plan", "upstream", "checkpoint", "predictions", "baseline_report"):
+    for key in ("workspace", "dataset", "results", "output", "plan", "upstream", "checkpoint", "predictions", "baseline_report", "proposal_checkpoint"):
         if getattr(a, key) is not None:
             setattr(a, key, getattr(a, key).resolve())
     aux = {}

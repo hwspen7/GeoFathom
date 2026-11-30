@@ -122,7 +122,7 @@ def place(tile_pool, tile, valid, family):
         m = mask(c)[:hh, :ww] & valid[y+cy:y+cy+hh, x+cx:x+cx+ww]
         if m.sum() < 4:
             continue
-        edge = bool(cy == 0 or cx == 0 or cy+ch >= h or cx+cw >= w)
+        edge = bool(c["metadata"].get("tile_edge",False) or cy == 0 or cx == 0 or cy+ch >= h or cx+cw >= w)
         out = candidate(m, offset=(y+cy, x+cx), family=family,
                         source=c["source"], representation=c["representation"],
                         score=c["native_score"],
