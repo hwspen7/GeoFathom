@@ -1097,3 +1097,60 @@ def test_revision_recovers_from_real_network_failure_without_rewriting_parent(cl
     assert client.post(endpoint+"/retry",headers=TOKEN).status_code==422
     from jobs.queue import list_jobs
     assert len(list_jobs(pid))==3
+
+
+@pytest.mark.parametrize("corruption",["condition","source_metrics","limitations","accuracy_validation","artifacts"])
+def test_revision_rejects_corrupted_conditional_evidence_even_without_reuse(client,corruption):
+    from intelligence.research_revision import Envelope,Patch,prepare
+    from storage.database import _connect
+    from jobs.queue import list_jobs
+    pid=project(client)
+    add_feature(client,pid,region(10,10,20,20),"Conditional fixture")
+    parent=_revision_root(client,pid,{"area":region()},[
+        {"id":"area","tool":"measure"},
+        {"id":"select","tool":"spatial_select","depends_on":["area"],
+         "when":{"source_step":"area","metric":"area_m2","operator":"gt","threshold":0.}}])
+    finished=drive(client,pid,parent["id"])
+    assert finished["status"]=="completed"
+    envelope=Envelope(allowed_tools=["topology_qa"],max_new_jobs=1)
+    patch=Patch.model_validate({"title":"Topology followup","reason":"Inspect selected evidence.",
+        "evidence_steps":["select"],"steps":[{"id":"qa","tool":"topology_qa"}]})
+    proposal,_=prepare(pid,parent["id"],envelope,patch)
+    assert proposal["context"]["revision_receipt"]["checkpoints"]=={}
+    assert len(list_jobs(pid))==2
+    with _connect() as c:
+        state=json.loads(c.execute("SELECT state FROM research_runs WHERE id=?",(parent["id"],)).fetchone()["state"])
+        if corruption=="condition":state["select"]["condition"]["decision"]=False
+        elif corruption=="source_metrics":
+            state["area"]["metrics"]["area_m2"]*=2
+            state["select"]["condition"]["observed"]*=2
+        elif corruption=="limitations":state["select"]["limitations"]=["invented qualification"]
+        elif corruption=="accuracy_validation":state["select"]["accuracy_validation"]="independently certified"
+        else:state["select"]["artifacts"]=["invented artifact"]
+        c.execute("UPDATE research_runs SET state=? WHERE id=?",(json.dumps(state),parent["id"]))
+    with pytest.raises(ValueError,match="Checkpoint"):
+        prepare(pid,parent["id"],envelope,patch)
+    assert len(list_jobs(pid))==2
+
+
+def test_revision_fails_closed_when_approved_parent_evidence_changes(client):
+    from intelligence.research_revision import Envelope,Patch,prepare,create
+    from storage.database import _connect
+    from jobs.queue import list_jobs
+    pid=project(client)
+    parent=_revision_root(client,pid,{"area":region()},[{"id":"area","tool":"measure"}])
+    assert drive(client,pid,parent["id"])["status"]=="completed"
+    envelope=Envelope(allowed_tools=["topology_qa"],max_new_jobs=1)
+    patch=Patch.model_validate({"title":"Topology extension","reason":"Inspect measured region.",
+        "evidence_steps":["area"],"reuse":["area"],"steps":[{"id":"qa","tool":"topology_qa","depends_on":["area"]}]})
+    proposal,_=prepare(pid,parent["id"],envelope,patch)
+    child=create(pid,parent["id"],envelope,patch,proposal["plan_sha256"],autonomous=False)
+    with _connect() as c:
+        state=json.loads(c.execute("SELECT state FROM research_runs WHERE id=?",(parent["id"],)).fetchone()["state"])
+        state["area"]["metrics"]["area_m2"]*=2
+        c.execute("UPDATE research_runs SET state=? WHERE id=?",(json.dumps(state),parent["id"]))
+    finished=drive(client,pid,child["id"])
+    assert finished["status"]=="failed"
+    assert finished["steps"]["qa"]["status"]=="failed"
+    assert len(list_jobs(pid))==1
+    assert client.get(root(pid)+"/runs/"+child["id"]+"/report",headers=TOKEN).status_code==422

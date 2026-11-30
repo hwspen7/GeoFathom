@@ -70,7 +70,7 @@ def _signature(step):
 def _checkpoint(project,step,context,state,expected_run,expected_plan):
     node=state[step.id]
     job=engine._read_child(project,node["job_id"])
-    if not job or job["status"]!="completed" or canonical_hash(job["result"])!=node["output_sha256"]:
+    if not job or job["id"]!=node["job_id"] or job["status"]!="completed" or canonical_hash(job["result"])!=node["output_sha256"]:
         raise ValueError("Checkpoint output missing or changed.")
     kind,payload=payload_for(step,context,state)
     if kind=="building_extraction":
@@ -79,11 +79,20 @@ def _checkpoint(project,step,context,state,expected_run,expected_plan):
     submitted=job["payload"].get("_research_receipt",{})
     actual={k:v for k,v in job["payload"].items() if k!="_research_receipt"}
     if (job["kind"]!=kind or canonical_hash(actual)!=canonical_hash(payload) or
-            submitted.get("run_id")!=expected_run or submitted.get("plan_sha256")!=expected_plan):
+            submitted.get("run_id")!=expected_run or submitted.get("plan_sha256")!=expected_plan or
+            submitted.get("step_id")!=step.id):
         raise ValueError("Checkpoint execution identity or parameters changed.")
     verified=verify_result(step,context,job)
-    if verified["metrics"]!=node["metrics"]:
-        raise ValueError("Checkpoint cached metrics differ from verified output.")
+    if any(node.get(key)!=value for key,value in verified.items()):
+        raise ValueError("Checkpoint cached scientific evidence differs from verified output.")
+    if any(state[d]["status"]!="completed" for d in step.depends_on):
+        raise ValueError("Checkpoint prerequisite did not complete.")
+    if step.when:
+        decision=engine.condition_receipt(project,step,state)
+        if not decision["decision"] or node.get("condition")!=decision:
+            raise ValueError("Checkpoint conditional decision differs from verified evidence.")
+    elif node.get("condition") is not None:
+        raise ValueError("Unexpected checkpoint conditional decision.")
     return verified
 
 def _source(parent,node):
@@ -125,10 +134,8 @@ def prepare(project,parent_id,envelope,patch,snapshot=None):
         seen.add(signature)
     # A revision of calibration may run new experiments but cannot silently
     # redefine the IoU criterion. It never changes the parent decision.
-    if old.optimization or old.model_selection:
-        thresholds={s.params["iou_threshold"] for s in old.steps if s.tool=="building_reference_validation"}
-    else:
-        thresholds=set(prior.get("reference_thresholds",[]))
+    thresholds=set(prior.get("reference_thresholds",[])) or {
+        s.params["iou_threshold"] for s in old.steps if s.tool=="building_reference_validation"}
     if thresholds and any(s.tool=="building_reference_validation" and s.params["iou_threshold"] not in thresholds for s in patch.steps):
         raise ValueError("Revision changes the original reference IoU standard.")
     plan=Plan.model_validate({"title":patch.title,"steps":[s.model_dump(mode="json") for s in old.steps if s.id in retained]+[s.model_dump(mode="json") for s in patch.steps]})
@@ -156,12 +163,20 @@ def prepare(project,parent_id,envelope,patch,snapshot=None):
             source_run,source_plan=_source(parent,node)
             _checkpoint(project,step,old_context,parent["steps"],source_run,source_plan)
             checkpoints[step.id]={"run_id":source_run,"plan_sha256":source_plan,"job_id":node["job_id"],"output_sha256":node["output_sha256"]}
-    # Explicitly revalidate every cited completed step, even when not imported.
-    for sid in patch.evidence_steps:
-        node=parent["steps"][sid]
-        if node["status"]=="completed":
+    # Validate the full evidence dependency closure even when it is not reused.
+    # In particular a conditional checkpoint must not rely on tampered cached
+    # metrics from an omitted source node.
+    cited={sid for sid in patch.evidence_steps if parent["steps"][sid]["status"]=="completed"}
+    while True:
+        closure=cited|{d for sid in cited for d in by_id[sid].depends_on}
+        if closure==cited:break
+        cited=closure
+    for step in old.steps:
+        if step.id in cited-retained:
+            node=parent["steps"][step.id]
+            if node["status"]!="completed":raise ValueError("Cited evidence has an incomplete prerequisite.")
             source_run,source_plan=_source(parent,node)
-            _checkpoint(project,by_id[sid],old_context,parent["steps"],source_run,source_plan)
+            _checkpoint(project,step,old_context,parent["steps"],source_run,source_plan)
     context=copy.deepcopy(old_context)
     context["parent_research"]={"run_id":parent_id,"report_sha256":document["report_sha256"],"area_sha256":old_context["area_sha256"]}
     context["revision_receipt"]={"protocol":"append_only_dag_v1","parent_run_id":parent_id,
