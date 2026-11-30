@@ -18,7 +18,7 @@ from vision.building_external import vector_consensus,corroborated_additions
 from vision.building_instances import separate_components
 from vision.building_native_recovery import evidence,semantic_partitions,select
 from vision.building_dense_recovery import boundary_alternatives,split_alternatives
-from vision.building_unified_recovery import recover,fixed_select
+from vision.building_unified_recovery import recover,fixed_select,attach_learner
 from vision.building_study_cache import sealed,read_sealed
 from vision.building_urban_metrics import urban_score
 from vision.building_proposal_correction import unique_pool
@@ -71,6 +71,10 @@ def run(a):
                 r["group"] in ident["training"]["train_groups"] or r["image_sha256"] in ident["training"]["train_image_sha256"] for r in rows):
             raise ValueError("Expert training overlaps frozen evaluation")
         experts[name]=(directory,m,ident)
+    learner=None
+    if a.proposal_checkpoint:
+        from vision.building_proposal_correction import load_reviewed
+        learner=load_reviewed(a.proposal_checkpoint,{k:v[2] for k,v in experts.items()},rows,a.native_device)
     native=None
     if a.native_checkpoint:
         from scripts.building_four_model_study import load_native_experiment
@@ -130,6 +134,15 @@ def run(a):
         result,recovery,trace=recover(allpool,rgb,valid,q,gsd=gsd,secondary=secondary,boundary=native_boundary)
         for key,p in recovery.items():
             pred["unified_"+key]=fixed_select(p,rgb,q,valid)[0] if key!=next(reversed(recovery)) else result
+        learner_trace=None;learned_pool=None
+        if learner is not None:
+            net,receipt,admitted=learner
+            # Score original expert masks only. Run joint recovery on a copy,
+            # so the original three-model network remains a separate ablation.
+            tagged,learner_trace=attach_learner(allpool,net,admitted,rgb,valid,a.native_device)
+            _,learned_stages,_=recover(tagged,rgb,valid,q,gsd=gsd,secondary=secondary,boundary=native_boundary)
+            learned_pool=learned_stages[next(reversed(learned_stages))]
+            pred["unified_learned"]=fixed_select(learned_pool,rgb,q,valid,learned=True)[0]
         cut=u.roi_slice(core)
         with rasterio.open(row["paths"]["labels"]) as src:
             eligible=valid[cut]&(src.read_masks(1,window=u.raster_window(row))>0)
@@ -138,12 +151,13 @@ def run(a):
         actual={k:{str(t):urban_score(v[cut],truth,eligible,gsd,threshold=t,core_area_m2=area)
                    for t in (.5,.75,.9)} for k,v in pred.items()}
         pools={"old":base,"all":allpool,**{"unified_"+k:v for k,v in recovery.items()}}
+        if learned_pool is not None:pools["unified_learned"]=learned_pool
         ors={k:oracle(clipped_pool(v,core,valid[cut]),truth,eligible,gsd,core_area_m2=area)[0] for k,v in pools.items()}
         historical=next(r for r in baseline["samples"] if r["sample"]==row["id"])["oracles"]["old"]
         for t,v in historical["thresholds"].items():
             if any(ors["old"]["thresholds"][t][k]!=v[k] for k in ("matched","reference")):
                 raise ValueError("Historical baseline oracle changed")
-        records.append({"sample":row["id"],"actual":actual,"oracle":ors,"recovery_trace":trace})
+        records.append({"sample":row["id"],"actual":actual,"oracle":ors,"recovery_trace":trace,"learner_trace":learner_trace})
         print(json.dumps({"sample":row["id"],"oracle75":{k:v["thresholds"]["0.75"] for k,v in ors.items()}}),flush=True)
     total={}
     for k in records[0]["actual"]:
@@ -152,7 +166,7 @@ def run(a):
             tp,fp,fn=(sum(r["actual"][k][t]["core_"+n] for r in records) for n in ("tp","fp","fn"))
             total[k][t]={"tp":tp,"fp":fp,"fn":fn,"f1":2*tp/max(1,2*tp+fp+fn)}
     result=sealed({"schema":"frozen-native-recovery-comparison","dataset":ds["fingerprint"],"plan":plan["sha256"],
-        "historical":baseline["sha256"],"experts":{k:v[2] for k,v in experts.items()},"native_identity":getattr(a,"native_identity",None),"aggregate":total,
+        "historical":baseline["sha256"],"experts":{k:v[2] for k,v in experts.items()},"native_identity":getattr(a,"native_identity",None),"proposal_checkpoint":learner[1]["sha256"] if learner else None,"aggregate":total,
         "samples":records,"fixed_policy":True,"test_evaluated":False,"model_promoted":False,"qualified":False})
     u.atomic_json(a.report,result)
     print(json.dumps(total,indent=2))
@@ -168,6 +182,7 @@ if __name__=="__main__":
     p.add_argument("--plan",type=Path,required=True)
     p.add_argument("--report",type=Path,required=True)
     p.add_argument("--models",nargs="+",choices=tuple(EXPERTS),default=["sam3","hisup","polyworld"])
+    p.add_argument("--proposal-checkpoint",type=Path)
     p.add_argument("--native-checkpoint",type=Path)
     p.add_argument("--native-backbone",type=Path,default=ROOT/"data/backbones/dinov3-vits16")
     p.add_argument("--native-device",choices=("cuda","cpu"),default="cuda")

@@ -91,3 +91,19 @@ Observed outlines and oblique ground footprints are distinct products.
 The latter requires genuine LOFT offset outputs and is never labeled as
 survey-grade positional accuracy. MRPolyBuild is not routed onto high-resolution
 imagery. Unreleased/missing weights are blockers, not synthetic outputs.
+
+
+## Cache-only consolidated acceptance
+
+After the original training has fully completed:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/Building-Recovery.ps1
+```
+
+This workflow does not fit a network or capture a new model. It reads verified
+historical candidates, checks the original checkpoint and compares the new
+common recovery pipeline against the previous models on the frozen ROIs. The
+trained proposal network participates in a separate joint ablation, never as
+a silent replacement. Optional `-UseNativeCache` reuses matching historical
+DINO native fields and fails explicitly if those fields are missing.

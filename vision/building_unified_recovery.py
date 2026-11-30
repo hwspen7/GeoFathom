@@ -183,7 +183,7 @@ def ground_candidates(pool,valid):
     return accepted
 
 
-def fixed_select(pool,rgb,q,valid,*,ground=False):
+def fixed_select(pool,rgb,q,valid,*,ground=False,learned=False):
     p,x,_=evidence(pool,rgb,valid)
     scores=[]
     for c,f in zip(p,x):
@@ -193,6 +193,12 @@ def fixed_select(pool,rgb,q,valid,*,ground=False):
             s=.85*f[11]+.15*f[19]
         else:
             s=.45*support+.35*f[15]+.10*f[11]+.10*min(1.,f[9]*4)
+        # The old proposal head is an auxiliary rank signal, not an
+        # independently calibrated probability or a new model vote.
+        quality=c["metadata"].get("reviewed_proposal_quality")
+        if learned and quality is not None and not ground:
+            if not np.isfinite(quality) or not 0<=quality<=1:raise ValueError("Invalid proposal quality")
+            s=.75*s+.25*quality
         if c["metadata"].get("tile_edge",False):s-=.05
         scores.append(float(np.clip(s,0,1)))
     return select(p,scores,valid,.35)
@@ -242,3 +248,32 @@ def recover(pool,rgb,valid,q,*,geometry="observed",stages=True,gsd=None,secondar
             pool,drops["wall"]=append_bounded(pool,walls);pools["wall"]=pool
     ids,trace=fixed_select(pool,rgb,q,valid)
     return ids,pools if stages else {"final":pool},{"selection":trace,"budget_drops":drops,"geometry":"image-space building outline"}
+
+
+def attach_learner(pool,net,admitted,rgb,valid,device):
+    """Retain all original model evidence and attach scores to matching families.
+
+    Caller must independently verify checkpoint provenance and capture identity.
+    Return a separate ablation pool; do not mutate cached candidates.
+    """
+    from .building_proposal_correction import score_proposals
+    allowed=[c for c in pool if c["family"] in admitted and not c["metadata"].get("native_recovery",False)
+             and (c["family"]!="loft" or c["source"].split("@")[0]=="footprint")]
+    if not allowed:return list(pool),{"scored":0,"extra":0,"budget_drops":0}
+    proposals,scores,extra,n=score_proposals(net,allowed,rgb,valid,device)
+    def key(c):return c["family"],tuple(c["box"]),tuple(c["runs"])
+    score_map={}
+    for c,s in zip(proposals,scores):
+        k=key(c);score_map[k]=max(float(s),score_map.get(k,0.))
+    tagged=[]
+    for c in pool:
+        k=key(c)
+        if k in score_map and c["family"] in admitted:
+            tagged.append({**c,"metadata":{**c["metadata"],"reviewed_proposal_quality":score_map[k]}})
+        else:tagged.append(c)
+    added=[]
+    for c in extra:
+        added.append({**c,"metadata":{**c["metadata"],"native_recovery":True,
+            "reviewed_proposal_quality":score_map[key(c)]}})
+    result,drops=append_bounded(tagged,added)
+    return result,{"scored":n,"extra":len(result)-len(unique_pool(tagged)),"budget_drops":drops}
