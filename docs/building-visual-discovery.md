@@ -45,3 +45,5 @@ not a fresh independent test. All outputs remain unqualified and unpromoted.
 No complete roof/ground correction is inferred from single imagery. Actual
 new geographic training data, verified labels and an untouched test set are
 still necessary for independent qualification.
+
+Admission also requires a positive incremental native IoU@75 candidate oracle for any independent-discovery or protected-addition policy. Reports include explicitly pixel-unit size strata and actual domain coverage. Appearance augmentation does not alter reference geometry. Frozen pretrained feature cache identity is isolated from unrelated downstream head edits.

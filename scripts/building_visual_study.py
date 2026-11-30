@@ -3,7 +3,7 @@
 No legacy model recapture, no mutation of prior checkpoints, no MA-based
 threshold selection. Frozen pretrained features are content-addressed.
 """
-import argparse,json,sys
+import argparse,json,sys,inspect,hashlib
 from collections import defaultdict
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -57,7 +57,8 @@ class VisualCache:
         self.encoder,self.identity=load_backbone(a.backbone)
         self.encoder.requires_grad_(False).to(a.device).eval()
         self.device=a.device;self.cache=PredictionCache(a.feature_cache)
-        self.code=file_sha256(MODULE)
+        # Bind the actual frozen feature producer, not unrelated downstream heads.
+        self.code=hashlib.sha256((inspect.getsource(frozen_grid)+inspect.getsource(normalize)).encode()).hexdigest()
 
     def get(self,row,rgb,extent=None):
         key={"schema":"frozen-visual-token-grid","image":row["image_sha256"],"extent":extent,
@@ -98,7 +99,11 @@ def training_crop(rgb,truth,grid,rng):
     turns=int(rng.integers(4));flip=rng.random()<.5
     image=np.rot90(image,turns,axes=(0,1));ids=np.rot90(ids,turns);tok=np.rot90(tok,turns,axes=(1,2))
     if flip:image=image[:,::-1];ids=ids[:,::-1];tok=tok[:,:,::-1]
-    return (np.ascontiguousarray(normalize(np.moveaxis(image,-1,0))),
+    from vision.building_domain_recovery import radiometric_view
+    # Appearance augmentation preserves exact native labels and uses the
+    # original pretrained context as a fixed, complementary observation.
+    image=radiometric_view(np.moveaxis(image,-1,0),rng)
+    return (np.ascontiguousarray(normalize(image)),
         np.ascontiguousarray(tok),targets(np.ascontiguousarray(ids)))
 
 
@@ -140,7 +145,7 @@ def inference(dense,quality,old,old_receipt,raw,rgb,valid,grid,device):
     pool=prepare(raw,valid)
     q=scores(quality,pool,rgb,valid,grid,device)
     native=full_fields(dense,np.moveaxis(rgb,-1,0),grid,device)
-    base=independent_prediction([c for c in raw if c["family"]=="sam3"],valid)[0]
+    base=independent_prediction([c for c in pool if c["family"]=="sam3"],valid)[0]
     proposals,old_scores,_,_=score_proposals(old,raw,rgb,valid,device)
     learned=select_scored(proposals,old_scores,valid,old_receipt["threshold"],allow_refined=False)[0]
     return pool,q,native,base,learned
@@ -183,7 +188,14 @@ def evaluate_validation(a,rows,indices,captures,cache,dense,quality,old,old_rece
         # One fixed independent dense partition, not unlimited candidates.
         fresh=from_ids(decode(native,valid,.55),"lora","visual-native")
         ceilings={k:oracle(v,truth,valid,(1.,1.),core_area_m2=0)[0]["thresholds"] for k,v in (("original",raw),("plus_discovery",raw+fresh))}
-        records.append({"id":row["id"],"actual":actual,"oracle":ceilings})
+        from vision.building_native_recovery import size_oracle
+        from vision.building_complete_metrics import object_score
+        size_detail={}
+        for name,ids in (("sam3_original",base),("learned_raw",learned),("independent_discovery",decode(native,valid,.55))):
+            size_detail[name]=object_score(ids,truth,valid,(1.,1.),threshold=.75,complete_only=True,minimum_pixels=4)["physical_area"]
+        records.append({"id":row["id"],"region":row["region"],"group":row["group"],"actual":actual,"oracle":ceilings,
+            "size_units":"native square pixels, not square metres","size_at75":size_detail,
+            "oracle_sizes":{k:size_oracle(oracle(v,truth,valid,(1.,1.),core_area_m2=0)[0]) for k,v in (("original",raw),("plus_discovery",raw+fresh))}})
         print(json.dumps({"validation":row["id"],"original75":ceilings["original"]["0.75"]["matched"],"new75":ceilings["plus_discovery"]["0.75"]["matched"]}),flush=True)
     return records,aggregate(records)
 
@@ -237,8 +249,10 @@ def train(a):
     # Compare to strongest previous quality result, not merely raw SAM3.
     previous=prior["aggregate"][prior["selected"]]
     strongest=max((previous,total["sam3_original"],total["learned_raw"]),key=lambda m:m["0.75"]["f1"])
+    gain=sum(r["oracle"]["plus_discovery"]["0.75"]["matched"]-r["oracle"]["original"]["0.75"]["matched"] for r in records)
     def passes(p):
         m=total[p["name"]]
+        if p["mode"] in ("discovery","add") and gain<=0:return False
         return (m["0.75"]["f1"]>strongest["0.75"]["f1"] and m["0.5"]["f1"]>=strongest["0.5"]["f1"]
                 and m["0.75"]["recall"]>=strongest["0.75"]["recall"])
     accepted=[p for p in policies() if passes(p)]
@@ -246,15 +260,15 @@ def train(a):
     # Retain every model for analysis without silently promoting it.
     for name,net in (("discovery",dense),("quality",quality)):
         save_file({k:v.detach().cpu().contiguous() for k,v in net.state_dict().items()},str(a.destination/(name+".safetensors")))
-    gain=sum(r["oracle"]["plus_discovery"]["0.75"]["matched"]-r["oracle"]["original"]["0.75"]["matched"] for r in records)
+    from vision.building_domain_recovery import domain_coverage
     report=sealed({"schema":SCHEMA,"dataset":ds["fingerprint"],"captures":{k:v[2] for k,v in captures.items()},
         "capture_receipts":{k:v[1] for k,v in captures.items()},"feature_sha256":file_sha256(MODULE),"backbone":cache.identity,
         "driver_sha256":file_sha256(Path(__file__)),"old_checkpoint":old_receipt["checkpoint_sha256"],
         "prior_validation":prior["sha256"],"diagnostic":diagnostic["sha256"],"training_chips":len(ix),
-        "training_history":history,"seen_regions":sorted({rows[i]["region"] for i in ix+val}),
+        "training_history":history,"domain_coverage":domain_coverage(ds),"seen_regions":sorted({rows[i]["region"] for i in ix+val}),
         "seen_groups":sorted({rows[i]["group"] for i in ix+val}),"seen_images":sorted({rows[i]["image_sha256"] for i in ix+val}),
         "aggregate":total,"samples":records,"selected":selected,"validation_improved":selected is not None,
-        "discovery_oracle_gain75":gain,"strongest_comparator":strongest,
+        "discovery_oracle_gain75":gain,"strongest_comparator":strongest,"candidate_admission":"positive native oracle gain for discovery/add; preserve F1@50 and recall@75",
         "weights":{k:file_sha256(a.destination/(k+".safetensors")) for k in ("discovery","quality")},
         "test_evaluated":False,"qualified":False,"model_promoted":False})
     atomic_json(a.destination/"validation.json",report)
@@ -333,15 +347,18 @@ def frozen_score(a):
             if any(v[k]!=m[k] for k in ("matched","reference")):raise ValueError("Original frozen oracle differs")
         records.append({"sample":row["id"],"actual":actual,"oracle":ceiling})
         print(json.dumps({"sample":row["id"],"actual":{k:v["0.75"] for k,v in actual.items()},"oracle75":{k:v["0.75"] for k,v in ceiling.items()}}),flush=True)
+    if {r["sample"] for r in records}!=set(prior) or len(records)!=len(prior):raise ValueError("Frozen scene coverage differs")
     total=aggregate(records);baseline_metrics=previous["aggregate"]["learned_raw"]
     for t in ("0.5","0.75","0.9"):
         if any(total["learned_raw"][t][k]!=baseline_metrics[t][k] for k in ("tp","fp","fn")):raise ValueError("Frozen learned baseline differs")
     chosen=total.get("locked_policy")
     improved=bool(chosen and chosen["0.75"]["f1"]>baseline_metrics["0.75"]["f1"] and chosen["0.5"]["f1"]>=baseline_metrics["0.5"]["f1"]
         and chosen["0.75"]["recall"]>=baseline_metrics["0.75"]["recall"])
+    gain=sum(r["oracle"]["plus_discovery"]["0.75"]["matched"]-r["oracle"]["original"]["0.75"]["matched"] for r in records)
+    if model["selected"] and model["selected"]["mode"] in ("discovery","add") and gain<=0:improved=False
     report=sealed({"schema":SCHEMA+"-frozen","dataset":ds["fingerprint"],"plan":plan["sha256"],"model":model["sha256"],
         "prior":previous["sha256"],"aggregate":total,"samples":records,"development_improved":improved,
-        "validation_improved":model["validation_improved"],"policy":model["selected"],"test_evaluated":False,
+        "validation_improved":model["validation_improved"],"policy":model["selected"],"discovery_oracle_gain75":gain,"test_evaluated":False,
         "qualified":False,"model_promoted":False})
     atomic_json(a.destination/"frozen.json",report)
     print(json.dumps({"aggregate":total,"development_improved":improved},indent=2))

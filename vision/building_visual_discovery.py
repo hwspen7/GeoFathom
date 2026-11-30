@@ -226,7 +226,12 @@ def quality_loss(logits,iou,identity):
     same=(identity[:,None]==identity[None,:])&(identity[:,None]>0)
     pair=same&(diff>.1)
     rank=(F.softplus(-6*(score[:,None]-score[None,:]))*pair).sum()/pair.sum().clamp_min(1)
-    return F.cross_entropy(logits[:,:4],bins)+F.smooth_l1_loss(logits[:,4].sigmoid(),q)+.4*rank
+    # Cumulative ordinal supervision emphasizes admission thresholds directly
+    # while retaining a coherent four-bin distribution.
+    cumulative=torch.stack([p[:,1:].sum(1),p[:,2:].sum(1),p[:,3]],1)
+    target=torch.stack([(q>=.5),(q>=.75),(q>=.9)],1).float()
+    ordinal=F.binary_cross_entropy(cumulative.clamp(1e-6,1-1e-6),target)
+    return F.cross_entropy(logits[:,:4],bins)+.5*ordinal+F.smooth_l1_loss(logits[:,4].sigmoid(),q)+.4*rank
 
 
 def scores(net,pool,rgb,valid,grid,device):

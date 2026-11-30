@@ -46,8 +46,27 @@ def test_training_crop_preserves_native_alignment_and_small_reference():
     grid=np.zeros((CHANNELS,16,16),np.float16)
     x,g,t=training_crop(rgb,ids,grid,np.random.default_rng(731))
     assert x.shape==(3,256,256) and g.shape==(CHANNELS,16,16)
-    assert np.array_equal(x[0]>0,t[0]>0) and t[1].sum()>=1
+    assert x[0][t[0]>0].mean()>x[0][t[0]==0].mean() and t[1].sum()>=1 and t[0].sum()==16
     assert len(policies())==13
     c=candidate(ids>0,family="sam3",source="roof",representation="mask")
     rows=list(quality_batches([c],ids,np.ones(ids.shape,bool),np.random.default_rng(731),24))
     assert len(rows)==1 and rows[0][1][0]==1.
+
+
+def test_pretrained_grid_and_overlap_native_output_on_rectangular_edges():
+    from types import SimpleNamespace
+    from vision.building_visual_discovery import frozen_grid,full_fields
+    class Encoder(torch.nn.Module):
+        config=SimpleNamespace(num_register_tokens=0)
+        def forward(self,pixel_values,**kwargs):
+            n=len(pixel_values)
+            t=torch.arange(384,dtype=torch.float32,device=pixel_values.device).reshape(1,1,384).expand(n,257,384)
+            return SimpleNamespace(hidden_states=[t]*13)
+    rgb=np.full((3,79,131),100,np.uint8)
+    g=frozen_grid(Encoder(),rgb,"cpu")
+    assert g.shape==(CHANNELS,5,9) and g.dtype==np.float16
+    class Dense(torch.nn.Module):
+        def forward(self,x,g):
+            return torch.ones((len(x),4,*x.shape[-2:]),device=x.device)*2
+    raw=full_fields(Dense(),rgb,g,"cpu")
+    assert raw.shape==(4,79,131) and np.allclose(raw,2.)
