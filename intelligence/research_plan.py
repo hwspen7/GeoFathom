@@ -183,6 +183,9 @@ class OptimizationPolicy(ModelSelection):
     minimum_recall: float = Field(default=.85,ge=0,le=1)
     small_recall_target: float | None = Field(default=None,ge=0,le=1)
     minimum_small_references: int = Field(default=5,ge=1,le=500)
+    # Counts full candidate model passes, not actual tile operations or GPU time.
+    max_model_passes: int | None = Field(default=None,ge=1,le=24)
+    resource_tie_break: bool = True
     @model_validator(mode="after")
     def budget(self):
         if self.max_trials>len(self.validation_steps) or self.patience>=self.max_trials:
@@ -390,12 +393,16 @@ def freeze_context(project_id, supplied, plan):
             by_id={s.id:s for s in plan.steps}
             identities=[]
             band_sets=set()
+            pass_costs={}
             for sid in selection.validation_steps:
                 args=by_id[by_id[sid].params["source_step"]].params
                 a,b=route_models(models,args["strategy"],supplied.memory_mb,args.get("model_index"))
+                pass_costs[sid]=1+int(b is not None)
                 band_sets.update(tuple(sorted(x["bands"])) for x in (a,b) if x)
                 identities.append(canonical_hash({"models":sorted([(x["weights_sha256"],x["manifest_sha256"]) for x in (a,b) if x]),
                     "parameters":{k:v for k,v in args.items() if k not in ("strategy","model_index")}}))
+            if plan.optimization and plan.optimization.max_model_passes is not None and pass_costs[selection.validation_steps[0]]>plan.optimization.max_model_passes:
+                raise ValueError("The baseline exceeds the approved model-pass budget.")
             if len(band_sets)!=1:
                 raise ValueError("Reference comparison requires all candidate routes to use the same source bands.")
             if len(set(identities))!=len(identities):

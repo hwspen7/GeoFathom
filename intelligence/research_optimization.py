@@ -16,7 +16,16 @@ def trials(plan,state):
                    for v,s in pairs(plan).items() if "optimization_trial" in state[s.id]),
                   key=lambda r:r["round"])
 
-def decision(plan,state,sections):
+def model_pass_costs(plan,context):
+    from .research_plan import route_models
+    costs={}
+    for v,s in pairs(plan).items():
+        _,secondary=route_models(context["models"],s.params["strategy"],context["memory_mb"],s.params.get("model_index"))
+        costs[v]=1+int(secondary is not None)
+    return costs
+
+
+def decision(plan,state,sections,costs=None):
     """Pure control decision; sections must be rebuilt from verified job outputs."""
     policy=plan.optimization.model_dump(mode="json")
     records=trials(plan,state)
@@ -29,10 +38,23 @@ def decision(plan,state,sections):
         raise ValueError("Unreserved optimization job detected.")
     if any(state[r["validation"]]["status"]!="completed" for r in records[:-1]):
         raise ValueError("Optimization advanced before prior validation completed.")
+    if costs is None:
+        if policy["max_model_passes"] is not None:
+            raise ValueError("Explicit model-pass budget requires resolved route costs.")
+        # Compatibility for pure decision tests without a frozen model catalog.
+        costs={v:2 for v in pairs(plan)}
+    if set(costs)!=set(pairs(plan)) or any(type(v) is not int or v not in (1,2) for v in costs.values()):
+        raise ValueError("Invalid candidate model-pass costs.")
+    pass_budget=policy["max_model_passes"] if policy["max_model_passes"] is not None else 2*policy["max_trials"]
+    reserved_passes=sum(costs[r["validation"]] for r in records)
+    if reserved_passes>pass_budget:
+        raise ValueError("Optimization reservation exceeds model-pass budget.")
     completed=[r["validation"] for r in records if state[r["validation"]]["status"]=="completed"]
     result={"status":"running","stop_reason":None,"trials":records,"trial_budget":policy["max_trials"],
             "reserved_trials":len(records),"completed_trials":len(completed),"job_budget":2*policy["max_trials"],
-            "next_validation":None,"diagnosis":None,"comparison":None,"incumbent":None}
+            "next_validation":None,"diagnosis":None,"comparison":None,"incumbent":None,
+            "model_pass_budget":pass_budget,"reserved_model_passes":reserved_passes,"candidate_model_passes":costs,
+            "pareto_steps":[],"objective_history":[]}
     def stop(reason,diagnosis):
         result.update(status="stopped",stop_reason=reason,diagnosis=diagnosis)
         return result
@@ -47,6 +69,8 @@ def decision(plan,state,sections):
         result["diagnosis"]="Complete the reserved trial before selecting another."
         return result
     if not records:
+        if costs[policy["validation_steps"][0]]>pass_budget:
+            return stop("model_pass_budget_exhausted","The approved baseline cannot fit the model-pass budget.")
         result.update(next_validation=policy["validation_steps"][0],diagnosis="Evaluate the preregistered baseline.")
         return result
     comparison=evaluate_reference_protocol({**policy,"validation_steps":completed},sections)
@@ -61,28 +85,53 @@ def decision(plan,state,sections):
         return stop("insufficient_small_references","Too few small reference buildings for the approved target.")
     def goal(c):
         return c["status"]=="eligible" and (small_target is None or small(c)["recall"]>=small_target)
-    # First satisfy the approved constraints; within equal feasibility prefer
-    # the approved ranking score, with earlier trials breaking exact ties.
-    best=max(candidates,key=lambda c:(goal(c),c["rank_score"]))
+    def deficits(c):
+        gaps={k:max(0.,policy["minimum_"+k]-c[k]) for k in ("precision","recall","f1")}
+        if small_target is not None:gaps["small_recall"]=max(0.,small_target-small(c)["recall"])
+        return gaps
+    def quality(c):
+        # Each gap is in [0,1], so the maximum and sum preserve the
+        # operator's weakest objective without averaging it away.
+        gaps=deficits(c)
+        return (max(gaps.values()),sum(gaps.values()))
+    def key(c):
+        return (*quality(c),-c["rank_score"],costs[c["step"]] if policy["resource_tie_break"] else 0)
+    best=min(candidates,key=key)
     result["incumbent"]=best["step"]
+    def objectives(c):
+        return [c["precision"],c["recall"],c["f1"]]+([small(c)["recall"]] if small_target is not None else [])+[-costs[c["step"]]]
+    def dominates(a,b):
+        x,y=objectives(a),objectives(b)
+        return all(i>=j for i,j in zip(x,y)) and any(i>j for i,j in zip(x,y))
+    result["pareto_steps"]=[c["step"] for c in candidates if not any(dominates(other,c) for other in candidates if other is not c)]
+    anchor=candidates[0];stale=0
+    for j,c in enumerate(candidates):
+        gain=False
+        if j:
+            old,new=quality(anchor),quality(c)
+            epsilon=1e-12; minimum=policy["minimum_gain"]
+            gain=(new[0]<=old[0]-minimum+epsilon or
+                  (abs(new[0]-old[0])<=epsilon and new[1]<=old[1]-minimum+epsilon) or
+                  (all(abs(a-b)<=epsilon for a,b in zip(old,new)) and c["rank_score"]>=anchor["rank_score"]+minimum-epsilon))
+            if gain:anchor=c;stale=0
+            else:stale+=1
+        result["objective_history"].append({"step":c["step"],"deficits":deficits(c),"maximum_deficit":quality(c)[0],
+                                             "total_deficit":quality(c)[1],"rank_score":c["rank_score"],
+                                             "meaningful_gain":gain,"rounds_without_gain":stale})
+    result["rounds_without_gain"]=stale
     if goal(best):
         return stop("target_met","The approved calibration targets are met on the designated reference.")
     if len(records)>=policy["max_trials"]:
         return stop("trial_budget_exhausted","The approved trial budget is exhausted; targets remain unmet.")
-    # Patience tracks meaningful improvement against the best score observed
-    # before the current trial, not merely the immediately preceding trial.
-    anchor=candidates[0]["rank_score"]; stale=0
-    for c in candidates[1:]:
-        if c["rank_score"]>=anchor+policy["minimum_gain"]-1e-12:
-            anchor=c["rank_score"];stale=0
-        else:stale+=1
-    result["rounds_without_gain"]=stale
     if stale>=policy["patience"]:
-        return stop("plateau","No meaningful ranking-score improvement within approved patience.")
+        return stop("plateau","No meaningful reduction in objective deficits or ranking-score improvement within approved patience.")
     pool=pairs(plan); incumbent=pool[best["step"]].params
     remaining=[v for v in policy["validation_steps"] if v not in completed and state[pool[v].id]["status"]=="pending"]
     if not remaining:
         return stop("search_exhausted","Every approved trial has been considered.")
+    remaining=[v for v in remaining if costs[v]<=pass_budget-reserved_passes]
+    if not remaining:
+        return stop("model_pass_budget_exhausted","Remaining approved candidates exceed the remaining model-pass budget.")
     precision_gap=max(0.,policy["minimum_precision"]-best["precision"])
     recall_gap=max(0.,policy["minimum_recall"]-best["recall"])
     if small_target is not None:recall_gap=max(recall_gap,small_target-small(best)["recall"])
@@ -97,7 +146,7 @@ def decision(plan,state,sections):
         if recall_gap>precision_gap:return (int(dt<0)+int(da<0),int(route),-abs(dt))
         if precision_gap>recall_gap:return (int(dt>0)+int(da>0),int(route),-abs(dt))
         return (int(route),int(args["instance_mode"]!=incumbent["instance_mode"]),abs(dt))
-    result["next_validation"]=max(remaining,key=preference)
+    result["next_validation"]=max(remaining,key=lambda v:(*preference(v),-costs[v] if policy["resource_tie_break"] else 0))
     result["diagnosis"]=("Recall shortfall: prioritize lower thresholds or smaller area filters."
                          if recall_gap>precision_gap else "Precision shortfall: prioritize stricter thresholds or area filters."
                          if precision_gap>recall_gap else "Balanced shortfall: explore a different approved route or parameter.")

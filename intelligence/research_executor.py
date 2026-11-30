@@ -253,7 +253,8 @@ def advance(project,run):
                 from . import research_optimization as optimization
                 try:
                     sections=_optimization_sections(project,plan,context,state)
-                    choice=optimization.decision(plan,state,sections)
+                    costs=optimization.model_pass_costs(plan,context)
+                    choice=optimization.decision(plan,state,sections,costs)
                 except (StorageError,ValueError,KeyError,TypeError,OverflowError) as error:
                     # Never schedule more work from stale or inconsistent evidence.
                     for node in state.values():
@@ -403,15 +404,31 @@ def report(project,run):
     if record["plan"].get("hypotheses") or record["plan"].get("model_selection"):
         document["decisions"]=evaluate_decisions(record["plan"],sections)
     if record["plan"].get("optimization"):
-        from .research_optimization import decision
+        from .research_optimization import decision,model_pass_costs
         plan=Plan.model_validate(record["plan"])
         # Recheck dependency identity, not just the cached validation summary.
         try:
             verified_sections=_optimization_sections(project,plan,record["context"],record["steps"])
-            document["optimization"]=decision(plan,record["steps"],verified_sections)
+            costs=model_pass_costs(plan,record["context"])
+            document["optimization"]=decision(plan,record["steps"],verified_sections,costs)
+            # Queue-to-completion duration is observable wall-clock latency,
+            # not worker-only execution or GPU time. Use terminal child timestamps.
+            from datetime import datetime
+            elapsed=0.
+            for trial in document["optimization"]["trials"]:
+                timing={}
+                for role in ("extraction","validation"):
+                    node=record["steps"][trial[role]]
+                    child=_read_child(project,node["job_id"])
+                    if child and child["status"] in JOB_TERMINAL:
+                        seconds=(datetime.fromisoformat(child["updated_at"])-datetime.fromisoformat(child["created_at"])).total_seconds()
+                        if seconds<0:raise ValueError("Invalid terminal job timing.")
+                        timing[role]=seconds;elapsed+=seconds
+                trial["queue_to_terminal_seconds"]=timing
+            document["optimization"]["observed_job_latency_seconds"]=elapsed
         except (ValueError,KeyError,TypeError,OverflowError) as error:
             raise StorageError("Optimization report failed evidence verification.") from error
-        document["optimization"]["qualification"]="Adaptive search on the same calibration reference; not independent validation. Trial budget counts reserved pairs, not GPU seconds. No automatic promotion."
+        document["optimization"]["qualification"]="Adaptive search on the same calibration reference; not independent validation. Trial and model-pass budgets count reserved work; observed latency includes queue time and is not GPU execution time. No automatic promotion."
     document["report_sha256"]=canonical_hash(document)
     return document
 

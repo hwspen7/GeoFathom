@@ -753,6 +753,12 @@ def test_real_adaptive_calibration_preserves_budget_and_selects_recall_variant(c
     assert opt["incumbent"]=="v_recall"
     assert opt["reserved_trials"]==opt["completed_trials"]==2
     assert opt["job_budget"]==4
+    assert opt["reserved_model_passes"]==2 and opt["model_pass_budget"]==4
+    assert opt["observed_job_latency_seconds"]>=0
+    assert opt["pareto_steps"]==["v_recall"]
+    assert opt["objective_history"][0]["maximum_deficit"]==1.
+    assert opt["objective_history"][1]["maximum_deficit"]==0.
+    assert opt["objective_history"][1]["meaningful_gain"]
     assert [r["extraction"] for r in opt["trials"]]==["baseline","recall"]
     assert "Recall shortfall" in opt["trials"][1]["reason"]
     assert opt["comparison"]["candidates"][0]["size_strata"][0]["recall"]==0.
@@ -827,3 +833,61 @@ def test_optimization_rejects_unreserved_work_and_invalid_trace():
     state["strict"]["status"]="pending"
     state["baseline"]["optimization_trial"]["round"]=2
     with pytest.raises(ValueError,match="round order"):decision(plan,state,{})
+
+
+def test_objective_aware_search_and_model_pass_budget():
+    from intelligence.research_optimization import decision,reserve,model_pass_costs
+    from copy import deepcopy
+    data=optimization_plan().model_dump(mode="json")
+    data["optimization"].update(max_trials=3,patience=1,max_model_passes=2)
+    # A single approved model route costs one, an ensemble two, regardless of
+    # the number of tiled ONNX calls actually used by the raster engine.
+    data["steps"][2]["params"]["strategy"]="ensemble"
+    plan=Plan.model_validate(data)
+    context={"models":[{"id":"a","bands":[1,2,3]},{"id":"b","bands":[1,2,3]}],"memory_mb":128}
+    costs=model_pass_costs(plan,context)
+    assert costs=={"v_baseline":1,"v_strict":2,"v_recall":1}
+    state={s.id:{"status":"pending"} for s in plan.steps}
+    reserve(plan,state,decision(plan,state,{},costs))
+    ids=[canonical_hash({"reference":j}) for j in range(2)]
+    def section(s,hits,n):
+        return {"step":s,"status":"completed","output_sha256":"a"*64,
+                "metrics":{"predictions":n,"references":2,"matched":len(hits)},
+                "comparison_evidence":{"observations":[{"reference_sha256":identity,"area_m2":area,
+                    "matched_iou":.9 if j in hits else None} for j,(identity,area) in enumerate(zip(ids,[36.,144.]))],
+                    "cohort_sha256":canonical_hash(ids),"support":{"sha256":"b"*64,"aoi_pixels":100,
+                    "valid_pixels":100,"valid_fraction":1.},"source_sha256":{"image":"c"*64},"iou_threshold":.5}}
+    state["baseline"]["status"]=state["v_baseline"]["status"]="completed"
+    evidence={"v_baseline":section("v_baseline",{1},1)}
+    first=decision(plan,state,evidence,costs)
+    assert first["next_validation"]=="v_recall"
+    reserve(plan,state,first)
+    state["recall"]["status"]=state["v_recall"]["status"]="completed"
+    # Recall improves, precision drops. F1 is unchanged (2/3), so the former
+    # score-only convergence rule would have discarded this improvement.
+    evidence["v_recall"]=section("v_recall",{0,1},4)
+    final=decision(plan,state,evidence,costs)
+    assert final["stop_reason"]=="model_pass_budget_exhausted"
+    assert final["incumbent"]=="v_recall"
+    assert final["reserved_model_passes"]==2
+    assert final["objective_history"][1]["meaningful_gain"]
+    assert final["objective_history"][1]["rounds_without_gain"]==0
+    assert final["objective_history"][1]["rank_score"]==pytest.approx(final["objective_history"][0]["rank_score"])
+    assert set(final["pareto_steps"])=={"v_baseline","v_recall"}
+    invalid=deepcopy(state)
+    invalid["strict"]["optimization_trial"]={"round":3,"reason":"invalid"}
+    with pytest.raises(ValueError,match="model-pass budget"):
+        decision(plan,invalid,evidence,costs)
+    with pytest.raises(ValueError,match="resolved route costs"):
+        decision(plan,state,evidence)
+
+def test_model_pass_budget_refuses_baseline_before_any_reservation():
+    from intelligence.research_optimization import decision
+    data=optimization_plan().model_dump(mode="json")
+    data["optimization"]["max_model_passes"]=1
+    plan=Plan.model_validate(data)
+    state={s.id:{"status":"pending"} for s in plan.steps}
+    result=decision(plan,state,{},{"v_baseline":2,"v_strict":1,"v_recall":1})
+    assert result["stop_reason"]=="model_pass_budget_exhausted"
+    assert result["reserved_trials"]==0
+    assert result["reserved_model_passes"]==0

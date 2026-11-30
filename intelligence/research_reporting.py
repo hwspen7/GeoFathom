@@ -63,8 +63,13 @@ def markdown_report(document):
         lines.extend(["## Adaptive calibration","",_text(opt["qualification"]),"",
                       "Stop reason: "+str(opt["stop_reason"]), "Reserved trials: "+str(opt["reserved_trials"])+"/"+str(opt["trial_budget"]),
                       "Incumbent: "+str(opt["incumbent"]),_text(opt.get("diagnosis")),""])
+        lines.append("Reserved model passes: "+str(opt["reserved_model_passes"])+"/"+str(opt["model_pass_budget"]))
+        lines.append("Observed job latency (queue to terminal, seconds): "+str(opt["observed_job_latency_seconds"]))
+        lines.append("Non-dominated candidates: "+", ".join(opt["pareto_steps"]))
         for row in opt["trials"]:
             lines.append("- Round "+str(row["round"])+": "+_text(row["validation"])+" — "+_text(row["reason"]))
+        for row in opt["objective_history"]:
+            lines.append("- "+_text(row["step"])+": maximum objective deficit "+str(row["maximum_deficit"])+", total deficit "+str(row["total_deficit"])+", meaningful gain "+str(row["meaningful_gain"]))
         for row in (opt.get("comparison") or {}).get("candidates",[]):
             lines.append("- "+_text(row["step"])+": F1 "+str(row.get("f1"))+"; precision "+str(row.get("precision"))+"; recall "+str(row.get("recall")))
         lines.append("")

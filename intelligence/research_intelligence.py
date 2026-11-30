@@ -120,6 +120,8 @@ def safe_optimization(document):
     comparison=opt.get("comparison") or {}
     return {"stop_reason":opt["stop_reason"],"incumbent":opt["incumbent"],
             "reserved_trials":opt["reserved_trials"],"trial_budget":opt["trial_budget"],
+            "reserved_model_passes":opt["reserved_model_passes"],"model_pass_budget":opt["model_pass_budget"],
+            "pareto_steps":opt["pareto_steps"],"objective_history":opt["objective_history"],
             "candidates":[{k:v for k,v in c.items() if k not in ("output_sha256","reason")}
                           for c in comparison.get("candidates",[])],
             "qualification":opt["qualification"]}

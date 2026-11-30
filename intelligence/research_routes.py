@@ -88,7 +88,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                     "available inputs. For experiments, propose optional hypotheses with preregistered measurable criteria; never assert their outcomes. "
                     "For model comparison, use zero-based approved model_index values and identical reference IoU thresholds; optional model_selection ranks actual reference metrics only. "
                     "Predeclare minimum reference and prediction counts, valid image fraction and ranking policy. Do not lower sample requirements just to force a winner; paired statistical results are exploratory under independent-object assumptions. "
-                    "For adaptive calibration only, optional optimization defines a finite list of distinct unconditional extraction/validation pairs, trial budget, patience, gain and targets. Do not add arbitrary steps or lower the approved scientific criteria during search. "
+                    "For adaptive calibration only, optional optimization defines a finite list of distinct unconditional extraction/validation pairs, trial budget, optional max_model_passes (one per single-model route, two per ensemble), patience, gain and targets. Do not add arbitrary steps or lower the approved scientific criteria during search. "
                     "The plan is only a proposal requiring user approval. "
                     "If the requested research cannot be supported, return an empty steps array, "
                     "which the server will reject rather than execute unrelated research.")
