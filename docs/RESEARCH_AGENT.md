@@ -355,3 +355,40 @@ The product qualification gate requires real raster numerical fixtures,
 API authorization and hash-drift contracts and a browser workflow.
 These tests establish controlled numerical/software behavior, not
 field accuracy or live cross-region qualification.
+
+
+## Data-independent scientific design preview
+
+Advanced planning offers **Design scientific workflow**, distinct from
+the existing executable-plan proposal. POST `/projects/{project_id}/research/design`
+accepts a question, ResearchContext and selected language model. The
+provider receives the question, registered tool and parameter schemas,
+and declared tool input contracts, not asset IDs, geometry or present
+input availability. The response must be a typed Design: designed,
+clarification or unsupported. One bounded schema repair is permitted.
+An unsupported or ambiguous request does not create any plan or job.
+
+For a designed response, the server computes per-step missing or
+declared inputs from registered tool contracts, parameter-specific
+optical band roles and model counts. It reports incompatible shared
+raster configuration modes and the specific optical-after/label
+conflict, as well as deterministic dependency waves. Optical public
+catalog hints are metadata suggestions, not acquired assets; GRD
+metadata is not suitable evidence for complex SAR coherence.
+
+Configure the required inputs and use **Recheck and prepare this design**
+to call POST `/projects/{project_id}/research/design/assess` with the
+same normalized Plan, question, current context and prepare=true.
+This does not call a provider, and retains the graph and criteria.
+Only when capability checks, input freezing and native-grid preflight
+succeed does it return a normal sealed proposal; the existing
+approval endpoint still revalidates source identity and requires
+separate operator approval. The design hash identifies the draft and
+declared context only; it is not an execution seal. No candidate
+is launched by preview or preparation. Dependency waves describe
+graph precedence, not a guaranteed parallel execution schedule.
+The preview does not establish semantic correctness of a model-selected
+design, field accuracy or exhaustive physical role compatibility.
+Automatic downloading and autonomous iterative experiment design
+remain separate work. CI requires fixture-based design contract tests;
+live provider generalization requires independent evaluation.
