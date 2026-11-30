@@ -2247,3 +2247,91 @@ def test_research_alignment_api_creates_unapproved_asset(client,tmp_path):
         assert aligned.transform==original.transform
     assert get(client,root(pid)+"/runs")=={"runs":[]}
     assert list_images()["count"]==before+1
+
+
+def test_scientific_design_missing_data_then_prepare_same_graph(client,tmp_path,monkeypatch):
+    calls=[]
+    raw={"status":"designed","plan":{"title":"Drainage and terrain study","steps":[
+        {"id":"area","tool":"measure"},{"id":"terrain","tool":"terrain_summary"},
+        {"id":"drainage","tool":"hydrology_flow","depends_on":["terrain"]}]}}
+    class Provider:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="design-fixture")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt);calls.append(data)
+            assert "available" not in data and "context" not in data
+            assert data["tool_input_requirements"]["hydrology_flow"]==["dem"]
+            return raw
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Provider())
+    pid=project(client);endpoint=root(pid)+"/design"
+    body={"question":"Compare terrain and drainage.","context":{"area":region()}}
+    first=post(client,endpoint,body)
+    assert first["status"]=="designed" and first["execution_authorized"] is False
+    assert first["proposal"] is None and "plan_sha256" not in first
+    assert first["assessment"]["status"]=="needs_inputs"
+    assert first["assessment"]["requirements"]==[
+        {"key":"dem","status":"missing","steps":["drainage","terrain"],"catalog_hints":[]}]
+    assert first["assessment"]["dependency_layers"]==[["area","terrain"],["drainage"]]
+    assert get(client,root(pid)+"/runs")=={"runs":[]}
+    dem=raster(tmp_path,"design-dem",np.arange(64*64,dtype=np.float32).reshape(1,64,64))
+    updated={**body,"context":{**body["context"],"dem_id":dem,"dem_meters_confirmed":True},
+             "plan":first["plan"],"prepare":True}
+    ready=post(client,endpoint+"/assess",updated)
+    assert len(calls)==1 and ready["plan"]==first["plan"]
+    assert ready["assessment"]["status"]=="ready_for_review",ready
+    assert ready["proposal"]["plan"]==first["plan"] and ready["execution_authorized"] is False
+    assert ready["design_sha256"]!=first["design_sha256"]
+    assert get(client,root(pid)+"/runs")=={"runs":[]}
+    approved=post(client,root(pid)+"/runs",{"question":body["question"],"context":updated["context"],
+                   "plan":ready["proposal"]["plan"],"plan_sha256":ready["proposal"]["plan_sha256"]},201)
+    assert approved["status"]=="ready"
+
+
+@pytest.mark.parametrize("reply",[
+    {"status":"unsupported"},{"status":"clarification","clarification":"Which dates should be compared?"}
+])
+def test_scientific_design_abstention_and_clarification(client,monkeypatch,reply):
+    class Provider:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="design-fixture")
+        async def complete_json(self,*_):return reply
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Provider())
+    pid=project(client);body={"question":"Unspecified research.","context":{"area":region()}}
+    result=post(client,root(pid)+"/design",body)
+    assert result["status"]==reply["status"] and result["assessment"] is None
+    assert result["plan"] is None and result["proposal"] is None
+    assert result["execution_authorized"] is False
+    assert client.post(root(pid)+"/design",json=body).status_code==403
+    assert get(client,root(pid)+"/runs")=={"runs":[]}
+
+
+def test_scientific_design_rejects_invalid_provider_after_one_repair(client,monkeypatch):
+    calls=[]
+    class Provider:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="design-fixture")
+        async def complete_json(self,system,prompt):
+            calls.append(json.loads(prompt))
+            return {"status":"designed","plan":{"title":"Invalid","steps":[
+                {"id":"a","tool":"not_registered"}]}}
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Provider())
+    pid=project(client)
+    post(client,root(pid)+"/design",{"question":"Test invalid provider","context":{"area":region()}},422)
+    assert len(calls)==2 and "original_request" in calls[1]
+    assert get(client,root(pid)+"/runs")=={"runs":[]}
+
+
+def test_scientific_design_parameter_requirements_and_conflicts(client):
+    pid=project(client);endpoint=root(pid)+"/design/assess"
+    body={"question":"Explore mixed methods.","context":{"area":region()},
+          "plan":{"title":"Mixed requirements","steps":[
+              {"id":"optical","tool":"optical_profile","params":{"index":"ndvi"}},
+              {"id":"buildings","tool":"building_extraction","params":{"model_index":3}},
+              {"id":"classes","tool":"landscape_metrics"},
+              {"id":"trend","tool":"raster_trend"}]},"prepare":True}
+    result=post(client,endpoint,body)
+    assert result["assessment"]["status"]=="incompatible_design" and result["proposal"] is None
+    required={r["key"]:r for r in result["assessment"]["requirements"]}
+    assert required["building_models_at_least:4"]["status"]=="missing"
+    assert required["optical_role:red"]["status"]=="missing"
+    assert required["optical_role:nir"]["status"]=="missing"
+    assert required["image"]["catalog_hints"]==["sentinel-2-l2a","landsat-c2-l2"]
+    assert "raster_categorical" in required and "raster_timeseries" in required
+    assert get(client,root(pid)+"/runs")=={"runs":[]}
