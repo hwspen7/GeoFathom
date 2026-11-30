@@ -316,7 +316,7 @@ with tempfile.TemporaryDirectory() as directory:
 
 
 test('Full factorial runoff experiment displays all arms and verified interaction',async({page})=>{
- test.setTimeout(120000);
+ test.setTimeout(180000);
  const fixture=JSON.parse(execFileSync('python',['-c',`
 import json,tempfile
 from pathlib import Path
@@ -375,4 +375,18 @@ with tempfile.TemporaryDirectory() as directory:
  await expect(comparison).toContainText('No replication-based standard errors');
  await expect(comparison).toContainText('Main effect · rainfall mm');
  await expect(comparison).toContainText('Main effect · curve number');
+ const campaign=execution.getByRole('region',{name:'Adaptive scientific campaign'});
+ await campaign.getByRole('button',{name:'Review campaign evidence'}).click();
+ await expect(campaign.getByRole('status')).toHaveText('next round');
+ await expect(campaign).toContainText('Planned jobs: 4/10');
+ await expect(campaign).toContainText('Refinement axis: rainfall mm');
+ const beforeRound=await page.request.get(api+'/projects/'+project+'/research/runs',{headers:{'X-GeoFathom-Admin-Token':token}});
+ expect((await beforeRound.json()).runs).toHaveLength(1);
+ await campaign.getByRole('button',{name:'Approve next campaign round'}).click();
+ await expect(execution.getByRole('heading',{name:'Adaptive campaign: runoff_factorial'})).toBeVisible();
+ await expect(execution.locator('.research-status')).toHaveText('Research status: completed',{timeout:45000});
+ await campaign.getByRole('button',{name:'Review campaign evidence'}).click();
+ await expect(campaign).toContainText('Planned jobs: 6/10');
+ await expect(campaign).toContainText('Midpoint residuals:');
+ await expect(execution.getByRole('region',{name:'DAG revision lineage'})).toContainText('Reused checkpoints: factorial_0, factorial_1, factorial_2, factorial_3');
 });
