@@ -1490,6 +1490,21 @@ export function uploadResearchCloud(projectId:string,token:string,file:File,epsg
  const body=new FormData();body.append('cloud',file);
  return request(researchPath(projectId)+'/clouds?'+new URLSearchParams({epsg:String(epsg),vertical_datum:datum}),{method:'POST',headers:{'X-GeoFathom-Admin-Token':token},body});
 }
+export type ResearchOpticalRole='blue'|'green'|'red'|'nir'|'swir1'|'swir2'|'rededge';
+export interface ResearchOpticalStackBand {image_id:string;sha256:string;band:number}
+export interface ResearchOpticalStackRequest {
+ bands:Partial<Record<ResearchOpticalRole,ResearchOpticalStackBand>>;quality:ResearchOpticalStackBand;
+ quality_scheme:'binary'|'sentinel_clear'|'landsat_clear';acquisition_date:string;minimum_valid_fraction:number;
+ confirm_reflectance:boolean;confirm_same_acquisition:boolean;
+}
+export interface ResearchOpticalStackResult {
+ asset:RasterAsset;research_approval:false;
+ stack:{band_roles:Record<string,number>;qa_band:number;quality:{scheme:string;nested_ratio:number[]};
+ valid_fraction:number;valid_pixels:number;shape:number[];qualification:string;output_sha256:string};
+}
+export function buildResearchOpticalStack(projectId:string,token:string,body:ResearchOpticalStackRequest):Promise<ResearchOpticalStackResult>{
+ return request(researchPath(projectId)+'/data/optical-stack',{method:'POST',headers:researchHeaders(token),body:JSON.stringify(body)});
+}
 export interface ResearchAlignmentRequest {
  source_id:string;template_id:string;source_sha256:string;template_sha256:string;
  kind:'continuous'|'categorical';method:'nearest'|'bilinear';minimum_valid_fraction:number;confirm_derived_grid:true;
