@@ -1,5 +1,5 @@
 import {test,expect} from './coverage-fixture';
-import {activateWorkspaceModule} from './workspace-ui';
+import {activateProjectRaster} from './workspace-ui';
 import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
 
@@ -40,8 +40,7 @@ with tempfile.TemporaryDirectory(dir=root) as temp:
   expect(response.status()).toBe(201);
   const project=(await response.json()).id;
   await page.goto('/');
-  await page.getByLabel('Active project').selectOption(project);
-  await activateWorkspaceModule(page,'Raster');
+  await activateProjectRaster(page,project);
   await page.getByLabel('Select georeferenced imagery').selectOption(fixture.id);
   await page.getByText('GeoAI raster analysis & change detection').click();
   await page.getByLabel('GeoAI analysis operation').selectOption('building_extraction');
@@ -98,8 +97,8 @@ with tempfile.TemporaryDirectory() as temp:
   await page.route('**/tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/ZecAAAAASUVORK5CYII=','base64')}));
   const response=await page.request.post('http://127.0.0.1:8000/projects',{data:{name:'Local buildings '+Date.now()}});
   expect(response.status()).toBe(201);const project=(await response.json()).id;
-  await page.goto('/');await page.getByLabel('Active project').selectOption(project);
-  await activateWorkspaceModule(page,'Raster');
+  await page.goto('/');
+  await activateProjectRaster(page,project);
   await page.getByLabel('Select georeferenced imagery').selectOption(fixture.asset.id);
   await page.getByText('GeoAI raster analysis & change detection').click();
   await page.getByLabel('GeoAI analysis operation').selectOption('building_extraction');

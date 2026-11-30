@@ -13,6 +13,17 @@ export async function activateWorkspaceModule(page:Page,name:string){
  await expectWorkspaceModule(page,name);
 }
 
+/** A selected option is only an intent until the workspace fetch has
+ * committed in App. Wait for the actual project owning the keyed GeoAI
+ * panel before interacting with its controls, which otherwise can remount. */
+export async function activateProjectRaster(page:Page,projectId:string){
+ await expect(page.getByLabel('Active project').locator('option[value="'+projectId+'"]')).toHaveCount(1);
+ await page.getByLabel('Active project').selectOption(projectId);
+ await expect(page.locator('#tools-raster')).toHaveAttribute('data-project-id',projectId);
+ await activateWorkspaceModule(page,'Raster');
+ await expect(page.locator('#tools-raster')).toHaveAttribute('data-project-id',projectId);
+}
+
 export async function expectWorkspaceModule(page:Page,name:string){
  const navigation=page.getByRole('navigation',{name:'Workspace tools'});
  const compact=navigation.getByLabel('Workspace module',{exact:true});
