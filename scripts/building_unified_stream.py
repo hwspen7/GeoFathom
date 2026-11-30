@@ -80,6 +80,8 @@ def run_stream(a,*,runner=None,size=1024,stride=768):
             m=read_sealed(out/"manifest.json")
             if m["source_sha256"]!=file_sha256(image) or m["requested"]!=a.models or m["shape"]!=[h,w] or m["schema"]!="building-unified-aoi":
                 raise ValueError("Stream window receipt differs")
+            actual=set(m["completed"]);requested=set(a.models)
+            if actual-set(requested) or set(m["blocked"])!=requested-actual:raise ValueError("Inconsistent stream model coverage")
             if m["blocked"] and not a.allow_partial:raise ValueError("Partial stream window")
             if file_sha256(out/"instances.tif")!=m["artifacts"]["instances.tif"]:raise ValueError("Stream instance bytes differ")
             with rasterio.open(out/"instances.tif") as ds:
@@ -96,6 +98,9 @@ def run_stream(a,*,runner=None,size=1024,stride=768):
                 msk.write(np.where(valid,ids>0,255).astype(np.uint8),1,window=w)
             diag=stream_instances(src.shape,lambda x:x,read,write,tmp,size=size,stride=stride,maximum_windows=16384,scratch_budget_bytes=8*1024**3)
         geo=export_stream_vectors(stage/"instances.tif",stage,diag["instances"])
+        if digest(a.runtime)!=identity["runtime"]:raise ValueError("Runtime changed during stream")
+        if a.proposal_checkpoint and digest(a.proposal_checkpoint/"report.json")!=identity["proposal"]:raise ValueError("Proposal checkpoint report changed during stream")
+        if a.native_checkpoint and digest(a.native_checkpoint/"report.json")!=identity["native"]:raise ValueError("Native checkpoint report changed during stream")
         if height_path and file_sha256(height_path)!=height_sha:raise ValueError("Height raster changed during stream")
         if file_sha256(a.source)!=source_sha:raise ValueError("Source changed during stream")
         common=sorted(set(a.models).intersection(*(set(t["completed"]) for t in completed))) if completed else []

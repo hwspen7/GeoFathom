@@ -153,3 +153,17 @@ hash verification, and GIS review panel are reused. No dependency setup,
 training, automatic partial success or model promotion is performed by this job.
 The CLI remains the resumable research route; managed jobs use isolated
 temporary work and publish only complete output.
+
+
+## Final development-test entrypoint
+
+`Building-Recovery.ps1` now performs a cache/identity preflight before
+scoring. `-PreflightOnly` verifies the frozen inputs and original proposal
+checkpoint without neural inference; default execution additionally audits
+the training validation split and compares all historical measured recipes,
+the original trained network alone, and unified recovery. Reports separate
+core and all complete instances, size strata, topology and regional scores.
+They never promote a model based on a development set or treat an oracle
+ceiling as actual accuracy. `-UseNativeCache` is optional and requires
+matching pre-existing dense field receipts; no capture or retraining is
+triggered by this script. If preflight fails, preserve all historical work.

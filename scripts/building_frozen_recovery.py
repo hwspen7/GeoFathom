@@ -102,6 +102,8 @@ def run(a):
     if a.report.exists():raise ValueError("Choose a fresh frozen comparison report")
     ds,rows,plan=frozen(a)
     baseline=read_sealed(a.baseline_report)
+    if baseline.get("schema")!="four-model-development-1" or baseline.get("dataset")!=ds["fingerprint"] or baseline.get("parent_plan")!=plan["sha256"] or baseline.get("test_evaluated") is not False:
+        raise ValueError("Frozen historical baseline scope differs")
     readers={}
     for name in ("pix2poly","sampolybuild"):
         _,r,reader=u.read_bundle(a.results/name,ds,lazy=True)
@@ -115,6 +117,7 @@ def run(a):
                 or not m["suite"] or c["input"]!=m["sha256"] or c["tiles"]!=len(m["tiles"])):
             raise ValueError("New expert receipt scope differs")
         ident=c["identity"]
+        if ident.get("model")!=name or ident.get("input")!=m["sha256"]:raise ValueError("Frozen model identity differs")
         if "training" in ident and any(r["region"] in ident["training"]["train_regions"] or
                 r["group"] in ident["training"]["train_groups"] or r["image_sha256"] in ident["training"]["train_image_sha256"] for r in rows):
             raise ValueError("Expert training overlaps frozen evaluation")
@@ -135,6 +138,24 @@ def run(a):
     area=ds["definition"]["provenance"]["core_area_m2"]
     for row,rgb,valid,gsd,extent,core,q,base,receipts in original_pool(a,ds,rows,plan,baseline=baseline):
         q=np.where(valid,q,0)
+        if getattr(a,"preflight_only",False):
+            for name,(directory,m,ident) in experts.items():
+                tiles=[t for t in m["tiles"] if t["sample"]==row["id"]]
+                if [tuple(t["tile"]) for t in tiles]!=layout(valid.shape,m["tile_size"],m["stride"]):raise ValueError("Frozen expert tile coverage differs")
+                for t in tiles:
+                    if t["extent"]!=extent or t["core"]!=core or t["source"]!=row["image_sha256"]:raise ValueError("Expert tile source differs")
+                    saved=read_sealed(directory/"predictions"/("%06d.json"%t["tile_id"]))
+                    if saved["identity"]!=ident or saved["tile"]!=t:raise ValueError("Expert tile receipt differs")
+                    validate_pool(saved["candidates"],(m["tile_size"],m["tile_size"]))
+                    if any(c["family"]!=name for c in saved["candidates"]):raise ValueError("Expert tile family differs")
+            if native is not None:
+                from vision.building_upgrade_cache import PredictionCache
+                cache=PredictionCache(a.output/"cache"/"native-instance")
+                key={"schema":"native-instance-roi-1","source":row["image_sha256"],"extent":extent,"model":a.native_identity}
+                saved=cache.get(key)
+                if saved is None or saved[0].shape!=(11,*valid.shape) or not np.array_equal(saved[0][10],valid):raise ValueError("Missing or mismatched native field cache")
+            records.append({"sample":row["id"],"old_raw_receipts":receipts})
+            continue
         old={k:u.selected_instances({**row,"roi":extent},r[row["id"]][1]) for k,r in readers.items()}
         fields={"valid":valid,"probability":q}
         semantic=separate_components(valid&(q>=.5),q,seed_distance=6,graph=True)
@@ -230,6 +251,10 @@ def run(a):
                 raise ValueError("Historical baseline oracle changed")
         records.append({"sample":row["id"],"region":row["region"],"group":row["group"],"actual":actual,"complete":complete,"oracle":ors,"recovery_trace":trace,"learner_trace":learner_trace})
         print(json.dumps({"sample":row["id"],"oracle75":{k:v["thresholds"]["0.75"] for k,v in ors.items()}}),flush=True)
+    if getattr(a,"preflight_only",False):
+        u.atomic_json(a.report,sealed({"schema":"frozen-recovery-preflight","dataset":ds["fingerprint"],"plan":plan["sha256"],"models":list(experts),"samples":records,"capture_performed":False,"training_performed":False,"test_evaluated":False}))
+        print(json.dumps({"preflight":"passed","scenes":len(records),"models":list(experts)}),flush=True)
+        return
     total=aggregate_actual(records)
     historical=historical_metrics(records,baseline)
     all_complete=aggregate_actual(records,field="complete",prefix="")
@@ -267,11 +292,13 @@ if __name__=="__main__":
     p.add_argument("--native-backbone",type=Path,default=ROOT/"data/backbones/dinov3-vits16")
     p.add_argument("--native-device",choices=("cuda","cpu"),default="cuda")
     p.add_argument("--capture-native",action="store_true")
+    p.add_argument("--preflight-only",action="store_true")
     p.add_argument("--halo",type=int,default=96)
     p.add_argument("--expert-workspace",action="append",default=[],metavar="MODEL=PATH")
     p.set_defaults(suite=True,small_pass=False)
     a=p.parse_args()
     if len(set(a.models))!=len(a.models):p.error("Duplicate models")
+    if a.preflight_only and a.capture_native:p.error("Preflight cannot capture new predictions")
     a.expert_workspaces={}
     for item in a.expert_workspace:
         k,sep,v=item.partition("=")

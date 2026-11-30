@@ -144,3 +144,55 @@ def test_acceptance_uses_measured_historical_counts_not_oracle():
     assert aggregate_actual([record])["old_selector"]["0.75"]["sizes"]["small"]["recall"]==.4
     prior["samples"][0]["scores"]["old_selector"]["core75"]["core_tp"]=1
     with pytest.raises(ValueError,match="reproduce"):historical_metrics([record],prior)
+
+
+def test_frozen_entrypoint_runs_complete_comparison_on_synthetic_cached_roi(tmp_path,monkeypatch):
+    """Use real recovery, matching and export contracts on synthetic data only."""
+    from types import SimpleNamespace
+    import rasterio
+    from rasterio.transform import from_origin
+    from scripts import building_frozen_recovery as f
+    from scripts.building_urban_upgrade import atomic_json
+    from vision.building_study_cache import sealed,read_sealed
+    from vision.building_candidate_pool import oracle,features,select_candidates
+    from vision.building_urban_metrics import urban_score
+    from PIL import Image
+    from imagery.store import file_sha256
+    v=np.ones((64,64),bool);truth=np.zeros(v.shape,np.int32);truth[10:26,10:26]=1
+    q=np.where(truth>0,.95,.05).astype(np.float32);rgb=np.repeat((q*255).astype(np.uint8)[...,None],3,axis=2)
+    shape=[0,0,64,64];gsd=(.5,.5)
+    paths={}
+    for name,data in (("labels",(truth>0).astype(np.uint8)),("instances",truth)):
+        path=tmp_path/(name+".tif")
+        with rasterio.open(path,"w",driver="GTiff",height=64,width=64,count=1,dtype=str(data.dtype),crs="EPSG:32617",transform=from_origin(400000,4400000,.5,.5)) as dst:dst.write(data,1)
+        paths[name]=path
+    row={"id":"synthetic","region":"r","group":"g","image_sha256":"synthetic-image","roi":shape,"paths":paths}
+    base=[candidate(truth>0,family="pix",source="old",representation="mask",score=.9)]
+    ds={"fingerprint":"synthetic-dataset","definition":{"provenance":{"core_area_m2":15}}}
+    plan={"sha256":"synthetic-plan","models":{"pix2poly":{"name":"pix2poly"},"sampolybuild":{"name":"sampolybuild"}}}
+    monkeypatch.setattr(f,"frozen",lambda a:(ds,[row],plan))
+    monkeypatch.setattr(f.u,"read_bundle",lambda path,ds,lazy:("",{"model":plan["models"][path.name]},{row["id"]:(None,truth)}))
+    monkeypatch.setattr(f,"original_pool",lambda *args,**kwargs:iter([(row,rgb,v,gsd,shape,shape,q,base,[])]))
+    d=tmp_path/"experts"/"sam3";(d/"images").mkdir(parents=True)
+    image=d/"images"/"tile.png";Image.fromarray(rgb).save(image)
+    tile={"tile_id":1,"file":"tile.png","sample":row["id"],"source":row["image_sha256"],"extent":shape,"core":shape,"tile":shape,"image_sha256":file_sha256(image)}
+    m=sealed({"schema":"building-expert-input","model":"sam3","dataset":ds["fingerprint"],"plan":plan["sha256"],"halo":96,"suite":True,"tile_size":64,"stride":64,"tiles":[tile]})
+    atomic_json(d/"inputs.json",m);ident={"model":"sam3","input":m["sha256"]}
+    atomic_json(d/"completed.json",sealed({"input":m["sha256"],"tiles":1,"identity":ident}))
+    raw=candidate(truth>0,family="sam3",source="roof",representation="mask",score=.9)
+    atomic_json(d/"predictions"/"000001.json",sealed({"identity":ident,"tile":tile,"candidates":[raw]}))
+    original=select_candidates(base,features(base,q,v,rgb,gsd),v,trace=False)[0]
+    old_oracle,_=oracle(base,truth,v,gsd,core_area_m2=15)
+    baseline=tmp_path/"baseline.json"
+    atomic_json(baseline,sealed({"schema":"four-model-development-1","dataset":ds["fingerprint"],"parent_plan":plan["sha256"],"test_evaluated":False,
+        "samples":[{"sample":row["id"],"oracles":{"old":old_oracle},"scores":{"old_selector":{
+            "core50":urban_score(original,truth,v,gsd,threshold=.5,core_area_m2=15),
+            "core75":urban_score(original,truth,v,gsd,threshold=.75,core_area_m2=15)}}}]}))
+    a=SimpleNamespace(report=tmp_path/"report.json",baseline_report=baseline,results=tmp_path,workspace=d.parent,expert_workspaces={},
+        models=["sam3"],halo=96,native_checkpoint=None,proposal_checkpoint=None,quality_ranker=None,preflight_only=True)
+    f.run(a);assert read_sealed(a.report)["capture_performed"] is False
+    a.preflight_only=False;a.report=tmp_path/"actual.json";f.run(a)
+    report=read_sealed(a.report)
+    assert report["aggregate"]["old_selector"]["0.75"]["tp"]==1
+    assert report["aggregate"]["sam3"]["0.75"]["f1"]==1
+    assert report["test_evaluated"] is False and report["model_promoted"] is False

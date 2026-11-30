@@ -93,6 +93,10 @@ def run_expert(a,name,cfg,rgb,valid,gsd,source_sha):
         if cfg.get("checkpoint_sha256") and ident["checkpoint_sha256"]!=cfg["checkpoint_sha256"]:
             raise ValueError("Existing expert weight differs")
         if cfg.get("scales") and ident.get("scales")!=cfg["scales"]:raise ValueError("Existing expert scale differs")
+        if cfg.get("revision") and ident.get("upstream_revision")!=cfg["revision"]:raise ValueError("Existing expert revision differs")
+        if cfg.get("auxiliary"):
+            expected={k:file_sha256(Path(v).resolve()) for k,v in cfg["auxiliary"].items()}
+            if ident.get("auxiliary")!=expected:raise ValueError("Existing auxiliary checkpoint differs")
         return pool,ident
     if not a.authorized:raise ValueError("Missing completed inference; explicit --authorized required")
     for key in ("environment","checkpoint","checkpoint_sha256","upstream","revision"):
@@ -157,7 +161,10 @@ def native_dino(a,rgb,valid,source_sha):
 
 def run(a):
     if a.output.exists():raise ValueError("Choose a fresh AOI output")
-    rgb,valid,gsd=read_source(a.source);source_sha=file_sha256(a.source)
+    source_sha=file_sha256(a.source)
+    rgb,valid,gsd=read_source(a.source)
+    if file_sha256(a.source)!=source_sha:raise ValueError("Source changed while reading")
+    runtime_sha=file_sha256(a.runtime) if a.runtime else None
     runtime=json.loads(a.runtime.read_text(encoding="utf-8-sig")) if a.runtime else {}
     requested=a.models
     if len(set(requested))!=len(requested):raise ValueError("Duplicate model")
@@ -165,7 +172,8 @@ def run(a):
     if a.geometry=="observed" and "unibuild" not in requested:raise ValueError("Observed fusion requires real semantic evidence")
     # Dependent detector chain is always executed in dependency order.
     if "roipoly" in requested and "polyrcnn" not in requested:raise ValueError("RoIPoly requires PolyR-CNN")
-    ordered=[k for k in (*LEGACY,NATIVE,*EXPERTS) if k in requested]
+    ordered=[k for k in (*LEGACY,NATIVE,*EXPERTS) if k in requested and k!="roipoly"]
+    if "roipoly" in requested:ordered.insert(ordered.index("polyrcnn")+1,"roipoly")
     pools=[];receipts={};blocked={};q=None;secondary=None;boundary=None
     for name in ordered:
         try:
@@ -192,6 +200,7 @@ def run(a):
         if a.geometry=="observed":raise ValueError("Missing native semantic probability")
         q=np.zeros(valid.shape,np.float32)
     if file_sha256(a.source)!=source_sha:raise ValueError("Source changed during inference")
+    if a.runtime and file_sha256(a.runtime)!=runtime_sha:raise ValueError("Reviewed runtime changed during inference")
     learner_trace=None
     if a.proposal_checkpoint:
         if a.geometry!="observed":raise ValueError("Roof quality learner cannot score ground-footprint mode")
@@ -224,7 +233,7 @@ def run(a):
         report=sealed({"schema":"building-unified-aoi","source_sha256":source_sha,"shape":list(valid.shape),
             "requested":requested,"completed":list(receipts),"blocked":blocked,"model_receipts":receipts,
             "stage_candidates":{k:len(v) for k,v in stages.items()},"geometry_definition":trace["geometry"],
-            "geometry":geo,"recovery":trace,"artifacts":artifacts,"qualified":False,
+            "geometry":geo,"recovery":trace,"artifacts":artifacts,"qualified":False,"runtime_sha256":runtime_sha,
             "mode":"unified","model":{"name":" + ".join(receipts)},"valid_pixels":int(valid.sum()),
             "unknown_pixels":int((~valid).sum()),"qualification":"operator_local_candidate_not_independent_accuracy",
             "model_promoted":False,"reference_labels_used":False,
