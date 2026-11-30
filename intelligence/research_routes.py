@@ -256,6 +256,7 @@ class DesignAssessmentRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)
     context: ResearchContext
     plan: Plan
+    prepare: bool = False
 
 
 @router.post("/design")
@@ -306,7 +307,7 @@ def assess_design(project_id:str,body:DesignAssessmentRequest,request:Request,
     from .research_design import Design,preview
     try:
         get_project(project_id)
-        return preview(Design(status="designed",plan=body.plan),body.context,project_id,body.question)
+        return preview(Design(status="designed",plan=body.plan),body.context,project_id,body.question,prepare=body.prepare)
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
 
 
