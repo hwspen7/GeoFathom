@@ -189,6 +189,7 @@ class AssemblyRequest(Strict):
     bindings: dict[Literal["blue","green","red","nir","rededge","swir1","swir2"],AssemblyBand] = Field(min_length=2,max_length=7)
     qa: AssemblyQA
     minimum_valid_fraction: float = Field(default=.5,gt=0,le=1)
+    acquisition_date: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
     confirm_same_acquisition_and_calibration: Literal[True]
 
 
@@ -205,10 +206,13 @@ def assemble_data(project_id:str,body:AssemblyRequest,request:Request,
     from storage.snapshots import copy_verified
     from imagery.store import image_file,imagery_dir,store_upload,describe
     from imagery.research_assembly import assemble,_open_grid,MAX_BYTES
+    from datetime import date,datetime,timezone
     from terrain.projection import grid_scale_error_percent
     try:
         get_project(project_id)
         if body.confirm_same_acquisition_and_calibration is not True:raise ValueError("Explicit same-acquisition and calibration attestation required.")
+        if date.fromisoformat(body.acquisition_date).isoformat()!=body.acquisition_date:
+            raise ValueError("Invalid acquisition day.")
         expected={body.template_id:body.template_sha256}
         known_items=set();catalog_calibration={}
         for role,binding in [*body.bindings.items(),("scl" if body.qa.scheme=="sentinel_clear" else "binary_qa",body.qa)]:
@@ -221,6 +225,8 @@ def assemble_data(project_id:str,body:AssemblyRequest,request:Request,
             if isinstance(metadata,dict) and metadata.get("schema")=="geofathom-sentinel-acquisition-1":
                 if metadata.get("role")!=role or binding.band!=1 or metadata.get("source_sha256")!=binding.sha256:
                     raise ValueError("Selected catalog band or approved byte identity differs from acquisition receipt.")
+                if datetime.fromisoformat(metadata["acquired_at"]).astimezone(timezone.utc).date().isoformat()!=body.acquisition_date:
+                    raise ValueError("Declared acquisition day differs from catalog receipt.")
                 known_items.add(metadata["item"])
                 if role in body.bindings and metadata.get("catalog_calibration") is not None:
                     catalog_calibration[role]=metadata["catalog_calibration"]
@@ -252,7 +258,8 @@ def assemble_data(project_id:str,body:AssemblyRequest,request:Request,
                     raise ValueError("Selected calibration differs from catalog metadata: "+role)
             target=base/"assembly.tif"
             receipt=assemble(snapshots[body.template_id],{r:spec(b) for r,b in body.bindings.items()},
-                             spec(body.qa),target,bbox=body.bbox,minimum_valid_fraction=body.minimum_valid_fraction)
+                             spec(body.qa),target,bbox=body.bbox,minimum_valid_fraction=body.minimum_valid_fraction,
+                             acquisition_date=body.acquisition_date)
             receipt.update(template_id=body.template_id,qa_source_id=body.qa.image_id,
                            source_ids={r:b.image_id for r,b in body.bindings.items()},
                            catalog_items=sorted(known_items),same_acquisition_attested=True,
