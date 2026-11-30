@@ -77,6 +77,44 @@ def copilot_readiness(project_id:str,task:str,body:ResearchContext|ConfiguredRea
         return readiness(project_id,body,task)
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
 
+class DiscoveryRequest(Strict):
+    bbox: list[float] = Field(min_length=4,max_length=4)
+    collection: Literal["sentinel-2-l2a","sentinel-2-l1c","sentinel-1-grd","sentinel-2-c1-l2a","landsat-c2-l2"]
+    start_date: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    end_date: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    min_bbox_overlap: float = Field(default=0.95,gt=0,le=1)
+    max_cloud_percent: float = Field(default=20.0,ge=0,le=100)
+    limit: int = Field(default=12,ge=1,le=12)
+
+
+@router.post("/data/discover")
+async def discover_data(project_id:str,body:DiscoveryRequest,request:Request,
+                        token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    """Preview bounded public metadata; no downloads, jobs or context changes."""
+    _operator(request,token)
+    from datetime import date
+    from starlette.concurrency import run_in_threadpool
+    from storage.database import get_project
+    from imagery.stac import search_stac
+    from .research_discovery import screen
+    try:
+        await run_in_threadpool(get_project,project_id)
+        start,end=date.fromisoformat(body.start_date),date.fromisoformat(body.end_date)
+        args=(body.bbox,body.collection,start,end,body.min_bbox_overlap,body.max_cloud_percent)
+        screen([], *args)  # Reject invalid requests before outbound I/O.
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:
+        raise _fail(error) from error
+    try:
+        found=await search_stac(tuple(body.bbox),body.collection,body.limit,start,end)
+        result=screen(found["items"],*args)
+        if result["scenes_examined"]>body.limit:
+            raise ValueError("Catalog exceeded requested scene count.")
+        return {**result,"source":"Element 84 Earth Search public STAC metadata",
+                "requested_limit":body.limit}
+    except (httpx.HTTPError,ValueError,TypeError,KeyError,OSError) as error:
+        raise HTTPException(status_code=502,detail="Public catalog discovery unavailable or invalid.") from error
+
+
 class ApproveRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)
     plan: Plan
