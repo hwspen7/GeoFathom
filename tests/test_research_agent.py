@@ -1138,7 +1138,8 @@ def test_revision_fails_closed_when_approved_parent_evidence_changes(client):
     from storage.database import _connect
     from jobs.queue import list_jobs
     pid=project(client)
-    parent=_revision_root(client,pid,{"area":region()},[{"id":"area","tool":"measure"}])
+    parent=_revision_root(client,pid,{"area":region()},[{"id":"area","tool":"measure"},
+        {"id":"select","tool":"spatial_select","depends_on":["area"]}])
     assert drive(client,pid,parent["id"])["status"]=="completed"
     envelope=Envelope(allowed_tools=["topology_qa"],max_new_jobs=1)
     patch=Patch.model_validate({"title":"Topology extension","reason":"Inspect measured region.",
@@ -1152,5 +1153,5 @@ def test_revision_fails_closed_when_approved_parent_evidence_changes(client):
     finished=drive(client,pid,child["id"])
     assert finished["status"]=="failed"
     assert finished["steps"]["qa"]["status"]=="failed"
-    assert len(list_jobs(pid))==1
+    assert len(list_jobs(pid))==2
     assert client.get(root(pid)+"/runs/"+child["id"]+"/report",headers=TOKEN).status_code==422
