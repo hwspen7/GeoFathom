@@ -497,3 +497,36 @@ rejection, and the extended factorial browser workflow. The tolerances
 are fixed exploratory settings, not independently calibrated accuracy
 standards. Additional families, independent replication, uncertainty
 quantification and general adaptive search remain future capabilities.
+
+
+## Native optical stack (no spectral resampling)
+
+The Sources panel also offers strict native band assembly through POST
+`/projects/{project_id}/research/data/optical-stack`. Bind two to seven
+distinct reflectance roles plus a separate raw QA band, with approved
+source SHA-256 identities, an operator-declared acquisition day, and
+explicit calibration and same-acquisition attestations. Unlike flexible
+target-grid assembly, this operation rejects differing spectral grids.
+It applies source scale/offset and excludes out-of-range reflectance,
+NoData and QA-invalid pixels. QA must use the same projected metric CRS
+and a same-resolution or integer-nested coarser grid, with full target
+coverage; raw QA codes are preserved. The supported QA schemes match
+the optical engine's binary, Sentinel SCL and Landsat clear policies.
+
+Every output reflectance band has identical common clear support, while
+retaining the original native spectral pixel locations. Up to 250,000
+target cells, 64 MiB per source file, 256 MiB total snapshot bytes, and
+one concurrent stack operation are permitted. The new managed GeoTIFF
+and receipt record source hashes, calibration, band roles, QA ratio,
+operator-declared acquisition day and valid fraction. The output is not
+automatically selected or scientifically approved. The operator must
+confirm the returned optical band mapping for a subsequent plan. The
+acquisition date and physical semantics are declarations, not external
+scene verification. A coarser QA grid does not provide finer cloud
+information. CI requires actual GeoTIFF fixtures, exhaustive QA scheme
+parity against the optical engine, and a downstream NDVI workflow.
+
+Release qualification additionally checks the full collected cardinality
+of required parameterized protocol suites. Missing cases, duplicate case
+names, or any failed/skipped required case block acceptance; merely
+passing one representative parameterization is insufficient.
