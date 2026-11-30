@@ -112,3 +112,26 @@ def test_frozen_expert_baseline_uses_historical_receipt(tmp_path, monkeypatch):
     baseline["samples"][0]["old_raw_receipts"] = digests[:2]
     with pytest.raises(ValueError,match="passes incomplete"):
         study.frozen_raw_jobs(args,ds,[row],plan,baseline)
+
+
+def test_historical_identity_ignores_only_producer_fingerprints_and_roundoff():
+    from copy import deepcopy
+    from scripts.building_four_model_study import historical_identity_differences
+    expected = {"schema":"raw-candidate-pool-1","source":"image","extent":[0,0,32,32],
+                "tag":"detail","adapter":"current",
+                "model":{"name":"pix2poly","model":{"checkpoint_sha256":"weights","source_sha256":"source"},
+                         "adapter_sha256":{"file":"new"},"driver_sha256":"new","seed":731},
+                "layout":{"shape":[32,32],"native_shape":[32,32],"tile_size":224,"stride":168,
+                          "target_gsd_m":.3,"effective_gsd_m":[.3,.3]}}
+    historical = deepcopy(expected)
+    historical["adapter"]="old"
+    historical["model"]["adapter_sha256"]={"file":"old"}
+    historical["model"]["driver_sha256"]="old"
+    historical["layout"]["effective_gsd_m"][0]+=.0000000001
+    assert historical_identity_differences(expected,historical)==[]
+    historical["model"]["model"]["checkpoint_sha256"]="different"
+    historical["layout"]["shape"]=[31,32]
+    assert set(historical_identity_differences(expected,historical))=={
+        "model.model.checkpoint_sha256","layout.shape.0"}
+    historical["model"].pop("driver_sha256")
+    assert "model.driver_sha256" in historical_identity_differences(expected,historical)

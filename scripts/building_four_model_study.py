@@ -73,12 +73,57 @@ def cached_fields(cache,key,row,rgb,v,*,authorized=False):
     return dict(zip(("probability","boundary","distance","valid"),[values[0],values[1],values[2],v]))
 
 
+def historical_identity_differences(expected, actual):
+    """Compare the physical/model contract, not today's producer fingerprint.
+
+    The sealed historical report already binds the exact original receipt,
+    including its historical producer hashes. Those hashes identify the
+    past execution; they need not equal the current evaluator's code/AST.
+    """
+    differences = []
+    fingerprints = {("adapter",), ("model", "adapter_sha256"),
+                    ("model", "driver_sha256")}
+    gsd_fields = {("layout", "target_gsd_m"),
+                  ("layout", "effective_gsd_m", 0),
+                  ("layout", "effective_gsd_m", 1)}
+
+    def compare(left, right, path=()):
+        label = ".".join(map(str,path))
+        if path in fingerprints:
+            # Retain both fingerprints in their original receipts; do not
+            # replace a missing provenance field with a generated value.
+            if not left or not right or type(left) is not type(right):
+                differences.append(label)
+            return
+        if isinstance(left,dict) and isinstance(right,dict):
+            if set(left) != set(right):
+                differences.extend(".".join(map(str,(*path,k))) for k in sorted(set(left)^set(right)))
+            for k in sorted(set(left)&set(right)):
+                compare(left[k],right[k],(*path,k))
+        elif isinstance(left,(tuple,list)) and isinstance(right,(tuple,list)):
+            if len(left) != len(right):
+                differences.append(label)
+            else:
+                for i,(a,b) in enumerate(zip(left,right)):
+                    compare(a,b,(*path,i))
+        elif path in gsd_fields:
+            # PROJ/geodesic library changes can introduce tiny roundoff.
+            # Native and inference grid dimensions remain exact.
+            if (not isinstance(left,(int,float)) or not isinstance(right,(int,float))
+                    or min(left,right)<=0 or not math.isclose(left,right,rel_tol=1e-6,abs_tol=1e-8)):
+                differences.append(label)
+        elif left != right:
+            differences.append(label)
+    compare(expected,actual)
+    return differences
+
+
 def frozen_raw_jobs(a, ds, rows, p, baseline):
     """Reuse exact historical raw receipts, never substitute a different pool.
 
     The original report binds source, ROI, and raw receipt digests. Current
     inference implementation hashes may differ (including Python AST versions).
-    Only the adapter digest may differ from today's expected capture identity.
+    Producer fingerprints (including nested model adapter/driver hashes) may\n    differ from today's expected capture identity.
     """
     from types import SimpleNamespace
     if (baseline.get("schema") != "four-model-development-1"
@@ -129,12 +174,16 @@ def frozen_raw_jobs(a, ds, rows, p, baseline):
         for digest in receipts:
             value = found[digest]
             actual = value["identity"]
-            matches = [k for k in remaining
-                       if {n:v for n,v in candidates[k][0].items() if n!="adapter"}
-                       == {n:v for n,v in actual.items() if n!="adapter"}
-                       and value["core"] == candidates[k][1]]
-            if len(matches) != 1 or not actual.get("adapter"):
-                raise ValueError("Historical raw model/grid identity differs: "+digest)
+            # Identify the expected pass by model and tag, then diagnose
+            # individual contract differences instead of an opaque cache miss.
+            details = {k: historical_identity_differences(candidates[k][0],actual)
+                       + ([] if value["core"] == candidates[k][1] else ["core"])
+                       for k in remaining}
+            matches = [k for k,fields in details.items() if not fields]
+            if len(matches) != 1:
+                raise ValueError("Historical raw model/grid identity differs: "+digest+
+                                 "; mismatched fields: "+json.dumps(
+                                     {"/".join(k):fields for k,fields in sorted(details.items())}))
             remaining.remove(matches[0])
             jobs.setdefault(row["id"], []).append((actual,value))
         if remaining not in (set(), {("pix2poly","small")}):

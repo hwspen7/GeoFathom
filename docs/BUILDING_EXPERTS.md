@@ -132,3 +132,10 @@ The historical raw receipt path is checked against its own identity, not the
 current adapter hash. This accommodates changed adapter/AST fingerprints
 without claiming new inference provenance. Existing expert predictions are
 read unchanged; do not recapture completed experts merely to score them.
+
+Historical producer fingerprints include the outer raw adapter hash and the
+nested model adapter/driver hashes. All are retained in the sealed historical
+receipt; they are not compared against the current Python AST or code hash.
+Physical grid dimensions and model/checkpoint identity remain exact; only
+GSD floating-point fields permit a small numerical tolerance (relative 1e-6,
+absolute 1e-8 m). Other mismatches report field names, not just a receipt hash.
