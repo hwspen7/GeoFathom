@@ -2386,3 +2386,61 @@ def test_controlled_experiment_real_raster_workflow(client,tmp_path,monkeypatch,
     else:
         assert all(r["value"]>.9 for r in comparison["candidates"])
     assert canonical_hash({k:v for k,v in assessment.items() if k!="assessment_sha256"})==assessment["assessment_sha256"]
+
+
+@pytest.mark.parametrize("family",["runoff_factorial","routing_factorial","savi_factorial"])
+def test_factorial_real_raster_workflow(client,tmp_path,monkeypatch,family):
+    from intelligence.research_factorial import recognize
+    from intelligence.research_hazards import curve_number_depth
+    def forbidden(*_):raise AssertionError("Factorial preparation must not call the LLM")
+    monkeypatch.setattr("intelligence.research_routes.get_provider",forbidden)
+    pid=project(client);context={"area":region()};yy,xx=np.indices((64,64))
+    endpoint=root(pid)+"/experiments/factorial/prepare"
+    question="Evaluate the registered two-factor sensitivity experiment."
+    body={"family":family,"question":question,"context":context,"max_jobs":4}
+    post(client,endpoint,{**body,"max_jobs":3},422)
+    post(client,endpoint,{**body,"max_jobs":True},422)
+    missing=post(client,endpoint,body)
+    assert missing["assessment"]["status"]=="needs_inputs" and missing["proposal"] is None
+    if family=="savi_factorial":
+        # Two reflectance regimes with known SAVI for both soil L values.
+        red=np.where(xx<32,.1,.2)
+        nir=np.where(xx<32,.5,.3)
+        context.update(image_id=raster(tmp_path,"factorial-optical",np.stack([red,nir]).astype(np.float32)),
+                       optical_config={"bands":{"red":1,"nir":2},"reflectance_confirmed":True,"clear_attested":True})
+    else:
+        context.update(dem_id=raster(tmp_path,"factorial-dem",(100.-yy).astype(np.float32)[None]),dem_meters_confirmed=True)
+    prepared=post(client,endpoint,{**body,"context":context})
+    assert prepared["assessment"]["status"]=="ready_for_review",prepared
+    assert prepared["budget"]=={"authorized_max_jobs":4,"planned_jobs":4,"unused_jobs":0}
+    proposal=prepared["proposal"]
+    assert recognize(proposal["plan"])==family and prepared["execution_authorized"] is False
+    assert get(client,root(pid)+"/runs")=={"runs":[]}
+    assert client.post(endpoint,json={**body,"context":context}).status_code==403
+    run=post(client,root(pid)+"/runs",{"question":question,"context":context,
+             "plan":proposal["plan"],"plan_sha256":proposal["plan_sha256"]},201)
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",done["steps"]
+    assessment=get(client,root(pid)+"/runs/"+run["id"]+"/assessment")
+    result=assessment["factorial_experiment"]
+    assert result["status"]=="descriptive_comparison",result
+    assert result["valid_pixels"]==3136 and len(result["arms"])==4
+    assert assessment["accuracy_status"]=="not_independently_established"
+    values=[a["value"] for a in result["arms"]]
+    if family=="runoff_factorial":
+        assert values==pytest.approx([curve_number_depth(p,c) for p in (50.,100.) for c in (60.,80.)])
+    elif family=="savi_factorial":
+        expected=[]
+        for soil in (.25,.75):
+            for threshold in (.2,.4):
+                expected.append(sum((1+soil)*(n-r)/(n+r+soil)>=threshold
+                                    for r,n in ((.1,.5),(.2,.3)))/2)
+        assert values==pytest.approx(expected)
+    else:
+        assert all(0<v<=3136 for v in values)
+    v00,v01,v10,v11=values
+    a,b=result["factors"];c=result["contrasts"]
+    assert c["main_effects"][a]==pytest.approx(((v10-v00)+(v11-v01))/2)
+    assert c["main_effects"][b]==pytest.approx(((v01-v00)+(v11-v10))/2)
+    assert c["interaction_difference_of_differences"]==pytest.approx(v11-v10-v01+v00)
+    assert canonical_hash({k:v for k,v in assessment.items() if k!="assessment_sha256"})==assessment["assessment_sha256"]
