@@ -79,11 +79,16 @@ def calibration_rows(pool, truth, valid, gsd, best_ious, region, group, sample, 
     if len(pool)!=len(best_ious):
         raise ValueError("Calibration target length differs")
     rows=[]
+    edge=valid&~ndi.binary_erosion(valid,border_value=0)
+    clipped_ids=set(np.unique(truth[edge]))-{0}
     for c,q in zip(pool,best_ious):
         m=mask(c)
         # Ignore candidate touching the evaluation boundary, where no full
         # reference can be established. Never use this to filter inference.
-        if not valid[window(c)][m].all() or c["metadata"].get("tile_edge",False):
+        w=window(c)
+        if (not valid[w][m].all() or (edge[w]&m).any()
+                or c["metadata"].get("tile_edge",False)
+                or clipped_ids.intersection(np.unique(truth[w][m]))):
             continue
         score=c["native_score"]
         rows.append({"family":c["family"],"region":region,"group":group,"sample":sample,

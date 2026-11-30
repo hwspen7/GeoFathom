@@ -1,141 +1,178 @@
-# Independent building experts
+# Building intelligence: all expert models and source data
 
-This research workflow evaluates pretrained experts on exactly the frozen
-Urban48 development ROI plan. No training, no held-out test, no automatic
-model promotion, and no changes to old raw prediction caches.
+This is a research/development system. A catalog record, implemented adapter,
+successful smoke test, completed run, development improvement and independent
+qualification are different milestones. No automatic deployment is enabled.
 
-| Expert | Source | Local path |
+## Model catalog and execution contracts
+
+| Model | Local execution path | Remaining acceptance dependency |
 | --- | --- | --- |
-| HiSup | CrowdAI HRNet48 official checkpoint | Direct adapter, pinned code |
-| SAM 3 | Meta official gated checkpoint | Direct text-prompt adapter, explicitly pinned local checkout |
-| ACPV-Net | Official WHU checkpoint and upstream VAE/VMamba | Direct WHU adapter (DDIM + VAE + vertex extraction + PSLG) |
-| LOFT | Official BONAI research checkpoint | Direct adapter, roof and predicted footprint offset separate |
-| HOT DINOv3-L | Official decoder-only checkpoint | Import native probability outputs from complete upstream encoder/decoder |
+| HiSup | Direct HRNet48; closed contour rings and dense-mask alternatives | Re-evaluate updated adapter; existing 48-tile result is immutable |
+| SAM 3 | Direct image concept prompts | Meta access approval, compatible runtime |
+| ACPV-Net | Direct WHU DDIM, VAE, vertices and PSLG | Full WHU, KL-f4 VAE and VMamba weights, compiled CUDA runtime |
+| LOFT | Direct roof and footprint masks | BONAI checkpoint, compatible legacy MMCV |
+| HOT DINOv3-L | Direct upstream Lightning loader plus separately supplied ViT-L | Actual upstream dinov3_hot package; strict tensor checks and true large encoder |
+| RSPrompter | Direct WHU anchor MMDetection model | WHU checkpoint and local SAM base files |
+| PolyR-CNN | Direct Detectron2 polygon and detector-box output | Actual matching ResNet50 CrowdAI weights not yet verified |
+| RoIPoly | Direct RoIPoly corner decoder on sealed PolyR-CNN detector boxes | Actual matching ResNet50 CrowdAI weights; PolyR-CNN captures first |
+| PolyWorld | Direct backbone, vertex head and matching graph | All three official weights, compatible CUDA |
+| PolyFootNet | Explicit external COCO import contract only | Official repository has no executable released model/weights verified |
+| MRPolyBuild | Separate official 8x medium-resolution GeoTIFF pipeline | Real 3–5 m 2048px RGB source, full Stage-2 checkpoint, Linux/WSL2 |
+| Satlas Aerial | Frozen SwinB features and supervised building head | Actual aerial backbone weights and independently trained head |
 
-Run each model in a separate reviewed environment. CUDA kernels, legacy
-MMCV/MMDetection, model permissions, GPU memory and numerical execution
-must be verified locally. Do not change the existing geofathom-dino
-environment. No implicit weight downloads and no unsafe pickle fallback.
-HiSup uses the published CrowdAI configuration (300px source, internal
-512px input); SAM 3 internally resizes its 512px source tile. Neither
-resizing operation adds observed detail. LOFT can predict a displaced
-roof or ground footprint; compare both, do not treat them as independent
-votes. ACPV's published exterior-then-hole ring convention is handled explicitly;
-standard COCO polygon unions are not interpreted as holes. HOT large is a dense semantic
-expert, not a native instance detector.
+RoIPoly's upstream API calls its proposal input gt_boxes; GeoFathom supplies
+only independent predicted PolyR-CNN boxes, never reference annotations.
+This is a correlated cascade, not the paper's exact Sparse R-CNN detector.
+PolyR-CNN boxes are saved separately and do not enter the polygon oracle.
 
-## Common commands
+HiSup's updated adapter retains explicit holes and component masks; the
+old completed 48-tile result remains readable without recapture. The new
+scale ablation uses .5, 1, 2 scaling (interpolated views, not new measured
+detail), original native grid mapping and same-family attribution. Use a
+distinct descriptive workspace, e.g. data/building-experts-scale, for the
+changed producer. Do not overwrite or mix prediction receipts. A completed
+historical expert may still be scored by newer evaluation code.
+
+MRPolyBuild is deliberately separate from the high-resolution nine-ROI
+suite. Its 8x output is model-estimated geometry, not 8x measured detail.
+Run scripts/building_medium_resolution.py in its upstream environment.
+
+HOT Large uses the public model card's ViT-L/16 and dataset normalization.
+It loads through the upstream dinov3_hot.model.DinoV3HotLit API, verifies
+provided decoder tensors and missing trainable parameters, and requires a
+24-block, 1024-dimensional encoder. The actual large runtime has not yet
+been tested. Do not substitute small ONNX weights.
+
+## One local orchestration entry point
+
+Keep the five previously prepared workspaces. From the repository root:
 
 ```powershell
+python scripts/building_expert_batch.py status
 python scripts/building_expert_study.py catalog
-python scripts/building_expert_study.py prepare --model hisup --plan $plan --suite
+python scripts/building_expert_batch.py template
 ```
 
-Use the exact same plan, halo, dataset, old results and output parameters
-as the previous nine-scene study. Preserve the previous --small-pass
-setting; it controls the old raw pool lookup during scoring. Preparation
-writes image-only tiles and a hash-bound inputs.json. No reference rasters
-or annotations are exported. Repeat prepare for sam3, acpv, loft, and
-hot-dino-large. Paths are under data/building-experts/<model>.
+Save the runtime template as a local JSON file. For each model set its actual
+conda environment, reviewed local source directory, reviewed git revision
+(where not pinned in the catalog), checkpoint path and SHA-256. Auxiliary
+files must be supplied using the named roles. Do not invent file identities.
 
-For the direct adapters, clone the official repository in a separate
-directory, check out the catalog revision (SAM3: explicitly provide the
-reviewed revision), obtain the authorized weights and review all
-dependencies. HiSup direct official checkpoint link is in catalog.
-For SAM3 request access at https://huggingface.co/facebook/sam3.
-For LOFT the official weights and digest are at
-https://huggingface.co/jwwangchn/BONAI. Use the upstream project's
-environment setup; legacy runtime compatibility is not established.
+For the existing Massachusetts high-resolution suite:
 
 ```powershell
-$checkpoint = (Resolve-Path 'data/weights/hisup/crowdai_hrnet48_e100.pth').Path
-$hash = (Get-FileHash $checkpoint -Algorithm SHA256).Hash.ToLower()
-python scripts/building_expert_study.py capture --model hisup --upstream data/upstream/HiSup --checkpoint $checkpoint --checkpoint-sha256 $hash --device cuda --authorized --limit 1
+python scripts/building_expert_batch.py prepare --plan $plan --suite --models hisup sam3 acpv loft hot-dino-large rsprompter polyrcnn roipoly polyworld polyfootnet satlas-building
+python scripts/building_expert_batch.py capture --runtime data/building-expert-runtime.json --authorized --limit 1
 ```
 
-Remove --limit 1 after the first tile succeeds; this reuses the smoke tile.
-Partial captures cannot enter scoring. GPU allocator telemetry is reported,
-not proof of kernel execution.
+The capture command explicitly reports missing runtime/weight/data blockers
+and exits nonzero if any remain. Once smoke tests pass, remove --limit 1.
+Capture never downloads or installs arbitrary upstream software. Completed
+captures are skipped by the batch runner, but score validates their actual
+tile receipts. Separate conda environments avoid collisions; Linux-specific
+upstream runtimes may require manual execution in WSL2.
 
-Repeat with the actual SAM3, LOFT and ACPV paths and their own isolated Python
-environments. For SAM3 also specify --upstream-revision with the reviewed
-commit. The locally computed hash identifies the file; it is not proof
-that the source is authentic. Review licensing and checkpoint origin
-before authorizing. A rejected tensor-only checkpoint is a blocker; do
-not bypass it. Completed tile receipts allow continuation after an
-interruption without redoing identical prediction work.
-
-## External expert outputs
-
-ACPV: see https://github.com/HeinzJiao/ACPV-Net#inference-and-topological-reconstruction.
-Use the published WHU checkpoint and both VAE/VMamba files in an isolated
-upstream-compatible environment. The direct adapter executes binary
-WHU inference, DDIM-200, latent decoding, vertex extraction, then PSLG
-for building class 1. Add `--auxiliary vae=PATH vmamba=PATH` to capture.
-It uses strict weight matching, which may reject an incompatible published
-artifact instead of proceeding with randomly initialized layers.
-The compiled selective-scan environment may require WSL2. Upstream
-GPU compatibility, runtime and real-weight inference are unverified.
-
-HOT: https://huggingface.co/kshitijrajsharma/dinov3-hot-buildings.
-The large checkpoint contains only the decoder. Run the actual complete
-ViT-L/16 + UperNet upstream with the published normalization. Export the
-native 256x256 probabilities, not logits, not a small-model ONNX. No
-direct large-model loader is asserted here.
-
-The external HOT outputs require an explicit JSON manifest with input_sha256
-from inputs.json, checkpoint_sha256, and tiles keyed by the numeric
-tile_id as strings. HOT values are objects with file (relative .npy path) and sha256, for a
-finite floating probability array of shape (256,256). The producer must
-provide actual outputs for every tile. The importer verifies identity
-and bytes but cannot independently attest how externally supplied
-predictions were generated. Include the upstream commit, auxiliary
-weight identities and exact command in your external experiment records.
-Capture imports with --predictions PATH and the reviewed checkpoint/hash.
-
-## Score
+A combined score requires an explicit completed expert set; it does not
+silently ignore failed models. Example preserving the existing HiSup result:
 
 ```powershell
-python scripts/building_expert_study.py score --plan $plan --suite --models hisup sam3 loft
+python scripts/building_expert_batch.py score --plan $plan --baseline-report $baseline --suite --models hisup
 ```
 
-Add acpv and hot-dino-large only when their capture receipts exist.
-Reports include independent expert Core IoU50/75/90 scores, per-scene
-oracle, old-plus-each and union oracle. All candidate masks are mapped
-back to the original image grid. Exact duplicates are removed; tile-edge
-alternatives remain, so oracle is deliberately optimistic. Actual
-per-expert competition is independent of old semantic gates. No
-cross-model confidence calibration or automatic fusion/routing is
-claimed. The study uses the original raw/resolved base pool, not the
-trained native DINO checkpoint; compare on the same ROI and reference
-contract before interpreting improvement.
+All original historical raw receipts are resolved by the exact hashes in
+the sealed baseline report. Model weights, source image, layout, native
+coordinates, halo and old oracle counts remain verified.
 
-Synthetic tests cover grid transforms, candidate attribution, basic
-polygon conversion, roof offsets and oracle compatibility. Real
-upstream inference and GPU acceptance remain outstanding.
+## Reviewed public artifacts
 
-HiSup's pinned HRNet code uses legacy NumPy `np.int`, removed in NumPy
-1.24, and polygon code uses `np.int0`. The local adapter restores these
-aliases only during HiSup construction and inference and removes any
-aliases it added afterward. Do not downgrade NumPy further or edit the
-pinned upstream checkout to fix these aliases. Real-weight smoke tests
-remain required.
+- HiSup: https://github.com/XJKunnn/pretrained_model/releases/download/pretrained_model/crowdai_hrnet48_e100.pth
+- SAM 3: https://huggingface.co/facebook/sam3 (requires access)
+- RSPrompter: https://huggingface.co/KyanChen/RSPrompter/resolve/main/WHU_anchor.pth
+- LOFT: https://huggingface.co/jwwangchn/BONAI/resolve/main/BONAI-LOFT-ROA-F1Score-64.31.pth
+- HOT Large decoder: https://huggingface.co/kshitijrajsharma/dinov3-hot-buildings/resolve/main/dinov3l_upernet_hot.ckpt
+- HOT matching encoder: https://huggingface.co/kshitijrajsharma/dinov3/resolve/main/dinov3_vitl16_pretrain_lvd1689m-8aa4cbdd.pth
+- Satlas aerial backbone: https://huggingface.co/allenai/satlas-pretrain/resolve/main/aerial_swinb_si.pth
 
-### Reuse an exact historical baseline
+Follow original licenses and review weights. A locally calculated digest
+identifies bytes, not their authenticity. Tensor-only checkpoint loading
+must not be bypassed. See upstream sources for additional required files.
 
-If raw pool keys changed, pass `--baseline-report PATH` to score. This
-reads the sealed four-model report, resolves its exact raw receipt hashes,
-checks the model, source, native layout, ROI and halo, and verifies the
-recomputed old oracle counts at every threshold. Missing original receipts
-remain a hard error; no resolved-only substitution or recapture is performed.
-The historical raw receipt path is checked against its own identity, not the
-current adapter hash. This accommodates changed adapter/AST fingerprints
-without claiming new inference provenance. Existing expert predictions are
-read unchanged; do not recapture completed experts merely to score them.
+Auxiliary roles: ACPV `vae` and `vmamba`; RSPrompter `sam` (SAM base
+pytorch_model.bin with configuration files in the same directory);
+PolyWorld `seg-head` and `matching` (primary is backbone); HOT and Satlas
+`backbone`. Satlas primary checkpoint is the trained head.safetensors
+with report.json next to it, not the original backbone.
 
-Historical producer fingerprints include the outer raw adapter hash and the
-nested model adapter/driver hashes. All are retained in the sealed historical
-receipt; they are not compared against the current Python AST or code hash.
-Physical grid dimensions and model/checkpoint identity remain exact; only
-GSD floating-point fields permit a small numerical tolerance (relative 1e-6,
-absolute 1e-8 m). Other mismatches report field names, not just a receipt hash.
+## Global data import
+
+```powershell
+python scripts/building_global_dataset.py catalog
+python scripts/building_global_dataset.py import --source-root data/global-sources --manifest data/global-source-manifest.json --output data/building-global --authorized
+python scripts/building_global_dataset.py audit --dataset data/building-global/dataset.json
+```
+
+The eight named sources are ORBITaL-Net, HOT VHR, BONAI, WHU, CrowdAI,
+SpaceNet, Inria and Deventer. Import supports binary and instance rasters,
+COCO and georeferenced GeoJSON. Source manifests must be prepared from
+actual downloaded licensed files. The manifest schema is global-building-import
+with sources (per-source authorized and license_url), and samples with id,
+region, group, split, source, scene, label_definition, image, label,
+image_sha256, label_sha256, and format. Binary raster additionally requires
+positive_values and background_values; COCO requires image_id, category_id
+and coverage_complete; GeoJSON requires vector_crs, coverage_complete and
+optional class_field/building_class. All paths are relative to source-root.
+An explicit reviewed grid affine and CRS may be supplied for source chips
+with external georeferencing. No fabricated georeferencing is introduced.
+
+Binary labels remain binary; no fabricated instances are inferred from
+connected components. Crowds and overlapping annotations become unknown.
+Native DINO training currently requires fully observed independently
+annotated instance chips, whereas Satlas training accepts valid semantic
+support. Existing dataset contract permits at most 1000 chips per immutable
+dataset; large-scale cross-shard training and actual source acquisition are
+not completed. Geographic region, source-group and duplicate image split
+checks are enforced within each frozen manifest.
+
+Train the independent Satlas building head with:
+
+```powershell
+python scripts/building_satlas_train.py --dataset data/building-global/dataset.json --backbone PATH --output data/satlas-building-training --device cuda --authorized
+```
+
+## Quality, routing and native decoder
+
+Expert scoring now includes per-reference best IoU, no-overlap vs poor
+localization vs geometry-error counts, size-specific diagnostics, censored
+reference counts, semantic union IoU and a label-dependent translation
+sensitivity diagnostic. The latter cannot correct production predictions or
+prove roof/footprint shift. Calibration examples exclude censored boundary
+candidates. Fit only from at least three geographically disjoint development
+regions, not the single Massachusetts region:
+
+```powershell
+python scripts/building_expert_calibration.py --reports REPORT_A REPORT_B REPORT_C --output data/expert-calibration.json
+```
+
+A supported calibration may be passed to score via --calibration; it
+compares calibrated whole-object competition on disjoint regions. It is not
+yet a fully learned production router/fusion model. Route advice uses real
+GSD, declared off-nadir state and explicitly reviewed model list.
+
+```powershell
+python scripts/building_expert_batch.py route --image PATH --models MODEL_A MODEL_B
+```
+
+Native DINO validate now evaluates both original center/offset decoder and
+the affinity/boundary/distance/corner graph alternative from the same trained
+checkpoint. No retraining is required for the ablation. This does not prove
+the original heads are accurate.
+
+## Acceptance limitations
+
+No new real upstream GPU inference has been performed by this change.
+HiSup's earlier result (2/50 at IoU75, union unchanged 7/50) is not a
+qualification. The other runtime adapters and global data sources still
+require actual assets, compatible environments and held-region experiments.
+PolyFootNet cannot be completed without the released model and source.
+No new model is automatically promoted into production GeoAI.

@@ -28,7 +28,7 @@ def status(workspace):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action",choices=("status","prepare","capture","score","template"))
+    p.add_argument("action",choices=("status","prepare","capture","score","template","route"))
     p.add_argument("--workspace",type=Path,default=ROOT/"data/building-experts")
     p.add_argument("--plan",type=Path)
     p.add_argument("--baseline-report",type=Path)
@@ -37,6 +37,9 @@ def main():
     p.add_argument("--authorized",action="store_true")
     p.add_argument("--limit",type=int)
     p.add_argument("--models",nargs="+",choices=tuple(EXPERTS))
+    p.add_argument("--image",type=Path)
+    p.add_argument("--off-nadir",action="store_true")
+    p.add_argument("--max-experts",type=int,default=4)
     a=p.parse_args()
     a.workspace=a.workspace.resolve()
     rows=status(a.workspace)
@@ -44,8 +47,18 @@ def main():
         print(json.dumps(rows,indent=2));return
     if a.action=="template":
         print(json.dumps({k:{"environment":"","upstream":"","revision":"","checkpoint":"",
-              "checkpoint_sha256":"","auxiliary":{},"predictions":"","device":"cuda"}
+              "checkpoint_sha256":"","auxiliary":{},"predictions":"","proposals_workspace":"","device":"cuda"}
                          for k in EXPERTS},indent=2));return
+    if a.action=="route":
+        if a.image is None or a.models is None:
+            p.error("Route requires source image and explicit independently reviewed expert set")
+        import rasterio
+        from scripts.building_urban_audit import ground_sampling
+        from vision.building_expert_quality import route
+        with rasterio.open(a.image) as src:
+            gsd=ground_sampling(src)
+        if None in gsd:raise ValueError("Known source GSD required")
+        print(json.dumps(route(EXPERTS,set(a.models),gsd,off_nadir=a.off_nadir,max_experts=a.max_experts),indent=2));return
     selected=a.models or list(EXPERTS)
     common=["--workspace",str(a.workspace)]
     if a.plan:common+=["--plan",str(a.plan.resolve())]
@@ -63,7 +76,7 @@ def main():
     if a.action=="capture":
         if not a.authorized or a.runtime is None:
             p.error("Capture requires reviewed local runtime manifest and --authorized")
-        runtime=json.loads(a.runtime.read_text(encoding="utf-8"))
+        runtime=json.loads(a.runtime.read_text(encoding="utf-8-sig"))
     for k in selected:
         if a.action=="prepare":
             if rows[k]["prepared"]:continue

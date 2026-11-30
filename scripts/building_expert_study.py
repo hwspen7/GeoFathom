@@ -320,7 +320,8 @@ def score(a):
                            for k,v in alternatives.items()}
         scene = scene_features(rgb,valid,gsd)
         for model in pools:
-            fit_rows.extend(calibration_rows(alternatives[model],truth,eligible,gsd,scored[model][1],
+            key="loft_footprint" if model=="loft" else model
+            fit_rows.extend(calibration_rows(alternatives[key],truth,eligible,gsd,scored[key][1],
                           row["region"],row["group"],row["id"],scene))
         if baseline is not None:
             old = historical[row["id"]]["oracles"]["old"]

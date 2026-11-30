@@ -34,3 +34,10 @@ def test_hisup_concatenated_rings_and_multiscale():
         return [candidate(m,family="hisup",source="synthetic",representation="mask")]
     pool=scaled_candidates(predict,np.zeros((32,32,3),np.uint8),"hisup",[.5,1.,2.])
     assert {c["metadata"]["inference_scale"] for c in pool}=={.5,1.,2.}
+
+
+def test_predicted_boxes_are_not_segmentation():
+    from vision.building_experts import checked_proposals
+    records=checked_proposals([{"xyxy":[-2,1,10,12],"score":.9},
+                               {"xyxy":[1,1,3,3],"score":.01}],(32,32))
+    assert records==[{"xyxy":[0.,1.,10.,12.],"score":.9}]
