@@ -89,6 +89,22 @@ def validate_capability(plan,available):
     for step in plan.steps:
         if missing[step.tool]:
             raise ValueError("Unavailable tool inputs: "+step.tool+": "+", ".join(missing[step.tool]))
-        if step.tool=="building_extraction" and step.params["strategy"]=="ensemble" and available["building_models"]<2:
-            raise ValueError("Ensemble requires at least two approved models.")
+        if step.tool=="building_extraction":
+            if step.params["strategy"]=="ensemble" and available["building_models"]<2:
+                raise ValueError("Ensemble requires at least two approved models.")
+            if step.params.get("model_index") is not None and step.params["model_index"]>=available["building_models"]:
+                raise ValueError("Model index exceeds approved model choices.")
 
+
+
+def safe_decisions(document):
+    """Expose evaluated criteria only, without raw statements or file identities."""
+    decisions=document.get("decisions")
+    if not decisions:return None
+    return {"hypotheses":[{"id":h["id"],"status":h["status"],
+                           "criteria":[{k:v for k,v in c.items() if k!="output_sha256"} for c in h["criteria"]]}
+                          for h in decisions["hypotheses"]],
+            "model_selection":({"status":decisions["model_selection"]["status"],
+                                "preferred_steps":decisions["model_selection"]["preferred_steps"]}
+                               if decisions.get("model_selection") else None),
+            "qualification":decisions["qualification"]}

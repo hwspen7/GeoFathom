@@ -1446,7 +1446,16 @@ export interface ResearchContext {
   memory_mb?:number;
   network_layer_id?:string|null;network_topology_confirmed?:boolean;
 }
+export interface ResearchCriterion {step:string;metric:string;operator:string;threshold:number}
+export interface ResearchHypothesis {id:string;statement:string;criteria:ResearchCriterion[]}
+export interface ResearchModelSelection {validation_steps:string[];minimum_precision:number;minimum_recall:number;minimum_f1:number;tie_tolerance:number}
+export interface ResearchDecisions {
+  hypotheses:{id:string;statement:string;status:string;criteria:(ResearchCriterion&{status:string;observed?:number;output_sha256?:string})[]}[];
+  model_selection:{status:string;preferred_steps:string[];candidates:{step:string;status:string;f1?:number;precision?:number;recall?:number;output_sha256?:string}[];scope:string;rule:ResearchModelSelection}|null;
+  qualification:string;
+}
 export interface ResearchPlan {
+  hypotheses?:ResearchHypothesis[];model_selection?:ResearchModelSelection|null;
   title:string;steps:{id:string;tool:string;depends_on:string[];params:Record<string,unknown>;when?:{source_step:string;metric:string;operator:string;threshold:number}|null}[];
 }
 export interface ResearchProposal {

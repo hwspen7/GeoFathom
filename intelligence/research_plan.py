@@ -64,6 +64,7 @@ class SpectralArgs(Strict):
 
 class BuildingArgs(Strict):
     strategy: Literal["single", "ensemble", "auto"] = "auto"
+    model_index: int | None = Field(default=None,ge=0,le=3)
     probability_threshold: float = Field(default=.5, gt=0, lt=1)
     minimum_area_m2: float = Field(default=4., ge=0, le=100_000)
     instance_mode: Literal["connected", "watershed", "adaptive", "graph"] = "watershed"
@@ -143,9 +144,34 @@ class Step(Strict):
             raise ValueError("Duplicate dependency.")
         return self
 
+class Criterion(Strict):
+    step: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    metric: str = Field(min_length=1,max_length=80)
+    operator: Literal["lt","le","gt","ge","eq","ne"]
+    threshold: float = Field(ge=-1e15,le=1e15)
+
+class Hypothesis(Strict):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    statement: str = Field(min_length=2,max_length=300)
+    criteria: list[Criterion] = Field(min_length=1,max_length=6)
+    @model_validator(mode="after")
+    def unique(self):
+        keys=[(c.step,c.metric,c.operator,c.threshold) for c in self.criteria]
+        if len(keys)!=len(set(keys)):raise ValueError("Duplicate hypothesis criterion.")
+        return self
+
+class ModelSelection(Strict):
+    validation_steps: list[str] = Field(min_length=2,max_length=4)
+    minimum_precision: float = Field(default=0.,ge=0,le=1)
+    minimum_recall: float = Field(default=0.,ge=0,le=1)
+    minimum_f1: float = Field(default=0.,ge=0,le=1)
+    tie_tolerance: float = Field(default=.001,ge=0,le=.1)
+
 class Plan(Strict):
     title: str = Field(min_length=1, max_length=180)
     steps: list[Step] = Field(min_length=1, max_length=24)
+    hypotheses: list[Hypothesis] = Field(default_factory=list,max_length=6)
+    model_selection: ModelSelection | None = None
     @model_validator(mode="after")
     def graph(self):
         by_id = {s.id:s for s in self.steps}
@@ -169,6 +195,23 @@ class Plan(Strict):
                         raise ValueError("Sensitivity requires two distinct building extraction dependencies.")
                     if by_id[source].params==by_id[other].params:
                         raise ValueError("Sensitivity requires a changed extraction parameter or route.")
+        if len({h.id for h in self.hypotheses})!=len(self.hypotheses):
+            raise ValueError("Duplicate hypothesis identity.")
+        for hypothesis in self.hypotheses:
+            for criterion in hypothesis.criteria:
+                if criterion.step not in by_id or criterion.metric not in GATE_METRICS.get(by_id[criterion.step].tool,set()):
+                    raise ValueError("Hypothesis must reference a registered metric of a planned step.")
+        if self.model_selection:
+            ids=self.model_selection.validation_steps
+            if len(set(ids))!=len(ids) or any(s not in by_id or by_id[s].tool!="building_reference_validation" for s in ids):
+                raise ValueError("Selection requires distinct building reference validation steps.")
+            variants=[by_id[by_id[s].params["source_step"]] for s in ids]
+            if len({s.id for s in variants})!=len(ids) or len({canonical_hash(s.params) for s in variants})!=len(ids):
+                raise ValueError("Selection requires distinct extraction variants.")
+            if len({by_id[s].params["iou_threshold"] for s in ids})!=1:
+                raise ValueError("Selection requires the same reference IoU threshold.")
+            if any(by_id[s].when or by_id[s].depends_on!=[by_id[s].params["source_step"]] for s in ids) or any(s.when or s.depends_on for s in variants):
+                raise ValueError("Selection requires unconditional independent extraction variants and their direct validations.")
         done = set()
         while len(done) < len(by_id):
             ready = {s.id for s in self.steps if s.id not in done and set(s.depends_on) <= done}
@@ -309,9 +352,21 @@ def freeze_context(project_id, supplied, plan):
                            "distance":meta["distance_channel"] is not None,
                            "weights_sha256":verified_digest(path),
                            "manifest_sha256":verified_digest(path.with_suffix(".json"))})
-        if any(s.tool=="building_extraction" and s.params["strategy"]=="ensemble"
-               for s in plan.steps):
-            route_models(models, "ensemble",supplied.memory_mb)
+        for step in plan.steps:
+            if step.tool=="building_extraction":
+                route_models(models,step.params["strategy"],supplied.memory_mb,step.params.get("model_index"))
+        if plan.model_selection:
+            if not assets["image"]["covers_aoi"]:
+                raise ValueError("Model selection requires imagery covering the full AOI.")
+            by_id={s.id:s for s in plan.steps}
+            identities=[]
+            for sid in plan.model_selection.validation_steps:
+                args=by_id[by_id[sid].params["source_step"]].params
+                a,b=route_models(models,args["strategy"],supplied.memory_mb,args.get("model_index"))
+                identities.append(canonical_hash({"models":sorted([(x["weights_sha256"],x["manifest_sha256"]) for x in (a,b) if x]),
+                    "parameters":{k:v for k,v in args.items() if k not in ("strategy","model_index")}}))
+            if len(set(identities))!=len(identities):
+                raise ValueError("Selection variants resolve to identical model bytes and parameters.")
     return {"area":area, "area_origin":origin, "area_sha256":canonical_hash(area),
             "software":research_software(),
             "area_m2":measured["area_m2"], "assets":assets,"models":models,
@@ -320,11 +375,19 @@ def freeze_context(project_id, supplied, plan):
             "reference_layer":reference_layer,"network_layer":network_layer,
             "vector_sha256":vector_fingerprint(project_id) if used & {"spatial_select","topology_qa","building_reference_validation","network_topology"} else None}
 
-def route_models(models, strategy, memory_mb=64):
+def route_models(models, strategy, memory_mb=64, model_index=None):
     """Use approved order and exact band compatibility; automatic policy is
     resource-conservative, not a claim of superior model accuracy."""
     if not models:
         raise ValueError("No approved compatible model.")
+    if model_index is not None:
+        if not 0<=model_index<len(models):raise ValueError("Model index exceeds approved model choices.")
+        primary=models[model_index]
+        if strategy=="single" or (strategy=="auto" and memory_mb<128):return primary,None
+        secondary=next((m for j,m in enumerate(models) if j!=model_index and sorted(m["bands"])==sorted(primary["bands"])),None)
+        if secondary is not None:return primary,secondary
+        if strategy=="auto":return primary,None
+        raise ValueError("Selected primary has no approved matching-band ensemble partner.")
     if strategy == "single" or (strategy=="auto" and memory_mb<128):
         return models[0], None
     for i,primary in enumerate(models):
@@ -364,7 +427,12 @@ def preset(name):
             {"id":"statistics","tool":"spatial_statistics","depends_on":["features"],"params":{"source_step":"features"}}]),
     }
     title, steps = plans[name]
-    return Plan.model_validate({"title":title,"steps":steps})
+    data={"title":title,"steps":steps}
+    if name=="vector_review":
+        data["hypotheses"]=[{"id":"topology_quality","statement":"The bounded topology review checks at least one feature and finds no issues.","criteria":[
+            {"step":"qa","metric":"checked_features","operator":"gt","threshold":0.},
+            {"step":"qa","metric":"issue_count","operator":"eq","threshold":0.}]}]
+    return Plan.model_validate(data)
 
 def seal(project_id, plan, context):
     return canonical_hash({"schema":"geofathom-research-plan-1","project_id":project_id,

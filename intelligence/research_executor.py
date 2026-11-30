@@ -289,6 +289,8 @@ def retry(project,run):
 def report(project,run):
     """Facts are assembled from validated outputs, never synthesized by a model."""
     record=get(project,run)
+    if canonical_hash({"schema":"geofathom-research-plan-1","project_id":project,"plan":record["plan"],"context":record["context"]})!=record["plan_sha256"]:
+        raise StorageError("Research plan or frozen inputs differ from the approved identity.")
     sections=[]
     for step in record["plan"]["steps"]:
         node=record["steps"][step["id"]]
@@ -299,6 +301,15 @@ def report(project,run):
             job=_read_child(project,node["job_id"])
             if not job or job["status"]!="completed" or canonical_hash(job["result"])!=node["output_sha256"]:
                 raise StorageError("Recorded scientific result missing or altered; cannot issue report.")
+            # Recompute metrics for decision-bearing plans from the actual output.
+            # Preserve legacy report serialization for historical parent hashes.
+            if record["plan"].get("hypotheses") or record["plan"].get("model_selection"):
+                from .research_plan import Step
+                try:verified=verify_result(Step.model_validate(step),record["context"],job)
+                except (ValueError,TypeError,KeyError,OverflowError) as error:
+                    raise StorageError("Scientific evidence failed revalidation.") from error
+                if verified["metrics"]!=node["metrics"]:
+                    raise StorageError("Recorded scientific metrics differ from verified job output.")
             section.update({k:node[k] for k in ("metrics","limitations","verification","accuracy_validation","output_sha256","artifacts")})
             section["evidence"]={"project_id":project,"job_id":node["job_id"],
                                  "kind":job["kind"],"parameters":job["payload"],
@@ -314,6 +325,9 @@ def report(project,run):
               "title":record["plan"]["title"],"plan":record["plan"],"context":record["context"],
               "sections":sections,"qualification":"Engineering contract checks do not establish independent scientific accuracy.",
               "complete":record["status"]=="completed"}
+    from .research_decisions import evaluate_decisions
+    if record["plan"].get("hypotheses") or record["plan"].get("model_selection"):
+        document["decisions"]=evaluate_decisions(record["plan"],sections)
     document["report_sha256"]=canonical_hash(document)
     return document
 

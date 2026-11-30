@@ -30,11 +30,14 @@ test('Research Agent approves a real DAG and downloads verified project evidence
  await expect(plan.getByRole('heading',{name:'Project vector review'})).toBeVisible();
  await expect(plan.getByText('area · measure',{exact:true})).toBeVisible();
  await expect(plan.getByText('statistics · spatial_statistics',{exact:true})).toBeVisible();
+ await expect(plan.getByText('Preregistered criteria',{exact:true})).toBeVisible();
  await plan.getByRole('button',{name:'Approve and execute research'}).click();
  const execution=page.getByRole('complementary',{name:'Results monitor'}).getByRole('region',{name:'Research execution'});
  await expect(execution).toBeVisible();
  expect(await page.getByRole('complementary',{name:'Operations'}).getByRole('region',{name:'Research execution'}).count()).toBe(0);
  await expect(execution.getByRole('status')).toHaveText('Research status: completed',{timeout:45000});
+ const decisions=execution.getByRole('region',{name:'Research decisions'});
+ await expect(decisions.getByText('satisfied',{exact:true})).toBeVisible({timeout:15000});
  await expect(execution.getByText('statistics · completed',{exact:true})).toBeVisible();
  await execution.getByRole('button',{name:'Preview features on map'}).click();
  await execution.getByRole('button',{name:'Review statistics',exact:true}).click();
@@ -52,6 +55,7 @@ test('Research Agent approves a real DAG and downloads verified project evidence
  expect(document.complete).toBe(true);
  expect(document.project_id).toBe(project);
  expect(document.sections).toHaveLength(4);
+ expect(document.decisions.hypotheses[0].status).toBe('satisfied');
  expect(document.sections.find((s:{step:string})=>s.step==='area').metrics.area_m2).toBeGreaterThan(9000);
  expect(document.sections.find((s:{step:string})=>s.step==='features').metrics.matching_features).toBe(1);
  expect(document.report_sha256).toMatch(/^[0-9a-f]{64}$/);

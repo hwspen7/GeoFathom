@@ -34,6 +34,19 @@ def markdown_report(document):
             gate=section["condition"]
             lines.append("Condition: "+_text(gate["metric"])+" = "+str(gate["observed"])+"; decision: "+str(gate["decision"]).lower())
         lines.append("")
+    if document.get("decisions"):
+        lines.extend(["## Preregistered research decisions","",_text(document["decisions"]["qualification"]),""])
+        for h in document["decisions"]["hypotheses"]:
+            lines.extend(["### "+_text(h["id"]),"",_text(h["statement"]),"", "Decision: "+h["status"],""])
+            for c in h["criteria"]:
+                lines.append("- "+_text(c["step"]+"."+c["metric"])+" "+c["operator"]+" "+str(c["threshold"])+": "+c["status"]+"; observed "+str(c.get("observed")))
+            lines.append("")
+        selection=document["decisions"].get("model_selection")
+        if selection:
+            lines.extend(["### Reference-based candidate comparison","", "Decision: "+selection["status"],"", "Preferred candidates: "+", ".join(selection["preferred_steps"]),""])
+            for candidate in selection["candidates"]:
+                lines.append("- "+_text(candidate["step"])+": "+candidate["status"]+"; F1 "+str(candidate.get("f1")))
+            lines.append("")
     return "\n".join(lines)+"\n"
 
 def csv_report(document):

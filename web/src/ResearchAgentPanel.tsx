@@ -1,6 +1,6 @@
 import {useEffect,useState,useRef} from 'react';
 import {createPortal} from 'react-dom';
-import {reviewResearch,type ResearchReview,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
+import {reviewResearch,type ResearchReview,type ResearchDecisions,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
 
 interface Props {
  projectId:string|null;modelId:string;area:GeoJSON.Geometry|null;
@@ -24,6 +24,9 @@ export default function ResearchAgentPanel(p:Props){
  const [selectedStep,setSelectedStep]=useState('');
  const [review,setReview]=useState<ResearchReview|null>(null),[reviewQuestion,setReviewQuestion]=useState(''),[parentRun,setParentRun]=useState<string|null>(null);
  const [showReview,setShowReview]=useState(false);
+ const [decisions,setDecisions]=useState<ResearchDecisions|null>(null);
+ const [decisionError,setDecisionError]=useState('');
+ const [decisionRefresh,setDecisionRefresh]=useState(0);
  const [meter,setMeter]=useState(false),[spectral,setSpectral]=useState(false),[index,setIndex]=useState<'ndvi'|'ndwi'>('ndvi'),[first,setFirst]=useState('4'),[second,setSecond]=useState('3');
  const [proposal,setProposal]=useState<ResearchProposal|null>(null),[approvedInput,setApprovedInput]=useState<{question:string;context:ResearchContext}|null>(null);
  const [run,setRun]=useState<ResearchRun|null>(null),[history,setHistory]=useState<{id:string;status:string;created_at:string}[]>([]);
@@ -69,12 +72,30 @@ export default function ResearchAgentPanel(p:Props){
  const validArea=p.area&&['Polygon','MultiPolygon'].includes(p.area.type);
  const ready=Boolean(p.projectId&&token&&validArea&&question.trim().length>=2&&!busy);
  useEffect(()=>{setReview(null);setReviewQuestion('');setShowReview(false);},[run?.id,run?.status]);
+ const hasDecisions=Boolean(run?.plan.hypotheses?.length||run?.plan.model_selection);
+ useEffect(()=>{
+   setDecisions(null);setDecisionError('');
+   if(!p.projectId||!token||!run||!hasDecisions||!terminal(run.status))return;
+   let disposed=false;
+   researchReport(p.projectId,token,run.id).then(value=>{
+     if(!disposed)setDecisions((value.decisions as ResearchDecisions|undefined)??null);
+   }).catch(e=>{if(!disposed)setDecisionError(message(e));});
+   return()=>{disposed=true;};
+ },[p.projectId,token,run?.id,run?.status,hasDecisions,decisionRefresh]);
  const execution=run&&<section aria-label="Research execution" className="research-results unified-result-summary">
     <div className="section-heading">Research results</div><h3>{run.plan.title}</h3>
     <p role="status" className="research-status">Research status: {run.status}</p>
     <progress max={1} value={run.progress} aria-label="Research progress"/>
     <div className="research-metrics"><div><small>Completed</small><strong>{Object.values(run.steps).filter(s=>s.status==='completed').length}/{run.plan.steps.length}</strong></div><div><small>Failed / blocked</small><strong>{Object.values(run.steps).filter(s=>['failed','blocked'].includes(s.status)).length}</strong></div><div><small>Progress</small><strong>{Math.round(run.progress*100)}%</strong></div></div>
     <div className="research-tabs" role="group" aria-label="Research result view">{(['overview','evidence','exports'] as const).map(t=><button type="button" key={t} aria-pressed={resultTab===t} onClick={()=>setResultTab(t)}>{t==='overview'?'Overview':t==='evidence'?'Evidence':'Export'}</button>)}</div>
+    {resultTab==='overview'&&hasDecisions&&<section aria-label="Research decisions" className="research-step">
+      <strong>Research decisions</strong>
+      {!terminal(run.status)&&<p>Criteria are fixed at approval. Awaiting verified results.</p>}
+      {terminal(run.status)&&!decisions&&!decisionError&&<p>Verifying decision evidence…</p>}
+      {decisionError&&<><p role="alert">{decisionError}</p><button type="button" onClick={()=>setDecisionRefresh(v=>v+1)}>Reload decisions</button></>}
+      {decisions&&<><p>{decisions.qualification}</p>{decisions.hypotheses.map(h=><div key={h.id} className="research-step"><strong>{h.statement}</strong><p>{h.status.replaceAll('_',' ')}</p>{h.criteria.map((c,i)=><p key={i}>{c.step}.{c.metric} {c.operator} {c.threshold} · observed {c.observed??'unavailable'} · {c.status.replaceAll('_',' ')}</p>)}</div>)}
+      {decisions.model_selection&&<div className="research-step"><strong>Reference-based model comparison</strong><p>{decisions.model_selection.status.replaceAll('_',' ')}</p><p>Preferred: {decisions.model_selection.preferred_steps.join(', ')||'None'}</p>{decisions.model_selection.candidates.map(c=><p key={c.step}>{c.step} · F1 {c.f1??'unavailable'} · {c.status.replaceAll('_',' ')}</p>)}<p>{decisions.model_selection.scope}</p></div>}</>}
+    </section>}
     {resultTab==='overview'&&<div className="research-step-list">{run.plan.steps.map(s=>{const node=run.steps[s.id];return <div key={s.id} className="research-step" data-step-status={node.status}>
       <strong>{s.id} · {node.status}</strong><small>{s.tool.replaceAll('_',' ')} · attempt {node.attempt}</small>
       {node.reason&&<p>{node.reason}</p>}{node.condition&&<small>Condition: {node.condition.metric} = {node.condition.observed} ({node.condition.decision?'true':'false'})</small>}
@@ -136,7 +157,7 @@ export default function ResearchAgentPanel(p:Props){
     <label>Pre-noded network layer<select aria-label="Research network layer ID" value={network} onChange={e=>{setNetwork(e.target.value);setNetworkConfirmed(false);invalidate();}}><option value="">None</option>{p.layers.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
     {network&&<label className="gis-check"><input type="checkbox" checked={networkConfirmed} onChange={e=>{setNetworkConfirmed(e.target.checked);invalidate();}}/> Confirm pre-noded edges and direction semantics (missing direction means both)</label>}
     <label>Raster memory budget (MiB)<select value={memory} onChange={e=>{setMemory(e.target.value);invalidate();}}>{[32,64,128,256,512].map(v=><option key={v} value={v}>{v}</option>)}</select></label>
-    {models.length>0&&<fieldset><legend>Approved building models (selection order = preference)</legend>{models.map(m=><label key={m.id} className="gis-check"><input type="checkbox" checked={modelIds.includes(m.id)} disabled={modelIds.length>=4&&!modelIds.includes(m.id)} onChange={e=>{setModelIds(old=>e.target.checked?[...old,m.id]:old.filter(id=>id!==m.id));invalidate();}}/>{m.id}</label>)}</fieldset>}
+    {models.length>0&&<fieldset><legend>Approved building models (selection order = preference)</legend>{models.map(m=><label key={m.id} className="gis-check"><input type="checkbox" checked={modelIds.includes(m.id)} disabled={modelIds.length>=4&&!modelIds.includes(m.id)} onChange={e=>{setModelIds(old=>e.target.checked?[...old,m.id]:old.filter(id=>id!==m.id));invalidate();}}/>{m.id}</label>)}{modelIds.length>0&&<p>Approved order: {modelIds.map((id,index)=>index+': '+id).join(' · ')}</p>}</fieldset>}
     </div><div className="research-input-page" hidden={inputTab!=='question'}>
     <button type="button" disabled={!ready} onClick={()=>void perform(async()=>{
       const input={question:question.trim(),context:context()};
@@ -148,6 +169,8 @@ export default function ResearchAgentPanel(p:Props){
       <h4>{proposal.plan.title}</h4>
       <p>Review the frozen input identities, parameters and prerequisites before approval.</p>
       <ol>{proposal.plan.steps.map(s=><li key={s.id}><strong>{s.id} · {s.tool}</strong><p>{s.depends_on.length?'After: '+s.depends_on.join(', '):'Independent root'}</p>{s.when&&<small>When {s.when.source_step}.{s.when.metric} {s.when.operator} {s.when.threshold}</small>}<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(s.params,null,2)}</pre></li>)}</ol>
+      {Boolean(proposal.plan.hypotheses?.length)&&<div className="research-step"><strong>Preregistered criteria</strong>{proposal.plan.hypotheses?.map(h=><div key={h.id}><p>{h.statement}</p>{h.criteria.map((c,i)=><p key={i}>{c.step}.{c.metric} {c.operator} {c.threshold}</p>)}</div>)}</div>}
+      {proposal.plan.model_selection&&<div className="research-step"><strong>Reference-based model comparison</strong><p>Validation steps: {proposal.plan.model_selection.validation_steps.join(', ')}</p><p>Minimum precision {proposal.plan.model_selection.minimum_precision}; recall {proposal.plan.model_selection.minimum_recall}; F1 {proposal.plan.model_selection.minimum_f1}; tie tolerance {proposal.plan.model_selection.tie_tolerance}.</p><p>Rank eligible candidates by measured F1. No automatic promotion.</p></div>}
       <details><summary>Frozen input manifest</summary><pre style={{maxHeight:220,overflow:'auto',whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(proposal.context,null,2)}</pre></details>
       <button type="button" disabled={busy||Boolean(run&&!terminal(run.status))} onClick={()=>void perform(async()=>{
         const value=await approveResearch(p.projectId!,token,approvedInput.question,approvedInput.context,proposal);

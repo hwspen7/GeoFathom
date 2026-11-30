@@ -30,8 +30,8 @@ def payload_for(step, context, state):
             p["after_image_id"] = assets["after_image"]["id"]
         return tool, p
     if tool == "building_extraction":
-        primary, secondary = route_models(context["models"], args["strategy"],context["memory_mb"])
-        p = {k:v for k,v in args.items() if k!="strategy"}
+        primary, secondary = route_models(context["models"], args["strategy"],context["memory_mb"],args.get("model_index"))
+        p = {k:v for k,v in args.items() if k not in ("strategy","model_index")}
         return tool, {**p,"image_id":assets["image"]["id"],"aoi":area,
                       "model_id":primary["id"],"secondary_model_id":secondary["id"] if secondary else None,
                       "full_resolution":True,"max_pixels":context["max_pixels"],"memory_mb":context["memory_mb"]}
@@ -186,7 +186,7 @@ def verify_result(step, context, job):
         if provenance.get("source_sha256") != expected:
             raise ValueError("Scientific result source bytes do not match approved inputs.")
         if tool == "building_extraction":
-            primary, secondary = route_models(context["models"],step.params["strategy"],context["memory_mb"])
+            primary, secondary = route_models(context["models"],step.params["strategy"],context["memory_mb"],step.params.get("model_index"))
             model_hashes = {}
             for model in (primary,secondary):
                 if model:
@@ -277,8 +277,13 @@ def verify_result(step, context, job):
             raise ValueError("Reference matching counts are inconsistent.")
         if result.get("vector_sha256")!=context["vector_sha256"]:
             raise ValueError("Reference layer differs from approved source.")
-        for key in ("precision","recall","f1"):
-            if result.get(key) is not None:metrics[key]=number(key,0,1)
+        tp=metrics["matched"]; n=metrics["predictions"]; m=metrics["references"]
+        for key,expected in (("precision",tp/n if n else None),("recall",tp/m if m else None),("f1",2*tp/(n+m) if n+m else None)):
+            if expected is None:
+                if result.get(key) is not None:raise ValueError("Undefined reference metric was reported as a number.")
+            else:
+                metrics[key]=number(key,0,1)
+                if abs(metrics[key]-expected)>1e-12:raise ValueError("Reference metric arithmetic is inconsistent.")
         warnings.append("Reference comparison uses the operator-designated reference, not an independently certified accuracy benchmark.")
     elif tool=="building_statistics":
         metrics={k:number(k,0,1 if k=="retained_candidate_coverage_fraction" else None)

@@ -240,9 +240,11 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         {"id":"qa","tool":"topology_qa"},
         {"id":"index","tool":"spectral_index"},
         {"id":"change","tool":"spectral_change","depends_on":["index"]},
-        {"id":"variant","tool":"building_extraction","params":{"strategy":"single","instance_mode":"connected","minimum_area_m2":0.,"probability_threshold":.6}},
+        {"id":"variant","tool":"building_extraction","params":{"strategy":"single","model_index":1,"instance_mode":"connected","minimum_area_m2":0.,"probability_threshold":.6}},
+        {"id":"validate_variant","tool":"building_reference_validation","depends_on":["variant"],"params":{"source_step":"variant"}},
         {"id":"robustness","tool":"building_sensitivity","depends_on":["buildings","variant"],"params":{"source_step":"buildings","comparison_step":"variant"}},
-    ]}
+    ],"hypotheses":[{"id":"agreement","statement":"Candidate variants have union IoU at least 0.95.","criteria":[{"step":"robustness","metric":"union_iou","operator":"ge","threshold":.95}]}],
+       "model_selection":{"validation_steps":["validate","validate_variant"],"minimum_precision":.9,"minimum_recall":.9,"minimum_f1":.9}}
     class Planner:
         settings=SimpleNamespace(llm_provider="test-transport",llm_model="structured-fixture")
         async def complete_json(self,system,prompt):
@@ -276,7 +278,13 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
     assert canonical_hash(report)==signature and report["complete"]
     assert steps["robustness"]["metrics"]["union_iou"]==pytest.approx(1.,abs=.001)
     assert steps["robustness"]["metrics"]["candidate_count_difference"]==0
-    assert len(report["sections"])==13 and all(s["output_sha256"] for s in report["sections"])
+    assert len(report["sections"])==14 and all(s["output_sha256"] for s in report["sections"])
+    assert report["decisions"]["hypotheses"][0]["status"]=="satisfied"
+    comparison=report["decisions"]["model_selection"]
+    assert comparison["status"]=="tie"
+    assert comparison["preferred_steps"]==["validate","validate_variant"]
+    variant=next(s for s in report["sections"] if s["step"]=="variant")
+    assert variant["evidence"]["parameters"]["model_id"]==context["model_ids"][1]
     csv=client.get(root(pid)+"/runs/"+run["id"]+"/report?format=csv",headers=TOKEN)
     md=client.get(root(pid)+"/runs/"+run["id"]+"/report?format=markdown",headers=TOKEN)
     assert csv.status_code==md.status_code==200
@@ -510,3 +518,66 @@ def test_live_planning_benchmark_oracle_distinguishes_correctness_and_outages():
     assert score(cases["conditional"],200,response(gate),context)["passed"]
     gate[1]["when"]["threshold"]=1.
     assert not score(cases["conditional"],200,response(gate),context)["passed"]
+
+
+def test_preregistered_decisions_are_sealed_and_refuse_tampered_metrics(client):
+    pid=project(client)
+    add_feature(client,pid,region(),"Measured polygon")
+    context={"area":region()}
+    draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context,"preset":"vector_review"})
+    import copy
+    changed=copy.deepcopy(draft["plan"])
+    changed["hypotheses"][0]["criteria"][0]["threshold"]=99.
+    body={"question":QUESTION,"context":context,"plan":changed,"plan_sha256":draft["plan_sha256"]}
+    assert client.post(root(pid)+"/runs",json=body,headers=TOKEN).status_code==422
+    run=post(client,root(pid)+"/runs",{**body,"plan":draft["plan"]},201)
+    assert drive(client,pid,run["id"])["status"]=="completed"
+    report=get(client,root(pid)+"/runs/"+run["id"]+"/report")
+    assert report["decisions"]["hypotheses"][0]["status"]=="satisfied"
+    from storage.database import _connect
+    with _connect() as c:
+        row=c.execute("SELECT state FROM research_runs WHERE id=?",(run["id"],)).fetchone()
+        state=json.loads(row["state"])
+        state["qa"]["metrics"]["issue_count"]=99
+        c.execute("UPDATE research_runs SET state=? WHERE id=?",(json.dumps(state),run["id"]))
+    assert client.get(root(pid)+"/runs/"+run["id"]+"/report",headers=TOKEN).status_code==422
+
+def test_model_selection_and_hypothesis_decision_oracles():
+    from intelligence.research_decisions import evaluate_decisions
+    plan={"hypotheses":[{"id":"h","statement":"threshold","criteria":[{"step":"a","metric":"f1","operator":"ge","threshold":.8}]}],
+          "model_selection":{"validation_steps":["a","b"],"minimum_precision":.7,"minimum_recall":.7,"minimum_f1":.8,"tie_tolerance":.001}}
+    def section(step,f1,status="completed",references=10,precision=.9,recall=.9):
+        return {"step":step,"status":status,"output_sha256":"a"*64,
+                "metrics":{"f1":f1,"precision":precision,"recall":recall,"references":references}}
+    a,b=section("a",.85),section("b",.90)
+    result=evaluate_decisions(plan,[a,b])
+    assert result["hypotheses"][0]["status"]=="satisfied"
+    assert result["model_selection"]["preferred_steps"]==["b"]
+    assert evaluate_decisions(plan,[a,section("b",.95,precision=.6)])["model_selection"]["preferred_steps"]==["a"]
+    assert evaluate_decisions(plan,[a,section("b",.85)])["model_selection"]["status"]=="tie"
+    assert evaluate_decisions(plan,[a,section("b",.85,references=9)])["model_selection"]["status"]=="inconclusive"
+    assert evaluate_decisions(plan,[a,section("b",.99,status="failed")])["model_selection"]["status"]=="inconclusive"
+    result=evaluate_decisions(plan,[section("a",.5),section("b",.6)])
+    assert result["hypotheses"][0]["status"]=="not_satisfied"
+    assert result["model_selection"]["status"]=="no_eligible_candidate"
+    assert evaluate_decisions(plan,[section("a",None),b])["hypotheses"][0]["status"]=="inconclusive"
+
+def test_invalid_preregistered_comparisons_and_indices():
+    from intelligence.research_plan import route_models
+    from intelligence.research_intelligence import validate_capability,capabilities
+    a={"id":"a","bands":[1,2,3]};b={"id":"b","bands":[1,2,3]}
+    assert route_models([a,b],"single",64,1)==(b,None)
+    assert route_models([a,b],"ensemble",128,1)==(b,a)
+    with pytest.raises(ValueError):route_models([a,b],"single",64,3)
+    plan=Plan.model_validate({"title":"Bad route","steps":[{"id":"x","tool":"building_extraction","params":{"strategy":"single","model_index":1}}]})
+    with pytest.raises(ValueError):
+        validate_capability(plan,capabilities(ResearchContext(area=region(),image_id="image",model_ids=["a"])))
+    with pytest.raises(ValueError):
+        Plan.model_validate({"title":"Bad metric","steps":[{"id":"a","tool":"measure"}],
+            "hypotheses":[{"id":"h","statement":"invented accuracy","criteria":[{"step":"a","metric":"f1","operator":"gt","threshold":.8}]}]})
+    steps=[{"id":"a","tool":"building_extraction","params":{"strategy":"single","model_index":0}},
+           {"id":"b","tool":"building_extraction","params":{"strategy":"single","model_index":1}},
+           {"id":"v1","tool":"building_reference_validation","depends_on":["a"],"params":{"source_step":"a","iou_threshold":.5}},
+           {"id":"v2","tool":"building_reference_validation","depends_on":["b"],"params":{"source_step":"b","iou_threshold":.75}}]
+    with pytest.raises(ValueError):
+        Plan.model_validate({"title":"Unfair comparison","steps":steps,"model_selection":{"validation_steps":["v1","v2"]}})
