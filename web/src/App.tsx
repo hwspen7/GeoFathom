@@ -2051,7 +2051,7 @@ export default function App() {
          </section>
 
 
-          <section id="tools-raster" hidden={activeTool!=='tools-raster'} className="panel-section unified-tool-panel">
+          <section id="tools-raster" data-project-id={activeProjectId??''} hidden={activeTool!=='tools-raster'} className="panel-section unified-tool-panel">
             <div className="section-heading"><SectionIcon role="imagery" size={16}/><span>Raster</span></div>
             <RasterPanel resultsTarget={activeTool==='tools-raster'?resultsTarget:null}
               asset={imageLayer} localImport={capabilities?.local_raster_import===true} refreshToken={connectionRetry+refreshToken}

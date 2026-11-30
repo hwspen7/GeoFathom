@@ -1,5 +1,5 @@
 import {test,expect} from './coverage-fixture';
-import {openProjectDrawer,closeProjectDrawer,activateWorkspaceModule} from './workspace-ui';
+import {openProjectDrawer,closeProjectDrawer,activateWorkspaceModule,revealTerrainControl} from './workspace-ui';
 
 const tile=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/ZecAAAAASUVORK5CYII=','base64');
 const cmh={id:'cmh-acceptance',name:'CMH Acceptance Airport',display_name:'John Glenn Columbus Airport, Ohio',
@@ -34,6 +34,7 @@ test('CMH Find a place remains selected across map clicks and Terrain activation
  await expect(page.getByLabel('DEM download target')).toContainText('Selected geometry');
  await page.getByLabel('DEM fetch area').selectOption('viewport');
  await expect(page.getByLabel('DEM download target')).toContainText('Current map');
+ await revealTerrainControl(page,page.getByRole('button',{name:'Use selected area'}));
  await page.getByRole('button',{name:'Use selected area'}).click();
  await expect(page.getByLabel('DEM fetch area')).toHaveValue('selection');
  await page.mouse.click(bounds.x+bounds.width*.90,bounds.y+bounds.height*.85);
@@ -236,7 +237,8 @@ test('OSU disconnected mapped properties default to campus, with inspectable edi
  await page.getByRole('button',{name:'Edit boundary nodes'}).click();
  await expect(page.getByRole('button',{name:'Toggle map legend'})).toBeEnabled();
  await expect(page.locator('.map-legend-items')).toBeVisible();
- await page.getByRole('button',{name:'Back to terrain tools',exact:true}).click();
+ await page.getByRole('button',{name:'Get DEM',exact:true}).click();
+ await revealTerrainControl(page,page.getByLabel('DEM download target'));
  await expect(page.getByLabel('DEM download target')).toBeVisible();
 });
 
@@ -258,6 +260,7 @@ test('Hong Kong airport area uses global DEM provider and stays within enlarged 
  await expect(page.getByLabel('Public DEM resolution').locator('option[value="3"]')).toBeDisabled();
  await expect(page.getByLabel('Public DEM resolution').locator('option[value="10"]')).toBeDisabled();
  await expect(page.getByLabel('DEM download target')).toContainText('Selected geometry');
+ await revealTerrainControl(page,page.getByRole('button',{name:'Auto-fit DEM resolution'}));
  await expect(page.getByRole('button',{name:'Auto-fit DEM resolution'})).toContainText('30 m');
  await expect(page.getByLabel('DEM source coverage',{exact:true})).toContainText('Copernicus global');
  await expect(page.getByText(/8-million-cell.*budget/)).toHaveCount(0);
@@ -278,11 +281,15 @@ test('large US university footprint automatically finds usable 3 m grid without 
    ]]}};
  await search(page,large);
  await activateWorkspaceModule(page,'Terrain');
+ await revealTerrainControl(page,page.getByLabel('Public DEM resolution'));
  await page.getByLabel('Public DEM resolution').selectOption('1');
  await expect(page.getByRole('alert')).toContainText('8-million-cell');
+ await revealTerrainControl(page,page.getByRole('button',{name:'Fetch DEM'}));
  await expect(page.getByRole('button',{name:'Fetch DEM'})).toBeDisabled();
+ await revealTerrainControl(page,page.getByRole('button',{name:'Auto-fit DEM resolution'}));
  await page.getByRole('button',{name:'Auto-fit DEM resolution'}).click();
  await expect(page.getByLabel('Public DEM resolution')).toHaveValue('3');
+ await revealTerrainControl(page,page.getByRole('button',{name:'Fetch DEM'}));
  await expect(page.getByRole('button',{name:'Fetch DEM'})).toBeEnabled();
  await expect(page.getByLabel('DEM download target')).toContainText('Selected geometry');
  await openProjectDrawer(page,'search');
@@ -307,6 +314,7 @@ test('a missing local-import capability does not prevent the DEM API from decidi
  await expect(page.getByLabel('DEM fetch area')).toHaveValue('selection');
  await expect(page.getByLabel('DEM import token')).toHaveCount(0);
  const request=page.waitForRequest(req=>req.url().endsWith('/imagery/dem/fetch')&&req.method()==='POST');
+ await revealTerrainControl(page,page.getByRole('button',{name:'Fetch DEM',exact:true}));
  await page.getByRole('button',{name:'Fetch DEM',exact:true}).click();
  const sent=await request;
  expect(sent.headers()['x-geofathom-local-import']).toBe('1');
@@ -315,5 +323,6 @@ test('a missing local-import capability does not prevent the DEM API from decidi
  expect(requested).toHaveLength(4);
  [-82.9154,39.9846,-82.8696,40.0084].forEach((value,index)=>expect(requested[index]).toBeCloseTo(value,8));
  await expect(page.getByRole('alert')).toContainText('DEM access denied');
+ await revealTerrainControl(page,page.getByLabel('DEM import token'));
  await expect(page.getByLabel('DEM import token')).toBeVisible();
 });

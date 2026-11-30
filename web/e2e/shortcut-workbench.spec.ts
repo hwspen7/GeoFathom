@@ -278,7 +278,8 @@ test('map furniture is transparent and empty legends are absent',async({page})=>
  await page.route('**/tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:tile}));
  await page.goto('/');
  await page.getByLabel('Active project').selectOption(project);
- await expect(page.getByText('No saved features yet.')).toBeVisible();
+ await expect(page.getByLabel('Object count',{exact:true})).toHaveText('0');
+ await expect(page.getByRole('region',{name:'Project feature tree'}).getByText('No objects',{exact:true})).toBeVisible();
  const map=page.getByLabel('Interactive geospatial map');
  await expect(map).toHaveAttribute('data-label-layer-ready','true',{timeout:25000});
  await expect(page.getByLabel('Toggle map legend')).toHaveCount(0);

@@ -91,6 +91,7 @@ def test_native_grid_seams_holes_diagonal_neighbors_and_nodata(setup):
         np.testing.assert_array_equal(actual[actual != 255], expected[actual != 255])
     largest = result["features"][0]
     assert len(largest["geometry"]["coordinates"]) == 2
+    assert largest["properties"]["outline_status"] in {"native_grid_retained", "guarded_pixel_support_preserved"}
     assert largest["properties"]["mean_building_probability"] > .999
     assert largest["properties"]["perimeter_m"] > 0
     assert largest["properties"]["confidence_calibrated"] is False
@@ -187,7 +188,7 @@ def test_job_api_preserves_snapshots_project_isolation_and_checked_downloads(set
         if job["status"] not in ("queued", "running"):
             break
         time.sleep(.03)
-    assert job["status"] == "completed", job
+    assert job["status"] == "completed", f"Building job error: {job.get('error')}; status: {job['status']}"
     assert job["result"]["provenance"]["task_kind"] == "building_extraction"
     assert "numerical.onnx" in job["result"]["provenance"]["model_files_sha256"]
     download = endpoint + "/" + uid + "/download"
@@ -212,3 +213,133 @@ def test_instance_extraction_exports_real_auxiliary_fields_and_exact_support(set
         assert instances.transform == transform
         np.testing.assert_array_equal(instances.read(1) > 0, mask.read(1) == 1)
     assert all(f["properties"]["instance_id"] > 0 for f in result["features"])
+
+
+def test_real_four_view_inference_preserves_grid_nodata_and_aoi_contract(setup):
+    path, out, _, transform = setup
+    single = extract_buildings(path, options(), out)
+    fused = extract_buildings(path, options(augmentation="flips"), out.with_name("fused"))
+    assert single["inference_passes_per_tile"] == 1
+    assert fused["inference_passes_per_tile"] == 4
+    assert fused["parameters"]["augmentation"] == "flips"
+    assert fused["summary"]["candidate_count"] == single["summary"]["candidate_count"]
+    for name in ("mask.tif", "probability.tif"):
+        with rasterio.open(out / name) as a, rasterio.open(out.with_name("fused") / name) as b:
+            assert a.transform == b.transform == transform
+            assert a.nodata == b.nodata
+            np.testing.assert_allclose(a.read(1), b.read(1), rtol=1e-6, atol=1e-7)
+    assert fused["classified_pixels"] == single["classified_pixels"]
+
+
+def test_guarded_outline_does_not_fill_holes_or_change_pixel_support():
+    from rasterio.features import shapes
+    from rasterio.transform import Affine
+    from vision.building_outline import guarded_outline
+    mask = np.zeros((20, 24), np.uint8)
+    mask[2:18, 3:21] = 1
+    mask[6:12, 9:15] = 0
+    mask[2:6, 3:6] = 0
+    transform = Affine.translation(500000, 4500000)*Affine.rotation(17)*Affine.scale(1, -1)
+    geometry = next(shape(g) for g, v in shapes(mask, mask=mask.astype(bool), transform=transform) if v == 1)
+    refined, meta = guarded_outline(geometry, transform)
+    assert refined.is_valid and len(refined.interiors) == len(geometry.interiors)
+    assert refined.difference(geometry).area < 1e-6
+    result = rasterize([(mapping(refined), 1)], out_shape=mask.shape, transform=transform)
+    np.testing.assert_array_equal(result, mask)
+    assert meta["outline_status"] in {"native_grid_retained", "guarded_pixel_support_preserved"}
+
+
+def test_real_multiscale_inference_keeps_source_nodata_and_matches_study_fields(setup):
+    from vision.building_prediction import predict_image
+    path, out, _, transform = setup
+    result = extract_buildings(path, options(augmentation="multiscale"), out)
+    study = predict_image(path, "numerical", augmentation="multiscale")
+    assert result["inference_scales"] == [1., 1.25, 1.5]
+    assert result["inference_passes_per_tile"] == 3
+    with rasterio.open(out/"probability.tif") as source:
+        assert source.transform == transform
+        np.testing.assert_allclose(source.read(1), study["probability"], atol=1e-6)
+        np.testing.assert_array_equal(source.read(1) >= 0, study["valid"])
+    with rasterio.open(out/"mask.tif") as source:
+        np.testing.assert_array_equal(source.read(1)==255, ~study["valid"])
+
+
+@pytest.mark.parametrize("augmentation", ["none", "multiscale"])
+def test_aoi_probabilities_match_full_scene_source_aligned_tiles(setup, augmentation):
+    from rasterio.warp import transform_geom
+    path, out, _, transform = setup
+    extract_buildings(path, options(augmentation=augmentation), out)
+    # Deliberately choose a non-stride-aligned region.
+    aoi = transform_geom("EPSG:32617", "EPSG:4326", mapping(box(500017, 4499841, 500179, 4499967)))
+    clipped = out.with_name("clipped")
+    result = extract_buildings(path, options(aoi=aoi, augmentation=augmentation), clipped)
+    assert result["tile_alignment"] == "source_pixel_origin"
+    with rasterio.open(out/"probability.tif") as full, rasterio.open(clipped/"probability.tif") as subset:
+        x, y = (~transform)*(subset.transform.c, subset.transform.f)
+        values = full.read(1, window=rasterio.windows.Window(round(x), round(y), subset.width, subset.height))
+        actual = subset.read(1)
+        valid = actual >= 0
+        assert valid.any()
+        np.testing.assert_array_equal(actual[valid], values[valid])
+
+
+@pytest.mark.parametrize("mode", ["fixed", "confidence", "spatial"])
+def test_two_real_onnx_members_with_distinct_tile_grids_fuse_native_probabilities(setup, mode):
+    import onnx
+    from onnx import helper, numpy_helper, TensorProto
+    from vision.building_prediction import predict_image
+    from vision.building_ensemble import fuse_probabilities
+    path, out, _, transform = setup
+    root = _manifest("numerical")["model_path"].parent
+    weights = np.zeros((1, 3, 1, 1), np.float32)
+    weights[0, 0, 0, 0] = 8
+    graph = helper.make_graph([helper.make_node("Conv", ["x", "w", "b"], ["y"])],
+        "secondary-fixture", [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1,3,256,256])],
+        [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1,1,256,256])],
+        [numpy_helper.from_array(weights,"w"),numpy_helper.from_array(np.array([-3.],np.float32),"b")])
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("",17)])
+    model.ir_version = 9
+    onnx.save(model, root/"secondary.onnx")
+    (root/"secondary.json").write_text(json.dumps({"classes":["background","building"],
+        "task":"building_extraction","tile_size":256,"halo":32,"output_type":"binary_logits",
+        "output_channels":1,"output_channel":0}))
+    augmentation="hybrid" if mode=="spatial" else "none"
+    result = extract_buildings(path, options(secondary_model_id="secondary", secondary_weight=.35, fusion_mode=mode,augmentation=augmentation), out)
+    first = predict_image(path,"numerical",augmentation=augmentation)
+    second = predict_image(path,"secondary",augmentation=augmentation)
+    if mode=="spatial":
+        from vision.building_reliability import fuse_reliability
+        expected=fuse_reliability(first["probability"],second["probability"],first["view_disagreement"],second["view_disagreement"],first["valid"],.35)
+    else:
+        expected = fuse_probabilities(first["probability"],second["probability"],.35,first["valid"],mode=mode)
+    with rasterio.open(out/"probability.tif") as src:
+        assert src.transform == transform
+        np.testing.assert_allclose(src.read(1),expected,atol=1e-6 if mode=="spatial" else 1e-7)
+    from vision.building_ensemble import uncertainty_fields
+    disagreement, entropy = uncertainty_fields(first["probability"],second["probability"],expected,first["valid"])
+    for name, array in (("disagreement",disagreement),("entropy",entropy)):
+        with rasterio.open(out/(name+".tif")) as src:
+            assert src.transform == transform and src.nodata == -1.
+            np.testing.assert_allclose(src.read(1),array,atol=1e-6)
+        assert name+".tif" in result["artifacts"]
+    assert result["ensemble"]["fusion"] == mode
+    assert result["ensemble"]["secondary"] == "secondary"
+    assert result["secondary_tile_count"] == 2
+    assert not (out/"secondary.tif").exists()
+    assert result["ensemble"]["secondary_model_sha256"]
+    with pytest.raises(RasterError, match="distinct"):
+        validate(options(secondary_model_id="numerical"))
+
+
+def test_adaptive_instance_raster_matches_study_partition(setup):
+    from vision.building_instances import separate_components
+    path,out,_,_=setup
+    result=extract_buildings(path,options(instance_mode="adaptive",memory_mb=64),out)
+    with rasterio.open(out/"mask.tif") as mask,rasterio.open(out/"probability.tif") as probability, rasterio.open(out/"instances.tif") as instance:
+        foreground=mask.read(1)==1
+        expected=separate_components(foreground,np.maximum(probability.read(1),0),adaptive=True)
+        actual=instance.read(1)
+        np.testing.assert_array_equal(actual>0,foreground)
+        from scripts.building_gpu_acceptance import partition_agreement
+        assert partition_agreement(actual,expected)["passed"]
+    assert result["instance_separation"]["adaptive"] is True

@@ -39,9 +39,9 @@ with tempfile.TemporaryDirectory() as directory:
  await page.getByRole('button',{name:'Run terrain operation'}).click();
  const response=await analysisResponse;expect(response.status()).toBe(200);const result=await response.json();
  await expect(page.getByRole('region',{name:'Terrain results',exact:true}).getByRole('heading',{name:/slope/i})).toBeVisible();
- await page.getByRole('tab',{name:'Figures',exact:true}).click();
- await page.getByRole('button',{name:'Expand',exact:true}).click();
- const expanded=page.getByRole('dialog',{name:'Expanded terrain result'});
+ await page.getByRole('button',{name:'Review',exact:true}).click();
+ const expanded=page.getByRole('dialog',{name:'Terrain result review'});
+ await expanded.getByRole('tab',{name:'Figures',exact:true}).click();
  await expect(expanded).toBeVisible();
  await expanded.getByRole('button',{name:'Figure library',exact:true}).click();
  await expect(expanded).toBeHidden();

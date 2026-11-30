@@ -37,7 +37,8 @@ test('project switch clears selected saved geometry and cannot undo into another
     await select.selectOption(second);
   });
   await test.step('Destination has no selected geometry, undo history or saved note',async()=>{
-    await expect(page.getByText('No saved features yet.')).toBeVisible();
+    await expect(page.getByLabel('Object count',{exact:true})).toHaveText('0');
+ await expect(page.getByRole('region',{name:'Project feature tree'}).getByText('No objects',{exact:true})).toBeVisible();
     await openFileMenu(page);
     await expect(page.getByRole('button',{name:'Save selected'})).toBeDisabled();
     await expect(page.getByRole('button',{name:'Undo',exact:true})).toBeDisabled();
