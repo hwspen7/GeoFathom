@@ -94,22 +94,28 @@ def sam3(checkpoint, device):
     processor = Sam3Processor(model, device=device, confidence_threshold=.25)
 
     def predict(rgb):
-        state = processor.set_image(Image.fromarray(rgb))
+        # Upstream fused MLP explicitly produces BF16 activations even when
+        # model weights are FP32. Keep the image and every text forward in
+        # the same autocast context, without changing the upstream checkout.
         result = []
-        for prompt in PROMPTS:
-            processor.reset_all_prompts(state)
-            state = processor.set_text_prompt(prompt=prompt, state=state)
-            masks = state["masks"].detach().cpu().numpy()
-            scores = state["scores"].detach().cpu().numpy().reshape(-1)
-            if masks.ndim == 4 and masks.shape[1] == 1:
-                masks = masks[:, 0]
-            if masks.shape != (len(scores), *rgb.shape[:2]):
-                raise ValueError("SAM3 did not return native tile masks")
-            for m, score in zip(masks, scores):
-                c = candidate(m.astype(bool), family="sam3", source=prompt,
-                              representation="mask", score=float(score))
-                if c is not None:
-                    result.append(c)
+        with torch.inference_mode(), torch.autocast(device_type=device, dtype=torch.bfloat16):
+            state = processor.set_image(Image.fromarray(rgb))
+            for prompt in PROMPTS:
+                processor.reset_all_prompts(state)
+                state = processor.set_text_prompt(prompt=prompt, state=state)
+                # NumPy cannot represent torch BF16 scores. Preserve masks
+                # as boolean and export scores as FP32 before crossing to CPU.
+                masks = state["masks"].detach().bool().cpu().numpy()
+                scores = state["scores"].detach().float().cpu().numpy().reshape(-1)
+                if masks.ndim == 4 and masks.shape[1] == 1:
+                    masks = masks[:, 0]
+                if masks.shape != (len(scores), *rgb.shape[:2]):
+                    raise ValueError("SAM3 did not return native tile masks")
+                for m, score in zip(masks, scores):
+                    c = candidate(m, family="sam3", source=prompt,
+                                  representation="mask", score=float(score))
+                    if c is not None:
+                        result.append(c)
         return result
     return predict
 

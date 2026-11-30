@@ -135,3 +135,75 @@ def test_historical_identity_ignores_only_producer_fingerprints_and_roundoff():
         "model.model.checkpoint_sha256","layout.shape.0"}
     historical["model"].pop("driver_sha256")
     assert "model.driver_sha256" in historical_identity_differences(expected,historical)
+
+
+def test_sam3_scoped_bfloat16_autocast_and_output_conversion(monkeypatch):
+    """The external processor must see AMP for both stages, even on CPU CI."""
+    import sys
+    from contextlib import contextmanager
+    from types import ModuleType, SimpleNamespace
+    from unittest.mock import Mock
+    from vision import building_expert_adapters as adapters
+
+    active = {"amp": False, "inference": False}
+    bf16 = object()
+
+    @contextmanager
+    def inference_mode():
+        active["inference"] = True
+        try:
+            yield
+        finally:
+            active["inference"] = False
+
+    @contextmanager
+    def autocast(*, device_type, dtype):
+        assert device_type == "cuda" and dtype is bf16
+        assert active["inference"]
+        active["amp"] = True
+        try:
+            yield
+        finally:
+            active["amp"] = False
+
+    fake_torch = SimpleNamespace(inference_mode=inference_mode,
+                                 autocast=autocast, bfloat16=bf16)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    fake_masks = Mock()
+    fake_scores = Mock()
+    arr = np.zeros((1, 1, 32, 32), bool)
+    arr[0, 0, 5:15, 5:15] = True
+    fake_masks.detach.return_value.bool.return_value.cpu.return_value.numpy.return_value = arr
+    fake_scores.detach.return_value.float.return_value.cpu.return_value.numpy.return_value = np.array([.75], np.float32)
+
+    class Processor:
+        def __init__(self, model, **kwargs):
+            pass
+
+        def set_image(self, image):
+            assert all(active.values())
+            return {}
+
+        def reset_all_prompts(self, state):
+            assert all(active.values())
+
+        def set_text_prompt(self, *, prompt, state):
+            assert all(active.values())
+            return {"masks": fake_masks, "scores": fake_scores}
+
+    builder = ModuleType("sam3.model_builder")
+    builder.build_sam3_image_model = lambda **kwargs: object()
+    processor = ModuleType("sam3.model.sam3_image_processor")
+    processor.Sam3Processor = Processor
+    for name, module in (("sam3", ModuleType("sam3")),
+                         ("sam3.model", ModuleType("sam3.model")),
+                         ("sam3.model_builder", builder),
+                         ("sam3.model.sam3_image_processor", processor)):
+        monkeypatch.setitem(sys.modules, name, module)
+    predict = adapters.sam3("checkpoint.pt", "cuda")
+    result = predict(np.zeros((32, 32, 3), np.uint8))
+    assert len(result) == len(adapters.PROMPTS)
+    assert all(c["family"] == "sam3" for c in result)
+    assert fake_scores.detach.return_value.float.call_count == len(result)
+    assert fake_masks.detach.return_value.bool.call_count == len(result)
+    assert not any(active.values())
