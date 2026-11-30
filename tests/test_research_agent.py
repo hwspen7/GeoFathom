@@ -251,7 +251,7 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         async def complete_json(self,system,prompt):
             data=json.loads(prompt)
             assert "geometry" not in data["available"] and context["image_id"] not in prompt
-            assert "registered tools" in system and len(data["tools"])==15
+            assert "registered tools" in system and len(data["tools"])==19
             return proposed
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
     draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context})
@@ -1359,3 +1359,62 @@ def test_dynamic_revision_executes_real_terrain_spectral_and_vector_variants(cli
     report=get(client,root(pid)+"/runs/"+child["id"]+"/report")
     assert report["revision"]["new_jobs"]==3 and report["revision"]["model_passes"]==0
     assert set(report["revision"]["executed_new_steps"])=={"zt","strict_index","stats"}
+
+
+def test_natural_research_real_dem_hydrology_and_geomorphology(client,tmp_path):
+    pid=project(client)
+    yy,xx=np.indices((64,64))
+    dem=(100.-yy).astype(np.float32)[None]
+    context={"area":region(),"dem_id":raster(tmp_path,"natural-plane",dem),"dem_meters_confirmed":True}
+    _,run=approve(client,pid,context,"hydrology_research")
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",done["steps"]
+    steps=done["steps"]
+    morph=steps["morphology"]["metrics"]
+    assert morph["mean_slope_deg"]==pytest.approx(45.)
+    assert morph["circular_mean_aspect_deg"]==pytest.approx(180.)
+    assert morph["mean_tri_m"]==pytest.approx(np.sqrt(6.))
+    assert morph["mean_tpi_m"]==pytest.approx(0.)
+    assert morph["mean_laplacian_per_m"]==pytest.approx(0.)
+    for sid in ("d8","dinf","mfd"):
+        flow=steps[sid]["metrics"]
+        assert flow["terminal_contribution_cells"]==pytest.approx(flow["valid_pixels"])
+        assert flow["conservation_error_cells"]<1e-6
+        assert flow["maximum_contributing_area_m2"]>0
+    report=get(client,root(pid)+"/runs/"+run["id"]+"/report")
+    assert report["complete"] and len(report["sections"])==6
+    from jobs.queue import get_job
+    raw=[get_job(pid,steps[s]["job_id"])["result"] for s in ("d8","dinf","mfd")]
+    assert len({d["support_sha256"] for d in raw})==1
+    assert steps["network"]["metrics"]["dominant_basin_fraction"]>0
+    assert all("flood" in d["warning"] for d in raw)
+
+
+@pytest.mark.parametrize("routing",["d8","dinf","mfd"])
+def test_natural_hydrology_mass_conservation_and_nodata(routing):
+    from intelligence.research_nature import _flow
+    rng=np.random.default_rng(616)
+    for _ in range(10):
+        z=rng.normal(size=(9,11))
+        valid=rng.random(z.shape)>.18
+        z[~valid]=np.nan
+        _,acc,terminal,mass=_flow(z,valid,2.,3.,routing,1.1,lambda:None)
+        assert np.isnan(acc[~valid]).all()
+        assert not terminal[~valid].any()
+        assert mass==pytest.approx(int(valid.sum()),abs=1e-7)
+
+
+def test_natural_hydrology_rejects_invalid_params_missing_dem_and_small_budget(client,tmp_path):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):Plan.model_validate({"title":"Wrong parameter","steps":[
+        {"id":"flow","tool":"hydrology_flow","params":{"routing":"d8","mfd_exponent":2.}}]})
+    pid=project(client)
+    bad=client.post(root(pid)+"/plan",json={"question":"Study hydrology","context":{"area":region()},"preset":"hydrology_research"},headers=TOKEN)
+    assert bad.status_code==422
+    yy,xx=np.indices((64,64))
+    context={"area":region(),"dem_id":raster(tmp_path,"natural-budget",(100.-yy).astype(np.float32)[None]),
+             "dem_meters_confirmed":True,"max_pixels":100}
+    run=_revision_root(client,pid,context,[{"id":"flow","tool":"hydrology_flow"}])
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="failed"
+    assert done["steps"]["flow"]["status"]=="failed"

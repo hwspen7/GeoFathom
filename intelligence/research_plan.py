@@ -88,7 +88,32 @@ class AutocorrelationArgs(Strict):
 class ComparisonArgs(StatsArgs):
     comparison_step: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
 
+class MorphologyArgs(Strict):
+    gradient_method: Literal["horn","zevenbergen_thorne"]="horn"
+
+class ConditioningArgs(Strict):
+    conditioning: Literal["fill","breach"]="fill"
+
+class FlowArgs(Strict):
+    routing: Literal["d8","dinf","mfd"]="d8"
+    conditioning: Literal["none","fill","breach"]="none"
+    mfd_exponent: float=Field(default=1.1,ge=.5,le=8.)
+    @model_validator(mode="after")
+    def active_parameter(self):
+        if self.routing!="mfd" and self.mfd_exponent!=1.1:
+            raise ValueError("MFD exponent is only applicable to MFD routing.")
+        return self
+
+class DrainageArgs(Strict):
+    conditioning: Literal["none","fill","breach"]="none"
+    stream_cells: int=Field(default=100,ge=1,le=250000)
+    order_scheme: Literal["strahler","shreve"]="strahler"
+
 TOOLS = {
+    "terrain_morphology": (MorphologyArgs, "Native DEM slope, circular aspect, TRI, TPI and elevation Laplacian on complete 3x3 neighborhoods."),
+    "hydrology_conditioning": (ConditioningArgs, "Compare unconditioned and filled or breached DEM terminal cells; never alter source elevations."),
+    "hydrology_flow": (FlowArgs, "D8, D-infinity or MFD contributing area with terminal mass-conservation checks; not runoff or discharge."),
+    "hydrology_network": (DrainageArgs, "D8 channel length and Strahler or Shreve hierarchy plus dominant terminal watershed; upstream outside AOI unknown."),
     "measure": (Empty, "Measure the trusted AOI in geodesic square meters."),
     "spatial_select": (SpatialArgs, "Select saved project features by exact spatial relation to AOI."),
     "topology_qa": (TopologyArgs, "Inspect project geometry topology inside AOI without repair."),
@@ -108,6 +133,10 @@ TOOLS = {
 
 # Only verified, tool-specific numerical metrics can control a branch.
 GATE_METRICS={
+    "terrain_morphology":{"mean_slope_deg","mean_tri_m","mean_tpi_m","mean_laplacian_per_m","aspect_resultant","gradient_pixels"},
+    "hydrology_conditioning":{"before_terminal_cells","after_terminal_cells"},
+    "hydrology_flow":{"maximum_contributing_area_m2","terminal_cells","conservation_error_cells"},
+    "hydrology_network":{"channel_cells","channel_length_m","dominant_basin_fraction","maximum_channel_order"},
     "measure":{"area_m2","perimeter_m"},
     "spatial_select":{"matching_features","returned_features"},
     "topology_qa":{"issue_count","checked_features"},
@@ -134,7 +163,8 @@ class Step(Strict):
     tool: Literal["measure", "spatial_select", "topology_qa", "terrain_summary",
                   "spectral_index", "spectral_change", "building_extraction",
                   "building_statistics", "spatial_statistics", "building_terrain", "building_reference_validation",
-                  "terrain_sensitivity","terrain_autocorrelation","network_topology","building_sensitivity"]
+                  "terrain_sensitivity","terrain_autocorrelation","network_topology","building_sensitivity",
+                  "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network"]
     depends_on: list[str] = Field(default_factory=list, max_length=24)
     params: dict = Field(default_factory=dict)
     when: Condition | None = None
@@ -322,7 +352,8 @@ def freeze_context(project_id, supplied, plan):
     needed = {}
     if used & {"building_extraction","spectral_index","spectral_change"}:
         needed["image"] = supplied.image_id
-    if used & {"terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation"}:
+    if used & {"terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation",
+               "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network"}:
         if not supplied.dem_meters_confirmed:
             raise ValueError("Explicitly confirm DEM elevations in meters.")
         needed["dem"] = supplied.dem_id
@@ -475,6 +506,13 @@ def preset(name):
             {"id":"sensitivity","tool":"terrain_sensitivity"},
             {"id":"moran","tool":"terrain_autocorrelation","depends_on":["terrain"],
              "when":{"source_step":"terrain","metric":"valid_pixels","operator":"ge","threshold":3.}}]),
+        "hydrology_research": ("Native-grid terrain and drainage research", [
+            {"id":"morphology","tool":"terrain_morphology"},
+            {"id":"conditioning","tool":"hydrology_conditioning"},
+            {"id":"d8","tool":"hydrology_flow","params":{"routing":"d8"}},
+            {"id":"dinf","tool":"hydrology_flow","params":{"routing":"dinf"}},
+            {"id":"mfd","tool":"hydrology_flow","params":{"routing":"mfd"}},
+            {"id":"network","tool":"hydrology_network","params":{"conditioning":"fill"}}]),
         "network_review": ("Pre-noded network review", [
             {"id":"area","tool":"measure"},{"id":"network","tool":"network_topology"}]),
         "vector_review": ("Project vector review", [

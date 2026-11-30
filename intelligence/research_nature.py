@@ -1,0 +1,126 @@
+"""Native-grid geomorphology and screening hydrology for approved research AOIs.
+
+Reuses production terrain kernels, never derives precipitation, discharge or
+flood probability from DEM accumulation. A clipped AOI is an open study
+boundary: contributing area outside the window is unknown.
+"""
+import numpy as np
+from jobs.reproducibility import canonical_hash
+
+OPERATIONS={"terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network"}
+MAX_CELLS=250_000
+
+
+def _condition(z,valid,dx,dy,method,check):
+    from terrain.hydrology import condition_dem
+    from terrain.scientific_kernels import breach_depressions
+    if method=="none":return z,{}
+    if method=="fill":return condition_dem(z,valid,check)
+    if method=="breach":return breach_depressions(z,valid,dx,dy,cancel=check)
+    raise ValueError("Unknown conditioning method.")
+
+
+def _native(path,payload):
+    from terrain.advanced import _window
+    cap=min(MAX_CELLS,payload["max_pixels"])
+    z,valid,covered,affine,crs,_,overlap=_window(path,payload["geometry"],1024,max_cells=cap)
+    n=int(valid.sum());m=int(covered.sum())
+    # Bind all methods to identical actual native cells, mask and transform.
+    support=canonical_hash({"shape":list(z.shape),"affine":list(affine),"crs":str(crs),
+                            "mask":np.packbits(valid).tobytes().hex()})
+    return z,valid,affine,{"valid_pixels":n,"covered_pixels":m,"window_pixels":int(z.size),
+        "cell_area_m2":abs(affine.a*affine.e),"source_overlap_pct":overlap,
+        "valid_fraction":n/m,"support_sha256":support}
+
+
+def _flow(z,valid,dx,dy,method,exponent,check):
+    from terrain.professional import d8_flow,d8_directions
+    from terrain.multiflow import mfd_accumulation
+    from terrain.scientific_kernels import dinfinity_accumulation
+    if method=="d8":
+        dst,_,acc=d8_flow(z,valid,dx,dy,check)
+        terminal=valid&(dst<0)
+    elif method=="mfd":
+        dst,_=d8_directions(z,valid,dx,dy,check)
+        acc=mfd_accumulation(z,valid,dx,dy,exponent=exponent,cancel=check)
+        terminal=valid&(dst<0)
+    elif method=="dinf":
+        acc,angles=dinfinity_accumulation(z,valid,dx,dy,cancel=check)
+        terminal=valid&~np.isfinite(angles)
+        dst=None
+    else:raise ValueError("Unknown flow routing method.")
+    values=acc[valid];n=int(valid.sum())
+    if not np.isfinite(values).all() or np.any(values<1-1e-9) or np.any(values>n+1e-7):
+        raise ValueError("Invalid contributing-area grid.")
+    mass=float(acc[terminal].sum())
+    if not terminal.any() or abs(mass-n)>max(1e-7,n*1e-9):
+        raise ValueError("Flow contribution is not conserved at terminal cells.")
+    return dst,acc,terminal,mass
+
+
+def execute(path,payload,check):
+    from terrain.professional import derivatives
+    operation=payload["operation"];options=payload["options"]
+    z,valid,affine,result=_native(path,payload)
+    dx,dy=abs(affine.a),abs(affine.e);n=result["valid_pixels"];cell=result["cell_area_m2"]
+    check()
+    if operation=="terrain_morphology":
+        d=derivatives(z,valid,dx,dy,options["gradient_method"])
+        slope=d["slope_map"];good=np.isfinite(slope)
+        aspect=d["aspect_map"];directional=np.isfinite(aspect)
+        a=np.deg2rad(aspect[directional])
+        resultant=float(np.hypot(np.sin(a).mean(),np.cos(a).mean())) if a.size else 0.
+        result.update(gradient_pixels=int(good.sum()),directional_pixels=int(directional.sum()),
+                      mean_slope_deg=float(slope[good].mean()),maximum_slope_deg=float(slope[good].max()),
+                      mean_tri_m=float(d["tri"][good].mean()),mean_tpi_m=float(d["tpi"][good].mean()),
+                      mean_laplacian_per_m=float(d["curvature"][good].mean()),
+                      aspect_resultant=min(1.,resultant))
+        if resultant>1e-12:
+            result["circular_mean_aspect_deg"]=float(np.degrees(np.arctan2(np.sin(a).mean(),np.cos(a).mean()))%360)
+        result["warning"]="Native complete 3x3 neighborhoods only; circular aspect excludes flats; curvature is the elevation Laplacian, not a survey accuracy estimate."
+    elif operation=="hydrology_conditioning":
+        from terrain.professional import d8_directions
+        original,_=d8_directions(z,valid,dx,dy,check)
+        working,meta=_condition(z,valid,dx,dy,options["conditioning"],check)
+        after,_=d8_directions(working,valid,dx,dy,check)
+        result.update(before_terminal_cells=int((valid&(original<0)).sum()),
+                      after_terminal_cells=int((valid&(after<0)).sum()),
+                      conditioning_metrics=meta)
+        result["warning"]="Terminal cells include valid open boundaries, flats and unresolved sinks; fewer terminal cells is not proof of a correct hydrological surface. Numerical flat adjustments are not physical earthwork."
+    else:
+        working,meta=_condition(z,valid,dx,dy,options["conditioning"],check)
+        method=options.get("routing","d8")
+        dst,acc,terminal,mass=_flow(working,valid,dx,dy,method,options.get("mfd_exponent",1.1),check)
+        maximum=float(acc[valid].max())
+        result.update(routing=method,terminal_cells=int(terminal.sum()),
+                      terminal_contribution_cells=mass,conservation_error_cells=abs(mass-n),
+                      maximum_contributing_cells=maximum,maximum_contributing_area_m2=maximum*cell,
+                      mean_contributing_cells=float(acc[valid].mean()),conditioning_metrics=meta)
+        if operation=="hydrology_network":
+            from terrain.multiflow import strahler_orders,shreve_magnitudes
+            channel=valid&(acc>=options["stream_cells"])
+            flat=dst.ravel();mask=channel.ravel()
+            edges=np.flatnonzero(mask&(flat>=0));edges=edges[mask[flat[edges]]]
+            widths=z.shape[1]
+            length=float(np.hypot((edges//widths-flat[edges]//widths)*dy,
+                                  (edges%widths-flat[edges]%widths)*dx).sum())
+            channels=int(channel.sum());order=0
+            if channels:
+                fn=strahler_orders if options["order_scheme"]=="strahler" else shreve_magnitudes
+                order=int(np.nanmax(fn(dst,channel,check)))
+            # The dominant terminal is chosen deterministically from the
+            # actual raster, not invented by the language model.
+            terminals=np.flatnonzero(terminal.ravel())
+            outlet=int(terminals[np.argmax(acc.ravel()[terminals])])
+            from terrain.advanced import _watershed
+            basin=_watershed(working,valid,divmod(outlet,widths),affine,check)
+            basin_cells=int(basin.sum())
+            if basin_cells!=int(acc.ravel()[outlet]):
+                raise ValueError("Reverse watershed traversal differs from D8 accumulation.")
+            result.update(channel_cells=channels,channel_edges=int(len(edges)),channel_length_m=length,
+                          drainage_density_m_per_km2=length/(n*cell/1e6),
+                          maximum_channel_order=order,dominant_basin_cells=basin_cells,
+                          dominant_basin_area_m2=basin_cells*cell,dominant_basin_fraction=basin_cells/n)
+        result["warning"]="DEM-derived contributing area within the selected native grid only; unknown upstream flow outside AOI, precipitation, infiltration and hydraulic dynamics are not evaluated. Channels and dominant D8 basin are screening estimates, not surveyed rivers or flood predictions."
+    check()
+    return result

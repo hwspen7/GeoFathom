@@ -11,6 +11,11 @@ def payload_for(step, context, state):
     if tool in ("spatial_select","topology_qa"):
         return "research_vector", {"operation":tool,"geometry":area,"options":args,
                                   "vector_sha256":context["vector_sha256"]}
+    from .research_nature import OPERATIONS
+    if tool in OPERATIONS:
+        return "research_terrain",{"operation":tool,"image_id":assets["dem"]["id"],"geometry":area,
+            "source_sha256":assets["dem"]["sha256"],"full_resolution":True,"options":args,
+            "max_pixels":context["max_pixels"]}
     if tool in ("terrain_sensitivity","terrain_autocorrelation"):
         return "research_terrain",{"operation":tool,"image_id":assets["dem"]["id"],"geometry":area,
             "source_sha256":assets["dem"]["sha256"],"full_resolution":True,"options":args}
@@ -89,6 +94,9 @@ def execute_internal(kind, project_id, payload, check):
                 elif payload.get("operation") in ("terrain_sensitivity","terrain_autocorrelation"):
                     from .research_science import terrain_analysis
                     result=terrain_analysis(image_file(payload["image_id"]),payload,check)
+                elif payload.get("operation") in ("terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network"):
+                    from .research_nature import execute
+                    result=execute(image_file(payload["image_id"]),payload,check)
                 else:
                     result = analyze_area(image_file(payload["image_id"]),payload["geometry"],
                                           "meter",payload["gradient_method"])
@@ -179,9 +187,10 @@ def verify_result(step, context, job):
         if (minimum is not None and v<minimum) or (maximum is not None and v>maximum):
             raise ValueError("Scientific metric outside its valid range: "+name)
         return v
-    if tool in ("terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation","spectral_index","spectral_change","building_extraction"):
+    from .research_nature import OPERATIONS
+    if tool in OPERATIONS or tool in ("terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation","spectral_index","spectral_change","building_extraction"):
         provenance = result.get("provenance",{})
-        expected_roles = ["dem"] if tool in ("terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation") else ["image","after_image"] if tool=="spectral_change" else ["image"]
+        expected_roles = ["dem"] if tool in OPERATIONS or tool in ("terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation") else ["image","after_image"] if tool=="spectral_change" else ["image"]
         expected = {context["assets"][role]["id"]:context["assets"][role]["sha256"] for role in expected_roles}
         if provenance.get("source_sha256") != expected:
             raise ValueError("Scientific result source bytes do not match approved inputs.")
@@ -212,6 +221,47 @@ def verify_result(step, context, job):
                  "valid_pixels":number("valid_pixels",1)}
         if metrics["mean_slope_deg"]>metrics["maximum_slope_deg"]:
             raise ValueError("Mean slope exceeds maximum slope.")
+    elif tool in OPERATIONS:
+        n=number("valid_pixels",1);covered=number("covered_pixels",n)
+        window=number("window_pixels",covered,min(250000,context["max_pixels"]))
+        if any(type(x) is not int for x in (n,covered,window)):
+            raise ValueError("Native support counts must be integers.")
+        cell=number("cell_area_m2",1e-12)
+        metrics={"valid_pixels":n,"covered_pixels":covered,"window_pixels":window,"cell_area_m2":cell,
+                 "source_overlap_pct":number("source_overlap_pct",0,100),"valid_fraction":number("valid_fraction",0,1)}
+        digest=result.get("support_sha256")
+        if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
+            raise ValueError("Missing native spatial support identity.")
+        if abs(metrics["valid_fraction"]-n/covered)>1e-12:raise ValueError("Native support arithmetic mismatch.")
+        if tool=="terrain_morphology":
+            for k,lo,hi in (("gradient_pixels",1,n),("directional_pixels",0,n),("mean_slope_deg",0,90),
+                            ("maximum_slope_deg",0,90),("mean_tri_m",0,None),("mean_tpi_m",None,None),
+                            ("mean_laplacian_per_m",None,None),("aspect_resultant",0,1)):
+                metrics[k]=number(k,lo,hi)
+            if metrics["directional_pixels"]>metrics["gradient_pixels"] or metrics["mean_slope_deg"]>metrics["maximum_slope_deg"]:
+                raise ValueError("Morphology support or slope range inconsistent.")
+            if "circular_mean_aspect_deg" in result:metrics["circular_mean_aspect_deg"]=number("circular_mean_aspect_deg",0,360)
+        elif tool=="hydrology_conditioning":
+            for k in ("before_terminal_cells","after_terminal_cells"):metrics[k]=number(k,1,n)
+        else:
+            if result.get("routing")!=step.params.get("routing","d8"):raise ValueError("Routing method mismatch.")
+            for k,lo,hi in (("terminal_cells",1,n),("terminal_contribution_cells",0,None),
+                            ("conservation_error_cells",0,max(1e-7,n*1e-9)),("maximum_contributing_cells",1,n+1e-7),
+                            ("maximum_contributing_area_m2",cell,None),("mean_contributing_cells",1,n+1e-7)):
+                metrics[k]=number(k,lo,hi)
+            if abs(abs(metrics["terminal_contribution_cells"]-n)-metrics["conservation_error_cells"])>1e-10 or abs(metrics["maximum_contributing_area_m2"]-metrics["maximum_contributing_cells"]*cell)>max(1e-8,metrics["maximum_contributing_area_m2"]*1e-12) or metrics["mean_contributing_cells"]>metrics["maximum_contributing_cells"]+1e-9:
+                raise ValueError("Contributing area conservation or arithmetic mismatch.")
+            if tool=="hydrology_network":
+                for k,lo,hi in (("channel_cells",0,n),("channel_edges",0,n),("channel_length_m",0,None),
+                                ("drainage_density_m_per_km2",0,None),("maximum_channel_order",0,n),
+                                ("dominant_basin_cells",1,n),("dominant_basin_area_m2",cell,None),
+                                ("dominant_basin_fraction",0,1)):
+                    metrics[k]=number(k,lo,hi)
+                if (metrics["channel_edges"]>metrics["channel_cells"] or metrics["maximum_channel_order"]>metrics["channel_cells"] or
+                    abs(metrics["dominant_basin_fraction"]-metrics["dominant_basin_cells"]/n)>1e-12 or
+                    abs(metrics["dominant_basin_area_m2"]-metrics["dominant_basin_cells"]*cell)>max(1e-8,n*cell*1e-12) or
+                    abs(metrics["drainage_density_m_per_km2"]-metrics["channel_length_m"]/(n*cell/1e6))>max(1e-8,metrics["drainage_density_m_per_km2"]*1e-12)):
+                    raise ValueError("Drainage network or watershed arithmetic mismatch.")
     elif tool=="terrain_sensitivity":
         metrics={k:number(k,0,90) for k in ("horn_mean_slope_deg","zt_mean_slope_deg","absolute_mean_slope_difference_deg")}
         metrics["valid_pixels"]=number("valid_pixels",1)

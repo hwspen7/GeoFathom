@@ -94,7 +94,7 @@ export default function ResearchAgentPanel(p:Props){
  useEffect(()=>{setShowRevision(false);setRevisionProposal(null);},[run?.id]);
  const receipt=run?.context.revision_receipt as RevisionReceipt|undefined;
  const revisionEligible=Boolean(run&&['completed','failed'].includes(run.status)&&!run.plan.holdout&&(receipt?.round??0)<3);
- const revisionToolOptions=['measure','spatial_select','spatial_statistics','topology_qa','terrain_summary','terrain_sensitivity','terrain_autocorrelation','spectral_index','spectral_change','building_extraction','building_statistics','building_terrain','building_reference_validation','building_sensitivity','network_topology'];
+ const revisionToolOptions=['measure','spatial_select','spatial_statistics','topology_qa','terrain_summary','terrain_sensitivity','terrain_autocorrelation','terrain_morphology','hydrology_conditioning','hydrology_flow','hydrology_network','spectral_index','spectral_change','building_extraction','building_statistics','building_terrain','building_reference_validation','building_sensitivity','network_topology'];
  async function requestRevision(execute:boolean){
    if(!run||!p.projectId)return;
    const envelope={allowed_tools:revisionTools.slice(),max_new_jobs:Number(revisionJobs),max_model_passes:Number(revisionPasses)};
@@ -188,7 +188,7 @@ export default function ResearchAgentPanel(p:Props){
     <label>Planning<select aria-label="Research planning mode" value={preset} onChange={e=>{setPreset(e.target.value as ResearchPreset|'');if(e.target.value!=='building_holdout')setParentRun(null);setHoldoutConfirmed(false);invalidate();}}>
       <option value="">Selected language model</option><option value="vector_review">Project vector review</option>
       <option value="site_assessment">Site assessment (DEM)</option><option value="building_inventory">Building candidate inventory</option>
-      <option value="change_detection">Spectral change study</option><option value="terrain_research">Terrain sensitivity and Moran I</option><option value="network_review">Network topology review</option><option value="building_optimization">Adaptive building calibration</option>{parentRun&&preset==='building_holdout'&&<option value="building_holdout">Locked geographic holdout</option>}
+      <option value="change_detection">Spectral change study</option><option value="terrain_research">Terrain sensitivity and Moran I</option><option value="hydrology_research">Terrain and hydrology research</option><option value="network_review">Network topology review</option><option value="building_optimization">Adaptive building calibration</option>{parentRun&&preset==='building_holdout'&&<option value="building_holdout">Locked geographic holdout</option>}
     </select></label>
     <p>{validArea?'Selected polygon will be frozen at planning.':'Select a polygon study area on the map.'}</p>
     </div><div className="research-input-page" hidden={inputTab!=='sources'}>

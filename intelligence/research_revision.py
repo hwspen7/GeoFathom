@@ -21,7 +21,7 @@ MAX_ADDITIONAL_JOBS=12
 MAX_ADDITIONAL_MODEL_PASSES=12
 
 class Envelope(Strict):
-    allowed_tools:list[str]=Field(min_length=1,max_length=15)
+    allowed_tools:list[str]=Field(min_length=1,max_length=len(TOOLS))
     max_new_jobs:int=Field(default=3,ge=1,le=6)
     max_model_passes:int=Field(default=0,ge=0,le=12)
     @model_validator(mode="after")
