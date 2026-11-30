@@ -21,12 +21,14 @@ REQUIRED={
  "guided_intent_contract":["test_guided_copilot_missing_inputs_and_real_execution","test_guided_copilot_abstains_without_running_jobs"],
  "recovery_and_security":["test_production_approval_idempotent_concurrent_replay_and_project_isolation","test_production_recovery_after_enqueue_before_publication","test_production_retry_refuses_corrupted_successful_checkpoint","test_vector_input_drift_fails_and_retries_keep_successful_checkpoint"],
  "data_discovery":["test_rejects_invalid_metadata","test_request_bounds","test_ranking_determinism_and_boundary","test_duplicate_and_malformed_items","test_sar_does_not_use_optical_cloud_gate","test_empty_page_is_not_successful_data_acquisition","test_research_discovery_api_metadata_only","test_research_discovery_api_provider_failure"],
+ "raster_harmonization":["test_nearest_class_codes_and_grid","test_bilinear_plane_and_same_grid","test_nodata_is_not_interpolated","test_invalid_policy","test_invalid_input_and_no_overwrite","test_cross_crs_constant","test_research_alignment_api_creates_unapproved_asset"],
  "verified_delivery":["test_native_preview_support_and_verified_evidence_endpoint","test_copilot_assessment_distinguishes_execution_from_accuracy"],
 }
 BROWSER=[
  "Research Agent approves a real DAG and downloads verified project evidence",
  "Point cloud research uploads real XYZ data, executes local geometry and exports verified evidence",
  "Adaptive drainage workflow checks native scale, seals selected parameters and maps verified HAND evidence",
+ "Research raster alignment creates a derived asset without approving a run",
 ]
 
 def read_cases(path):
