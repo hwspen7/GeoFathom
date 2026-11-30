@@ -62,6 +62,8 @@ class ResearchContext(Strict):
     spectral_bands: SpectralBands | None = None
     optical_config: OpticalConfig | None = None
     raster_config: RasterScienceConfig | None = None
+    cloud_id: str | None=Field(default=None,max_length=36)
+    reference_cloud_id: str | None=Field(default=None,max_length=36)
     full_image_spectral_confirmed: bool = False
     model_ids: list[str] = Field(default_factory=list, max_length=4)
     reference_layer_id: str | None = Field(default=None,max_length=100)
@@ -77,6 +79,8 @@ class ResearchContext(Strict):
             raise ValueError("Provide exactly one drawn AOI or saved project feature.")
         if len(set(self.model_ids)) != len(self.model_ids):
             raise ValueError("Model choices must be distinct.")
+        if self.reference_cloud_id and self.reference_cloud_id==self.cloud_id:
+            raise ValueError("Choose distinct source and reference point clouds.")
         if self.after_image_id and self.after_image_id == self.image_id:
             raise ValueError("Choose distinct before and after images.")
         return self
@@ -217,7 +221,22 @@ class HandArgs(Strict):
     height_threshold_m: float=Field(default=2.,ge=0,le=1000)
     conditioning: Literal["none","fill","breach"]="fill"
 
+class CloudGeometryArgs(Strict):
+    neighbors: int=Field(default=16,ge=3,le=64)
+
+class CloudCanopyArgs(Strict):
+    cell_size_m: float=Field(default=2.,ge=.1,le=1000)
+    max_ground_edge_m: float=Field(default=10.,ge=.1,le=1000)
+    height_threshold_m: float=Field(default=2.,ge=0,le=200)
+
+class CloudChangeArgs(Strict):
+    cell_size_m: float=Field(default=2.,ge=.1,le=1000)
+
 TOOLS = {
+    "lidar_quality": (Empty,"Project-scoped point-cloud AOI quality, duplicate counts and elevation distribution."),
+    "lidar_geometry": (CloudGeometryArgs,"Local PCA point-cloud geometry and roughness on identifiable neighborhoods."),
+    "lidar_canopy": (CloudCanopyArgs,"Ground-normalized canopy return distribution using a separate ground cloud and bounded TIN support."),
+    "lidar_surface_change": (CloudChangeArgs,"Paired native cloud median XY-cell surface differences and common-area volumes."),
     "hydrology_runoff_scenario": (RunoffScenarioArgs,"Assumed uniform event rainfall and curve-number runoff generation and local terminal volume conservation. Not a forecast or hydraulic model."),
     "hydrology_hand": (HandArgs,"D8 drainage-relative height and low-height screening on conditioned DEM; not predicted inundation."),
     "landscape_metrics": (LandscapeArgs,"Class composition, patch connectivity, density, largest patch, internal edge and Shannon diversity on native labels."),
@@ -255,6 +274,10 @@ TOOLS = {
 
 # Only verified, tool-specific numerical metrics can control a branch.
 GATE_METRICS={
+    "lidar_quality":{"input_points","unique_points","median_z_m"},
+    "lidar_geometry":{"valid_neighborhoods","mean_roughness_m","mean_planarity"},
+    "lidar_canopy":{"supported_returns","return_fraction_above_threshold"},
+    "lidar_surface_change":{"shared_cells","net_volume_m3","gain_volume_m3","loss_volume_m3"},
     "hydrology_runoff_scenario":{"runoff_depth_mm","generated_runoff_volume_m3","runoff_fraction","runoff_volume_residual_m3"},
     "hydrology_hand":{"supported_pixels","low_relative_height_fraction","low_relative_height_area_m2"},
     "landscape_metrics":{"class_count","patch_count","largest_patch_fraction","shannon_diversity","patch_density_per_km2"},
@@ -303,7 +326,7 @@ class Step(Strict):
                   "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
                   "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","optical_profile","optical_change",
                   "landscape_metrics","landcover_transition","landcover_agreement","raster_spatial_stat","raster_association","raster_trend","raster_seasonal_break",
-                  "hydrology_runoff_scenario","hydrology_hand"]
+                  "hydrology_runoff_scenario","hydrology_hand","lidar_quality","lidar_geometry","lidar_canopy","lidar_surface_change"]
     depends_on: list[str] = Field(default_factory=list, max_length=24)
     params: dict = Field(default_factory=dict)
     when: Condition | None = None
@@ -549,6 +572,17 @@ def freeze_context(project_id, supplied, plan):
             for role in ("image","after_image") if step.tool in PAIRED else ("image",):
                 if max(cfg.bands)>assets[role]["bands"] or not assets[role]["covers_aoi"]:
                     raise ValueError("Native raster science requires full AOI coverage and approved available bands.")
+    cloud_assets={}
+    from .research_cloud import TOOLS as CLOUD_TOOLS,PAIRED as CLOUD_PAIRED,load as load_cloud
+    if used & CLOUD_TOOLS:
+        if not supplied.cloud_id:raise ValueError("Choose a project point cloud.")
+        cloud_assets["cloud"]=load_cloud(project_id,supplied.cloud_id)[0]
+        if used & CLOUD_PAIRED:
+            if not supplied.reference_cloud_id:raise ValueError("Choose a separate reference point cloud.")
+            cloud_assets["reference_cloud"]=load_cloud(project_id,supplied.reference_cloud_id)[0]
+            a,b=cloud_assets["cloud"],cloud_assets["reference_cloud"]
+            if a["epsg"]!=b["epsg"] or a["datum"]!=b["datum"]:
+                raise ValueError("Point clouds require the same declared metric CRS and vertical datum.")
     network_layer=None
     if "network_topology" in used:
         if not supplied.network_layer_id or not supplied.network_topology_confirmed:
@@ -619,6 +653,7 @@ def freeze_context(project_id, supplied, plan):
             "spectral_bands":supplied.spectral_bands.model_dump() if supplied.spectral_bands else None,
             **({"optical_config":supplied.optical_config.model_dump()} if supplied.optical_config else {}),
             **({"raster_config":supplied.raster_config.model_dump()} if supplied.raster_config else {}),
+            **({"cloud_assets":cloud_assets} if cloud_assets else {}),
             "max_pixels":supplied.max_pixels,"memory_mb":supplied.memory_mb,
             "reference_layer":reference_layer,"network_layer":network_layer,
             "vector_sha256":vector_fingerprint(project_id) if used & {"spatial_select","topology_qa","building_reference_validation","network_topology"} else None}
@@ -675,6 +710,8 @@ def preset(name):
             {"id":"sensitivity","tool":"terrain_sensitivity"},
             {"id":"moran","tool":"terrain_autocorrelation","depends_on":["terrain"],
              "when":{"source_step":"terrain","metric":"valid_pixels","operator":"ge","threshold":3.}}]),
+        "lidar_research": ("Point cloud quality and local geometry", [
+            {"id":"quality","tool":"lidar_quality"},{"id":"geometry","tool":"lidar_geometry"}]),
         "drainage_screening": ("Drainage-relative terrain screening", [
             {"id":"height","tool":"hydrology_hand"},
             {"id":"routing","tool":"hydrology_sensitivity"}]),

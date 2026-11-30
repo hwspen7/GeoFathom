@@ -2,7 +2,7 @@
 from typing import Literal
 import json
 import httpx
-from fastapi import APIRouter, HTTPException, Request, Header
+from fastapi import APIRouter, HTTPException, Request, Header, UploadFile, File, Query
 from fastapi.responses import Response
 from pydantic import Field, ValidationError
 from core.config import get_settings
@@ -21,7 +21,7 @@ class PlanRequest(Strict):
     context: ResearchContext
     model_id: str | None = Field(default=None,max_length=63)
     parent_run_id: str | None = Field(default=None,max_length=36)
-    preset: Literal["site_assessment","building_inventory","change_detection","vector_review","terrain_research","hydrology_research","natural_uncertainty","optical_ecology","landscape_research","drainage_screening","raster_spatial","raster_temporal","network_review","building_optimization","building_holdout"] | None = None
+    preset: Literal["site_assessment","building_inventory","change_detection","vector_review","terrain_research","hydrology_research","natural_uncertainty","optical_ecology","landscape_research","drainage_screening","lidar_research","raster_spatial","raster_temporal","network_review","building_optimization","building_holdout"] | None = None
 
 class ApproveRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)
@@ -64,6 +64,22 @@ def _operator(request,token):
 def _fail(error):
     return HTTPException(status_code=404 if "not found" in str(error).lower() else 422,
                          detail=str(error)[:500])
+
+@router.get("/clouds")
+def research_clouds(project_id:str,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_cloud import catalog
+    try:return {"clouds":catalog(project_id)}
+    except (StorageError,ValueError) as error:raise _fail(error) from error
+
+@router.post("/clouds",status_code=201)
+def research_cloud_upload(project_id:str,request:Request,cloud:UploadFile=File(...),
+                          epsg:int=Query(ge=1,le=999999),vertical_datum:str=Query(min_length=1,max_length=160),
+                          token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_cloud import upload,MAX_BYTES
+    try:return upload(project_id,cloud.file.read(MAX_BYTES+1),cloud.filename or "",epsg,vertical_datum)
+    except (StorageError,ValueError,OSError) as error:raise _fail(error) from error
 
 @router.get("/tools")
 def tools(project_id:str,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):

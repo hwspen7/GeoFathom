@@ -1435,13 +1435,14 @@ export function queueRemoteExperiment(projectId:string,payload:Record<string,unk
 }
 
 
-export type ResearchPreset='site_assessment'|'building_inventory'|'change_detection'|'vector_review'|'terrain_research'|'hydrology_research'|'natural_uncertainty'|'optical_ecology'|'landscape_research'|'drainage_screening'|'raster_spatial'|'raster_temporal'|'network_review'|'building_optimization'|'building_holdout';
+export type ResearchPreset='site_assessment'|'building_inventory'|'change_detection'|'vector_review'|'terrain_research'|'hydrology_research'|'natural_uncertainty'|'optical_ecology'|'landscape_research'|'drainage_screening'|'lidar_research'|'raster_spatial'|'raster_temporal'|'network_review'|'building_optimization'|'building_holdout';
 export interface ResearchContext {
   area:GeoJSON.Geometry;
   image_id:string|null;dem_id:string|null;after_image_id:string|null;
   dem_meters_confirmed:boolean;model_ids:string[];
   spectral_bands:{index:'ndvi'|'ndwi';first_band:number;second_band:number}|null;
   full_image_spectral_confirmed:boolean;
+  cloud_id?:string|null;reference_cloud_id?:string|null;
   raster_config?:{mode:"categorical"|"continuous"|"timeseries";bands:number[];unit:string;semantics_confirmed:boolean;times_days:number[]}|null;
   optical_config?:{bands:Record<string,number>;reflectance_confirmed:boolean;qa_band:number|null;qa_scheme:"sentinel_clear"|"landsat_clear"|"binary"|null;clear_attested:boolean}|null;
   reference_layer_id?:string|null;reference_complete_confirmed?:boolean;holdout_unused_confirmed?:boolean;
@@ -1481,6 +1482,14 @@ export interface ResearchRun {
 }
 const researchPath=(projectId:string)=>'/projects/'+encodeURIComponent(projectId)+'/research';
 const researchHeaders=(token:string)=>({'Content-Type':'application/json','X-GeoFathom-Admin-Token':token});
+export interface ResearchCloud {id:string;name:string;epsg:number;datum:string;points:number;sha256:string}
+export async function listResearchClouds(projectId:string,token:string):Promise<ResearchCloud[]> {
+ const result=await request<{clouds:ResearchCloud[]}>(researchPath(projectId)+'/clouds',{headers:researchHeaders(token)});return result.clouds;
+}
+export function uploadResearchCloud(projectId:string,token:string,file:File,epsg:number,datum:string):Promise<ResearchCloud>{
+ const body=new FormData();body.append('cloud',file);
+ return request(researchPath(projectId)+'/clouds?'+new URLSearchParams({epsg:String(epsg),vertical_datum:datum}),{method:'POST',headers:{'X-GeoFathom-Admin-Token':token},body});
+}
 export function proposeResearch(projectId:string,token:string,question:string,context:ResearchContext,modelId:string,preset:ResearchPreset|null,parentRunId:string|null=null):Promise<ResearchProposal>{
   return request(researchPath(projectId)+'/plan',{method:'POST',headers:researchHeaders(token),
     body:JSON.stringify({question,context,model_id:modelId||null,preset,parent_run_id:parentRunId})});

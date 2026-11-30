@@ -251,7 +251,7 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         async def complete_json(self,system,prompt):
             data=json.loads(prompt)
             assert "geometry" not in data["available"] and context["image_id"] not in prompt
-            assert "registered tools" in system and len(data["tools"])==33
+            assert "registered tools" in system and len(data["tools"])==37
             return proposed
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
     draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context})
@@ -1686,3 +1686,35 @@ def test_drainage_height_and_runoff_real_research(client,tmp_path):
     assert hand["supported_pixels"]==3136
     assert hand["low_relative_height_pixels"]==56*3
     assert hand["channel_cells"]==56
+
+
+def test_lidar_research_project_clouds_and_surface_change(client,tmp_path):
+    pid=project(client);other=project(client)
+    def upload(project_id,height):
+        raw="x,y,z\n"+"".join(f"{500000+x},{4500000-y},{height}\n" for y in range(8,16) for x in range(8,16))
+        response=client.post(root(project_id)+"/clouds?epsg=32617&vertical_datum=NAVD88",
+                             files={"cloud":("fixture.csv",raw.encode(),"text/csv")},headers=TOKEN)
+        assert response.status_code==201,response.text
+        return response.json()
+    first=upload(pid,12.);reference=upload(pid,10.)
+    assert first["points"]==64
+    assert get(client,root(other)+"/clouds")["clouds"]==[]
+    context={"area":region(),"cloud_id":first["id"],"reference_cloud_id":reference["id"]}
+    _,run=approve(client,pid,context,"lidar_research")
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    assert done["steps"]["quality"]["metrics"]["unique_points"]==64
+    assert done["steps"]["geometry"]["metrics"]["mean_roughness_m"]==pytest.approx(0.)
+    bad=client.post(root(other)+"/plan",json={"question":"Cloud analysis","context":context,"preset":"lidar_research"},headers=TOKEN)
+    assert bad.status_code in (404,422)
+    run=_revision_root(client,pid,context,[{"id":"surface","tool":"lidar_surface_change","params":{"cell_size_m":1.}},
+                                      {"id":"canopy","tool":"lidar_canopy","params":{"height_threshold_m":1.}}])
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    m=done["steps"]["surface"]["metrics"]
+    assert m["shared_cells"]==64 and m["net_volume_m3"]==128.
+    assert done["steps"]["canopy"]["metrics"]["return_fraction_above_threshold"]==1.
+    from storage.database import _connect
+    with _connect() as conn:conn.execute("UPDATE research_clouds SET data=? WHERE id=?",(b"altered",first["id"]))
+    bad=client.post(root(pid)+"/plan",json={"question":"Cloud analysis","context":context,"preset":"lidar_research"},headers=TOKEN)
+    assert bad.status_code==422

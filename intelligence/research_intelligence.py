@@ -73,6 +73,7 @@ def input_requirements(available):
       "building_extraction":["image","building_models"],"building_terrain":["dem","image","building_models"],
       "building_statistics":["image","building_models"],"building_sensitivity":["image","building_models"],
       "building_reference_validation":["image","building_models","reference_layer"],
+      "lidar_quality":["cloud"],"lidar_geometry":["cloud"],"lidar_canopy":["cloud","reference_cloud"],"lidar_surface_change":["cloud","reference_cloud"],
       "landscape_metrics":["image","raster_categorical"],"landcover_transition":["image","after_image","raster_categorical"],
       "landcover_agreement":["image","after_image","raster_categorical"],"raster_spatial_stat":["image","raster_continuous"],
       "raster_association":["image","raster_continuous"],"raster_trend":["image","raster_timeseries"],"raster_seasonal_break":["image","raster_timeseries"],
@@ -84,6 +85,7 @@ def input_requirements(available):
 
 def capabilities(context):
     return {"aoi":True,"image":bool(context.image_id),"dem":bool(context.dem_id and context.dem_meters_confirmed),
+            "cloud":bool(context.cloud_id),"reference_cloud":bool(context.reference_cloud_id),
             "after_image":bool(context.after_image_id),"building_models":len(context.model_ids),
             "reference_layer":bool(context.reference_layer_id and context.reference_complete_confirmed),
             "network_layer":bool(context.network_layer_id and context.network_topology_confirmed),

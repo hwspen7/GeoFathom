@@ -11,6 +11,11 @@ def payload_for(step, context, state):
     if tool in ("spatial_select","topology_qa"):
         return "research_vector", {"operation":tool,"geometry":area,"options":args,
                                   "vector_sha256":context["vector_sha256"]}
+    from .research_cloud import TOOLS as CLOUD_TOOLS,PAIRED as CLOUD_PAIRED
+    if tool in CLOUD_TOOLS:
+        payload={"operation":tool,"geometry":area,"cloud":context["cloud_assets"]["cloud"],"options":args}
+        if tool in CLOUD_PAIRED:payload["reference_cloud"]=context["cloud_assets"]["reference_cloud"]
+        return "research_lidar",payload
     from .research_raster import MODES,PAIRED
     if tool in MODES:
         payload={"operation":tool,"geometry":area,"image_id":assets["image"]["id"],
@@ -98,6 +103,9 @@ def execute_internal(kind, project_id, payload, check):
         if vector_fingerprint(project_id) != expected:
             raise ValueError("Project vector inputs changed during execution.")
         result["vector_sha256"] = expected
+    elif kind=="research_lidar":
+        from .research_cloud import execute
+        result=execute(project_id,payload,check)
     elif kind=="research_raster":
         from storage.snapshots import analysis_snapshot
         from imagery.store import image_file
@@ -244,8 +252,37 @@ def verify_result(step, context, job):
             if not context["assets"][role]["covers_aoi"]:
                 warnings.append(role+" footprint does not cover the entire AOI.")
         if tool!="building_terrain":number("valid_pixels",1)
+    from .research_cloud import TOOLS as CLOUD_TOOLS,PAIRED as CLOUD_PAIRED
     from .research_raster import MODES,PAIRED
-    if tool in MODES:
+    if tool in CLOUD_TOOLS:
+        cloud=context["cloud_assets"]["cloud"]
+        if result.get("source_sha256")!=cloud["sha256"] or result.get("horizontal_epsg")!=cloud["epsg"] or result.get("vertical_datum")!=cloud["datum"]:
+            raise ValueError("Point cloud source identity mismatch.")
+        n=number("input_points",1,cloud["points"]);total=number("source_points",cloud["points"],cloud["points"])
+        if type(n) is not int or type(total) is not int:raise ValueError("Invalid cloud count.")
+        metrics={"input_points":n,"source_points":total}
+        if tool in CLOUD_PAIRED:
+            reference=context["cloud_assets"]["reference_cloud"]
+            if result.get("reference_sha256")!=reference["sha256"]:raise ValueError("Reference point cloud identity mismatch.")
+            metrics["reference_points"]=number("reference_points",1,reference["points"])
+            metrics["reference_source_points"]=number("reference_source_points",reference["points"],reference["points"])
+        if tool=="lidar_quality":
+            low=number("minimum_z_m");high=number("maximum_z_m",low)
+            metrics.update(unique_points=number("unique_points",1,n),minimum_z_m=low,maximum_z_m=high,median_z_m=number("median_z_m",low,high))
+        elif tool=="lidar_geometry":
+            metrics.update(valid_neighborhoods=number("valid_neighborhoods",1,n),mean_roughness_m=number("mean_roughness_m",0),mean_planarity=number("mean_planarity",0,1))
+        elif tool=="lidar_canopy":
+            valid=number("supported_returns",1,n);unknown=number("unsupported_returns",0,n)
+            if valid+unknown!=n:raise ValueError("Canopy return support mismatch.")
+            metrics.update(supported_returns=valid,unsupported_returns=unknown,negative_height_returns=number("negative_height_returns",0,valid),
+                           occupied_cells=number("occupied_cells",1,valid),return_fraction_above_threshold=number("return_fraction_above_threshold",0,1))
+        else:
+            count=number("shared_cells",1,min(n,metrics["reference_points"]));area=number("common_area_m2",0)
+            gain=number("gain_volume_m3",0);loss=number("loss_volume_m3",0);net=number("net_volume_m3")
+            if abs(area-count*step.params["cell_size_m"]**2)>max(1e-8,area*1e-12) or abs(net-(gain-loss))>max(1e-8,(gain+loss)*1e-12):
+                raise ValueError("Point-cloud surface volume arithmetic mismatch.")
+            metrics.update(shared_cells=count,common_area_m2=area,gain_volume_m3=gain,loss_volume_m3=loss,net_volume_m3=net)
+    elif tool in MODES:
         from .research_raster_verify import verify
         expected={context["assets"][role]["id"]:context["assets"][role]["sha256"] for role in (("image","after_image") if tool in PAIRED else ("image",))}
         if result.get("provenance",{}).get("source_sha256")!=expected:raise ValueError("Native raster source identity mismatch.")
