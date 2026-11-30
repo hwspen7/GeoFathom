@@ -1498,6 +1498,9 @@ export function approveResearch(projectId:string,token:string,question:string,co
   return request(researchPath(projectId)+'/runs',{method:'POST',headers:researchHeaders(token),
     body:JSON.stringify({question,context,plan:proposal.plan,plan_sha256:proposal.plan_sha256,autonomous:true,parent_run_id:(proposal.context.parent_research as {run_id:string}|undefined)?.run_id??null})});
 }
+export function researchStepEvidence(projectId:string,token:string,runId:string,stepId:string):Promise<{step:string;tool:string;output_sha256:string;result:Record<string,unknown>}>{
+ return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/evidence/'+encodeURIComponent(stepId),{headers:researchHeaders(token)});
+}
 export function researchRuns(projectId:string,token:string):Promise<{runs:{id:string;status:string;created_at:string}[]}>{
   return request(researchPath(projectId)+'/runs',{headers:researchHeaders(token)});
 }

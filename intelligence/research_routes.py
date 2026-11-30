@@ -285,6 +285,29 @@ def action(project_id:str,run_id:str,action:Literal["advance","cancel","retry"],
     except (StorageError,ValueError) as error:
         raise _fail(error) from error
 
+@router.get("/runs/{run_id}/evidence/{step_id}")
+def step_evidence(project_id:str,run_id:str,step_id:str,request:Request,
+                  token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_plan import Step
+    from .research_tools import verify_result
+    from jobs.queue import get_job
+    from jobs.reproducibility import canonical_hash
+    try:
+        record=executor.get(project_id,run_id)
+        if canonical_hash({"schema":"geofathom-research-plan-1","project_id":project_id,"plan":record["plan"],"context":record["context"]})!=record["plan_sha256"]:
+            raise ValueError("Frozen research plan identity mismatch.")
+        step=next((x for x in record["plan"]["steps"] if x["id"]==step_id),None)
+        node=record["steps"].get(step_id)
+        if step is None or not node or node["status"]!="completed":raise ValueError("Completed evidence not found.")
+        if record["context"].get("revision_receipt"):revision.verify_run(project_id,record,Plan.model_validate(record["plan"]))
+        job=get_job(project_id,node["job_id"])
+        verified=verify_result(Step.model_validate(step),record["context"],job)
+        if verified["output_sha256"]!=node["output_sha256"] or verified["metrics"]!=node["metrics"]:
+            raise ValueError("Scientific evidence changed after verification.")
+        return {"step":step_id,"tool":step["tool"],"output_sha256":verified["output_sha256"],"result":job["result"]}
+    except (StorageError,ValueError,KeyError,TypeError,OverflowError) as error:raise _fail(error) from error
+
 @router.get("/runs/{run_id}/report")
 def report(project_id:str,run_id:str,request:Request,format:Literal["json","markdown","csv","zip"]="json",
            token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):

@@ -1869,3 +1869,27 @@ def test_research_lidar_registration_exact_translation(client,tmp_path):
     done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
     m=done["steps"]["register"]["metrics"]
     assert m["after_rmse_m"]<1e-6 and m["inlier_fraction"]==1.
+
+
+def test_native_preview_support_and_verified_evidence_endpoint(client,tmp_path):
+    from intelligence.research_preview import make_preview,validate_preview
+    z=np.arange(37*43,dtype=float).reshape(37,43);z[5:9,4:7]=np.nan
+    grid={"shape":[37,43],"affine":[1.,0.,500000.,0.,-1.,4500000.,0.,0.,1.],"crs":"EPSG:32617"}
+    p=make_preview(z,grid,"Depth","m");validate_preview(p,int(np.isfinite(z).sum()))
+    assert sum(p["counts"])==np.isfinite(z).sum()
+    assert np.average([v for v in p["means"] if v is not None],weights=[n for n in p["counts"] if n])==pytest.approx(np.nanmean(z))
+    bad={**p,"counts":[p["counts"][0]+1,*p["counts"][1:]]}
+    with pytest.raises(ValueError):validate_preview(bad,int(np.isfinite(z).sum()))
+    pid=project(client);image=raster(tmp_path,"preview-optical",np.stack([np.full((64,64),.2),np.full((64,64),.6)]).astype(np.float32))
+    ctx={"area":region(),"image_id":image,"optical_config":{"bands":{"red":1,"nir":2},"reflectance_confirmed":True,"clear_attested":True}}
+    run=_revision_root(client,pid,ctx,[{"id":"index","tool":"optical_profile"}])
+    done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    endpoint=root(pid)+"/runs/"+run["id"]+"/evidence/index"
+    value=get(client,endpoint)
+    assert value["output_sha256"]==done["steps"]["index"]["output_sha256"]
+    assert value["result"]["preview"]["valid_pixels"]==3136
+    assert value["result"]["preview"]["minimum"]==pytest.approx(.5)
+    assert client.get(endpoint).status_code==403
+    from storage.database import _connect
+    with _connect() as conn:conn.execute("UPDATE gis_jobs SET result=? WHERE id=?",(json.dumps({"preview":p}),done["steps"]["index"]["job_id"]))
+    assert client.get(endpoint,headers=TOKEN).status_code==422

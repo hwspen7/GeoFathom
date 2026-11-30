@@ -600,6 +600,9 @@ def verify_result(step, context, job):
         metrics={"matching_features":number("matching_features",0),"inspected_features":number("inspected_features",0)}
         if metrics["inspected_features"]>metrics["matching_features"]:
             raise ValueError("Spatial statistics exceed the matching population.")
+    if "preview" in result:
+        from .research_preview import validate_preview
+        validate_preview(result["preview"],metrics["valid_pixels"])
     if result.get("truncated"):
         warnings.append("Output is truncated; do not generalize to the full population.")
     for name in ("warning","note"):

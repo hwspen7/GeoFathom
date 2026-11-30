@@ -16,6 +16,7 @@ def summarize(data):
 
 
 def execute(op,stack,common,grid,cfg,opt,check):
+    from .research_preview import make_preview
     from terrain.studio_data import Grid
     from affine import Affine
     from rasterio.crs import CRS
@@ -34,11 +35,13 @@ def execute(op,stack,common,grid,cfg,opt,check):
         values=dict(zip(names,stack))
         out,meta=complex_products(values,opt,"insar_coherence")
         result={"coherence_"+k:v for k,v in summarize(out).items()}
+        result["preview"]=make_preview(out,grid,"SAR coherence","unitless")
         result["warning"]=meta["model"]+" Operator attests complex band ordering and co-registration; no raw focusing or displacement inversion."
     elif op=="hyperspectral_absorption":
         from imagery.remote_hyperspectral import continuum_features
         out,_,_,meta=continuum_features(stack,cfg["wavelengths_nm"],"spectral_absorption_depth",{})
         result={"absorption_"+k:v for k,v in summarize(out).items()}
+        result["preview"]=make_preview(out,grid,"Absorption depth","unitless")
         result["warning"]=meta["interpretation"]+" Supplied wavelengths and calibrated reflectance, no material identification."
     elif op=="sensor_fusion":
         from imagery.remote_fusion import fusion
@@ -47,7 +50,7 @@ def execute(op,stack,common,grid,cfg,opt,check):
         sd,_=fusion(values,opt,"fusion_gls_sd")
         result={**{"fused_"+k:v for k,v in summarize(out).items()},
                 **{"uncertainty_"+k:v for k,v in summarize(sd).items()},
-                "negative_weight_cells":meta["negative_weight_cells"],"warning":meta["model"]}
+                "negative_weight_cells":meta["negative_weight_cells"],"warning":meta["model"],"preview":make_preview(out,grid,"GLS fused estimate",cfg["unit"])}
     elif op=="raster_kriging":
         from analysis.science_geostatistics import ordinary_kriging
         # Band one is a target-validity template, band two sparse observations.
@@ -56,7 +59,7 @@ def execute(op,stack,common,grid,cfg,opt,check):
         result={**{"prediction_"+k:v for k,v in summarize(pred).items()},
                 **{"uncertainty_"+k:v for k,v in summarize(sd).items()},
                 **{k:meta[k] for k in ("observations","loo_rmse","loo_mae","loo_gaussian_95_coverage")},
-                "warning":meta["interpretation"]}
+                "warning":meta["interpretation"],"preview":make_preview(pred,grid,"Kriging prediction",cfg["unit"])}
     elif op=="spatial_error_model":
         from analysis.science_geostatistics import spatial_error_regression
         _,_,_,meta=spatial_error_regression([g(j) for j in range(len(stack))],opt,"residual")
@@ -83,7 +86,8 @@ def execute(op,stack,common,grid,cfg,opt,check):
         result={**{"forecast_"+k:v for k,v in summarize(out).items()},
                 **{"prediction_sd_"+k:v for k,v in summarize(sd).items()},
                 "forecast_day":meta["forecast_time"],"hindcast_pairs":pairs,"hindcast_rmse":math.sqrt(sse/pairs),
-                "persistence_rmse":math.sqrt(base/pairs),"hindcast_rows":rows,"warning":meta["validation"]}
+                "persistence_rmse":math.sqrt(base/pairs),"hindcast_rows":rows,"warning":meta["validation"],
+                "preview":make_preview(out,grid,"Forecast",cfg["unit"])}
         if base>0:result["hindcast_skill"]=1-sse/base
     elif op=="raster_temporal_inference":
         from analysis.spacetime_modes import block_trend

@@ -74,6 +74,7 @@ def execute(path,after,payload,check):
     before,valid,covered,grid,qa,cell=_read(path,payload["geometry"],options,config,cap,check)
     result={"index":options["index"],"covered_pixels":int(covered.sum()),"window_pixels":int(covered.size),
             "cell_area_m2":cell,"qa_valid_pixels":qa,"before_valid_pixels":int(valid.sum())}
+    from .research_preview import make_preview
     if after is not None:
         second,other,other_covered,other_grid,other_qa,other_cell=_read(after,payload["geometry"],options,config,cap,check)
         if grid!=other_grid or cell!=other_cell or not np.array_equal(covered,other_covered):
@@ -82,12 +83,14 @@ def execute(path,after,payload,check):
         valid &= other
         if not valid.any():raise ValueError("No common valid optical support across dates.")
         delta=second[valid]-before[valid];threshold=options["change_threshold"]
+        result["preview"]=make_preview(np.where(valid,second-before,np.nan),grid,options["index"]+" change","index")
         gain=int((delta>=threshold).sum());loss=int((delta<=-threshold).sum())
         result.update(before_mean=float(before[valid].mean()),after_mean=float(second[valid].mean()),
                       mean_change=float(delta.mean()),mean_absolute_change=float(np.abs(delta).mean()),
                       gain_pixels=gain,loss_pixels=loss,stable_pixels=int(delta.size)-gain-loss)
     else:
         data=before[valid];q=np.quantile(data,[.05,.5,.95])
+        result["preview"]=make_preview(before,grid,options["index"],"index")
         selected=int((data>=options["threshold"]).sum())
         lo=float(data.min());hi=float(data.max())
         # A floating-point reduction may exceed an identical min/max by one ULP.
