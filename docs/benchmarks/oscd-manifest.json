@@ -1,7 +1,7 @@
 {
   "dataset": "Onera Satellite Change Detection (OSCD)",
   "source": "https://rcdaudt.github.io/oscd/",
-  "citation": "Daudt et al. (2018), Urban Change Detection for Multispectral Earth Observation Using Convolutional Neural Networks, IGARSS, pp. 2115\u20132118.",
+  "citation": "Daudt et al. (2018), Urban Change Detection for Multispectral Earth Observation Using Convolutional Neural Networks, IGARSS, pp. 2115–2118.",
   "label_license": "CC BY-NC-SA, per dataset README; consult authors for commercial use.",
   "imagery_archive": {
     "url": "https://partage.imt.fr/index.php/s/gKRaWgRnLMfwMGo/download",
@@ -157,20 +157,27 @@
         "destination": "norcia/norcia.geojson",
         "sha256": "01a5999a9941995bffcfe38372c6e68fa7fa4c97a4398727c62928ae89c8b77d"
       }
-    ]
+    ],
+    "mirror": {
+      "url": "https://huggingface.co/datasets/hkristen/oscd/resolve/fbe841dca3c866a0c48c0786dc87b374f2b2003a/Onera%20Satellite%20Change%20Detection%20dataset%20-%20Images.zip",
+      "sha256": "940b87887511058a933e67cd6d0e43e2eb825a55d8e79a50983dee7f23003656",
+      "size": 512716711
+    }
   },
   "label_archives": [
     {
       "split": "train",
       "filename": "train-labels.zip",
       "url": "https://partage.imt.fr/index.php/s/2D6n03k58ygBSpu/download",
-      "sha256": "89fb54cd12ad0dbea6c447528139dec305b865294215434bf6dd170fb8fd3ca5"
+      "sha256": "89fb54cd12ad0dbea6c447528139dec305b865294215434bf6dd170fb8fd3ca5",
+      "mirror_url": "https://huggingface.co/datasets/hkristen/oscd/resolve/fbe841dca3c866a0c48c0786dc87b374f2b2003a/Onera%20Satellite%20Change%20Detection%20dataset%20-%20Train%20Labels.zip"
     },
     {
       "split": "test",
       "filename": "test-labels.zip",
       "url": "https://partage.imt.fr/index.php/s/gpStKn4Mpgfnr63/download",
-      "sha256": "2e195eaa1b788b99fa93ea8073e3780bc0b763000b0c49dbf70548acf1e5d67d"
+      "sha256": "2e195eaa1b788b99fa93ea8073e3780bc0b763000b0c49dbf70548acf1e5d67d",
+      "mirror_url": "https://huggingface.co/datasets/hkristen/oscd/resolve/fbe841dca3c866a0c48c0786dc87b374f2b2003a/Onera%20Satellite%20Change%20Detection%20dataset%20-%20Test%20Labels.zip"
     }
   ],
   "training_city": "beirut",
