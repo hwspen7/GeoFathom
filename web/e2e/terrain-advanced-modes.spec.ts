@@ -175,8 +175,12 @@ test('advanced surface families retain distinct real results and scientific expo
  await terrainReview(page,'Overview');
  await expect(page.getByRole('dialog',{name:'Terrain result review'})).toContainText(/route length/i);
  await closeTerrainReview(page);
+ // Terrain file actions are portaled into the Export workspace, not Review.
+ await activateWorkspaceModule(page,'Export');
+ const exportButton=page.locator('#tools-export').getByRole('button',{name:'Terrain result JSON',exact:true});
+ await expect(exportButton).toBeVisible();
  const exportEvent=page.waitForEvent('download');
- await page.getByRole('button',{name:'Terrain result JSON'}).click();
+ await exportButton.click();
  const exported=await exportEvent;
  expect(exported.suggestedFilename()).toMatch(/terrain-least_cost.*geojson/);
  const exportedJson=JSON.parse(await readFile(await exported.path(),'utf8'));
@@ -235,21 +239,26 @@ test('invalid terrain inputs are blocked and DEM resampling uses real configured
  await expect(run).toBeEnabled();
 
  await page.getByRole('button',{name:'Process DEM',exact:true}).click();
+ await revealTerrainControl(page,page.getByLabel('DEM processing operation'));
  await page.getByLabel('DEM processing operation').selectOption('mosaic');
- await expect(page.getByRole('button',{name:'Create processed DEM'})).toBeDisabled();
+ await revealTerrainControl(page,page.getByRole('button',{name:'Create processed DEM',exact:true}));
+ await expect(page.getByRole('button',{name:'Create processed DEM',exact:true})).toBeDisabled();
  await revealTerrainControl(page,page.getByLabel('DEM mosaic second source'));
  await page.getByLabel('DEM mosaic second source').selectOption(fixture.ids[1]);
+ await revealTerrainControl(page,page.getByLabel('DEM processing operation'));
  await page.getByLabel('DEM processing operation').selectOption('resample');
  await revealTerrainControl(page,page.getByLabel('DEM processing sampling'));
  await page.getByLabel('DEM processing sampling').selectOption('average');
  const spacing=page.getByLabel('DEM processing resolution');
  await revealTerrainControl(page,spacing);
  await spacing.fill('50000');
- await page.getByRole('button',{name:'Create processed DEM'}).click();
+ await revealTerrainControl(page,page.getByRole('button',{name:'Create processed DEM',exact:true}));
+ await page.getByRole('button',{name:'Create processed DEM',exact:true}).click();
  await expect(page.getByRole('alert')).toContainText('1–1,000 m');
  await revealTerrainControl(page,spacing);
  await spacing.fill('20');
- await page.getByRole('button',{name:'Create processed DEM'}).click();
+ await revealTerrainControl(page,page.getByRole('button',{name:'Create processed DEM',exact:true}));
+ await page.getByRole('button',{name:'Create processed DEM',exact:true}).click();
  // The output raster is the durable outcome. Status messages can be
  // replaced by the parent selection notification during this transition.
  await page.getByRole('button',{name:'Get DEM',exact:true}).click();
