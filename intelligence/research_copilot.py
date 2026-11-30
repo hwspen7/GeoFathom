@@ -55,8 +55,9 @@ LABELS={"dem":"Choose DEM and confirm metre elevations.","image":"Choose source 
         "raster_timeseries":"Confirm dated bands, units and acquisition days.","building_models":"Choose an approved building model.",
         "network_layer":"Choose and confirm a pre-noded network layer.","cloud":"Choose a project point cloud."}
 
-def readiness(project,context,task):
-    candidate=preset(task);available=capabilities(context);missing=input_requirements(available)
+def readiness(project,context,task,options=None):
+    from .research_copilot_parameters import configured_preset
+    candidate=configured_preset(task,options);available=capabilities(context);missing=input_requirements(available)
     requirements=sorted({key for step in candidate.steps for key in missing[step.tool]})
     from .research_optical import ROLES
     if available["optical_config"]:

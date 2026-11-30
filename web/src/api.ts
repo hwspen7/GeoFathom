@@ -1496,8 +1496,8 @@ export interface CopilotReadiness {
  diagnostic?:string;sources?:string[];qualification:string;
  native_grids?:{step:string;tool:string;roles:string[];shape:number[];crs:string;window_pixels:number;resolution_m:number[];pixel_budget:number}[];
 }
-export function checkResearchReadiness(projectId:string,token:string,task:ResearchPreset,context:ResearchContext):Promise<CopilotReadiness>{
- return request(researchPath(projectId)+'/copilot/readiness/'+encodeURIComponent(task),{method:'POST',headers:researchHeaders(token),body:JSON.stringify(context)});
+export function checkResearchReadiness(projectId:string,token:string,task:ResearchPreset,context:ResearchContext,options:Record<string,number>={}):Promise<CopilotReadiness>{
+ return request(researchPath(projectId)+'/copilot/readiness/'+encodeURIComponent(task),{method:'POST',headers:researchHeaders(token),body:JSON.stringify({context,options})});
 }
 export interface CopilotIntent {
  status:'recommended'|'clarification'|'unsupported';task:ResearchPreset|null;clarification:string|null;
@@ -1507,9 +1507,9 @@ export interface CopilotIntent {
 export function recommendResearchWorkflow(projectId:string,token:string,question:string,context:ResearchContext,modelId:string):Promise<CopilotIntent>{
  return request(researchPath(projectId)+'/copilot/intent',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,context,model_id:modelId||null})});
 }
-export function proposeResearch(projectId:string,token:string,question:string,context:ResearchContext,modelId:string,preset:ResearchPreset|null,parentRunId:string|null=null):Promise<ResearchProposal>{
+export function proposeResearch(projectId:string,token:string,question:string,context:ResearchContext,modelId:string,preset:ResearchPreset|null,parentRunId:string|null=null,presetOptions:Record<string,number>={}):Promise<ResearchProposal>{
   return request(researchPath(projectId)+'/plan',{method:'POST',headers:researchHeaders(token),
-    body:JSON.stringify({question,context,model_id:modelId||null,preset,parent_run_id:parentRunId})});
+    body:JSON.stringify({question,context,model_id:modelId||null,preset,parent_run_id:parentRunId,preset_options:presetOptions})});
 }
 export function approveResearch(projectId:string,token:string,question:string,context:ResearchContext,proposal:ResearchProposal):Promise<ResearchRun>{
   return request(researchPath(projectId)+'/runs',{method:'POST',headers:researchHeaders(token),

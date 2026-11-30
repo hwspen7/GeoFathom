@@ -2042,3 +2042,34 @@ def test_copilot_readiness_checks_alignment_and_budget_without_provider(client,t
     from jobs.queue import list_jobs
     assert list_jobs(pid)==[] and get(client,root(pid)+"/runs")["runs"]==[]
     assert client.post(endpoint,json=context).status_code==403
+
+
+def test_configured_preset_preserves_comparison_design_and_rejects_unknown_parameters():
+    from intelligence.research_copilot_parameters import configured_preset
+    plan=configured_preset("terrain_ecology",{"block_cells":8,"buffer_cells":2})
+    assert len(plan.steps)==3
+    assert {s.params["predictor"] for s in plan.steps}=={"elevation","slope","log_flow"}
+    assert all(s.params["block_cells"]==8 and s.params["buffer_cells"]==2 for s in plan.steps)
+    for options in ({"block_cells":1},{"block_cells":2.5},{"index":1},{"block_cells":True}):
+        with pytest.raises(ValueError):configured_preset("terrain_ecology",options)
+    with pytest.raises(ValueError):configured_preset("building_holdout",{"block_cells":8})
+
+
+def test_guided_parameters_are_sealed_and_readiness_uses_actual_options(client,tmp_path):
+    pid=project(client);yy,xx=np.indices((64,64))
+    dem=raster(tmp_path,"guided-parameters",(100.-yy+.2*xx).astype(np.float32)[None])
+    ctx={"area":region(),"dem_id":dem,"dem_meters_confirmed":True}
+    options={"stream_cells":24,"height_threshold_m":1.5}
+    ready=post(client,root(pid)+"/copilot/readiness/drainage_screening",{"context":ctx,"options":options})
+    assert ready["status"]=="ready_for_review"
+    proposal=post(client,root(pid)+"/plan",{"question":"Screen relative drainage height","preset":"drainage_screening","context":ctx,"preset_options":options})
+    steps={s["id"]:s for s in proposal["plan"]["steps"]}
+    assert steps["height"]["params"]["stream_cells"]==steps["routing"]["params"]["stream_cells"]==24
+    assert steps["height"]["params"]["height_threshold_m"]==1.5
+    assert proposal["planner"]["parameter_overrides"]==options
+    modified=json.loads(json.dumps(proposal["plan"]))
+    modified["steps"][0]["params"]["stream_cells"]=25
+    post(client,root(pid)+"/runs",{"question":"Screen relative drainage height","context":ctx,"plan":modified,"plan_sha256":proposal["plan_sha256"]},code=422)
+    run=post(client,root(pid)+"/runs",{"question":"Screen relative drainage height","context":ctx,"plan":proposal["plan"],"plan_sha256":proposal["plan_sha256"]},code=201)
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)

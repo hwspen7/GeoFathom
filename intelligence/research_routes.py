@@ -23,6 +23,8 @@ class PlanRequest(Strict):
     parent_run_id: str | None = Field(default=None,max_length=36)
     preset: Literal["site_assessment","building_inventory","change_detection","vector_review","terrain_research","hydrology_research","natural_uncertainty","optical_ecology","landscape_research","drainage_screening","lidar_research","terrain_ecology","natural_site_diagnosis","landcover_model","raster_spatial","raster_temporal","network_review","building_optimization","building_holdout"] | None = None
 
+    preset_options: dict[str, int | float]=Field(default_factory=dict,max_length=8)
+
 class CopilotRequest(Strict):
     question: str=Field(min_length=2,max_length=2000)
     context: ResearchContext
@@ -58,8 +60,12 @@ async def copilot_intent(project_id:str,body:CopilotRequest,request:Request,
     except httpx.HTTPError as error:raise HTTPException(status_code=502,detail="Research model provider unavailable.") from error
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
 
+class ConfiguredReadiness(Strict):
+    context: ResearchContext
+    options: dict[str, int | float]=Field(default_factory=dict,max_length=8)
+
 @router.post("/copilot/readiness/{task}")
-def copilot_readiness(project_id:str,task:str,body:ResearchContext,request:Request,
+def copilot_readiness(project_id:str,task:str,body:ResearchContext|ConfiguredReadiness,request:Request,
                       token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
     _operator(request,token)
     from storage.database import get_project
@@ -67,6 +73,7 @@ def copilot_readiness(project_id:str,task:str,body:ResearchContext,request:Reque
     try:
         get_project(project_id)
         if task not in TASKS:raise ValueError("Unknown guided workflow.")
+        if isinstance(body,ConfiguredReadiness):return readiness(project_id,body.context,task,body.options)
         return readiness(project_id,body,task)
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
 
@@ -149,6 +156,8 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
         parent=await run_in_threadpool(intelligence.prior_evidence,project_id,body.parent_run_id) if body.parent_run_id else None
         if parent and parent["plan"].get("holdout"):
             raise ValueError("Holdout results cannot be used as an automatic planning parent.")
+        if body.preset_options and (not body.preset or body.preset=="building_holdout" or parent):
+            raise ValueError("Guided parameter overrides require an independent configurable preset.")
         if body.preset=="building_holdout":
             from .research_holdout import locked_plan,prepare_receipt
             if not parent:raise ValueError("Select a completed calibration parent for holdout validation.")
@@ -157,8 +166,10 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
         elif parent and body.preset:
             raise ValueError("Follow-up planning requires a language model, not an explicit preset.")
         elif body.preset:
-            candidate=preset(body.preset)
+            from .research_copilot_parameters import configured_preset
+            candidate=configured_preset(body.preset,body.preset_options)
             planner={"mode":"explicit_preset","preset":body.preset}
+            if body.preset_options:planner["parameter_overrides"]=body.preset_options
         else:
             provider=_provider(body.model_id)
             available=intelligence.capabilities(body.context)
@@ -203,6 +214,9 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
         frozen=await run_in_threadpool(freeze_context,project_id,body.context,candidate)
         if candidate.holdout:
             frozen["holdout_receipt"]=await run_in_threadpool(prepare_receipt,project_id,parent,body.context,frozen,candidate)
+        if body.preset_options:
+            from .research_preflight import check
+            await run_in_threadpool(check,candidate,frozen)
         frozen["question"]=body.question
         if parent:frozen["parent_research"]=intelligence.parent_receipt(parent)
         return {"plan":candidate.model_dump(mode="json"),"context":frozen,
