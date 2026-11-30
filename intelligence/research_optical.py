@@ -84,8 +84,12 @@ def execute(path,after,payload,check):
     else:
         data=before[valid];q=np.quantile(data,[.05,.5,.95])
         selected=int((data>=options["threshold"]).sum())
-        result.update(index_min=float(data.min()),index_max=float(data.max()),index_mean=float(data.mean()),
-                      index_sd=float(data.std()),index_p05=float(q[0]),index_median=float(q[1]),index_p95=float(q[2]),
+        lo=float(data.min());hi=float(data.max())
+        # A floating-point reduction may exceed an identical min/max by one ULP.
+        # Bound the mean by the mathematical range; center before variance.
+        mean=min(hi,max(lo,lo+float(np.mean(data-lo))))
+        result.update(index_min=lo,index_max=hi,index_mean=mean,
+                      index_sd=float(np.sqrt(np.mean((data-mean)**2))),index_p05=float(q[0]),index_median=float(q[1]),index_p95=float(q[2]),
                       selected_pixels=selected,selected_area_m2=selected*cell,selected_fraction=selected/int(valid.sum()))
     count=int(valid.sum())
     result.update(valid_pixels=count,valid_fraction=count/result["covered_pixels"],
