@@ -1490,6 +1490,18 @@ export function uploadResearchCloud(projectId:string,token:string,file:File,epsg
  const body=new FormData();body.append('cloud',file);
  return request(researchPath(projectId)+'/clouds?'+new URLSearchParams({epsg:String(epsg),vertical_datum:datum}),{method:'POST',headers:{'X-GeoFathom-Admin-Token':token},body});
 }
+export interface ResearchAlignmentRequest {
+ source_id:string;template_id:string;source_sha256:string;template_sha256:string;
+ kind:'continuous'|'categorical';method:'nearest'|'bilinear';minimum_valid_fraction:number;confirm_derived_grid:true;
+}
+export interface ResearchAlignmentResult {
+ asset:RasterAsset;research_approval:false;
+ alignment:{source_sha256:string;template_sha256:string;output_sha256:string;target_crs:string;
+ target_affine:number[];shape:number[];valid_pixels:number;valid_fraction:number;qualification:string};
+}
+export function alignResearchRaster(projectId:string,token:string,body:ResearchAlignmentRequest):Promise<ResearchAlignmentResult>{
+ return request(researchPath(projectId)+'/data/align',{method:'POST',headers:researchHeaders(token),body:JSON.stringify(body)});
+}
 export interface CopilotReadiness {
  task:ResearchPreset;title:string;scope:string;step_count:number;tools:string[];
  missing:{key:string;instruction:string}[];status:'needs_inputs'|'incompatible_inputs'|'ready_for_review';
