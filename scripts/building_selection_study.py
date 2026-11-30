@@ -17,7 +17,7 @@ from vision.building_native_experiment import read_row
 from vision.building_study_cache import sealed,read_sealed,open_workspace
 from vision.building_candidate_pool import oracle,validate_pool
 from vision.building_quality_selection import (FAMILIES,FEATURES,SCHEMA,prepare,consensus,
-    features,labels,fit,quality_scores,select)
+    features,labels,fit,quality_scores,select,feasible_diagnostic)
 from vision.building_native_recovery import summarize
 from vision.building_experts import independent_prediction,layout,place,deduplicate
 from scripts.building_urban_upgrade import atomic_json,roi_slice,raster_window
@@ -129,7 +129,7 @@ def train(a):
     heads=fit(np.concatenate(xs),np.concatenate(ys),groups)
     policies=[{"mode":mode,"threshold":t,"touching":touch}
               for mode in ("sam3_raw","all_raw","all_consensus")
-              for t in (.15,.25,.35,.45,.55)
+              for t in (.20,.30,.40,.50)
               for touch in (False,True)]
     def name(p):return p["mode"]+"@"+str(p["threshold"])+("@touch" if p["touching"] else "@strict")
     records=[]
@@ -138,12 +138,22 @@ def train(a):
         x=features(p,rgb,valid);scores=quality_scores(heads,x)
         actual={"sam3_original":summarize(independent_prediction([c for c in p[:n] if c["family"]=="sam3"],valid)[0],truth,valid)}
         for policy in policies:
-            ids,_=predict(p,n,scores,valid,policy)
+            if not policy["touching"]:continue
+            ids,_,strict=predict(p,n,scores,valid,policy,return_strict=True)
             actual[name(policy)]=summarize(ids,truth,valid)
+            actual[name({**policy,"touching":False})]=summarize(strict,truth,valid)
         ceilings={k:oracle(v,truth,valid,(1.,1.),core_area_m2=0)[0]["thresholds"] for k,v in (("raw",p[:n]),("consensus",p))}
-        records.append({"id":row["id"],"actual":actual,"oracle":ceilings,"raw_count":n,"consensus_count":len(p)})
+        records.append({"id":row["id"],"actual":actual,"oracle":ceilings,"raw_count":n,"consensus_count":len(p),"label_assisted_feasible75":feasible_diagnostic(p,truth,valid)})
+        print(json.dumps({"validation_chip":row["id"],"raw":n,"consensus":len(p)-n}),flush=True)
     total=aggregate(records)
     comparator=total["sam3_original"]
+    prior=read_sealed(a.diagnostic)
+    if (prior["schema"]!="native-recovery-diagnostic" or prior["dataset"]!=ds["fingerprint"]
+            or {v["model"]:v for v in prior["captures"]}!={k:v[2] for k,v in captures.items()}):
+        raise ValueError("Prior Chicago diagnostic does not match original captures")
+    for t in ("0.5","0.75","0.9"):
+        if any(comparator[t][k]!=prior["aggregate"]["sam3"][t][k] for k in ("tp","fp","fn")):
+            raise ValueError("Replayed SAM3 baseline differs from diagnostic")
     def rank(policy):
         m=total[name(policy)]
         return (m["0.75"]["f1"],m["0.5"]["f1"],m["0.9"]["f1"],not policy["touching"])
@@ -153,7 +163,7 @@ def train(a):
     improved=bool(eligible and total[chosen_name]["0.75"]["f1"]>comparator["0.75"]["f1"])
     report=sealed({"schema":SCHEMA+"-validation","dataset":ds["fingerprint"],"identity":identity,
         "training_chips":len(ix),"training_examples":len(groups),"aggregate":total,"selected":chosen_name,
-        "validation_improved":improved,"samples":records,"test_evaluated":False,"qualified":False})
+        "validation_improved":improved,"prior_diagnostic":prior["sha256"],"samples":records,"test_evaluated":False,"qualified":False})
     atomic_json(a.destination/"validation.json",report)
     model=sealed({"schema":SCHEMA,"features":list(FEATURES),"feature_sha256":file_sha256(MODULE),"heads":heads,
         "policy":chosen,"validation_report":report["sha256"],"validation_improved":improved,
@@ -165,11 +175,11 @@ def train(a):
         "selected_metrics":total[chosen_name]},indent=2),flush=True)
 
 
-def predict(p,n,scores,valid,policy):
+def predict(p,n,scores,valid,policy,*,return_strict=False):
     mode=policy["mode"]
     if mode not in ("sam3_raw","all_raw","all_consensus"):raise ValueError("Invalid locked recipe")
     indices=[i for i,c in enumerate(p) if (mode=="all_consensus" or i<n) and (mode!="sam3_raw" or c["family"]=="sam3")]
-    return select([p[i] for i in indices],scores[indices],valid,policy["threshold"],touching=policy["touching"])
+    return select([p[i] for i in indices],scores[indices],valid,policy["threshold"],touching=policy["touching"],return_strict=return_strict)
 
 
 def load_model(a,identities,rows):
@@ -252,8 +262,8 @@ def score(a):
                 metrics=urban_score(v[cut],truth,eligible,gsd,threshold=t,core_area_m2=area)
                 actual[k][str(t)]={n:metrics["core_"+n] for n in ("tp","fp","fn")}
                 actual[k][str(t)]["sizes"]=metrics["sizes"]
-        pools={"all_original":old+pool,"all_consensus":old+p}
-        if native is not None:pools["all_consensus_plus_dino"]=old+p+native_pool
+        pools={"all_original":old+pool,"all_consensus":old+pool+added,"selectable_raw":raw,"selectable_consensus":p}
+        if native is not None:pools["all_consensus_plus_dino"]=old+pool+added+native_pool
         ceilings={k:oracle(clipped_pool(v,core,valid[cut]),truth,eligible,gsd,core_area_m2=area)[0]["thresholds"] for k,v in pools.items()}
         for t,v in ceilings["all_original"].items():
             old_v=prior[row["id"]]["oracle"]["all"][t] if t in prior[row["id"]]["oracle"]["all"] else prior[row["id"]]["oracle"]["all"]["thresholds"][t]
@@ -261,12 +271,13 @@ def score(a):
         records.append({"sample":row["id"],"actual":actual,"oracle":ceilings,"consensus_added":len(added),"selection":trace})
         print(json.dumps({"sample":row["id"],"new":actual["locked_selector"]["0.75"],"oracle75":{k:v["0.75"] for k,v in ceilings.items()}}),flush=True)
     total=aggregate(records)
-    measured=previous["aggregate"][previous["best_comparator"]]
+    comparator=previous["best_comparator"]
+    measured=(previous["historical_actual"][comparator.split(":",1)[1]] if comparator.startswith("historical:") else previous["aggregate"][comparator])
     new=total["locked_selector"]
     improved=new["0.75"]["f1"]>measured["0.75"]["f1"] and new["0.5"]["f1"]>=measured["0.5"]["f1"]
     report=sealed({"schema":SCHEMA+"-frozen","dataset":ds["fingerprint"],"plan":plan["sha256"],"prior":previous["sha256"],
         "model":model["sha256"],"policy":model["policy"],"aggregate":total,"comparator":previous["best_comparator"],
-        "comparator_metrics":{t:{k:measured[t][k] for k in ("tp","fp","fn","f1","precision","recall")} for t in ("0.5","0.75","0.9")},
+        "comparator_metrics":{t:{k:measured[t][k] for k in ("tp","fp","fn","f1","precision","recall")} for t in ("0.5","0.75","0.9") if t in measured},
         "development_improved":improved,"validation_improved":model["validation_improved"],"samples":records,
         "native_identity":getattr(a,"native_identity",None),"test_evaluated":False,"qualified":False,"model_promoted":False})
     atomic_json(a.destination/"frozen-selection.json",report)
@@ -286,6 +297,7 @@ if __name__=="__main__":
     p.add_argument("--workspace",type=Path,default=ROOT/"data/building-proposal-learning/evaluation")
     p.add_argument("--baseline-report",type=Path,required=True)
     p.add_argument("--previous",type=Path,required=True)
+    p.add_argument("--diagnostic",type=Path)
     p.add_argument("--plan",type=Path,required=True)
     p.add_argument("--native-checkpoint",type=Path)
     p.add_argument("--native-backbone",type=Path,default=ROOT/"data/backbones/dinov3-vits16")
@@ -294,6 +306,8 @@ if __name__=="__main__":
     p.add_argument("--halo",type=int,default=96)
     p.set_defaults(suite=True,small_pass=False)
     a=p.parse_args()
+    if a.diagnostic is None:a.diagnostic=a.previous.parent/"audit"/"diagnostic.json"
+    if a.action in ("train","all") and not a.diagnostic.is_file():p.error("Prior audit/diagnostic.json is required; pass --diagnostic")
     if not 24<=a.training_chips<=576:p.error("Require bounded training chip budget")
     if a.capture_native and not a.native_checkpoint:p.error("Native capture requires reviewed checkpoint")
     if a.action in ("train","all"):

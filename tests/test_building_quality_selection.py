@@ -53,3 +53,12 @@ def test_locked_policy_does_not_select_untrained_or_rejected_family():
     p=[make(a),make(b,family="hisup")]
     out,_=predict(p,2,np.array([.8,.99]),v,{"mode":"sam3_raw","threshold":.3,"touching":False})
     assert out.max()==1 and not out[b].any()
+
+def test_feasible_diagnostic_is_not_operational_oracle():
+    from vision.building_quality_selection import feasible_diagnostic
+    valid=np.ones((48,48),bool)
+    truth=np.zeros(valid.shape,np.int32);truth[8:20,8:20]=1;truth[20:32,20:32]=2
+    a=truth==1;b=truth==2;b[19,19:21]=True
+    p=[make(a),make(b)]
+    d=feasible_diagnostic(p,truth,valid)
+    assert d["strict"]["tp"]==1 and d["touching"]["tp"]==2

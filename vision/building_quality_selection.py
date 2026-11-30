@@ -74,6 +74,7 @@ class Neighborhood:
         # neighbor budget on duplicate prompts of the same scale.
         families=defaultdict(list)
         for z,j in zip(overlap,idx):
+            if self.pool[j]["metadata"].get("quality_consensus"):continue
             if z>0:families[self.pool[j]["family"]].append((float(z),j))
         result=[]
         for options in families.values():
@@ -255,7 +256,7 @@ def quality_scores(heads,x,weight75=.65):
     return (1-weight75)*p50+weight75*p75
 
 
-def select(pool,scores,valid,threshold,*,touching=False):
+def select(pool,scores,valid,threshold,*,touching=False,return_strict=False):
     """Whole-object competition plus bounded minor-overlap recovery.
 
     Strict incumbent is preserved. Additional instances may lose at most 3%
@@ -279,6 +280,7 @@ def select(pool,scores,valid,threshold,*,touching=False):
     ids=np.zeros(valid.shape,np.int32)
     for j,i in enumerate(chosen,1):
         c=pool[i];ids[window(c)][mask(c)]=j
+    strict=ids.copy() if return_strict else None
     extra=0;trimmed=0
     if touching:
         n=len(chosen);chosen=set(chosen)
@@ -289,4 +291,25 @@ def select(pool,scores,valid,threshold,*,touching=False):
             clean=m&(ids[w]==0)
             if clean.sum()<4 or topology(clean)!=topology(m):continue
             n+=1;ids[w][clean]=n;extra+=1;trimmed+=lost
-    return ids,{"optimization":detail,"strict_count":len(chosen),"minor_overlap_additions":extra,"trimmed_pixels":trimmed}
+    trace={"optimization":detail,"strict_count":len(chosen),"minor_overlap_additions":extra,"trimmed_pixels":trimmed}
+    return (ids,trace,strict) if return_strict else (ids,trace)
+
+
+def feasible_diagnostic(pool,truth,valid):
+    """Label-assisted diagnostic ONLY; NOT an operational selector.
+
+    Restrict selection to candidates with true IoU >= .75. The resulting
+    match count is a feasible lower bound on oracle selection, not an
+    upper bound, because the conflict solver is approximate on large groups.
+    """
+    from .building_complete_metrics import object_score
+    q=np.asarray([max(0.,v) for v,_ in labels(pool,truth,valid)])
+    # Admit only true qualifying candidates; make the threshold margin
+    # positive at exactly .75 as well. No use of these scores for inference.
+    score=np.where(q>=.75,.8+.2*q,0.)
+    ids,_,strict=select(pool,score,valid,.8,touching=True,return_strict=True)
+    result={}
+    for name,p in (("strict",strict),("touching",ids)):
+        v=object_score(p,truth,valid,threshold=.75,complete_only=True,minimum_pixels=4)
+        result[name]={k:v[k] for k in ("tp","fp","fn","f1")}
+    return result

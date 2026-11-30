@@ -36,3 +36,11 @@ to be inferred only on the nine frozen scenes, not the training dataset.
 The DINO candidates are separately evaluated and their incremental oracle
 measured; they are not blindly merged into final selection. Missing raw
 legacy candidates and unavailable weights remain actual upstream limits.
+
+
+The validation report also includes a label-assisted feasible diagnostic
+using the existing candidate pool. This is offline analysis only and shows
+one actually packable high-IoU solution; it is not the relaxed oracle upper
+bound or a prediction from the trained selector. The previous diagnostic
+SAM3 counts must reproduce exactly. Strict and minor-overlap policies reuse
+one conflict optimization per threshold.

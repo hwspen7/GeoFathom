@@ -2,6 +2,7 @@
 param(
     [string]$Previous = "",
     [string]$Destination = "",
+    [string]$Diagnostic = "",
     [int]$TrainingChips = 96,
     [switch]$UseNative,
     [switch]$CaptureNative
@@ -23,6 +24,7 @@ $action = "all"
 if (Test-Path (Join-Path $Destination "selector.json")) { $action = "score" }
 $arguments = @("scripts/building_selection_study.py",$action,"--destination",$Destination,
     "--training-chips","$TrainingChips","--previous",$Previous,"--baseline-report",$Baseline,"--plan",$plan)
+if ($Diagnostic) { $arguments += @("--diagnostic",$Diagnostic) }
 if ($UseNative -or $CaptureNative) { $arguments += @("--native-checkpoint","data/native-instance-training") }
 if ($CaptureNative) { $arguments += "--capture-native" }
 & conda run --no-capture-output -n geofathom-dino python -u @arguments
