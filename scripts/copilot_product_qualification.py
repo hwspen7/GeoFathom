@@ -28,6 +28,26 @@ REQUIRED={
  "adaptive_campaign":["test_campaign_linear_sampled_stop","test_campaign_refines_nonlinear_axis_and_stops_at_budget","test_campaign_savi_threshold_axis_and_tie_break","test_campaign_rejects_incomplete_or_invalid_midpoint","test_campaign_rejects_changed_graph","test_campaign_rejects_unnecessary_quarter_round","test_campaign_root_without_complete_evidence_is_inconclusive","test_adaptive_campaign_real_dem_reuses_jobs_and_stops"],
  "verified_delivery":["test_native_preview_support_and_verified_evidence_endpoint","test_copilot_assessment_distinguishes_execution_from_accuracy"],
 }
+# Exact collected cardinalities for bounded adversarial protocol suites.
+# A single passing parameterization must not satisfy an entire required family.
+REQUIRED_CASE_COUNTS={
+    "test_rejects_invalid_metadata":21,
+    "test_request_bounds":15,
+    "test_invalid_policy":7,
+    "test_controlled_protocol_and_deltas":4,
+    "test_controlled_experiment_fails_closed":36,
+    "test_controlled_experiment_invariants":4,
+    "test_controlled_protocol_rejects_changed_design":4,
+    "test_factorial_exact_contrasts":3,
+    "test_factorial_rejects_unverified_arm":36,
+    "test_factorial_budget_never_truncates":6,
+    "test_factorial_graph_identity":3,
+    "test_factorial_physical_invariants":7,
+    "test_campaign_refines_nonlinear_axis_and_stops_at_budget":2,
+    "test_campaign_rejects_incomplete_or_invalid_midpoint":11,
+    "test_campaign_rejects_changed_graph":6,
+}
+
 BROWSER=[
  "Research Agent approves a real DAG and downloads verified project evidence",
  "Point cloud research uploads real XYZ data, executes local geometry and exports verified evidence",
@@ -58,8 +78,11 @@ def evaluate(python,browser):
         results=[]
         for name in names:
             found=[r for r in rows if (r["name"].split("[",1)[0] if parameterized and "[" not in name else r["name"])==name]
-            results.append({"required":name,"status":"passed" if found and all(r["status"]=="passed" for r in found) else "failed" if found else "missing",
-                            "cases":len(found),"seconds":sum(r["seconds"] for r in found)})
+            expected=REQUIRED_CASE_COUNTS.get(name) if parameterized else None
+            unique=len({r["name"] for r in found})==len(found)
+            complete=bool(found) and unique and (expected is None or len(found)==expected)
+            results.append({"required":name,"status":"passed" if complete and all(r["status"]=="passed" for r in found) else "failed" if found else "missing",
+                            "cases":len(found),"expected_cases":expected,"seconds":sum(r["seconds"] for r in found)})
         return {"passed":all(r["status"]=="passed" for r in results),"requirements":results}
     for domain,names in REQUIRED.items():domains[domain]=group(python,names,True)
     domains["browser_workflows"]=group(browser,BROWSER)
