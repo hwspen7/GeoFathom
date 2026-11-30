@@ -2216,3 +2216,34 @@ def test_research_discovery_api_provider_failure(client,monkeypatch):
                 {"bbox":[-83.0,39.0,-82.0,40.0],"collection":"sentinel-1-grd",
                  "start_date":"2026-01-01","end_date":"2026-02-01"},502)
     assert result["detail"]=="Public catalog discovery unavailable or invalid."
+
+
+def test_research_alignment_api_creates_unapproved_asset(client,tmp_path):
+    from imagery.store import image_file,list_images
+    from imagery.harmonize import digest
+    source=raster(tmp_path,"align-source",np.arange(64,dtype=np.float32).reshape(1,8,8))
+    template=raster(tmp_path,"align-template",np.zeros((1,8,8),np.float32))
+    pid=project(client)
+    url=root(pid)+"/data/align"
+    body={"source_id":source,"template_id":template,
+          "source_sha256":digest(image_file(source)),"template_sha256":digest(image_file(template)),
+          "kind":"continuous","method":"bilinear","minimum_valid_fraction":1.0,
+          "confirm_derived_grid":True}
+    before=list_images()["count"]
+    post(client,url,{**body,"source_sha256":"0"*64},422)
+    post(client,url,{**body,"confirm_derived_grid":False},422)
+    post(client,url,{**body,"kind":"categorical"},422)
+    assert client.post(url,json=body).status_code==403
+    assert list_images()["count"]==before
+    result=post(client,url,body,201)
+    receipt=result["alignment"];asset=result["asset"]
+    assert result["research_approval"] is False and asset["id"] not in (source,template)
+    assert receipt["valid_fraction"]==1.0 and receipt["output_sha256"]==asset["sha256"]
+    assert json.loads(asset["provenance"])==receipt
+    assert digest(image_file(source))==body["source_sha256"]
+    assert digest(image_file(template))==body["template_sha256"]
+    with rasterio.open(image_file(asset["id"])) as aligned,rasterio.open(image_file(source)) as original:
+        np.testing.assert_array_equal(aligned.read(1),original.read(1))
+        assert aligned.transform==original.transform
+    assert get(client,root(pid)+"/runs")=={"runs":[]}
+    assert list_images()["count"]==before+1
