@@ -11,6 +11,15 @@ def payload_for(step, context, state):
     if tool in ("spatial_select","topology_qa"):
         return "research_vector", {"operation":tool,"geometry":area,"options":args,
                                   "vector_sha256":context["vector_sha256"]}
+    if tool in ("optical_profile","optical_change"):
+        payload={"operation":tool,"geometry":area,"image_id":assets["image"]["id"],
+                 "source_sha256":{assets["image"]["id"]:assets["image"]["sha256"]},
+                 "optical_config":context["optical_config"],"options":args,"full_resolution":True,
+                 "max_pixels":context["max_pixels"],"memory_mb":context["memory_mb"]}
+        if tool=="optical_change":
+            payload["after_image_id"]=assets["after_image"]["id"]
+            payload["source_sha256"][assets["after_image"]["id"]]=assets["after_image"]["sha256"]
+        return "research_optical",payload
     from .research_nature import OPERATIONS
     if tool in OPERATIONS:
         return "research_terrain",{"operation":tool,"image_id":assets["dem"]["id"],"geometry":area,
@@ -79,6 +88,16 @@ def execute_internal(kind, project_id, payload, check):
         if vector_fingerprint(project_id) != expected:
             raise ValueError("Project vector inputs changed during execution.")
         result["vector_sha256"] = expected
+    elif kind=="research_optical":
+        from storage.snapshots import analysis_snapshot
+        from imagery.store import image_file
+        from .research_optical import execute
+        with analysis_snapshot(kind,payload) as provenance:
+            if provenance["source_sha256"]!=payload["source_sha256"]:
+                raise ValueError("Optical source bytes changed after plan approval.")
+            result=execute(image_file(payload["image_id"]),
+                           image_file(payload["after_image_id"]) if payload.get("after_image_id") else None,payload,check)
+            result["provenance"]=provenance
     elif kind == "research_terrain":
         from storage.snapshots import analysis_snapshot
         from imagery.store import image_file
@@ -207,7 +226,42 @@ def verify_result(step, context, job):
             if not context["assets"][role]["covers_aoi"]:
                 warnings.append(role+" footprint does not cover the entire AOI.")
         if tool!="building_terrain":number("valid_pixels",1)
-    if tool == "measure":
+    if tool in ("optical_profile","optical_change"):
+        expected_roles=("image","after_image") if tool=="optical_change" else ("image",)
+        expected={context["assets"][role]["id"]:context["assets"][role]["sha256"] for role in expected_roles}
+        if result.get("provenance",{}).get("source_sha256")!=expected or result.get("index")!=step.params["index"]:
+            raise ValueError("Optical result source or index differs from approval.")
+        n=number("valid_pixels",1);covered=number("covered_pixels",n)
+        cap=min(250000,context["max_pixels"],context["memory_mb"]*1024**2//256)
+        window=number("window_pixels",covered,cap);before=number("before_valid_pixels",n,covered)
+        qa=number("qa_valid_pixels",before,covered);cell=number("cell_area_m2",1e-12)
+        if any(type(x) is not int for x in (n,covered,window,before,qa)):raise ValueError("Optical support counts must be integers.")
+        digest=result.get("support_sha256")
+        if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):raise ValueError("Missing optical support identity.")
+        fraction=number("valid_fraction",0,1)
+        if abs(fraction-n/covered)>1e-12:raise ValueError("Optical support fraction mismatch.")
+        metrics={"valid_pixels":n,"covered_pixels":covered,"window_pixels":window,"qa_valid_pixels":qa,
+                 "before_valid_pixels":before,"cell_area_m2":cell,"valid_fraction":fraction}
+        if tool=="optical_profile":
+            lo=number("index_min");hi=number("index_max",lo)
+            metrics.update(index_min=lo,index_max=hi,index_mean=number("index_mean",lo,hi),index_sd=number("index_sd",0))
+            q=[number(k,lo,hi) for k in ("index_p05","index_median","index_p95")]
+            if q!=sorted(q) or n!=before:raise ValueError("Optical profile support or quantiles inconsistent.")
+            metrics.update(zip(("index_p05","index_median","index_p95"),q))
+            selected=number("selected_pixels",0,n);area=number("selected_area_m2",0);ratio=number("selected_fraction",0,1)
+            if type(selected) is not int or abs(area-selected*cell)>max(1e-8,area*1e-12) or abs(ratio-selected/n)>1e-12:
+                raise ValueError("Optical threshold area mismatch.")
+            metrics.update(selected_pixels=selected,selected_area_m2=area,selected_fraction=ratio)
+        else:
+            after=number("after_valid_pixels",n,covered);after_qa=number("after_qa_valid_pixels",after,covered)
+            counts={k:number(k,0,n) for k in ("gain_pixels","loss_pixels","stable_pixels")}
+            if any(type(x) is not int for x in (after,after_qa,*counts.values())) or sum(counts.values())!=n:
+                raise ValueError("Optical transition counts mismatch.")
+            b=number("before_mean");a=number("after_mean");delta=number("mean_change");absolute=number("mean_absolute_change",0)
+            if abs(a-b-delta)>max(1e-9,abs(delta)*1e-12) or abs(delta)>absolute+1e-9:
+                raise ValueError("Optical paired change arithmetic mismatch.")
+            metrics.update(after_valid_pixels=after,after_qa_valid_pixels=after_qa,before_mean=b,after_mean=a,mean_change=delta,mean_absolute_change=absolute,**counts)
+    elif tool == "measure":
         area=number("area_m2",0)
         if abs(area-context["area_m2"])>max(.001,context["area_m2"]*1e-9):
             raise ValueError("AOI area differs from approved geometry.")

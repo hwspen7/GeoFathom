@@ -72,6 +72,7 @@ def input_requirements(available):
       "building_extraction":["image","building_models"],"building_terrain":["dem","image","building_models"],
       "building_statistics":["image","building_models"],"building_sensitivity":["image","building_models"],
       "building_reference_validation":["image","building_models","reference_layer"],
+      "optical_profile":["image","optical_config"],"optical_change":["image","after_image","optical_config"],
       "spectral_index":["image","spectral_full_image_confirmed"],
       "spectral_change":["image","after_image","spectral_full_image_confirmed","ndvi"],
       "network_topology":["network_layer"]}
@@ -84,6 +85,7 @@ def capabilities(context):
             "network_layer":bool(context.network_layer_id and context.network_topology_confirmed),
             "spectral_full_image_confirmed":bool(context.spectral_bands and context.full_image_spectral_confirmed),
             "ndvi":bool(context.spectral_bands and context.spectral_bands.index=="ndvi"),
+            "optical_config":bool(context.optical_config),"optical_roles":sorted(context.optical_config.bands) if context.optical_config else [],
             "memory_mb":context.memory_mb}
 
 def validate_capability(plan,available):
@@ -91,6 +93,9 @@ def validate_capability(plan,available):
     for step in plan.steps:
         if missing[step.tool]:
             raise ValueError("Unavailable tool inputs: "+step.tool+": "+", ".join(missing[step.tool]))
+        if step.tool in ("optical_profile","optical_change"):
+            from .research_optical import ROLES
+            if set(ROLES[step.params["index"]])-set(available["optical_roles"]):raise ValueError("Missing approved optical band roles.")
         if step.tool=="building_extraction":
             if step.params["strategy"]=="ensemble" and available["building_models"]<2:
                 raise ValueError("Ensemble requires at least two approved models.")

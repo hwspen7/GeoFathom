@@ -251,7 +251,7 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         async def complete_json(self,system,prompt):
             data=json.loads(prompt)
             assert "geometry" not in data["available"] and context["image_id"] not in prompt
-            assert "registered tools" in system and len(data["tools"])==22
+            assert "registered tools" in system and len(data["tools"])==24
             return proposed
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
     draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context})
@@ -1538,3 +1538,68 @@ def test_nature_uncertainty_repeatability_and_budget():
     assert first["slope_sd_deg"]>0
     with pytest.raises(ValueError,match="FFT work budget"):
         uncertainty(z,valid,1.,1.,{**options,"correlation_length_m":170.},lambda:None)
+
+
+def test_optical_ecology_real_calibrated_native_grid_and_common_change(client,tmp_path):
+    pid=project(client)
+    image=np.zeros((7,64,64),dtype=np.float32)
+    for j,value in enumerate((.1,.2,.2,.6,.3,.15,1.)):image[j]=value
+    image[6,12:20,12:20]=0
+    before=raster(tmp_path,"ecology-before",image)
+    later=image.copy();later[3]=.3;later[6,22:30,22:30]=0
+    after=raster(tmp_path,"ecology-after",later)
+    config={"bands":{"blue":1,"green":2,"red":3,"nir":4,"swir1":5,"swir2":6},
+            "reflectance_confirmed":True,"qa_band":7,"qa_scheme":"binary"}
+    context={"area":region(),"image_id":before,"after_image_id":after,"optical_config":config}
+    _,run=approve(client,pid,context,"optical_ecology")
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    steps=done["steps"]
+    assert steps["vegetation"]["metrics"]["index_mean"]==pytest.approx(.5)
+    assert steps["moisture"]["metrics"]["index_mean"]==pytest.approx(1/3)
+    assert steps["water"]["metrics"]["index_mean"]==pytest.approx(-.2)
+    assert steps["burn"]["metrics"]["index_mean"]==pytest.approx(.6)
+    assert steps["vegetation"]["metrics"]["valid_pixels"]==3136-64
+    assert steps["vegetation"]["metrics"]["selected_area_m2"]==3136-64
+    paired=_revision_root(client,pid,context,[{"id":"change","tool":"optical_change","params":{"index":"ndvi","change_threshold":.1}}])
+    final=drive(client,pid,paired["id"])
+    assert final["status"]=="completed",json.dumps(final["steps"],indent=2)
+    m=final["steps"]["change"]["metrics"]
+    assert m["valid_pixels"]==3136-128
+    assert m["mean_change"]==pytest.approx(-.3)
+    assert m["loss_pixels"]==m["valid_pixels"] and m["gain_pixels"]==0
+    assert m["stable_pixels"]==0
+
+
+def test_optical_rejects_unapproved_roles_and_quality_policy(client,tmp_path):
+    pid=project(client)
+    image=raster(tmp_path,"optical-input",np.full((4,64,64),.3,np.float32))
+    context={"area":region(),"image_id":image,"optical_config":{"bands":{"nir":1,"red":2},
+             "reflectance_confirmed":True,"clear_attested":True}}
+    for config in ({**context["optical_config"],"clear_attested":False},
+                   {**context["optical_config"],"bands":{"nir":1,"red":1}},
+                   {**context["optical_config"],"reflectance_confirmed":False},
+                   context["optical_config"]):
+        response=client.post(root(pid)+"/plan",json={"question":"Calibrated ecological assessment","context":{**context,"optical_config":config},"preset":"optical_ecology"},headers=TOKEN)
+        assert response.status_code==422,response.text
+
+
+def test_optical_physical_metadata_qa_and_misaligned_grid(tmp_path):
+    from intelligence.research_optical import execute
+    def write(name,offset):
+        path=tmp_path/name
+        with rasterio.open(path,"w",driver="GTiff",width=64,height=64,count=3,dtype="uint16",
+                           crs="EPSG:32617",transform=from_origin(500000+offset,4500000,1,1)) as src:
+            values=np.full((3,64,64),1,np.uint16);values[0]=6000;values[1]=2000
+            values[2,12:20,12:20]=0;values[0,22:30,22:30]=20000
+            src.write(values);src.scales=(.0001,.0001,1.)
+        return path
+    before=write("calibrated.tif",0);after=write("offset.tif",.5)
+    payload={"geometry":region(),"options":{"index":"ndvi","threshold":.3,"soil_l":.5,"change_threshold":.1},
+             "optical_config":{"bands":{"nir":1,"red":2},"qa_band":3,"qa_scheme":"binary"},
+             "max_pixels":10000,"memory_mb":64}
+    result=execute(before,None,payload,lambda:None)
+    assert result["index_mean"]==pytest.approx(.5)
+    assert result["qa_valid_pixels"]==3136-64
+    assert result["valid_pixels"]==3136-128
+    with pytest.raises(ValueError,match="exactly aligned"):execute(before,after,payload,lambda:None)

@@ -33,6 +33,8 @@ export default function ResearchAgentPanel(p:Props){
  const [optimizationResult,setOptimizationResult]=useState<ResearchOptimizationResult|null>(null);
  const [decisionError,setDecisionError]=useState('');
  const [decisionRefresh,setDecisionRefresh]=useState(0);
+ const [opticalConfirmed,setOpticalConfirmed]=useState(false),[opticalBands,setOpticalBands]=useState<Record<string,string>>({}),[qaBand,setQaBand]=useState(''),[qaScheme,setQaScheme]=useState<'sentinel_clear'|'landsat_clear'|'binary'>('binary'),[clearAttested,setClearAttested]=useState(false);
+ useEffect(()=>{setOpticalConfirmed(false);setClearAttested(false);},[image,after]);
  const [meter,setMeter]=useState(false),[spectral,setSpectral]=useState(false),[index,setIndex]=useState<'ndvi'|'ndwi'>('ndvi'),[first,setFirst]=useState('4'),[second,setSecond]=useState('3');
  const [proposal,setProposal]=useState<ResearchProposal|null>(null),[approvedInput,setApprovedInput]=useState<{question:string;context:ResearchContext}|null>(null);
  const [run,setRun]=useState<ResearchRun|null>(null),[history,setHistory]=useState<{id:string;status:string;created_at:string}[]>([]);
@@ -72,6 +74,7 @@ export default function ResearchAgentPanel(p:Props){
    return {area:structuredClone(p.area),image_id:image||null,dem_id:dem||null,after_image_id:after||null,
      dem_meters_confirmed:meter,model_ids:modelIds.slice(),
      spectral_bands:spectral?{index,first_band:Number(first),second_band:Number(second)}:null,
+     optical_config:opticalConfirmed?{bands:Object.fromEntries(Object.entries(opticalBands).filter(([,v])=>v!=='').map(([k,v])=>[k,Number(v)])),reflectance_confirmed:true,qa_band:qaBand?Number(qaBand):null,qa_scheme:qaBand?qaScheme:null,clear_attested:clearAttested}:null,
      full_image_spectral_confirmed:spectral,reference_layer_id:reference||null,
      reference_complete_confirmed:referenceConfirmed,holdout_unused_confirmed:preset==='building_holdout'&&holdoutConfirmed,memory_mb:Number(memory),network_layer_id:network||null,network_topology_confirmed:networkConfirmed};
  }
@@ -94,7 +97,7 @@ export default function ResearchAgentPanel(p:Props){
  useEffect(()=>{setShowRevision(false);setRevisionProposal(null);},[run?.id]);
  const receipt=run?.context.revision_receipt as RevisionReceipt|undefined;
  const revisionEligible=Boolean(run&&['completed','failed'].includes(run.status)&&!run.plan.holdout&&(receipt?.round??0)<3);
- const revisionToolOptions=['measure','spatial_select','spatial_statistics','topology_qa','terrain_summary','terrain_sensitivity','terrain_autocorrelation','terrain_morphology','hydrology_conditioning','hydrology_flow','hydrology_network','terrain_multiscale','terrain_uncertainty','hydrology_sensitivity','spectral_index','spectral_change','building_extraction','building_statistics','building_terrain','building_reference_validation','building_sensitivity','network_topology'];
+ const revisionToolOptions=['measure','spatial_select','spatial_statistics','topology_qa','terrain_summary','terrain_sensitivity','terrain_autocorrelation','terrain_morphology','hydrology_conditioning','hydrology_flow','hydrology_network','terrain_multiscale','terrain_uncertainty','hydrology_sensitivity','optical_profile','optical_change','spectral_index','spectral_change','building_extraction','building_statistics','building_terrain','building_reference_validation','building_sensitivity','network_topology'];
  async function requestRevision(execute:boolean){
    if(!run||!p.projectId)return;
    const envelope={allowed_tools:revisionTools.slice(),max_new_jobs:Number(revisionJobs),max_model_passes:Number(revisionPasses)};
@@ -188,7 +191,7 @@ export default function ResearchAgentPanel(p:Props){
     <label>Planning<select aria-label="Research planning mode" value={preset} onChange={e=>{setPreset(e.target.value as ResearchPreset|'');if(e.target.value!=='building_holdout')setParentRun(null);setHoldoutConfirmed(false);invalidate();}}>
       <option value="">Selected language model</option><option value="vector_review">Project vector review</option>
       <option value="site_assessment">Site assessment (DEM)</option><option value="building_inventory">Building candidate inventory</option>
-      <option value="change_detection">Spectral change study</option><option value="terrain_research">Terrain sensitivity and Moran I</option><option value="hydrology_research">Terrain and hydrology research</option><option value="natural_uncertainty">Terrain and drainage uncertainty</option><option value="network_review">Network topology review</option><option value="building_optimization">Adaptive building calibration</option>{parentRun&&preset==='building_holdout'&&<option value="building_holdout">Locked geographic holdout</option>}
+      <option value="change_detection">Spectral change study</option><option value="terrain_research">Terrain sensitivity and Moran I</option><option value="hydrology_research">Terrain and hydrology research</option><option value="natural_uncertainty">Terrain and drainage uncertainty</option><option value="optical_ecology">Calibrated optical ecology</option><option value="network_review">Network topology review</option><option value="building_optimization">Adaptive building calibration</option>{parentRun&&preset==='building_holdout'&&<option value="building_holdout">Locked geographic holdout</option>}
     </select></label>
     <p>{validArea?'Selected polygon will be frozen at planning.':'Select a polygon study area on the map.'}</p>
     </div><div className="research-input-page" hidden={inputTab!=='sources'}>
@@ -206,6 +209,10 @@ export default function ResearchAgentPanel(p:Props){
     {spectral&&<><label>Index<select value={index} onChange={e=>{setIndex(e.target.value as 'ndvi'|'ndwi');invalidate();}}><option value="ndvi">NDVI</option><option value="ndwi">NDWI</option></select></label>
       <label>First band<input type="number" min={1} max={64} value={first} onChange={e=>{setFirst(e.target.value);invalidate();}}/></label>
       <label>Second band<input type="number" min={1} max={64} value={second} onChange={e=>{setSecond(e.target.value);invalidate();}}/></label></>}
+    <label className="gis-check"><input type="checkbox" checked={opticalConfirmed} onChange={e=>{setOpticalConfirmed(e.target.checked);invalidate();}}/> Confirm calibrated reflectance and optical band roles (both dates if used)</label>
+    {opticalConfirmed&&<fieldset><legend>Optical ecology inputs</legend>{['blue','green','red','nir','swir1','swir2','rededge'].map(role=><label key={role}>{role.toUpperCase()} band<input type="number" min={1} max={64} value={opticalBands[role]??''} onChange={e=>{setOpticalBands(old=>({...old,[role]:e.target.value}));invalidate();}}/></label>)}
+      <label>QA band (optional)<input type="number" min={1} max={64} value={qaBand} onChange={e=>{setQaBand(e.target.value);setClearAttested(false);invalidate();}}/></label>
+      {qaBand?<label>QA scheme<select value={qaScheme} onChange={e=>{setQaScheme(e.target.value as typeof qaScheme);invalidate();}}><option value="binary">Binary clear mask</option><option value="sentinel_clear">Sentinel SCL clear</option><option value="landsat_clear">Landsat QA_PIXEL clear</option></select></label>:<label className="gis-check"><input type="checkbox" checked={clearAttested} onChange={e=>{setClearAttested(e.target.checked);invalidate();}}/> Attest imagery is already quality-screened (no independent cloud QA)</label>}</fieldset>}
     <label>Reference layer<select aria-label="Research reference layer ID" value={reference} onChange={e=>{setReference(e.target.value);setReferenceConfirmed(false);invalidate();}}><option value="">None</option>{p.layers.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
     {reference&&<label className="gis-check"><input type="checkbox" checked={referenceConfirmed} onChange={e=>{setReferenceConfirmed(e.target.checked);invalidate();}}/> Confirm intended reference completeness</label>}
     {preset==='building_holdout'&&<label className="gis-check"><input type="checkbox" checked={holdoutConfirmed} onChange={e=>{setHoldoutConfirmed(e.target.checked);invalidate();}}/> Confirm holdout imagery and references were not used in training or calibration</label>}

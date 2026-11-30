@@ -43,6 +43,7 @@ def _supplied(context):
         "area":context["area"],"image_id":assets.get("image",{}).get("id"),
         "after_image_id":assets.get("after_image",{}).get("id"),
         "dem_id":assets.get("dem",{}).get("id"),"dem_meters_confirmed":"dem" in assets,
+        "optical_config":context.get("optical_config"),
         "spectral_bands":context["spectral_bands"],"full_image_spectral_confirmed":bool(context["spectral_bands"]),
         "model_ids":[m["id"] for m in context["models"]],
         "reference_layer_id":(context.get("reference_layer") or {}).get("id"),
@@ -146,8 +147,8 @@ def prepare(project,parent_id,envelope,patch,snapshot=None):
         if fresh[key]!=old_context[key]:raise ValueError("Frozen revision input changed: "+key)
     for role,asset in fresh["assets"].items():
         if asset!=old_context["assets"].get(role):raise ValueError("Frozen raster changed: "+role)
-    for key in ("models","spectral_bands","reference_layer","network_layer","vector_sha256"):
-        if fresh[key] and fresh[key]!=old_context[key]:raise ValueError("Frozen revision input changed: "+key)
+    for key in ("models","spectral_bands","reference_layer","network_layer","vector_sha256","optical_config"):
+        if fresh.get(key) and fresh[key]!=old_context.get(key):raise ValueError("Frozen revision input changed: "+key)
     passes=0
     for step in patch.steps:
         if step.tool=="building_extraction":

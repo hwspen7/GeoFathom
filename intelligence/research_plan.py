@@ -19,6 +19,21 @@ class SpectralBands(Strict):
             raise ValueError("Spectral bands must be distinct.")
         return self
 
+class OpticalConfig(Strict):
+    bands: dict[Literal["blue","green","red","nir","swir1","swir2","rededge"],int]=Field(min_length=2,max_length=7)
+    reflectance_confirmed: bool
+    qa_band: int | None=Field(default=None,ge=1,le=64)
+    qa_scheme: Literal["sentinel_clear","landsat_clear","binary"] | None=None
+    clear_attested: bool=False
+    @model_validator(mode="after")
+    def approved(self):
+        values=list(self.bands.values())
+        if not self.reflectance_confirmed or any(not 1<=v<=64 for v in values) or len(set(values))!=len(values):
+            raise ValueError("Confirm physical reflectance and choose distinct band roles.")
+        if (self.qa_band is None)!=(self.qa_scheme is None) or self.qa_band in values or (self.qa_band is None and not self.clear_attested):
+            raise ValueError("Choose a separate QA band and scheme, or explicitly attest pre-screened clear imagery.")
+        return self
+
 class ResearchContext(Strict):
     area: dict | None = None
     feature_id: str | None = Field(default=None, max_length=100)
@@ -27,6 +42,7 @@ class ResearchContext(Strict):
     after_image_id: str | None = Field(default=None, max_length=100)
     dem_meters_confirmed: bool = False
     spectral_bands: SpectralBands | None = None
+    optical_config: OpticalConfig | None = None
     full_image_spectral_confirmed: bool = False
     model_ids: list[str] = Field(default_factory=list, max_length=4)
     reference_layer_id: str | None = Field(default=None,max_length=100)
@@ -136,7 +152,28 @@ class HydrologySensitivityArgs(DrainageArgs):
         if self.order_scheme!="strahler":raise ValueError("Channel hierarchy is not computed in routing sensitivity.")
         return self
 
+OpticalIndex=Literal["ndvi","evi","evi2","savi","msavi2","osavi","gndvi","ndwi","mndwi","ndmi","nbr","nbr2","bsi","ndsi","ndre"]
+class OpticalProfileArgs(Strict):
+    index: OpticalIndex="ndvi"
+    threshold: float=Field(default=.3,ge=-10,le=10)
+    soil_l: float=Field(default=.5,ge=0,le=1)
+    @model_validator(mode="after")
+    def active_soil(self):
+        if self.index!="savi" and self.soil_l!=.5:raise ValueError("Soil L applies only to SAVI.")
+        return self
+
+class OpticalChangeArgs(Strict):
+    index: OpticalIndex="ndvi"
+    change_threshold: float=Field(default=.1,gt=0,le=10)
+    soil_l: float=Field(default=.5,ge=0,le=1)
+    @model_validator(mode="after")
+    def active_soil(self):
+        if self.index!="savi" and self.soil_l!=.5:raise ValueError("Soil L applies only to SAVI.")
+        return self
+
 TOOLS = {
+    "optical_profile": (OpticalProfileArgs,"Native AOI calibrated optical index distribution and above-threshold area for vegetation, water, moisture, snow, bare soil and burn screening."),
+    "optical_change": (OpticalChangeArgs,"Paired calibrated optical index change on exactly aligned native grids with common quality support."),
     "terrain_multiscale": (MultiscaleArgs, "Compare native TRI and TPI at multiple neighborhood radii using identical valid centers."),
     "terrain_uncertainty": (TerrainUncertaintyArgs, "Seeded Gaussian DEM error propagation to AOI mean slope: independent, common-offset or spatially correlated."),
     "hydrology_sensitivity": (HydrologySensitivityArgs, "Compare D8, D-infinity and MFD on identical conditioned support; log-accumulation difference and threshold mask IoU."),
@@ -163,6 +200,8 @@ TOOLS = {
 
 # Only verified, tool-specific numerical metrics can control a branch.
 GATE_METRICS={
+    "optical_profile":{"index_mean","index_sd","selected_fraction","selected_area_m2","valid_fraction"},
+    "optical_change":{"mean_change","mean_absolute_change","gain_pixels","loss_pixels","valid_fraction"},
     "terrain_multiscale":{"common_pixels","tri_scale_difference_m"},
     "terrain_uncertainty":{"slope_sd_deg","slope_low_deg","slope_high_deg","mean_mc_standard_error_deg"},
     "hydrology_sensitivity":{"maximum_log1p_difference","minimum_threshold_iou"},
@@ -198,7 +237,7 @@ class Step(Strict):
                   "building_statistics", "spatial_statistics", "building_terrain", "building_reference_validation",
                   "terrain_sensitivity","terrain_autocorrelation","network_topology","building_sensitivity",
                   "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
-                  "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity"]
+                  "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","optical_profile","optical_change"]
     depends_on: list[str] = Field(default_factory=list, max_length=24)
     params: dict = Field(default_factory=dict)
     when: Condition | None = None
@@ -384,7 +423,7 @@ def freeze_context(project_id, supplied, plan):
         raise ValueError("Antimeridian-spanning AOI is unsupported.")
     used = {s.tool for s in plan.steps}
     needed = {}
-    if used & {"building_extraction","spectral_index","spectral_change"}:
+    if used & {"building_extraction","spectral_index","spectral_change","optical_profile","optical_change"}:
         needed["image"] = supplied.image_id
     if used & {"terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation",
                "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
@@ -392,7 +431,7 @@ def freeze_context(project_id, supplied, plan):
         if not supplied.dem_meters_confirmed:
             raise ValueError("Explicitly confirm DEM elevations in meters.")
         needed["dem"] = supplied.dem_id
-    if "spectral_change" in used:
+    if used & {"spectral_change","optical_change"}:
         needed["after_image"] = supplied.after_image_id
     assets = {}
     for role, uid in needed.items():
@@ -417,6 +456,19 @@ def freeze_context(project_id, supplied, plan):
             if role in assets and max(supplied.spectral_bands.first_band,
                                      supplied.spectral_bands.second_band)>assets[role]["bands"]:
                 raise ValueError("Spectral bands exceed the selected image.")
+    if used & {"optical_profile","optical_change"}:
+        from .research_optical import ROLES
+        cfg=supplied.optical_config
+        if cfg is None:raise ValueError("Confirm calibrated optical band roles and QA policy.")
+        for step in plan.steps:
+            if step.tool in ("optical_profile","optical_change"):
+                if set(ROLES[step.params["index"]])-set(cfg.bands):
+                    raise ValueError("Missing approved optical band roles for "+step.params["index"])
+                for role in ("image","after_image") if step.tool=="optical_change" else ("image",):
+                    if max([*cfg.bands.values(),cfg.qa_band or 0])>assets[role]["bands"]:
+                        raise ValueError("Optical band mapping exceeds selected image.")
+                    if not assets[role]["covers_aoi"]:
+                        raise ValueError("Optical research requires imagery covering the full AOI.")
     network_layer=None
     if "network_topology" in used:
         if not supplied.network_layer_id or not supplied.network_topology_confirmed:
@@ -485,6 +537,7 @@ def freeze_context(project_id, supplied, plan):
             "software":research_software(),
             "area_m2":measured["area_m2"], "assets":assets,"models":models,
             "spectral_bands":supplied.spectral_bands.model_dump() if supplied.spectral_bands else None,
+            **({"optical_config":supplied.optical_config.model_dump()} if supplied.optical_config else {}),
             "max_pixels":supplied.max_pixels,"memory_mb":supplied.memory_mb,
             "reference_layer":reference_layer,"network_layer":network_layer,
             "vector_sha256":vector_fingerprint(project_id) if used & {"spatial_select","topology_qa","building_reference_validation","network_topology"} else None}
@@ -541,6 +594,13 @@ def preset(name):
             {"id":"sensitivity","tool":"terrain_sensitivity"},
             {"id":"moran","tool":"terrain_autocorrelation","depends_on":["terrain"],
              "when":{"source_step":"terrain","metric":"valid_pixels","operator":"ge","threshold":3.}}]),
+        "optical_ecology": ("Calibrated optical ecology screening", [
+            {"id":"vegetation","tool":"optical_profile","params":{"index":"ndvi"}},
+            {"id":"enhanced","tool":"optical_profile","params":{"index":"evi2"}},
+            {"id":"moisture","tool":"optical_profile","params":{"index":"ndmi"}},
+            {"id":"water","tool":"optical_profile","params":{"index":"mndwi","threshold":0.}},
+            {"id":"burn","tool":"optical_profile","params":{"index":"nbr"}},
+            {"id":"soil","tool":"optical_profile","params":{"index":"bsi"}}]),
         "natural_uncertainty": ("Natural terrain and drainage sensitivity", [
             {"id":"scales","tool":"terrain_multiscale"},
             {"id":"offset","tool":"terrain_uncertainty","params":{"error_model":"common_offset"}},
