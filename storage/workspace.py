@@ -81,12 +81,31 @@ def _layer(conn, project_id, layer_id):
     return dict(row)
 
 
+def _begin_workspace_snapshot(c,project_id):
+    """Read an existing workspace without acquiring the global writer lock.
+
+    The legacy default layer is initialized only on the slow path. End the
+    read transaction before acquiring a write lock: upgrading an old WAL
+    snapshot can otherwise fail immediately with SQLITE_BUSY_SNAPSHOT.
+    """
+    from .cartography import _ensure_table
+    _schema(c)
+    _ensure_table(c)
+    c.execute("BEGIN")
+    _required_project(c,project_id)
+    row=c.execute("SELECT id FROM geo_layers WHERE project_id=? ORDER BY created_at,id LIMIT 1",
+                  (project_id,)).fetchone()
+    if row:
+        return row["id"]
+    c.rollback()
+    c.execute("BEGIN IMMEDIATE")
+    _required_project(c,project_id)
+    return _default(c,project_id)
+
+
 def layers(project_id):
     with _connect() as c:
-        _schema(c)
-        c.execute("BEGIN IMMEDIATE")
-        _required_project(c, project_id)
-        _default(c, project_id)
+        _begin_workspace_snapshot(c,project_id)
         from .cartography import read_style_in_connection
         return [
             {**dict(row),**read_style_in_connection(c,row["id"])}
@@ -173,13 +192,10 @@ def workspace(project_id):
     # Use one coherent transaction for geometry, layer definitions, styling,
     # counts, and optimistic revision numbers. A concurrent writer cannot
     # pair an old geometry with a newer revision. Initialize legacy default
-    # layers in the same transaction, then measure outside the write lock.
+    # layers only when absent, then measure outside the snapshot transaction.
     from .cartography import read_style_in_connection
     with _connect() as c:
-        _schema(c)
-        c.execute("BEGIN IMMEDIATE")
-        _required_project(c, project_id)
-        default_id=_default(c,project_id)
+        default_id=_begin_workspace_snapshot(c,project_id)
         all_layers=[
             {**dict(row),**read_style_in_connection(c,row["id"])}
             for row in c.execute(

@@ -235,3 +235,36 @@ def test_large_atomic_feature_batch_over_100_is_not_silently_truncated():
     assert result.status_code==201,result.text
     assert result.json()["created"]==130
     assert client.get(root+"/workspace").json()["total"]==131
+
+
+def test_workspace_snapshot_remains_readable_during_uncommitted_writer():
+    from storage.database import _connect
+    from storage.workspace import workspace,layers
+    root,fid=setup()
+    pid=root.rsplit("/",1)[-1]
+    baseline=workspace(pid)
+    with _connect() as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("UPDATE features SET name=? WHERE id=?",("Uncommitted name",fid))
+        # WAL readers must see the committed snapshot, even while another
+        # connection holds the writer lock. No timeout increase or retry.
+        for _ in range(3):
+            observed=workspace(pid)
+            assert observed==baseline
+            assert layers(pid)==baseline["layers"]
+    assert workspace(pid)["features"][0]["name"]=="Uncommitted name"
+
+
+def test_concurrent_first_workspace_reads_create_one_default_layer():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from storage.workspace import workspace
+    pid=client.post("/projects",json={"name":"Concurrent lazy initialization"}).json()["id"]
+    barrier=Barrier(8)
+    def read(_):
+        barrier.wait(timeout=10)
+        return workspace(pid)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        snapshots=list(pool.map(read,range(8)))
+    assert all(len(s["layers"])==1 and s["total"]==0 for s in snapshots)
+    assert len({s["layers"][0]["id"] for s in snapshots})==1
