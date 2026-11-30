@@ -1646,3 +1646,25 @@ export function reviewResearchCampaign(projectId:string,token:string,runId:strin
 export function approveResearchCampaign(projectId:string,token:string,runId:string,hash:string):Promise<ResearchRun>{
  return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/campaign/approve',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({plan_sha256:hash})});
 }
+
+export type ResearchAcquisitionRole=ResearchOpticalRole|'scl';
+export interface ResearchSceneCandidate {id:string;acquisition_day_utc:string;bbox_overlap_fraction:number;reported_cloud_percent:number}
+export interface ResearchAcquisitionManifest {item:string;role:ResearchAcquisitionRole;acquired_at:string;href:string;catalog_calibration:{scale:number;offset:number}|null;manifest_sha256:string;qualification:string}
+export function discoverResearchScenes(projectId:string,token:string,body:{bbox:number[];start_date:string;end_date:string}):Promise<{candidates:ResearchSceneCandidate[];status:string}>{
+ return request(researchPath(projectId)+'/data/discover',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({...body,collection:'sentinel-2-l2a',min_bbox_overlap:.95,max_cloud_percent:20,limit:12})});
+}
+export function resolveResearchAcquisition(projectId:string,token:string,item:string,role:ResearchAcquisitionRole):Promise<ResearchAcquisitionManifest>{
+ return request(researchPath(projectId)+'/data/acquisition/resolve',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({item,role})});
+}
+export function downloadResearchAcquisition(projectId:string,token:string,m:ResearchAcquisitionManifest):Promise<{asset:RasterAsset;research_approval:false;acquisition:ResearchAcquisitionManifest&{source_sha256:string;bytes:number}}>{
+ return request(researchPath(projectId)+'/data/acquisition/download',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({item:m.item,role:m.role,manifest_sha256:m.manifest_sha256,confirm_download:true})});
+}
+export interface ResearchAssemblyBand extends ResearchOpticalStackBand {encoding:'metadata'|'explicit';scale:number;offset:number}
+export interface ResearchAssemblyRequest {
+ template_id:string;template_sha256:string;bbox:number[];bindings:Partial<Record<ResearchOpticalRole,ResearchAssemblyBand>>;
+ qa:ResearchOpticalStackBand&{scheme:'binary'|'sentinel_clear'};acquisition_date:string;minimum_valid_fraction:number;confirm_same_acquisition_and_calibration:true;
+}
+export interface ResearchAssemblyResult {asset:RasterAsset;research_approval:false;assembly:{band_roles:Record<string,number>;qa_band:number;shape:number[];common_valid_fraction:number;common_valid_pixels:number;common_mask_sha256:string;output_sha256:string;qualification:string}}
+export function assembleResearchOptical(projectId:string,token:string,body:ResearchAssemblyRequest):Promise<ResearchAssemblyResult>{
+ return request(researchPath(projectId)+'/data/assemble',{method:'POST',headers:researchHeaders(token),body:JSON.stringify(body)});
+}
