@@ -484,7 +484,7 @@ export default function GeoAIAnalysisPanel(p:Props){
         {message&&<p className="project-info">{message}</p>}
         {error&&<p className="discovery-error">{error}</p>}
         {buildingMode&&<LocalBuildingPanel key={String(p.projectId)+':'+String(p.image?.id)}
-          projectId={p.projectId} image={p.image} token={token} onPreview={p.onPreview} onSaved={p.onSaved}/>}
+          projectId={p.projectId} image={p.image} onPreview={p.onPreview} onSaved={p.onSaved}/>}
         {buildingMode&&<><button aria-expanded={researchOpen} onClick={()=>setResearchOpen(old=>!old)}>Model training and validation</button>
           {researchOpen&&<BuildingResearchPanel projectId={p.projectId} token={token} models={visibleModels}
             onInstalled={()=>{void getVisionModels().then(setModels).catch(cause=>setError(String(cause.message??cause)));}}/>}</>}

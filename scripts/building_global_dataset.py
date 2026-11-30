@@ -23,8 +23,7 @@ def main():
     else:
         path=a.dataset
     ds=load_dataset(path)
-    from vision.building_domain_recovery import domain_coverage
-    print(json.dumps({"coverage":domain_coverage(ds),"dataset":str(path),"fingerprint":ds["fingerprint"],"counts":ds["counts"],
+    print(json.dumps({"dataset":str(path),"fingerprint":ds["fingerprint"],"counts":ds["counts"],
                       "regions":ds["regions"],"instance_chips":sum("instances" in r["paths"] for r in ds["samples"]),
                       "qualified":False},indent=2))
 if __name__=="__main__":

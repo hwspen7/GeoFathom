@@ -967,7 +967,7 @@ export function getVisionModels():Promise<VisionModels>{
 
 export type GISJobKind='topology_qa'|'spatial_select'|'export_geojson'|
   'postgis_sync'|'rebuild_index'|'spectral_index'|'spectral_change'|
-  'semantic_segmentation'|'building_extraction'|'building_unified'|'building_train'|'building_compare'|'stac_ndvi'|'vector_import'|'vector_export'|'remote_windowed'|'remote_cube'|'remote_model_train'|'remote_model_predict'|'remote_model_evaluate'|'remote_experiment';
+  'semantic_segmentation'|'building_extraction'|'building_train'|'building_compare'|'stac_ndvi'|'vector_import'|'vector_export'|'remote_windowed'|'remote_cube'|'remote_model_train'|'remote_model_predict'|'remote_model_evaluate'|'remote_experiment';
 export interface GISJob {
   id:string;project_id:string;kind:GISJobKind;
   status:'queued'|'running'|'completed'|'failed'|'cancelled'|'interrupted';
@@ -995,12 +995,6 @@ export function queueGISJob(projectId:string,kind:GISJobKind,
 export function cancelGISJob(projectId:string,id:string):Promise<GISJob>{
   return request('/projects/'+encodeURIComponent(projectId)+'/jobs/'+
     encodeURIComponent(id)+'/cancel',{method:'POST'});
-}
-export async function readBuildingArtifact(projectId:string,id:string,asset:string):Promise<File>{
-  const response=await rawRequest('/projects/'+encodeURIComponent(projectId)+
-    '/jobs/'+encodeURIComponent(id)+'/download?asset='+encodeURIComponent(asset));
-  if(!response.ok)throw new Error('Building output is unavailable or has changed.');
-  return new File([await response.blob()],asset);
 }
 export async function downloadBuildingArtifact(projectId:string,id:string,asset:string):Promise<void>{
   const response=await rawRequest('/projects/'+encodeURIComponent(projectId)+

@@ -23,7 +23,7 @@ from .leases import (PROCESS_ID,LEASE_SECONDS,ensure_lease_schema,
     recover_expired,claim,heartbeat,is_owner,release_slot)
 
 KINDS={"vector_import","vector_export","topology_qa","spatial_select","export_geojson","postgis_sync",
-       "rebuild_index","spectral_index","spectral_change","semantic_segmentation","building_extraction","building_unified","building_train","building_compare",
+       "rebuild_index","spectral_index","spectral_change","semantic_segmentation","building_extraction","building_train","building_compare",
        "stac_ndvi","remote_windowed","remote_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment"}
 _POOL=ThreadPoolExecutor(max_workers=2,thread_name_prefix="geofathom-gis")
 _LOCK=Lock()
@@ -145,9 +145,6 @@ def queue_job(project_id,kind,payload,reproduction=None):
     if not isinstance(payload,dict):raise StorageError("Job payload must be a JSON object.")
     if kind=="stac_ndvi":
         payload={**payload,"full_resolution":True}
-    if kind=="building_unified":
-        from vision.building_unified_managed import validate
-        payload=validate(payload)
     if kind=="building_extraction":
         from vision.buildings import validate
         payload=validate(payload).model_dump(mode="json")
@@ -271,15 +268,6 @@ def _execute(kind,project_id,payload):
     if kind in {"building_train","building_compare"}:
         from vision.building_research_store import run_managed
         return run_managed(kind,payload,_ACTIVE_JOB.get(),_progress,check_cancelled)
-    if kind=="building_unified":
-        from storage.snapshots import analysis_snapshot
-        from imagery.store import image_file
-        from vision.buildings import artifact_directory
-        from vision.building_unified_managed import execute
-        with analysis_snapshot(kind,payload) as provenance:
-            outcome=execute(image_file(payload["image_id"]),payload,artifact_directory(_ACTIVE_JOB.get()),_progress,check_cancelled)
-            outcome["provenance"]=provenance
-            return outcome
     if kind=="building_extraction":
         # Keep building artifacts local while sharing the immutable input capture contract.
         from storage.snapshots import analysis_snapshot
@@ -577,7 +565,7 @@ def _worker(uid,path):
                         shutil.rmtree(target,ignore_errors=True)
                         for directory in target.parent.glob('.'+uid+'-*'):
                             shutil.rmtree(directory,ignore_errors=True)
-                    if row and row['kind'] in {'building_extraction','building_unified'} and row['status']!='completed':
+                    if row and row['kind']=='building_extraction' and row['status']!='completed':
                         import shutil
                         from vision.buildings import artifact_directory
                         target=artifact_directory(uid)

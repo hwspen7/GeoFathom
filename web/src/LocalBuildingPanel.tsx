@@ -1,23 +1,14 @@
-import {useEffect,useState} from 'react';
+import {useState} from 'react';
 import EnglishFileInput from './EnglishFileInput';
-import {saveFeatureBatch,queueGISJob,getGISJob,cancelGISJob,readBuildingArtifact,downloadBuildingArtifact,type GISJob,type RasterAsset} from './api';
+import {saveFeatureBatch,type RasterAsset} from './api';
 import ScientificFigureStudio from './ScientificFigureStudio';
 import {readLocalBuilding,type LocalBuilding} from './localBuildingArtifacts';
 
-export default function LocalBuildingPanel(p:{projectId:string|null;image:RasterAsset|null;onPreview:(g:GeoJSON.Geometry[])=>void;onSaved:()=>void;token?:string}){
+export default function LocalBuildingPanel(p:{projectId:string|null;image:RasterAsset|null;onPreview:(g:GeoJSON.Geometry[])=>void;onSaved:()=>void}){
   const [manifest,setManifest]=useState<File|null>(null),[geo,setGeo]=useState<File|null>(null);
   const [result,setResult]=useState<LocalBuilding|null>(null),[page,setPage]=useState(0);
   const [saved,setSaved]=useState<number[]>([]),[busy,setBusy]=useState(false),[figures,setFigures]=useState(false);
   const [error,setError]=useState(''),[message,setMessage]=useState('');
-  const [job,setJob]=useState<GISJob|null>(null);
-  useEffect(()=>{
-    if(!p.projectId||!job||!['queued','running'].includes(job.status))return;
-    let active=true;
-    const timer=window.setInterval(()=>{
-      void getGISJob(p.projectId!,job.id).then(value=>{if(active)setJob(value);}).catch(e=>{if(active)setError(String(e));});
-    },1500);
-    return ()=>{active=false;window.clearInterval(timer);};
-  },[p.projectId,job?.id,job?.status]);
   const [objective,setObjective]=useState<'coverage'|'footprints'|'comparison'>('footprints');
   const mode={coverage:'Fast',footprints:'Precision',comparison:'Research'}[objective];
   const pages=Math.max(1,Math.ceil((result?.features.length||0)/100));
@@ -40,22 +31,7 @@ export default function LocalBuildingPanel(p:{projectId:string|null;image:Raster
         <option value="coverage">Coverage</option><option value="footprints">Footprints</option><option value="comparison">Comparison</option>
       </select></label>
       <div className="raster-details">Recommended workflow: {mode}</div>
-      <p className="project-hint">Fast uses UniBuild, Precision uses Pix2Poly, and Research compares local model outputs. Unified local manifests support the combined native recovery workflow, including disk-streamed scenes. Run the documented isolated local CLI; this panel can start an operator-reviewed local run or import results; it never accepts model code or weights. Recommendation is task-based, not a calibrated accuracy prediction.</p>
-      <button disabled={busy||!p.projectId||!p.image?.sha256||!!job&&['queued','running'].includes(job.status)}
-        onClick={()=>void work(async()=>{reset();setJob(await queueGISJob(p.projectId!,'building_unified',{image_id:p.image!.id},p.token||''));})}>
-        Run unified building extraction</button>
-      <p className="project-hint">Requires an operator-reviewed local model profile. No model installation or automatic training.</p>
-      {job&&<div className="raster-details">Unified run: {job.status} · {job.progress}% {job.error||''}
-        {['queued','running'].includes(job.status)&&<button disabled={busy} onClick={()=>void work(async()=>setJob(await cancelGISJob(p.projectId!,job.id)))}>Cancel unified run</button>}
-        {job.status==='completed'&&<>
-          <button disabled={busy||!p.image?.sha256} onClick={()=>void work(async()=>{
-            const [m,g]=await Promise.all([readBuildingArtifact(p.projectId!,job.id,'manifest.json'),readBuildingArtifact(p.projectId!,job.id,'footprints.geojson')]);
-            reset();setResult(await readLocalBuilding(m,g,p.image!.sha256!));
-          })}>Preview unified result</button>
-          {['manifest.json','footprints.geojson','instances.tif','mask.tif','building_geometry.csv'].map(asset=>
-            <button key={asset} disabled={busy} onClick={()=>void work(()=>downloadBuildingArtifact(p.projectId!,job.id,asset))}>Download {asset}</button>)}
-        </>}
-      </div>}
+      <p className="project-hint">Fast uses UniBuild, Precision uses Pix2Poly, and Research compares local model outputs. Run the documented isolated local CLI; this panel imports results, not model code or weights. Recommendation is task-based, not a calibrated accuracy prediction.</p>
       <label>Run manifest<EnglishFileInput aria-label="Local building manifest" accept=".json" disabled={busy}
         onChange={e=>{reset();setManifest(e.currentTarget.files?.[0]||null);}}/></label>
       <label>Footprints<EnglishFileInput aria-label="Local building footprints" accept=".geojson,.json" disabled={busy}
