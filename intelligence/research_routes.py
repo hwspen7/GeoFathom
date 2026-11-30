@@ -172,6 +172,90 @@ def align_data(project_id:str,body:AlignmentRequest,request:Request,
         raise _fail(error) from error
 
 
+class OpticalStackBand(Strict):
+    image_id: str = Field(min_length=36,max_length=36)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    band: int = Field(default=1,ge=1,le=64)
+
+
+class OpticalStackRequest(Strict):
+    bands: dict[Literal["blue","green","red","nir","swir1","swir2","rededge"],OpticalStackBand] = Field(min_length=2,max_length=7)
+    quality: OpticalStackBand
+    quality_scheme: Literal["binary","sentinel_clear","landsat_clear"]
+    acquisition_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    minimum_valid_fraction: float = Field(default=.95,gt=0,le=1)
+    confirm_reflectance: bool
+    confirm_same_acquisition: bool
+
+
+from threading import BoundedSemaphore as _StackSemaphore
+_STACK_SLOT=_StackSemaphore(1)
+
+
+@router.post("/data/optical-stack",status_code=201)
+def build_optical_stack(project_id:str,body:OpticalStackRequest,request:Request,
+                        token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    """Assemble approved local bands without resampling reflectance or authorizing research."""
+    _operator(request,token)
+    import shutil
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import rasterio
+    from pyproj.exceptions import ProjError
+    from imagery.harmonize import _grid,MAX_BYTES
+    from imagery.research_optical_stack import assemble,MAX_TOTAL_BYTES
+    from imagery.store import image_file,imagery_dir,store_upload
+    from storage.snapshots import copy_verified
+    from storage.database import get_project
+    from terrain.projection import grid_scale_error_percent
+    if not _STACK_SLOT.acquire(blocking=False):
+        raise HTTPException(status_code=409,detail="Another optical stack is being assembled.")
+    try:
+        get_project(project_id)
+        if not body.confirm_reflectance or not body.confirm_same_acquisition:
+            raise ValueError("Explicitly confirm reflectance calibration and same-acquisition semantics.")
+        bindings=[*body.bands.values(),body.quality]
+        identities={}
+        for band in bindings:
+            if band.image_id in identities and identities[band.image_id]!=band.sha256:
+                raise ValueError("Conflicting source hash approvals.")
+            identities[band.image_id]=band.sha256
+        if len({(b.image_id,b.band) for b in bindings})!=len(bindings):
+            raise ValueError("Choose distinct source bands for every role and quality.")
+        paths={uid:image_file(uid) for uid in identities}
+        sizes=[path.stat().st_size for path in paths.values()]
+        if any(not 0<n<=MAX_BYTES for n in sizes) or sum(sizes)>MAX_TOTAL_BYTES:
+            raise ValueError("Optical stack source bytes exceed the bounded snapshot budget.")
+        for path in paths.values():
+            with rasterio.open(path) as ds:
+                _grid(ds,True)
+                grid_scale_error_percent(ds)
+        root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
+        if shutil.disk_usage(root).free<sum(sizes)+MAX_BYTES+16*1024**2:
+            raise ValueError("Insufficient optical stack snapshot disk space.")
+        with TemporaryDirectory(prefix=".optical-stack-",dir=root) as folder:
+            base=Path(folder);snapshots={}
+            for uid,path in paths.items():
+                target=base/(uid+".tif")
+                if copy_verified(path,target)!=identities[uid]:
+                    raise ValueError("Approved optical source bytes changed.")
+                snapshots[uid]=target
+            derived=base/"stack.tif"
+            receipt=assemble({role:(snapshots[b.image_id],b.band) for role,b in body.bands.items()},
+                             (snapshots[body.quality.image_id],body.quality.band),derived,
+                             scheme=body.quality_scheme,acquisition_date=body.acquisition_date,
+                             minimum_valid_fraction=body.minimum_valid_fraction)
+            for role,band in body.bands.items():receipt["sources"][role]["image_id"]=band.image_id
+            receipt["quality"]["image_id"]=body.quality.image_id
+            asset=store_upload(derived,"optical-stack-"+body.acquisition_date+".tif",
+                               provenance=json.dumps(receipt,sort_keys=True,allow_nan=False))
+            return {"asset":asset,"stack":receipt,"research_approval":False}
+    except (StorageError,ValueError,TypeError,KeyError,OSError,RuntimeError,OverflowError,ProjError,rasterio.errors.RasterioError) as error:
+        raise _fail(error) from error
+    finally:
+        _STACK_SLOT.release()
+
+
 class ApproveRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)
     plan: Plan
