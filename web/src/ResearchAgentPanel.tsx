@@ -5,6 +5,8 @@ import GuidedParameters,{numericOptions,validOptions} from './GuidedParameters';
 import CopilotAssessmentView from './CopilotAssessmentView';
 import ResearchAlignment from './ResearchAlignment';
 import ResearchDataAcquisition from './ResearchDataAcquisition';
+import ResearchTrustedSources from './ResearchTrustedSources';
+import ResearchFusionCube from './ResearchFusionCube';
 import ResearchNativeOpticalStack from './ResearchNativeOpticalStack';
 import ResearchCampaignView from './ResearchCampaignView';
 import {designResearch,assessResearchDesign,prepareResearchExperiment,prepareResearchFactorial,type ResearchFactorialFamily,type ResearchExperimentFamily,type ResearchDesign} from './api';
@@ -304,6 +306,8 @@ export default function ResearchAgentPanel(p:Props){
     </section>}
     <p>{validArea?'Selected polygon will be frozen at planning.':'Select a polygon study area on the map.'}</p>
     </div><div className="research-input-page" hidden={inputTab!=='sources'}>
+    <ResearchTrustedSources key={String(p.projectId)+':trusted:'+token} projectId={p.projectId} token={token} disabled={busy} assets={assets} clouds={clouds} onCloudCreated={cloud=>setClouds(old=>[...old.filter(c=>c.id!==cloud.id),cloud])} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>
+    <ResearchFusionCube key={String(p.projectId)+':fusion:'+token} projectId={p.projectId} token={token} assets={assets} disabled={busy} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>
     <ResearchDataAcquisition key={String(p.projectId)+':'+token} projectId={p.projectId} token={token} assets={assets} disabled={busy} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>
     <ResearchNativeOpticalStack key={String(p.projectId)+':'+token} projectId={p.projectId} token={token} assets={assets} disabled={busy} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>
     <ResearchAlignment key={String(p.projectId)+':'+token} projectId={p.projectId} token={token} assets={assets} disabled={busy} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>

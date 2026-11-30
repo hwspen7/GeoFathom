@@ -575,3 +575,12 @@ Unit tests use actual GeoTIFF fixtures and simulated HTTP transport;
 the API integration case carries the downloaded bytes through assembly
 and real NDVI evaluation. A live public-source smoke test and independently
 validated scenes remain required for production qualification.
+
+## Temporal cube and trusted multi-source acquisition
+
+The Sources panel now includes metric target creation, trusted Copernicus DSM,
+Sentinel-1 RTC and USGS COPC acquisition, classified LiDAR surface gridding and
+managed `fusion_cube` jobs. See [FUSION_ENGINE.md](FUSION_ENGINE.md) for exact
+physical semantics, resource budgets, live acquisition receipts and the
+independent-region validation command. This builds on the existing optical
+acquisition, harmonization and remote sensing science modules.

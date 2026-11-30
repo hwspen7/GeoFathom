@@ -29,11 +29,23 @@ REQUIRED={
  "native_optical_stack":["test_optical_stack_calibration_and_nested_qa","test_optical_stack_same_asset_and_common_nodata","test_optical_stack_rejects_invalid_inputs","test_optical_stack_quality_scheme_parity","test_research_native_optical_stack_api_and_ndvi"],
  "public_acquisition_and_assembly":["test_acquisition_rejects_unapproved_asset_url","test_acquisition_stream_fails_closed","test_acquisition_rejects_invalid_item","test_acquisition_rejects_bad_metadata","test_acquisition_invalid_file_cleanup","test_acquisition_real_tiff_bytes_and_manifest","test_acquisition_rejects_manifest_drift_without_output","test_assembly_rejects_invalid_policy_or_input","test_assembly_invalid_scl_code","test_assembly_multiresolution_calibration_common_mask","test_assembly_never_overwrites_input_or_output"],
  "public_acquisition_and_assembly":["test_acquisition_real_tiff_bytes_and_manifest","test_acquisition_rejects_unapproved_asset_url","test_acquisition_rejects_invalid_item","test_acquisition_rejects_bad_metadata","test_acquisition_stream_fails_closed","test_acquisition_rejects_manifest_drift_without_output","test_acquisition_invalid_file_cleanup","test_assembly_multiresolution_calibration_common_mask","test_assembly_rejects_invalid_policy_or_input","test_assembly_never_overwrites_input_or_output","test_assembly_invalid_scl_code","test_research_public_acquisition_assembly_and_ndvi"],
+ "fusion_engine":["test_jacobian_covariance_matches_finite_difference_and_monte_carlo","test_temporal_gls_matches_dense_independent_matrix_oracle_with_missingness","test_multimodal_streaming_parallel_parity_and_joint_qa","test_rejects_incompatible_semantics_before_output","test_hash_drift_cancellation_disk_memory_and_atomic_output","test_managed_job_snapshot_download_reuse_and_permissions"],
+ "trusted_multisource":["test_metadata_preserves_physics_intervals_and_identity","test_metadata_rejects_untrusted_or_ambiguous_assets","test_download_verifies_bytes_and_strips_transient_access_token","test_transfer_failure_has_no_partial_or_approved_output","test_discovery_is_bounded_rejects_nonoverlap_and_validates_before_io","test_project_api_auth_and_durable_acquisition_receipt","test_legacy_rtc_catalog_without_optional_product_property_is_still_bound_to_scene","test_classified_streaming_grid_retains_observed_support_and_noise_exclusion","test_cloud_grid_failures_preserve_inputs_and_clean_staging","test_project_cloud_to_raster_api_has_project_and_hash_isolation","test_bounded_metric_target_from_wgs84_envelope","test_invalid_or_unbounded_target_fails_before_creation"],
+ "independent_holdout_protocol":["test_blocked_holdout_statistics_and_strict_geographic_acceptance","test_fail_closed_on_missing_or_nonindependent_holdouts"],
  "verified_delivery":["test_native_preview_support_and_verified_evidence_endpoint","test_copilot_assessment_distinguishes_execution_from_accuracy"],
 }
 # Exact collected cardinalities for bounded adversarial protocol suites.
 # A single passing parameterization must not satisfy an entire required family.
 REQUIRED_CASE_COUNTS={
+    "test_jacobian_covariance_matches_finite_difference_and_monte_carlo":4,
+    "test_rejects_incompatible_semantics_before_output":14,
+    "test_managed_job_snapshot_download_reuse_and_permissions":2,
+    "test_metadata_preserves_physics_intervals_and_identity":3,
+    "test_metadata_rejects_untrusted_or_ambiguous_assets":15,
+    "test_transfer_failure_has_no_partial_or_approved_output":5,
+    "test_cloud_grid_failures_preserve_inputs_and_clean_staging":4,
+    "test_invalid_or_unbounded_target_fails_before_creation":4,
+    "test_fail_closed_on_missing_or_nonindependent_holdouts":8,
     "test_acquisition_rejects_unapproved_asset_url":11,
     "test_acquisition_rejects_invalid_item":6,
     "test_acquisition_rejects_bad_metadata":4,
@@ -68,6 +80,7 @@ REQUIRED_CASE_COUNTS={
 }
 
 BROWSER=[
+ "Temporal fusion cube uses real dated rasters, uncertainty, durable job and downloaded output",
  "Research Agent approves a real DAG and downloads verified project evidence",
  "Point cloud research uploads real XYZ data, executes local geometry and exports verified evidence",
  "Adaptive drainage workflow checks native scale, seals selected parameters and maps verified HAND evidence",

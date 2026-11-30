@@ -1,0 +1,149 @@
+"""Trusted source allowlists, malformed transfer cleanup and project API paths."""
+import copy
+from io import BytesIO
+import json
+from urllib.parse import urlsplit
+
+from fastapi.testclient import TestClient
+import httpx
+import numpy as np
+import pytest
+import rasterio
+from rasterio.transform import from_origin
+
+from imagery import trusted_sources as t
+
+DEM='Copernicus_DSM_COG_10_N39_00_W084_00_DEM'
+RADAR='S1A_IW_GRDH_1SDV_20250101T000000_20250101T000025_012345_ABCDEF_rtc'
+CLOUD='USGS_LPC_OH_Test_2020_A20_tile'
+
+
+def scene(collection):
+    item={'cop-dem-glo-30':DEM,'sentinel-1-rtc':RADAR,'3dep-lidar-copc':CLOUD}[collection]
+    props={'datetime':'2025-01-01T00:00:00Z'}
+    if collection=='cop-dem-glo-30':
+        assets={'data':{'href':'https://elevationeuwest.blob.core.windows.net/copernicus-dem/COP30_hh/'+DEM+'.tif'}}
+    elif collection=='sentinel-1-rtc':
+        product=RADAR[:-4]+'_1234'
+        prefix='https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/1/1/IW/DV/'+product+'/measurement/'
+        assets={r:{'href':prefix+'iw-'+r+'.rtc.tiff'} for r in ['vv','vh']}
+        props.update({'sat:relative_orbit':42,'sat:orbit_state':'ascending','s1:product_identifier':product})
+    else:
+        assets={'data':{'href':'https://usgslidareuwest.blob.core.windows.net/usgs-3dep-copc/usgs-copc/OH_Test/copc/'+CLOUD+'.copc.laz'}}
+        props={'datetime':None,'start_datetime':'2020-01-01T00:00:00Z','end_datetime':'2020-12-31T00:00:00Z','pc:count':8}
+    return {'id':item,'collection':collection,'type':'Feature','properties':props,'assets':assets,'bbox':[-84,39,-83,40]}
+
+
+@pytest.mark.parametrize('collection',list(t.SOURCES))
+def test_metadata_preserves_physics_intervals_and_identity(collection):
+    doc=scene(collection);role='vv' if collection=='sentinel-1-rtc' else 'data'
+    m=t.manifest(collection,doc['id'],role,doc)
+    assert len(m['manifest_sha256'])==64
+    if collection=='cop-dem-glo-30':
+        assert m['quantity']=='dsm' and m['vertical_datum']=='EGM2008'
+        assert m['time_semantics']=='composite_publication_date_not_survey_epoch'
+    if collection=='3dep-lidar-copc':assert m['datetime'] is None and m['start_datetime']!=m['end_datetime']
+
+
+@pytest.mark.parametrize('change',['host','http','credentials','query','fragment','port','traversal','escape','item','role','collection','naive','interval','orbit','product'])
+def test_metadata_rejects_untrusted_or_ambiguous_assets(change):
+    collection='sentinel-1-rtc';doc=scene(collection);url=doc['assets']['vv']['href']
+    if change=='host':url=url.replace('.net/','.net.evil/')
+    elif change=='http':url=url.replace('https:','http:')
+    elif change=='credentials':url=url.replace('https://','https://user@')
+    elif change=='query':url+='?sig=secret'
+    elif change=='fragment':url+='#x'
+    elif change=='port':url=url.replace('.net/','.net:443/')
+    elif change=='traversal':url=url.replace('/GRD/','/../')
+    elif change=='escape':url=url.replace('/GRD/','/%2e%2e/')
+    elif change=='item':doc['id']='other'
+    elif change=='role':url=url.replace('iw-vv','iw-vh')
+    elif change=='collection':doc['collection']='sentinel-1-grd'
+    elif change=='naive':doc['properties']['datetime']='2025-01-01'
+    elif change=='interval':doc['properties'].update(datetime=None,start_datetime='2025-01-02T00:00:00Z',end_datetime='2025-01-01T00:00:00Z')
+    elif change=='orbit':doc['properties']['sat:relative_orbit']=0
+    else:doc['properties']['s1:product_identifier']='other'
+    doc['assets']['vv']['href']=url
+    with pytest.raises(ValueError):t.manifest(collection,RADAR,'vv',doc)
+
+
+def raw_dem(tmp_path):
+    p=tmp_path/'raw.tif'
+    with rasterio.open(p,'w',driver='GTiff',width=16,height=16,count=1,dtype='float32',crs='EPSG:4326',transform=from_origin(-84,40,1/3600,1/3600)) as ds:
+        ds.write(np.full((16,16),120,np.float32),1)
+    return p.read_bytes()
+
+
+def transport(doc,raw,mode=None):
+    href=doc['assets']['data']['href']
+    def handler(request):
+        url=str(request.url)
+        if url.startswith(t.SIGN):
+            return httpx.Response(200,stream=httpx.ByteStream(json.dumps({'href':('https://localhost/x' if mode=='sign_origin' else href+'?sp=r&sig=transient')}).encode()))
+        if '/items/' in url:
+            changed=copy.deepcopy(doc)
+            if mode=='drift':changed['properties']['datetime']='2025-01-02T00:00:00Z'
+            return httpx.Response(200,stream=httpx.ByteStream(json.dumps(changed).encode()))
+        if mode=='redirect':return httpx.Response(302,headers={'location':'http://localhost/'})
+        if mode=='short':return httpx.Response(200,stream=httpx.ByteStream(raw),headers={'content-length':str(len(raw)+5)})
+        return httpx.Response(200,stream=httpx.ByteStream(raw))
+    return httpx.Client(transport=httpx.MockTransport(handler),follow_redirects=False)
+
+
+def test_download_verifies_bytes_and_strips_transient_access_token(tmp_path):
+    doc=scene('cop-dem-glo-30');approved=t.manifest('cop-dem-glo-30',DEM,'data',doc);raw=raw_dem(tmp_path)
+    out=tmp_path/'download.tif'
+    with transport(doc,raw) as client:receipt=t.download(client,approved,out,16)
+    assert out.read_bytes()==raw and receipt['bytes']==len(raw)
+    assert 'transient' not in json.dumps(receipt) and receipt['research_approval'] is False
+
+
+@pytest.mark.parametrize('mode',['sign_origin','drift','redirect','short','invalid_tiff'])
+def test_transfer_failure_has_no_partial_or_approved_output(tmp_path,mode):
+    doc=scene('cop-dem-glo-30');approved=t.manifest('cop-dem-glo-30',DEM,'data',doc)
+    out=tmp_path/'new.tif'
+    raw=b'bad' if mode=='invalid_tiff' else raw_dem(tmp_path)
+    with transport(doc,raw,mode) as client:
+        with pytest.raises((ValueError,rasterio.errors.RasterioError)):t.download(client,approved,out,16)
+    assert not out.exists()
+
+
+def test_discovery_is_bounded_rejects_nonoverlap_and_validates_before_io():
+    doc=scene('cop-dem-glo-30')
+    with httpx.Client(transport=httpx.MockTransport(lambda _:httpx.Response(200,stream=httpx.ByteStream(json.dumps({'features':[doc]}).encode())))) as client:
+        result=t.search(client,'cop-dem-glo-30',[-83.9,39.1,-83.8,39.2])
+        assert len(result['candidates'])==1 and not result['exhaustive']
+        assert len(t.search(client,'cop-dem-glo-30',[20,20,20.1,20.1])['rejected'])==1
+        with pytest.raises(ValueError):t.search(client,'cop-dem-glo-30',[-180,-90,180,90])
+        with pytest.raises(ValueError):t.search(client,'cop-dem-glo-30',[-84,39,-83,40],limit=100)
+
+
+def test_project_api_auth_and_durable_acquisition_receipt(tmp_path,monkeypatch):
+    from core.main import app
+    from imagery import trusted_routes
+    monkeypatch.setenv('GEOFATHOM_DATABASE_PATH',str(tmp_path/'test.sqlite'))
+    monkeypatch.setenv('GEOFATHOM_IMAGERY_DIR',str(tmp_path/'imagery'))
+    monkeypatch.setenv('GEOFATHOM_MODEL_ADMIN_TOKEN','trusted-test')
+    doc=scene('cop-dem-glo-30');raw=raw_dem(tmp_path)
+    monkeypatch.setattr(trusted_routes,'client',lambda:transport(doc,raw))
+    headers={'X-GeoFathom-Admin-Token':'trusted-test'}
+    body={'collection':'cop-dem-glo-30','item':DEM,'role':'data'}
+    with TestClient(app) as client:
+        p=client.post('/projects',json={'name':'Sources'}).json()['id'];url=f'/projects/{p}/research/data/sources'
+        assert client.post(url+'/resolve',json=body).status_code==403
+        response=client.post(url+'/resolve',json=body,headers=headers);assert response.status_code==200,response.text
+        payload={**body,'manifest_sha256':response.json()['manifest_sha256'],'confirm_download':True,'byte_budget_mb':16}
+        result=client.post(url+'/download',json=payload,headers=headers)
+        assert result.status_code==201,result.text
+        assert result.json()['asset_kind']=='raster' and result.json()['research_approval'] is False
+        uid=result.json()['asset']['id']
+        from imagery.store import describe
+        receipt=json.loads(describe(uid)['provenance']);assert receipt['quantity']=='dsm'
+        assert client.post('/projects/does-not-exist/research/data/sources/resolve',json=body,headers=headers).status_code==404
+
+
+def test_legacy_rtc_catalog_without_optional_product_property_is_still_bound_to_scene():
+    d=scene('sentinel-1-rtc');del d['properties']['s1:product_identifier']
+    assert t.manifest('sentinel-1-rtc',RADAR,'vv',d)['quantity']=='gamma0'
+    d['assets']['vv']['href']=d['assets']['vv']['href'].replace('ABCDEF_1234','ABCDEF_12XX')
+    with pytest.raises(ValueError):t.manifest('sentinel-1-rtc',RADAR,'vv',d)

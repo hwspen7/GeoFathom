@@ -65,3 +65,6 @@ scikit-learn==1.9.1
 scipy==1.17.0
 joblib==1.5.3
 threadpoolctl==3.6.0
+
+# Public acquisition supports configured HTTPS/SOCKS network gateways.
+socksio==1.0.0

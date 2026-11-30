@@ -34,9 +34,9 @@ export default function ResearchAlignment(p:Props){
      <option value="">Choose single-band raster</option>{assets.filter(a=>a.bands===1).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
    <label>Alignment template<select aria-label="Alignment template" disabled={pending} value={template} onChange={e=>{setTemplate(e.target.value);changed();}}>
      <option value="">Choose target grid</option>{assets.map(a=><option key={a.id} value={a.id}>{a.name} · {a.width} × {a.height}</option>)}</select></label>
-   <label>Raster semantics<select disabled={pending} value={kind} onChange={e=>{const next=e.target.value as typeof kind;setKind(next);if(next==='categorical')setMethod('nearest');changed();}}>
+   <label>Raster semantics<select aria-label="Raster semantics" disabled={pending} value={kind} onChange={e=>{const next=e.target.value as typeof kind;setKind(next);if(next==='categorical')setMethod('nearest');changed();}}>
      <option value="continuous">Continuous physical values</option><option value="categorical">Categorical class codes</option></select></label>
-   <label>Resampling<select disabled={pending} value={method} onChange={e=>{setMethod(e.target.value as typeof method);changed();}}>
+   <label>Resampling<select aria-label="Resampling" disabled={pending} value={method} onChange={e=>{setMethod(e.target.value as typeof method);changed();}}>
      <option value="nearest">Nearest neighbor</option>{kind==='continuous'&&<option value="bilinear">Strict bilinear</option>}</select></label>
    <label>Minimum valid template fraction<input type="number" min="0.01" max="1" step="0.01" disabled={pending} value={minimum} onChange={e=>{setMinimum(e.target.value);changed();}}/></label>
    <label className="gis-check"><input type="checkbox" checked={confirmed} disabled={pending} onChange={e=>setConfirmed(e.target.checked)}/> Approve this derived grid and resampling method</label>

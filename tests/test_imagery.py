@@ -312,3 +312,16 @@ def test_clipped_dem_preview_preserves_source_and_holes(tmp_path):
     assert image_file(asset["id"]).read_bytes() == original
     assert client.post(f"/imagery/{asset['id']}/preview/clip",
                        json={"geometry":{"type":"Point","coordinates":[0,0]}}).status_code == 422
+
+
+def test_upload_cross_volume_copy_is_verified_and_published_atomically(geotiff,monkeypatch):
+    import errno
+    from imagery.store import store_upload, image_file
+    original=os.replace
+    def cross_volume(source,target):
+        if Path(source)==geotiff:raise OSError(errno.EXDEV,'Cross-device link')
+        return original(source,target)
+    monkeypatch.setattr(os,'replace',cross_volume)
+    data=geotiff.read_bytes();item=store_upload(geotiff,'cross-volume.tif')
+    assert image_file(item['id']).read_bytes()==data and not geotiff.exists()
+    assert not list(image_file(item['id']).parent.glob('.ingest-*'))

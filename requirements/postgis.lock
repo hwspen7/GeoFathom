@@ -55,3 +55,6 @@ uvicorn==0.54.0
 uvloop==0.23.0
 watchfiles==1.3.0
 websockets==17.4
+
+# Public acquisition supports configured HTTPS/SOCKS network gateways.
+socksio==1.0.0

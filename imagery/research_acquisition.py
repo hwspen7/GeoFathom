@@ -132,4 +132,4 @@ def download(client,approved,output):
 
 
 def client():
-    return httpx.Client(timeout=httpx.Timeout(30.,connect=10.),follow_redirects=False,trust_env=False)
+    return httpx.Client(timeout=httpx.Timeout(30.,connect=10.),follow_redirects=False,trust_env=True)

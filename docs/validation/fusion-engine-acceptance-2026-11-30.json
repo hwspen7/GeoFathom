@@ -1,0 +1,104 @@
+{
+  "date": "2026-11-30",
+  "scope": "Controlled engineering acceptance. Live LLM and independent regional accuracy not established.",
+  "passed": true,
+  "engineering_acceptance_totals": {
+    "python": {
+      "passed": 635,
+      "failed": 0,
+      "skipped": 0,
+      "case_seconds": 58.176
+    },
+    "browser": {
+      "passed": 7,
+      "failed": 0,
+      "skipped": 0,
+      "case_seconds": 70.291
+    }
+  },
+  "domain_status": {
+    "terrain_and_hydrology": true,
+    "uncertainty": true,
+    "optical_and_landscape": true,
+    "spatial_and_temporal": true,
+    "point_cloud": true,
+    "cross_domain": true,
+    "building_regression": true,
+    "guided_intent_contract": true,
+    "recovery_and_security": true,
+    "data_discovery": true,
+    "raster_harmonization": true,
+    "scientific_design": true,
+    "controlled_experiment": true,
+    "factorial_experiments": true,
+    "adaptive_campaign": true,
+    "native_optical_stack": true,
+    "public_acquisition_and_assembly": true,
+    "fusion_engine": true,
+    "trusted_multisource": true,
+    "independent_holdout_protocol": true,
+    "verified_delivery": true,
+    "browser_workflows": true
+  },
+  "remote_sensing_regression": {
+    "passed": 329,
+    "failed": 0,
+    "skipped": 0
+  },
+  "frontend_unit_tests": {
+    "passed": 354,
+    "failed": 0
+  },
+  "revision_tests": {
+    "passed": 3,
+    "failed": 0
+  },
+  "scene_scale": [
+    {
+      "schema": "geofathom-fusion-scene-scale-1",
+      "passed": true,
+      "shape": [
+        1024,
+        1024
+      ],
+      "epochs": 6,
+      "physical_products": 3,
+      "compared_values": 53477376,
+      "mismatched_values": 0,
+      "serial_seconds": 7.364812460999929,
+      "parallel_seconds": 7.492126625999845,
+      "observed_process_peak_rss_bytes": 198414336,
+      "observed_process_rss_growth_bytes": 34697216,
+      "estimated_parallel_workspace_bytes": 55574528,
+      "max_inflight_tiles": 4,
+      "qualification": "Actual tiled CPU execution and sampled whole-process RSS; synthetic engineering inputs, no independent scientific accuracy or GPU performance."
+    },
+    {
+      "schema": "geofathom-fusion-scene-scale-1",
+      "passed": true,
+      "shape": [
+        2048,
+        2048
+      ],
+      "epochs": 6,
+      "physical_products": 3,
+      "compared_values": 213909504,
+      "mismatched_values": 0,
+      "serial_seconds": 29.1105543890003,
+      "parallel_seconds": 28.2907117259997,
+      "observed_process_peak_rss_bytes": 194621440,
+      "observed_process_rss_growth_bytes": 34762752,
+      "estimated_parallel_workspace_bytes": 55574528,
+      "max_inflight_tiles": 4,
+      "qualification": "Actual tiled CPU execution and sampled whole-process RSS; synthetic engineering inputs, no independent scientific accuracy or GPU performance."
+    }
+  ],
+  "independent_real_region_accuracy": {
+    "status": "not_run",
+    "reason": "No independent real reference datasets provided; the user authorized implementing the runnable validation protocol first."
+  },
+  "gpu_validation": {
+    "status": "not_run",
+    "reason": "This fusion engine is a CPU windowed implementation; no GPU performance or accuracy claimed."
+  }
+}

@@ -390,3 +390,67 @@ with tempfile.TemporaryDirectory() as directory:
  await expect(campaign).toContainText('Midpoint residuals:');
  await expect(execution.getByRole('region',{name:'DAG revision lineage'})).toContainText('Reused checkpoints: factorial_0, factorial_1, factorial_2, factorial_3');
 });
+
+
+test('Temporal fusion cube uses real dated rasters, uncertainty, durable job and downloaded output',async({page})=>{
+ test.setTimeout(120000);
+ const fixture=JSON.parse(execFileSync('python',['-c',`
+import json,tempfile
+from pathlib import Path
+import numpy as np,rasterio
+from rasterio.transform import from_origin
+from rasterio.warp import transform_geom
+from shapely.geometry import box,mapping
+from imagery.store import store_upload
+assets=[]
+with tempfile.TemporaryDirectory() as directory:
+ for i in range(3):
+  p=Path(directory)/(str(i)+'.tif')
+  with rasterio.open(p,'w',driver='GTiff',width=64,height=64,count=3,dtype='float64',
+   crs='EPSG:32617',transform=from_origin(500000,4500000,10,10),nodata=np.nan) as ds:
+   ds.write(np.full((64,64),.2),1);ds.write(np.full((64,64),.4+.02*i),2)
+   ds.write(np.ones((64,64)),3)
+   ds.set_band_unit(1,'reflectance');ds.set_band_unit(2,'reflectance')
+  assets.append(store_upload(p,'Temporal fixture '+str(i)))
+ geometry=transform_geom('EPSG:32617','EPSG:4326',mapping(box(500040,4499400,500600,4499960)))
+ print(json.dumps({'assets':assets,'geometry':geometry}))
+`],{cwd:resolve('..'),env:{...process.env,GEOFATHOM_IMAGERY_DIR:resolve('..',process.env.GEOFATHOM_E2E_DATABASE_PATH||'data/e2e-geofathom.sqlite')+'.imagery'},encoding:'utf8'}));
+ const api='http://127.0.0.1:8000',token=process.env.GEOFATHOM_MODEL_ADMIN_TOKEN||'building-browser-admin';
+ const created=await page.request.post(api+'/projects',{data:{name:'Temporal fusion '+Date.now()}});expect(created.status()).toBe(201);
+ const project=(await created.json()).id;
+ const feature=await page.request.post(api+'/projects/'+project+'/features',{data:{name:'Temporal AOI',geometry:fixture.geometry}});expect(feature.status()).toBe(201);
+ await page.route('**/tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/ZecAAAAASUVORK5CYII=','base64')}));
+ await page.setViewportSize({width:1600,height:900});await page.goto('/');
+ await page.getByLabel('Active project').selectOption(project);await expect(page.locator('#tools-raster')).toHaveAttribute('data-project-id',project);
+ await activateWorkspaceModule(page,'Survey');
+ await page.getByRole('complementary',{name:'Operations'}).getByRole('region',{name:'Project feature tree'}).getByRole('button',{name:'Temporal AOI',exact:true}).click();
+ await activateWorkspaceModule(page,'Assistant');await page.getByText('Research Agent',{exact:true}).click();
+ const panel=page.getByRole('region',{name:'Research agent',exact:true});
+ await panel.getByLabel('Research operator token').fill(token);await panel.getByRole('button',{name:'Sources',exact:true}).click();
+ await panel.getByText('Temporal cube and physical sensor fusion',{exact:true}).click();
+ await panel.getByLabel('Cube target grid').selectOption(fixture.assets[0].id);
+ await panel.getByLabel('Calibrated sensor series name').fill('Independent analytic optical fixture');
+ for(let i=1;i<=3;i++){
+  if(i>1)await panel.getByText('Observation '+i,{exact:true}).click();
+  await panel.getByLabel('Observation '+i+' date',{exact:true}).fill('2025-01-0'+i);
+  for(const role of ['RED','NIR']){
+   await panel.getByRole('combobox',{name:`Observation ${i} ${role} asset`,exact:true}).selectOption(fixture.assets[i-1].id);
+   await panel.getByLabel(`Observation ${i} ${role} band`,{exact:true}).fill(role==='RED'?'1':'2');
+   await panel.getByLabel(`Observation ${i} ${role} standard uncertainty`,{exact:true}).fill('.01');
+   await panel.getByLabel(`Observation ${i} ${role} binary QA band (optional)`,{exact:true}).fill('3');
+  }
+ }
+ await panel.getByLabel('Calibration and error evidence').fill('Analytic engineering fixture with known physical input errors and independent acquisition noise.');
+ await panel.getByLabel('Confirm physical roles, calibration, temporal validity and error model').check();
+ await panel.getByRole('button',{name:'Build temporal fusion cube'}).click();
+ const job=panel.getByRole('region',{name:'Temporal fusion job'});
+ await expect(job.getByRole('status')).toHaveText('Cube: completed',{timeout:45000});
+ const jobs=await page.request.get(api+'/projects/'+project+'/jobs');const row=(await jobs.json()).jobs.find((j:{kind:string})=>j.kind==='fusion_cube');
+ const result=await (await page.request.get(api+'/projects/'+project+'/jobs/'+row.id)).json();
+ expect(result.result.joint_valid_pixels).toEqual([4096,4096,4096]);expect(result.result.reproducibility.kind).toBe('fusion_cube');
+ const downloadEvent=page.waitForEvent('download');await job.getByRole('button',{name:'Download temporal cube'}).click();
+ const download=await downloadEvent;expect(download.suggestedFilename()).toBe('temporal-fusion.tif');
+ const path=await download.path();expect((await readFile(path!)).subarray(0,2).toString()).toBe('II');
+ const register=page.waitForResponse(r=>r.url().endsWith('/jobs/'+row.id+'/imagery')&&r.request().method()==='POST');
+ await job.getByRole('button',{name:'Add cube to research sources'}).click();expect((await register).status()).toBe(201);
+});

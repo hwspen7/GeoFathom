@@ -1,6 +1,7 @@
 """Local, bounded GeoTIFF library, with opaque IDs and no remote URL fetch."""
 
 import hashlib
+import errno
 import json
 import os
 from functools import lru_cache
@@ -79,7 +80,25 @@ def store_upload(temp_path: Path, filename: str, provenance: str | None = None) 
     identifier = str(uuid4())
     final = root / f"{identifier}.tif"
     checksum=file_sha256(temp_path)
-    os.replace(temp_path, final)
+    try:
+        os.replace(temp_path, final)
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+        # Upload spools and managed imagery may live on different volumes.
+        # Copy privately, verify exact bytes, then publish on the target volume.
+        from storage.snapshots import copy_verified
+        staged=root/('.ingest-'+identifier+'.tif')
+        try:
+            if copy_verified(temp_path,staged)!=checksum:
+                raise RasterError('Upload source changed during cross-volume capture.')
+            os.link(staged,final)
+            try:temp_path.unlink()
+            except BaseException:
+                final.unlink(missing_ok=True)
+                raise
+        finally:
+            staged.unlink(missing_ok=True)
     sidecar=final.with_suffix(".json")
     try:
         sidecar.write_text(json.dumps({

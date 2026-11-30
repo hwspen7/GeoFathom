@@ -967,7 +967,7 @@ export function getVisionModels():Promise<VisionModels>{
 
 export type GISJobKind='topology_qa'|'spatial_select'|'export_geojson'|
   'postgis_sync'|'rebuild_index'|'spectral_index'|'spectral_change'|
-  'semantic_segmentation'|'building_extraction'|'building_train'|'building_compare'|'stac_ndvi'|'vector_import'|'vector_export'|'remote_windowed'|'remote_cube'|'remote_model_train'|'remote_model_predict'|'remote_model_evaluate'|'remote_experiment';
+  'semantic_segmentation'|'building_extraction'|'building_train'|'building_compare'|'stac_ndvi'|'vector_import'|'vector_export'|'remote_windowed'|'remote_cube'|'fusion_cube'|'remote_model_train'|'remote_model_predict'|'remote_model_evaluate'|'remote_experiment';
 export interface GISJob {
   id:string;project_id:string;kind:GISJobKind;
   status:'queued'|'running'|'completed'|'failed'|'cancelled'|'interrupted';
@@ -1367,8 +1367,8 @@ export function getScientificJobRecipe(projectId:string,id:string):Promise<Recor
 export function repeatScientificJob(projectId:string,id:string,allow_software_change=false):Promise<GISJob>{
  return request('/projects/'+encodeURIComponent(projectId)+'/jobs/'+encodeURIComponent(id)+'/repeat',{method:'POST',headers:{'Content-Type':'application/json','X-GeoFathom-Local-Import':'1'},body:JSON.stringify({allow_software_change})});
 }
-export function registerRemoteJobImagery(projectId:string,id:string):Promise<RasterAsset>{
- return request('/projects/'+encodeURIComponent(projectId)+'/jobs/'+encodeURIComponent(id)+'/imagery',{method:'POST',headers:{'X-GeoFathom-Local-Import':'1'}});
+export function registerRemoteJobImagery(projectId:string,id:string,token?:string):Promise<RasterAsset>{
+ return request('/projects/'+encodeURIComponent(projectId)+'/jobs/'+encodeURIComponent(id)+'/imagery',{method:'POST',headers:{'X-GeoFathom-Local-Import':'1',...(token?{'X-GeoFathom-Admin-Token':token}:{})}});
 }
 export async function downloadRemoteDiskJob(projectId:string,id:string,filename='remote-sensing.tif'):Promise<void>{
  const response=await rawRequest('/projects/'+encodeURIComponent(projectId)+'/jobs/'+encodeURIComponent(id)+'/download');
@@ -1667,4 +1667,22 @@ export interface ResearchAssemblyRequest {
 export interface ResearchAssemblyResult {asset:RasterAsset;research_approval:false;assembly:{band_roles:Record<string,number>;qa_band:number;shape:number[];common_valid_fraction:number;common_valid_pixels:number;common_mask_sha256:string;output_sha256:string;qualification:string}}
 export function assembleResearchOptical(projectId:string,token:string,body:ResearchAssemblyRequest):Promise<ResearchAssemblyResult>{
  return request(researchPath(projectId)+'/data/assemble',{method:'POST',headers:researchHeaders(token),body:JSON.stringify(body)});
+}
+
+export type TrustedSourceCollection='cop-dem-glo-30'|'sentinel-1-rtc'|'3dep-lidar-copc';
+export type TrustedSourceManifest={collection:TrustedSourceCollection;item:string;role:'data'|'vv'|'vh';href:string;quantity:string;unit:string;datetime:string|null;start_datetime:string;end_datetime:string;manifest_sha256:string;qualification:string;vertical_datum:string|null};
+export function discoverTrustedSources(project:string,token:string,payload:{collection:TrustedSourceCollection;bbox:number[];start?:string;end?:string}):Promise<{candidates:TrustedSourceManifest[];rejected:Array<{reason:string}>;qualification:string}>{
+ return request('/projects/'+encodeURIComponent(project)+'/research/data/sources/discover',{method:'POST',headers:{'Content-Type':'application/json','X-GeoFathom-Admin-Token':token},body:JSON.stringify(payload)});
+}
+export function downloadTrustedSource(project:string,token:string,manifest:TrustedSourceManifest,budget:number):Promise<{asset:RasterAsset|ResearchCloud;asset_kind:'raster'|'cloud';research_approval:false}>{
+ return request('/projects/'+encodeURIComponent(project)+'/research/data/sources/download',{method:'POST',headers:{'Content-Type':'application/json','X-GeoFathom-Admin-Token':token},body:JSON.stringify({collection:manifest.collection,item:manifest.item,role:manifest.role,manifest_sha256:manifest.manifest_sha256,byte_budget_mb:budget,confirm_download:true})});
+}
+export function queueFusionCube(project:string,token:string,payload:Record<string,unknown>):Promise<GISJob>{
+ return request('/projects/'+encodeURIComponent(project)+'/jobs',{method:'POST',headers:{'Content-Type':'application/json','X-GeoFathom-Admin-Token':token},body:JSON.stringify({kind:'fusion_cube',payload})});
+}
+export function createFusionTarget(project:string,token:string,bbox:number[],resolution_m:number):Promise<{asset:RasterAsset}>{
+ return request('/projects/'+encodeURIComponent(project)+'/research/data/sources/target-grid',{method:'POST',headers:{'Content-Type':'application/json','X-GeoFathom-Admin-Token':token},body:JSON.stringify({bbox,resolution_m})});
+}
+export function gridResearchCloud(project:string,token:string,cloud:ResearchCloud,target:RasterAsset):Promise<{asset:RasterAsset}>{
+ return request('/projects/'+encodeURIComponent(project)+'/research/data/sources/grid-cloud',{method:'POST',headers:{'Content-Type':'application/json','X-GeoFathom-Admin-Token':token},body:JSON.stringify({cloud_id:cloud.id,cloud_sha256:cloud.sha256,template_id:target.id,template_sha256:target.sha256,minimum_returns:3})});
 }
