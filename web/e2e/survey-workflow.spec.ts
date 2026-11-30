@@ -249,18 +249,29 @@ test('Object row actions address the neighbour, persist names and respect locked
 });
 
 test('local row actions undo correctly and cancelling a sketch retains the selected draft',async({page})=>{
- const {toolbar}=await setup(page);
+ const {toolbar,project,ids}=await setup(page);
+ // The object capacity is height-dependent (as few as one row). Compare
+ // the persisted neighbour by its immutable identity, not current UI page.
+ const readSaved=async()=>{
+  const response=await page.request.get(`${API}/projects/${project}/workspace`);
+  expect(response.status(),await response.text()).toBe(200);
+  const body=await response.json();
+  return body.features.find((f:{id:string})=>f.id===ids[1]);
+ };
+ const savedBefore=await readSaved();
+ expect(savedBefore).toMatchObject({id:ids[1],name:'Polygon 1'});
  await toolbar.getByRole('button',{name:'Rectangle',exact:true}).click();
  const p=await points(page);
  await page.mouse.click(p[0][0],p[0][1]);await page.mouse.click(p[2][0],p[2][1]);
  // Compact Objects are a flat list. Identify the draft by its owner ID,
  // not the name shared with the persisted Polygon 1 or the removed group.
- const tree=page.getByRole('region',{name:'Project feature tree'});
+ const tree=page.getByRole('complementary',{name:'Operations'}).getByRole('region',{name:'Project feature tree'});
  const local=tree.locator('[data-object-id^="scratch-"]');
  await expect(local).toHaveCount(1);
- const saved=tree.locator('[data-object-id]:not([data-object-id^="scratch-"])').getByRole('button',{name:'Polygon 1',exact:true});
- await expect(saved).toBeVisible();
- await expect(local.getByRole('button',{name:'Polygon 1',exact:true})).toHaveAttribute('aria-pressed','true');
+ const draftId=await local.getAttribute('data-object-id');
+ expect(draftId).toMatch(/^scratch-/);
+ const draft=tree.locator(`[data-object-id="${draftId}"]`);
+ await expect(draft.getByRole('button',{name:'Polygon 1',exact:true})).toHaveAttribute('aria-pressed','true');
  await local.getByRole('button',{name:'Rename object'}).click();
  await local.getByRole('textbox',{name:'Object name'}).fill('Local study parcel');
  await local.getByRole('button',{name:'Save name'}).click();
@@ -270,11 +281,19 @@ test('local row actions undo correctly and cancelling a sketch retains the selec
  await expect(local.getByRole('button',{name:'Local study parcel',exact:true})).toHaveAttribute('aria-pressed','true');
  await local.getByRole('button',{name:'Delete object'}).click();
  await expect(local).toHaveCount(0);
- await expect(saved).toBeVisible();
+ expect(await readSaved()).toEqual(savedBefore);
  await page.keyboard.press('Control+z');
- await expect(local.getByRole('button',{name:'Local study parcel',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(draft.getByRole('button',{name:'Local study parcel',exact:true})).toHaveAttribute('aria-pressed','true');
+ expect(await readSaved()).toEqual(savedBefore);
  await page.reload();
- await expect(local.getByRole('button',{name:'Local study parcel',exact:true})).toBeVisible();
+ // A reload can start on page one; use the real search to locate the
+ // restored draft without assuming that every object fits the same page.
+ await expect(page.getByLabel('Active project')).toHaveValue(project);
+ await tree.getByLabel('Filter project features').fill('Local study parcel');
+ await expect(draft.getByRole('button',{name:'Local study parcel',exact:true})).toBeVisible();
+ await tree.getByLabel('Filter project features').fill(ids[1]);
+ await expect(tree.locator(`[data-object-id="${ids[1]}"]`).getByRole('button',{name:'Polygon 1',exact:true})).toBeVisible();
+ expect(await readSaved()).toEqual(savedBefore);
 });
 
 

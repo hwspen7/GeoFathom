@@ -257,14 +257,40 @@ test('invalid terrain inputs are blocked and DEM resampling uses real configured
  await expect(page.getByRole('alert')).toContainText('1–1,000 m');
  await revealTerrainControl(page,spacing);
  await spacing.fill('20');
- await revealTerrainControl(page,page.getByRole('button',{name:'Create processed DEM',exact:true}));
- await page.getByRole('button',{name:'Create processed DEM',exact:true}).click();
- // The output raster is the durable outcome. Status messages can be
- // replaced by the parent selection notification during this transition.
- await page.getByRole('button',{name:'Get DEM',exact:true}).click();
- await expect(page.getByLabel('DEM elevation layer')).not.toHaveValue(fixture.ids[0],{timeout:25000});
- const processedId=await page.getByLabel('DEM elevation layer').inputValue();
- expect(processedId).not.toBe('');
+ const capabilities=await page.request.get(API+'/capabilities');
+ expect(capabilities.ok()).toBeTruthy();
+ const protectedImport=(await capabilities.json()).local_raster_import===false;
+ const operatorToken=process.env.GEOFATHOM_MODEL_ADMIN_TOKEN||'';
+ const prepareResponse=()=>page.waitForResponse(r=>r.url().endsWith('/terrain/dem/prepare')&&r.request().method()==='POST');
+ const create=page.getByRole('button',{name:'Create processed DEM',exact:true});
+ if(protectedImport){
+   // Verify the actual server permission boundary, then use the configured
+   // CI operator credential. Never enable unauthenticated DEM imports.
+   expect(operatorToken,'Protected DEM preparation requires the CI operator token').not.toBe('');
+   await revealTerrainControl(page,create);
+   const deniedRequest=prepareResponse();
+   await create.click();
+   const denied=await deniedRequest;
+   expect(denied.status(),await denied.text()).toBe(403);
+   await expect(page.getByRole('alert')).toContainText('DEM access denied');
+   await expect(page.getByLabel('DEM elevation layer')).toHaveValue(fixture.ids[0]);
+   const access=page.getByLabel('DEM import token');
+   await page.getByRole('button',{name:'Get DEM',exact:true}).click();
+   await revealTerrainControl(page,access);
+   await access.fill(operatorToken);
+   await page.getByRole('button',{name:'Process DEM',exact:true}).click();
+ }
+ await revealTerrainControl(page,create);
+ const pending=prepareResponse();
+ await create.click();
+ const response=await pending;
+ expect(response.status(),await response.text()).toBe(201);
+ const prepared=await response.json();
+ expect(prepared).toMatchObject({operation:'resample',resolution_m:20,asset:{width:12,height:12}});
+ expect(prepared.asset.id).not.toBe(fixture.ids[0]);
+ expect(prepared.valid_cells).toBeGreaterThan(0);
+ await expect(page.getByLabel('DEM elevation layer')).toHaveValue(prepared.asset.id,{timeout:25000});
+ const processedId=prepared.asset.id;
  const catalog=await page.request.get(API+'/imagery');
  expect(catalog.ok()).toBeTruthy();
  const processed=(await catalog.json()).images.find((asset:{id:string})=>asset.id===processedId);
