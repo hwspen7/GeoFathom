@@ -115,6 +115,63 @@ async def discover_data(project_id:str,body:DiscoveryRequest,request:Request,
         raise HTTPException(status_code=502,detail="Public catalog discovery unavailable or invalid.") from error
 
 
+class AlignmentRequest(Strict):
+    source_id: str = Field(min_length=36,max_length=36)
+    template_id: str = Field(min_length=36,max_length=36)
+    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    template_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    kind: Literal["continuous","categorical"]
+    method: Literal["nearest","bilinear"]
+    minimum_valid_fraction: float = Field(default=0.95,gt=0,le=1)
+    confirm_derived_grid: Literal[True]
+
+
+@router.post("/data/align",status_code=201)
+def align_data(project_id:str,body:AlignmentRequest,request:Request,
+               token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    """Create a new local raster with explicitly authorized resampling."""
+    _operator(request,token)
+    import shutil
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import rasterio
+    from pyproj.exceptions import ProjError
+    from imagery.harmonize import align,_grid,MAX_BYTES
+    from imagery.store import image_file,imagery_dir,store_upload
+    from storage.snapshots import copy_verified
+    from storage.database import get_project
+    from terrain.projection import grid_scale_error_percent
+    try:
+        get_project(project_id)
+        if body.confirm_derived_grid is not True or (body.kind=="categorical" and body.method!="nearest"):
+            raise ValueError("Explicitly approve a compatible derived-grid method.")
+        root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
+        source,template=image_file(body.source_id),image_file(body.template_id)
+        size=0
+        for path,target in ((source,False),(template,True)):
+            n=path.stat().st_size
+            if not 0<n<=MAX_BYTES:raise ValueError("Alignment input exceeds 64 MiB file budget.")
+            size+=n
+            # Do not discard external masks or georeferencing during snapshot.
+            with rasterio.open(path) as ds:_grid(ds,target)
+        if shutil.disk_usage(root).free<size+32*1024**2:
+            raise ValueError("Insufficient alignment snapshot disk space.")
+        with TemporaryDirectory(prefix=".align-",dir=root) as directory:
+            base=Path(directory);s,t,o=base/"source.tif",base/"template.tif",base/"derived.tif"
+            if (copy_verified(source,s)!=body.source_sha256 or
+                    copy_verified(template,t)!=body.template_sha256):
+                raise ValueError("Approved source or template bytes changed.")
+            with rasterio.open(t) as ds:grid_scale_error_percent(ds)
+            receipt=align(s,t,o,kind=body.kind,method=body.method,
+                          minimum_valid_fraction=body.minimum_valid_fraction)
+            receipt.update({"source_id":body.source_id,"template_id":body.template_id})
+            asset=store_upload(o,"aligned-"+body.source_id+".tif",
+                               provenance=json.dumps(receipt,sort_keys=True,allow_nan=False))
+            return {"asset":asset,"alignment":receipt,"research_approval":False}
+    except (StorageError,ValueError,TypeError,KeyError,OSError,RuntimeError,ProjError,rasterio.errors.RasterioError) as error:
+        raise _fail(error) from error
+
+
 class ApproveRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)
     plan: Plan
