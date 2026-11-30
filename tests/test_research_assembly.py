@@ -1,0 +1,69 @@
+from hashlib import sha256
+import numpy as np
+import pytest
+import rasterio
+from rasterio.transform import from_origin
+from rasterio.warp import transform_bounds
+from imagery.research_assembly import assemble,_qa
+
+
+def raster(path,data,res=10,scale=1.,offset=0.,nodata=None):
+    with rasterio.open(path,"w",driver="GTiff",width=data.shape[1],height=data.shape[0],count=1,
+                       dtype=str(data.dtype),crs="EPSG:32617",transform=from_origin(500000,4500000,res,res),nodata=nodata) as ds:
+        ds.write(data,1);ds.scales=(scale,);ds.offsets=(offset,)
+    return path
+
+
+def inputs(tmp_path):
+    red=raster(tmp_path/"red.tif",np.full((16,16),3000,np.uint16),scale=.0001,offset=-.1)
+    nir=raster(tmp_path/"nir.tif",np.full((8,8),6000,np.uint16),res=20)
+    codes=np.full((8,8),4,np.uint8);codes[:,0:3]=9
+    qa=raster(tmp_path/"qa.tif",codes,res=20)
+    bounds=transform_bounds("EPSG:32617","EPSG:4326",500021,4499861,500139,4499979)
+    bindings={"red":{"path":red,"band":1},"nir":{"path":nir,"band":1,"encoding":"explicit","scale":.0001,"offset":0.}}
+    return red,bindings,{"path":qa,"band":1,"scheme":"sentinel_clear"},bounds
+
+
+def test_assembly_multiresolution_calibration_common_mask(tmp_path):
+    template,bands,qa,bbox=inputs(tmp_path);out=tmp_path/"out.tif"
+    result=assemble(template,bands,qa,out,bbox=bbox,minimum_valid_fraction=.4)
+    assert result["band_roles"]=={"red":1,"nir":2} and result["qa_band"]==3
+    with rasterio.open(out) as ds:
+        red,nir,mask=ds.read();valid=mask==1
+        assert ds.scales==(1.,1.,1.) and ds.offsets==(0.,0.,0.)
+        assert ds.descriptions==("red","nir","common_binary_qa")
+        assert np.allclose(red[valid],.2) and np.allclose(nir[valid],.6)
+        assert np.isnan(red[~valid]).all() and np.isnan(nir[~valid]).all()
+        assert set(np.unique(mask))=={0.,1.}
+        assert result["common_valid_pixels"]==int(valid.sum())
+        assert result["common_mask_sha256"]==sha256(np.packbits(valid).tobytes()).hexdigest()
+    assert result["output_sha256"]==sha256(out.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("change",["coverage","duplicate","qa_scaled","bad_codes","bad_scale","raw_dn","bbox","role","unknown_encoding"])
+def test_assembly_rejects_invalid_policy_or_input(tmp_path,change):
+    template,bands,qa,bbox=inputs(tmp_path);out=tmp_path/"out.tif";minimum=.4
+    if change=="coverage":minimum=1.
+    elif change=="duplicate":bands["nir"]=bands["red"]
+    elif change=="qa_scaled":
+        with rasterio.open(qa["path"],"r+") as ds:ds.scales=(.1,)
+    elif change=="bad_codes":
+        with rasterio.open(qa["path"],"r+") as ds:ds.write(np.full((8,8),12,np.uint8),1)
+    elif change=="bad_scale":bands["nir"]["scale"]=float("nan")
+    elif change=="raw_dn":bands["nir"]["encoding"]="metadata"
+    elif change=="bbox":bbox=(-80.,40.,-79.,41.)
+    elif change=="role":bands["unknown"]=bands.pop("nir")
+    else:bands["nir"]["encoding"]="unknown"
+    with pytest.raises(ValueError):assemble(template,bands,qa,out,bbox=bbox,minimum_valid_fraction=minimum)
+    assert not out.exists()
+
+
+def test_assembly_never_overwrites_input_or_output(tmp_path):
+    template,bands,qa,bbox=inputs(tmp_path);original=template.read_bytes()
+    with pytest.raises(ValueError):assemble(template,bands,qa,template,bbox=bbox)
+    assert template.read_bytes()==original
+
+
+@pytest.mark.parametrize("code",[-1,.5,65536,12])
+def test_assembly_invalid_scl_code(code):
+    with pytest.raises(ValueError):_qa(np.array([code]),"sentinel_clear")
