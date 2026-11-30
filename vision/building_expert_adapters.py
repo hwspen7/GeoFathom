@@ -10,7 +10,7 @@ import sys
 
 import numpy as np
 
-from .building_experts import PROMPTS, from_polygon, shift_roof
+from .building_experts import PROMPTS, from_polygon, shift_roof, hisup_polygons
 from .building_candidate_pool import candidate
 
 
@@ -64,9 +64,22 @@ def hisup(checkpoint, device):
         if len(polys) != len(scores):
             raise ValueError("HiSup polygon/score count differs")
         for p, score in zip(polys, scores):
-            c = from_polygon(p, rgb.shape[:2], "hisup", "crowdai-hrnet48", float(score))
-            if c is not None:
-                result.append(c)
+            result.extend(hisup_polygons(p,rgb.shape[:2],float(score)))
+        # Retain native segmentation evidence even if polygon reconstruction
+        # fails; source alternatives share the HiSup family.
+        from scipy import ndimage as ndi
+        prob=np.asarray(out["mask_pred"][0],np.float32)
+        if prob.shape!=rgb.shape[:2] or not np.isfinite(prob).all():
+            raise ValueError("HiSup dense mask grid differs")
+        for threshold in (.35,.5,.65):
+            ids,_=ndi.label(prob>=threshold)
+            for j,w in enumerate(ndi.find_objects(ids),1):
+                m=ids[w]==j
+                if m.sum()<4:continue
+                c=candidate(m,offset=(w[0].start,w[1].start),family="hisup",
+                            source="crowdai-dense-"+str(threshold),representation="mask",
+                            score=float(prob[w][m].mean()))
+                if c is not None:result.append(c)
         return result
     return predict
 

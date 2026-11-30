@@ -149,6 +149,8 @@ def ingest(root, output, manifest, *, authorized=False):
                 ids=np.where(valid,values,0).astype(np.int32)
                 binary=ids>0
         elif kind=="coco":
+            if row.get("coverage_complete") is not True:
+                raise ValueError("COCO source must declare complete annotated tile coverage")
             value=json.loads(label.read_text(encoding="utf-8"))
             anns=[a for a in value["annotations"] if a["image_id"]==row["image_id"]]
             img=[a for a in value["images"] if a["id"]==row["image_id"]]
@@ -157,6 +159,8 @@ def ingest(root, output, manifest, *, authorized=False):
             ids,valid=instance_masks(decode_coco(anns,grid,row["category_id"]),valid)
             binary=ids>0
         elif kind=="geojson":
+            if row.get("coverage_complete") is not True:
+                raise ValueError("GeoJSON source must declare complete annotated tile coverage")
             if crs is None:
                 raise ValueError("Geographic vector requires source CRS")
             from rasterio.warp import transform_geom

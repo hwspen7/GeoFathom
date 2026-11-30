@@ -18,3 +18,19 @@ def test_affinity_separates_touching_instances():
     raw[4:6]=np.arctanh(np.clip(t[6:8],-.999,.999))
     out,_=affinity_decode(raw,np.ones_like(ids,bool),offset_scale=32)
     assert out[12,8]>0 and out[12,18]>0 and out[12,8]!=out[12,18]
+
+
+def test_hisup_concatenated_rings_and_multiscale():
+    from vision.building_experts import hisup_polygons, scaled_candidates
+    from vision.building_candidate_pool import candidate,mask,window
+    rings=[[3,3],[28,3],[28,28],[3,28],[3,3],
+           [10,10],[20,10],[20,20],[10,20],[10,10]]
+    pool=hisup_polygons(rings,(32,32),.9)
+    assert len(pool)==1
+    out=np.zeros((32,32),bool);out[window(pool[0])]=mask(pool[0])
+    assert out[5,5] and not out[15,15]
+    def predict(rgb):
+        m=np.ones(rgb.shape[:2],bool)
+        return [candidate(m,family="hisup",source="synthetic",representation="mask")]
+    pool=scaled_candidates(predict,np.zeros((32,32,3),np.uint8),"hisup",[.5,1.,2.])
+    assert {c["metadata"]["inference_scale"] for c in pool}=={.5,1.,2.}

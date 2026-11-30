@@ -223,3 +223,73 @@ def coco_candidates(records, shape, family="acpv"):
         else:
             raise ValueError("Unsupported COCO segmentation")
     return result
+
+
+def closed_rings(points):
+    """Decode HiSup concatenated explicitly closed contours without bridging rings."""
+    pts=np.asarray(points,float).reshape(-1,2)
+    rings=[];start=0
+    for j in range(3,len(pts)):
+        if j-start>=3 and np.allclose(pts[j],pts[start],rtol=0,atol=1e-6):
+            rings.append(pts[start:j+1])
+            start=j+1
+    if start<len(pts):
+        rings.append(pts[start:])
+    return rings
+
+
+def hisup_polygons(points, shape, score):
+    """Assign contained rings as holes; keep disjoint exterior rings independent."""
+    rings=closed_rings(points)
+    polys=[Polygon(r) for r in rings if len(r)>=3 and np.isfinite(r).all()]
+    polys=[p for p in polys if p.is_valid and p.area>0]
+    polys.sort(key=lambda p:-p.area)
+    parents=[]
+    for i,p in enumerate(polys):
+        containers=[j for j,q in enumerate(polys[:i]) if q.contains(p)]
+        parents.append(min(containers,key=lambda j:polys[j].area) if containers else None)
+    depths=[]
+    for par in parents:
+        depths.append(0 if par is None else depths[par]+1)
+    out=[]
+    for i,p in enumerate(polys):
+        if depths[i]%2:continue
+        holes=[list(q.exterior.coords) for j,q in enumerate(polys) if parents[j]==i]
+        c=from_polygon(p.exterior.coords,shape,"hisup","crowdai-hrnet48",score,holes=holes)
+        if c is not None:out.append(c)
+    return out
+
+
+def scaled_candidates(predict,rgb,family,scales):
+    """Run fixed-size upstream input on image-only scaled views.
+
+    Each result returns to the unscaled source grid by pixel-centre mapping.
+    Interpolation never claims additional measured resolution.
+    """
+    from skimage.transform import resize
+    h,w=rgb.shape[:2]
+    if h!=w or any(f not in (.5,1.,2.) for f in scales) or len(set(scales))!=len(scales):
+        raise ValueError("Unsupported scale policy")
+    out=[]
+    for factor in scales:
+        sh,sw=int(round(h*factor)),int(round(w*factor))
+        image=rgb if factor==1 else np.clip(np.rint(resize(rgb,(sh,sw,3),preserve_range=True,
+                              anti_aliasing=factor<1)),0,255).astype(np.uint8)
+        valid=np.ones((sh,sw),bool)
+        for tile in layout((sh,sw),h,max(1,h*3//4)):
+            patch=tile_rgb(image,valid,tile,h)
+            for c in place(predict(patch),tile,valid,family):
+                y,x,hh,ww=c["box"]
+                iy=np.minimum(sh-1,((np.arange(h)+.5)*sh/h).astype(int))
+                ix=np.minimum(sw-1,((np.arange(w)+.5)*sw/w).astype(int))
+                ys=np.flatnonzero((iy>=y)&(iy<y+hh))
+                xs=np.flatnonzero((ix>=x)&(ix<x+ww))
+                if not len(ys) or not len(xs):continue
+                m=mask(c)[np.ix_(iy[ys]-y,ix[xs]-x)]
+                obj=candidate(m,offset=(int(ys[0]),int(xs[0])),family=family,
+                            source=c["source"]+"@scale="+str(factor),
+                            representation=c["representation"],score=c["native_score"],
+                            metadata={**c["metadata"],"inference_scale":factor,
+                                      "interpolated":factor!=1})
+                if obj is not None:out.append(obj)
+    return deduplicate(out,(h,w))

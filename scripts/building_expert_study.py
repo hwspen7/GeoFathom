@@ -146,6 +146,7 @@ def capture(a):
         raise ValueError("Direct expert does not accept external predictions")
     size = m["tile_size"]
     if mode == "direct":
+        ident["scales"] = a.scales
         import torch
         if a.device == "cuda" and not torch.cuda.is_available():
             raise RuntimeError("Requested CUDA unavailable")
@@ -189,7 +190,11 @@ def capture(a):
             continue
         if mode == "direct":
             rgb = np.asarray(Image.open(directory / "images" / row["file"]).convert("RGB"))
-            candidates = predict(rgb)
+            if a.scales == [1.0]:
+                candidates = predict(rgb)
+            else:
+                from vision.building_experts import scaled_candidates
+                candidates = scaled_candidates(predict,rgb,a.model,a.scales)
         elif mode == "coco":
             candidates = coco_candidates(outputs[str(row["tile_id"])], (size, size), family=a.model)
         else:
@@ -341,6 +346,7 @@ def main():
     p.add_argument("--halo", type=int, default=96)
     p.add_argument("--small-pass", action="store_true")
     p.add_argument("--max-tiles", type=int, default=512)
+    p.add_argument("--scales", nargs="+",type=float,choices=(.5,1.,2.),default=[1.])
     p.add_argument("--limit", type=int, help="Capture only the first N tiles for a smoke test; never mark a partial run complete.")
     p.add_argument("--upstream", type=Path)
     p.add_argument("--upstream-revision")
@@ -376,6 +382,10 @@ def main():
         p.error("--plan required")
     if a.action == "score" and (not a.models or len(set(a.models)) != len(a.models)):
         p.error("--models requires unique expert names")
+    if len(set(a.scales))!=len(a.scales):
+        p.error("Duplicate inference scale")
+    if a.action == "capture" and a.scales != [1.] and EXPERTS[a.model]["mode"] != "direct":
+        p.error("Scale ablation requires direct inference")
     if a.action == "capture" and EXPERTS[a.model]["mode"] != "direct" and a.predictions is None:
         p.error("--predictions required for externally executed expert")
     print(json.dumps({"prepare": prepare, "capture": capture, "score": score}[a.action](a),
