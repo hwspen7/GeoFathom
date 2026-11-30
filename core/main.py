@@ -39,6 +39,7 @@ from geometry.edit_routes import router as edit_router
 from geometry.topology import native_available
 from places.routes import router as places_router
 from intelligence.routes import router as intelligence_router
+from intelligence.research_routes import router as research_agent_router
 from intelligence.llm import get_provider
 
 settings = get_settings()
@@ -59,6 +60,7 @@ app.include_router(geometry_router)
 app.include_router(edit_router)
 app.include_router(places_router)
 app.include_router(intelligence_router)
+app.include_router(research_agent_router)
 app.include_router(analysis_router)
 app.include_router(network_science_router)
 app.include_router(lidar_router)

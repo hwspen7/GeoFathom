@@ -1,0 +1,343 @@
+"""Typed, bounded scientific plans. Model output is data, never executable code."""
+import json
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from geometry.measure import measure_geometry
+from storage.database import _connect, _required_project, StorageError
+from jobs.reproducibility import canonical_hash
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+class SpectralBands(Strict):
+    index: Literal["ndvi", "ndwi"]
+    first_band: int = Field(ge=1, le=64)
+    second_band: int = Field(ge=1, le=64)
+    @model_validator(mode="after")
+    def distinct(self):
+        if self.first_band == self.second_band:
+            raise ValueError("Spectral bands must be distinct.")
+        return self
+
+class ResearchContext(Strict):
+    area: dict | None = None
+    feature_id: str | None = Field(default=None, max_length=100)
+    image_id: str | None = Field(default=None, max_length=100)
+    dem_id: str | None = Field(default=None, max_length=100)
+    after_image_id: str | None = Field(default=None, max_length=100)
+    dem_meters_confirmed: bool = False
+    spectral_bands: SpectralBands | None = None
+    full_image_spectral_confirmed: bool = False
+    model_ids: list[str] = Field(default_factory=list, max_length=4)
+    reference_layer_id: str | None = Field(default=None,max_length=100)
+    reference_complete_confirmed: bool = False
+    max_pixels: int = Field(default=16_777_216, ge=1, le=100_000_000)
+    memory_mb: int = Field(default=64, ge=16, le=512)
+    @model_validator(mode="after")
+    def valid_context(self):
+        if (self.area is None) == (self.feature_id is None):
+            raise ValueError("Provide exactly one drawn AOI or saved project feature.")
+        if len(set(self.model_ids)) != len(self.model_ids):
+            raise ValueError("Model choices must be distinct.")
+        if self.after_image_id and self.after_image_id == self.image_id:
+            raise ValueError("Choose distinct before and after images.")
+        return self
+
+class Empty(Strict):
+    pass
+
+class SpatialArgs(Strict):
+    relation: Literal["intersects", "within", "contains", "touches", "crosses"] = "intersects"
+    limit: int = Field(default=200, ge=1, le=500)
+
+class TopologyArgs(Strict):
+    minimum_area_m2: float = Field(default=.01, ge=0, le=1_000_000)
+    max_issues: int = Field(default=100, ge=1, le=500)
+
+class TerrainArgs(Strict):
+    gradient_method: Literal["horn", "zevenbergen_thorne"] = "horn"
+
+class SpectralArgs(Strict):
+    threshold: float = Field(default=.2, gt=0, le=1)
+
+class BuildingArgs(Strict):
+    strategy: Literal["single", "ensemble", "auto"] = "auto"
+    probability_threshold: float = Field(default=.5, gt=0, lt=1)
+    minimum_area_m2: float = Field(default=4., ge=0, le=100_000)
+    instance_mode: Literal["connected", "watershed", "adaptive", "graph"] = "watershed"
+
+class StatsArgs(Strict):
+    source_step: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+
+class BuildingTerrainArgs(StatsArgs):
+    buffer_m: float = Field(default=15.,ge=1,le=100)
+    limit: int = Field(default=20,ge=1,le=50)
+
+class ReferenceArgs(StatsArgs):
+    iou_threshold: float = Field(default=.5,ge=.1,le=.95)
+
+TOOLS = {
+    "measure": (Empty, "Measure the trusted AOI in geodesic square meters."),
+    "spatial_select": (SpatialArgs, "Select saved project features by exact spatial relation to AOI."),
+    "topology_qa": (TopologyArgs, "Inspect project geometry topology inside AOI without repair."),
+    "terrain_summary": (TerrainArgs, "Calculate DEM elevation and slope within AOI; requires confirmed meter elevations."),
+    "spectral_index": (SpectralArgs, "Classify confirmed NDVI/NDWI bands over the entire selected image, not just AOI."),
+    "spectral_change": (SpectralArgs, "Compare matching confirmed bands on before/after full images."),
+    "building_extraction": (BuildingArgs, "Extract candidate footprints inside AOI from approved installed models."),
+    "building_statistics": (StatsArgs, "Measure retained candidate footprints from a building_extraction dependency."),
+    "spatial_statistics": (StatsArgs, "Summarize selected project features from a spatial_select dependency."),
+    "building_terrain": (BuildingTerrainArgs, "Measure surrounding DEM slope in bounded metric buffers of extracted candidates; requires building dependency and confirmed DEM."),
+    "building_reference_validation": (ReferenceArgs, "Compare extracted footprints with an explicitly approved complete reference polygon layer using one-to-one IoU matching."),
+}
+
+class Step(Strict):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    tool: Literal["measure", "spatial_select", "topology_qa", "terrain_summary",
+                  "spectral_index", "spectral_change", "building_extraction",
+                  "building_statistics", "spatial_statistics", "building_terrain", "building_reference_validation"]
+    depends_on: list[str] = Field(default_factory=list, max_length=12)
+    params: dict = Field(default_factory=dict)
+    @model_validator(mode="after")
+    def validate_params(self):
+        self.params = TOOLS[self.tool][0].model_validate(self.params).model_dump(mode="json")
+        if len(self.depends_on) != len(set(self.depends_on)):
+            raise ValueError("Duplicate dependency.")
+        return self
+
+class Plan(Strict):
+    title: str = Field(min_length=1, max_length=180)
+    steps: list[Step] = Field(min_length=1, max_length=12)
+    @model_validator(mode="after")
+    def graph(self):
+        by_id = {s.id:s for s in self.steps}
+        if len(by_id) != len(self.steps):
+            raise ValueError("Duplicate step ID.")
+        for step in self.steps:
+            if any(d not in by_id or d == step.id for d in step.depends_on):
+                raise ValueError("Unknown or self dependency.")
+            if step.tool in ("building_statistics", "spatial_statistics","building_terrain","building_reference_validation"):
+                source = step.params["source_step"]
+                kind = "spatial_select" if step.tool == "spatial_statistics" else "building_extraction"
+                if source not in step.depends_on or by_id[source].tool != kind:
+                    raise ValueError("Statistics requires the matching upstream result.")
+        done = set()
+        while len(done) < len(by_id):
+            ready = {s.id for s in self.steps if s.id not in done and set(s.depends_on) <= done}
+            if not ready:
+                raise ValueError("Cyclic research plan.")
+            done.update(ready)
+        return self
+
+def catalog():
+    return [{"name":name, "description":desc, "parameters":schema.model_json_schema()}
+            for name,(schema,desc) in TOOLS.items()]
+
+def vector_fingerprint(project_id):
+    """Bound project content, layer membership and visibility at each read.
+    This detects changed inputs; it is not a historical version archive.
+    """
+    import hashlib
+    from storage.workspace import _schema, _default
+    digest = hashlib.sha256()
+    with _connect() as conn:
+        _required_project(conn, project_id)
+        _schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        _default(conn, project_id)
+        total = 0
+        for query in (
+            "SELECT * FROM features WHERE project_id=? ORDER BY id LIMIT 25001",
+            "SELECT * FROM geo_layers WHERE project_id=? ORDER BY id LIMIT 25001",
+            "SELECT * FROM geo_layer_members WHERE project_id=? ORDER BY feature_id LIMIT 25001",
+            "SELECT r.feature_id,MAX(r.revision) AS revision FROM geo_feature_revisions r JOIN features f ON f.id=r.feature_id WHERE f.project_id=? GROUP BY r.feature_id ORDER BY r.feature_id LIMIT 25001",
+        ):
+            count = 0
+            digest.update(query.encode())
+            for row in conn.execute(query, (project_id,)):
+                count += 1
+                data = json.dumps(dict(row), sort_keys=True, separators=(",",":"), allow_nan=False).encode()
+                total += len(data)
+                if count > 25000 or total > 32_000_000:
+                    raise StorageError("Research vector snapshot exceeds the bounded project budget.")
+                digest.update(len(data).to_bytes(8, "big"))
+                digest.update(data)
+    return digest.hexdigest()
+
+def freeze_context(project_id, supplied, plan):
+    """Resolve only user-approved inputs, never LLM-supplied geometry or paths."""
+    from imagery.store import image_file
+    from imagery.raster import metadata
+    from shapely.geometry import shape
+    with _connect() as conn:
+        _required_project(conn, project_id)
+        if supplied.feature_id:
+            row = conn.execute("SELECT geometry,name FROM features WHERE project_id=? AND id=?",
+                               (project_id, supplied.feature_id)).fetchone()
+            if row is None:
+                raise StorageError("AOI feature not found in this project.")
+            area = json.loads(row["geometry"])
+            origin = {"feature_id": supplied.feature_id, "name":row["name"]}
+        else:
+            area, origin = supplied.area, {"source":"user-provided AOI"}
+    if not isinstance(area,dict) or set(area)!={"type","coordinates"} or len(json.dumps(area,allow_nan=False).encode())>48_000:
+        raise ValueError("Research AOI must be bounded GeoJSON geometry (48 KB maximum).")
+    measured = measure_geometry(area)
+    if area["type"] not in ("Polygon","MultiPolygon"):
+        raise ValueError("Research AOI must be a polygon or multipolygon.")
+    if measured["bounds"][2] - measured["bounds"][0] > 170:
+        raise ValueError("Antimeridian-spanning AOI is unsupported.")
+    used = {s.tool for s in plan.steps}
+    needed = {}
+    if used & {"building_extraction","spectral_index","spectral_change"}:
+        needed["image"] = supplied.image_id
+    if used & {"terrain_summary","building_terrain"}:
+        if not supplied.dem_meters_confirmed:
+            raise ValueError("Explicitly confirm DEM elevations in meters.")
+        needed["dem"] = supplied.dem_id
+    if "spectral_change" in used:
+        needed["after_image"] = supplied.after_image_id
+    assets = {}
+    for role, uid in needed.items():
+        if not uid:
+            raise ValueError("Missing selected "+role+" raster.")
+        path = image_file(uid)
+        info = metadata(path)
+        footprint = shape({"type":"Polygon","coordinates":[[*info["corners"],info["corners"][0]]]})
+        if not footprint.intersects(shape(area)):
+            raise ValueError("Selected "+role+" does not overlap the AOI.")
+        assets[role] = {"id":uid,"sha256":verified_digest(path),"bands":info["bands"],
+                        "crs":info["crs"],"width":info["width"],"height":info["height"],
+                        "covers_aoi":footprint.covers(shape(area))}
+    if "dem" in assets and assets["dem"]["bands"] != 1:
+        raise ValueError("DEM requires one elevation band.")
+    if used & {"spectral_index","spectral_change"}:
+        if not supplied.spectral_bands or not supplied.full_image_spectral_confirmed:
+            raise ValueError("Confirm spectral band semantics and full-image scope.")
+        if "spectral_change" in used and supplied.spectral_bands.index != "ndvi":
+            raise ValueError("The existing temporal spectral engine compares NDVI.")
+        for role in ("image","after_image"):
+            if role in assets and max(supplied.spectral_bands.first_band,
+                                     supplied.spectral_bands.second_band)>assets[role]["bands"]:
+                raise ValueError("Spectral bands exceed the selected image.")
+    reference_layer = None
+    if "building_reference_validation" in used:
+        if not supplied.reference_layer_id or not supplied.reference_complete_confirmed:
+            raise ValueError("Explicitly choose a reference polygon layer and confirm its intended completeness.")
+        from storage.workspace import layers
+        layers(project_id)
+        with _connect() as conn:
+            row=conn.execute("SELECT id,name FROM geo_layers WHERE project_id=? AND id=?",
+                             (project_id,supplied.reference_layer_id)).fetchone()
+            if row is None:
+                raise StorageError("Reference layer not found in this project.")
+            reference_layer=dict(row)
+    models = []
+    if "building_extraction" in used:
+        from vision.semantic import _manifest, models as installed
+        if not supplied.model_ids or not installed()["runtime_available"]:
+            raise ValueError("Choose installed building models and install the vision runtime.")
+        for identifier in supplied.model_ids:
+            meta = _manifest(identifier)
+            if (meta["task"] != "building_extraction" or
+                meta["classes"] != ["background","building"] or
+                meta["output_type"] not in ("binary_logits","binary_probability") or
+                max(meta["bands"]) > assets["image"]["bands"]):
+                raise ValueError("An approved model is incompatible with the building task or image bands.")
+            path = meta["model_path"]
+            models.append({"id":identifier, "bands":meta["bands"],
+                           "boundary":meta["boundary_channel"] is not None,
+                           "distance":meta["distance_channel"] is not None,
+                           "weights_sha256":verified_digest(path),
+                           "manifest_sha256":verified_digest(path.with_suffix(".json"))})
+        if any(s.tool=="building_extraction" and s.params["strategy"]=="ensemble"
+               for s in plan.steps):
+            route_models(models, "ensemble",supplied.memory_mb)
+    return {"area":area, "area_origin":origin, "area_sha256":canonical_hash(area),
+            "software":research_software(),
+            "area_m2":measured["area_m2"], "assets":assets,"models":models,
+            "spectral_bands":supplied.spectral_bands.model_dump() if supplied.spectral_bands else None,
+            "max_pixels":supplied.max_pixels,"memory_mb":supplied.memory_mb,
+            "reference_layer":reference_layer,
+            "vector_sha256":vector_fingerprint(project_id) if used & {"spatial_select","topology_qa","building_reference_validation"} else None}
+
+def route_models(models, strategy, memory_mb=64):
+    """Use approved order and exact band compatibility; automatic policy is
+    resource-conservative, not a claim of superior model accuracy."""
+    if not models:
+        raise ValueError("No approved compatible model.")
+    if strategy == "single" or (strategy=="auto" and memory_mb<128):
+        return models[0], None
+    for i,primary in enumerate(models):
+        secondary=next((m for m in models[i+1:] if sorted(m["bands"])==sorted(primary["bands"])),None)
+        if secondary is not None:
+            return primary,secondary
+    if strategy=="auto":
+        return models[0],None
+    raise ValueError("Ensemble requires two approved models with matching bands.")
+
+def preset(name):
+    plans = {
+        "site_assessment": ("Site assessment", [
+            {"id":"area","tool":"measure"},
+            {"id":"features","tool":"spatial_select"},
+            {"id":"statistics","tool":"spatial_statistics","depends_on":["features"],"params":{"source_step":"features"}},
+            {"id":"topology","tool":"topology_qa"},
+            {"id":"terrain","tool":"terrain_summary"}]),
+        "building_inventory": ("Building candidate inventory", [
+            {"id":"area","tool":"measure"},
+            {"id":"buildings","tool":"building_extraction"},
+            {"id":"statistics","tool":"building_statistics","depends_on":["buildings","area"],"params":{"source_step":"buildings"}}]),
+        "change_detection": ("Spectral change study", [
+            {"id":"before","tool":"spectral_index"},
+            {"id":"change","tool":"spectral_change"}]),
+        "vector_review": ("Project vector review", [
+            {"id":"area","tool":"measure"},
+            {"id":"features","tool":"spatial_select"},
+            {"id":"qa","tool":"topology_qa"},
+            {"id":"statistics","tool":"spatial_statistics","depends_on":["features"],"params":{"source_step":"features"}}]),
+    }
+    title, steps = plans[name]
+    return Plan.model_validate({"title":title,"steps":steps})
+
+def seal(project_id, plan, context):
+    return canonical_hash({"schema":"geofathom-research-plan-1","project_id":project_id,
+                           "plan":plan.model_dump(mode="json"),"context":context})
+
+def research_software():
+    """Pin executable source and relevant numerical dependencies, not a Git label."""
+    import hashlib
+    import platform
+    from pathlib import Path
+    from importlib.metadata import version, PackageNotFoundError
+    from jobs.reproducibility import source_fingerprint
+    digest=hashlib.sha256(source_fingerprint().encode())
+    for path in sorted(Path(__file__).resolve().parent.glob("*.py")):
+        digest.update(path.name.encode()+b"\0"+path.read_bytes()+b"\0")
+    packages={}
+    for name in ("numpy","shapely","pyproj","rasterio","onnxruntime","onnxruntime-gpu","scipy","scikit-image","pydantic"):
+        try:packages[name]=version(name)
+        except PackageNotFoundError:packages[name]=None
+    return {"source_sha256":digest.hexdigest(),"python":platform.python_version(),
+            "platform":platform.system(),"packages":packages}
+
+def verified_digest(path):
+    """Hash current bytes without the mutable catalog's metadata cache."""
+    import hashlib
+    import os
+    from pathlib import Path
+    from storage.snapshots import _identity
+    path=Path(path)
+    before=_identity(path)
+    maximum=int(os.getenv("GEOFATHOM_SNAPSHOT_LIMIT_MB","16384"))
+    if not 64<=maximum<=32768 or before[2]>maximum*1024*1024:
+        raise ValueError("Research input exceeds the configured snapshot budget.")
+    digest=hashlib.sha256()
+    read=0
+    with path.open("rb") as source:
+        while block:=source.read(1024*1024):
+            read+=len(block)
+            if read>before[2]:raise ValueError("Research source changed while hashing.")
+            digest.update(block)
+    if read!=before[2] or _identity(path)!=before:
+        raise ValueError("Research source changed while hashing.")
+    return digest.hexdigest()

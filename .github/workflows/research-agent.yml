@@ -1,0 +1,43 @@
+name: Research agent scientific acceptance
+on:
+  push:
+    branches: [feature/ai-research-agent]
+  pull_request:
+    branches: [main, develop]
+    paths: ['intelligence/**','jobs/**','core/**','storage/**','tests/test_research_agent.py','web/src/ResearchAgentPanel.tsx','web/src/api.ts','web/src/App.tsx','web/e2e/research-agent.spec.ts','.github/workflows/research-agent.yml']
+  workflow_dispatch:
+jobs:
+  scientific-contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GEOFATHOM_MODEL_ADMIN_TOKEN: research-browser-admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install actual numerical and ONNX runtime dependencies
+        run: python -m pip install -c requirements/linux.lock -e ".[dev,vision]" "onnx>=1.16,<2"
+      - name: Compile and exercise research workflow, queue and existing assistant
+        run: |
+          python -m compileall -q intelligence jobs core
+          python -m pytest -q tests/test_research_agent.py tests/test_agent.py tests/test_background_jobs.py tests/test_job_leases.py tests/test_input_snapshots.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+        working-directory: web
+      - run: npm run build && npm test
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Real browser approval, project-scoped execution, evidence and report
+        run: npx playwright test e2e/research-agent.spec.ts --workers=1 --retries=0
+        working-directory: web
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: research-agent-browser
+          path: web/test-results/
+          if-no-files-found: warn

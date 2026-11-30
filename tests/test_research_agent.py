@@ -1,0 +1,344 @@
+"""Real numerical research workflows, state-machine and adversarial contracts.
+
+Fixtures exercise existing GIS/ONNX/GDAL implementations; they do not claim
+real-world model accuracy. No scientific operation is replaced by mock data.
+"""
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+import numpy as np
+import rasterio
+from rasterio.transform import from_origin
+from rasterio.warp import transform_geom
+from shapely.geometry import mapping,box
+from fastapi.testclient import TestClient
+from core.main import app
+from intelligence.research_plan import Plan, ResearchContext, route_models
+from intelligence import research_executor as engine
+from jobs.reproducibility import canonical_hash
+
+TOKEN={"X-GeoFathom-Admin-Token":"research-test-admin"}
+QUESTION="Measure the study area and assess building candidates and terrain."
+
+def region(x0=4,y0=4,x1=60,y1=60):
+    return transform_geom("EPSG:32617","EPSG:4326",
+                          mapping(box(500000+x0,4500000-y1,500000+x1,4500000-y0)))
+
+@pytest.fixture
+def client(monkeypatch,tmp_path):
+    monkeypatch.setenv("GEOFATHOM_DATABASE_PATH",str(tmp_path/"agent.sqlite"))
+    monkeypatch.setenv("GEOFATHOM_IMAGERY_DIR",str(tmp_path/"imagery"))
+    monkeypatch.setenv("GEOFATHOM_VISION_MODELS_DIR",str(tmp_path/"models"))
+    monkeypatch.setenv("GEOFATHOM_BUILDING_RESULTS_DIR",str(tmp_path/"results"))
+    monkeypatch.setenv("GEOFATHOM_MODEL_ADMIN_TOKEN",TOKEN["X-GeoFathom-Admin-Token"])
+    monkeypatch.setenv("GEOFATHOM_AUTH_MODE","local")
+    monkeypatch.setenv("GEOFATHOM_VISION_DEVICE","cpu")
+    monkeypatch.setenv("GEOFATHOM_SPECTRAL_DEVICE","cpu")
+    monkeypatch.setenv("GEOFATHOM_EXTERNAL_WORKER","0")
+    monkeypatch.setenv("GEOFATHOM_RASTER_ISOLATE","0")
+    with TestClient(app) as c:
+        yield c
+
+def project(client,name="Research site"):
+    r=client.post("/projects",json={"name":name})
+    assert r.status_code==201,r.text
+    return r.json()["id"]
+
+def root(pid):
+    return "/projects/"+pid+"/research"
+
+def post(client,url,data=None,code=200):
+    response=client.post(url,json=data,headers=TOKEN)
+    assert response.status_code==code,response.text
+    return response.json()
+
+def get(client,url,code=200):
+    response=client.get(url,headers=TOKEN)
+    assert response.status_code==code,response.text
+    return response.json()
+
+def approve(client,pid,context,preset="vector_review",question=QUESTION):
+    draft=post(client,root(pid)+"/plan",{"question":question,"context":context,"preset":preset})
+    run=post(client,root(pid)+"/runs",{"question":question,"context":context,
+             "plan":draft["plan"],"plan_sha256":draft["plan_sha256"]},201)
+    assert run["status"]=="ready" and all(s["status"]=="pending" for s in run["steps"].values())
+    return draft,run
+
+def drive(client,pid,uid,timeout=90):
+    end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        run=post(client,root(pid)+"/runs/"+uid+"/advance")
+        if run["status"] in engine.TERMINAL:
+            return run
+        time.sleep(.08)
+    pytest.fail("Research workflow did not terminate: "+str(run["steps"]))
+
+def add_feature(client,pid,geometry,name):
+    r=client.post("/projects/"+pid+"/features",json={"name":name,"geometry":geometry})
+    assert r.status_code==201,r.text
+    return r.json()["id"]
+
+def raster(tmp_path,name,array):
+    from imagery.store import store_upload
+    p=tmp_path/(name+".tif")
+    with rasterio.open(p,"w",driver="GTiff",width=array.shape[2],height=array.shape[1],
+                       count=array.shape[0],dtype=str(array.dtype),crs="EPSG:32617",
+                       transform=from_origin(500000,4500000,1,1)) as ds:
+        ds.write(array)
+        if array.shape[0]==1:ds.update_tags(VERTICAL_UNIT="meter",VERTICAL_DATUM="NAVD88")
+    return store_upload(p,p.name)["id"]
+
+def models(tmp_path):
+    # Explicitly required in the dedicated agent scientific workflow.
+    import onnx
+    from onnx import helper,numpy_helper,TensorProto
+    model_dir=tmp_path/"models";model_dir.mkdir()
+    weights=np.zeros((1,3,1,1),np.float32);weights[0,0,0,0]=20
+    graph=helper.make_graph([helper.make_node("Conv",["x","w","b"],["y"])],
+         "research-numerical-fixture",
+         [helper.make_tensor_value_info("x",TensorProto.FLOAT,[1,3,128,128])],
+         [helper.make_tensor_value_info("y",TensorProto.FLOAT,[1,1,128,128])],
+         [numpy_helper.from_array(weights,"w"),numpy_helper.from_array(np.array([-10],np.float32),"b")])
+    model=helper.make_model(graph,opset_imports=[helper.make_opsetid("",17)])
+    model.ir_version=9
+    for name in ("reference-a","reference-b"):
+        onnx.save(model,model_dir/(name+".onnx"))
+        (model_dir/(name+".json")).write_text(json.dumps({
+            "classes":["background","building"],"task":"building_extraction",
+            "bands":[1,2,3],"tile_size":128,"halo":16,
+            "output_type":"binary_logits","output_channels":1,"output_channel":0}),encoding="utf-8")
+    return ["reference-a","reference-b"]
+
+@pytest.mark.parametrize("steps",[
+    [{"id":"x","tool":"measure","depends_on":["x"]}],
+    [{"id":"x","tool":"measure","depends_on":["y"]},{"id":"y","tool":"measure","depends_on":["x"]}],
+    [{"id":"x","tool":"measure"},{"id":"x","tool":"measure"}],
+    [{"id":"x","tool":"measure","depends_on":["missing"]}],
+    [{"id":"x","tool":"execute_shell","params":{"command":"echo injected"}}],
+    [{"id":"x","tool":"measure","params":{"geometry":{"type":"Point","coordinates":[0,0]}}}],
+    [{"id":"x","tool":"spatial_select","params":{"limit":True}}],
+    [{"id":"x","tool":"building_extraction","params":{"probability_threshold":1.2}}],
+    [{"id":"x","tool":"measure"},{"id":"y","tool":"building_statistics","depends_on":["x"],"params":{"source_step":"x"}}],
+    [{"id":"x","tool":"building_extraction"},{"id":"y","tool":"building_terrain","params":{"source_step":"x"}}],
+    [{"id":"x","tool":"measure","depends_on":["y","y"]},{"id":"y","tool":"measure"}],
+])
+def test_reject_untrusted_or_invalid_plan(steps):
+    with pytest.raises(ValueError):
+        Plan.model_validate({"title":"Invalid plan","steps":steps})
+
+def test_model_routing_exact_band_compatibility_and_budget():
+    a={"id":"a","bands":[1,2,3]}; b={"id":"b","bands":[1,2,4]}
+    c={"id":"c","bands":[4,2,1]}
+    assert route_models([a,b,c],"auto",64)==(a,None)
+    assert route_models([a,b,c],"auto",128)==(b,c)
+    assert route_models([a,b,c],"ensemble",32)==(b,c)
+    with pytest.raises(ValueError):route_models([a,b],"ensemble")
+
+def test_approval_input_tampering_and_project_permissions(client):
+    pid=project(client);other=project(client,"Other")
+    feature=add_feature(client,pid,region(),"Saved study area")
+    payload={"question":QUESTION,"context":{"feature_id":feature},"preset":"vector_review"}
+    assert client.post(root(pid)+"/plan",json=payload).status_code==403
+    assert client.post(root(other)+"/plan",json=payload,headers=TOKEN).status_code==404
+    draft=post(client,root(pid)+"/plan",payload)
+    original={"question":QUESTION,"context":{"feature_id":feature},"plan":draft["plan"],"plan_sha256":draft["plan_sha256"]}
+    forged={**original,"question":"Different research question"}
+    assert client.post(root(pid)+"/runs",json=forged,headers=TOKEN).status_code==422
+    forged={**original,"plan":{**draft["plan"],"title":"Changed plan"}}
+    assert client.post(root(pid)+"/runs",json=forged,headers=TOKEN).status_code==422
+    run=post(client,root(pid)+"/runs",original,201)
+    assert client.get(root(other)+"/runs/"+run["id"],headers=TOKEN).status_code==404
+    assert client.post(root(other)+"/runs/"+run["id"]+"/advance",headers=TOKEN).status_code==404
+    assert client.get(root(pid)+"/runs/"+run["id"]+"/report").status_code==403
+    stopped=post(client,root(pid)+"/runs/"+run["id"]+"/cancel")
+    assert stopped["status"]=="cancelled"
+
+def test_deterministic_advance_concurrent_and_cancel(client,monkeypatch):
+    monkeypatch.setenv("GEOFATHOM_EXTERNAL_WORKER","1")
+    pid=project(client)
+    _,run=approve(client,pid,{"area":region()})
+    uid=run["id"]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        snapshots=list(pool.map(lambda _:engine.advance(pid,uid),range(12)))
+    current=engine.get(pid,uid)
+    assert all(s["id"]==uid for s in snapshots)
+    queued=[s for s in current["steps"].values() if s["status"]=="queued"]
+    assert len(queued)==2
+    from jobs.queue import list_jobs
+    assert len(list_jobs(pid))==2
+    assert len({s["job_id"] for s in queued})==2
+    stopped=engine.cancel(pid,uid)
+    assert stopped["status"]=="cancelled"
+    assert all(j["status"]=="cancelled" for j in list_jobs(pid))
+    assert engine.advance(pid,uid)["status"]=="cancelled"
+
+def test_vector_input_drift_fails_and_retries_keep_successful_checkpoint(client,monkeypatch):
+    monkeypatch.setenv("GEOFATHOM_EXTERNAL_WORKER","1")
+    pid=project(client)
+    _,run=approve(client,pid,{"area":region()})
+    uid=run["id"]
+    feature=add_feature(client,pid,region(10,10,20,20),"Late modification")
+    from jobs.queue import _worker
+    from storage.database import database_path
+    def finish_manually():
+        for _ in range(12):
+            r=engine.advance(pid,uid)
+            if r["status"] in engine.TERMINAL:return r
+            queued=[n["job_id"] for n in r["steps"].values() if n["status"]=="queued"]
+            for child in queued:_worker(child,str(database_path().resolve()))
+        pytest.fail("Manual worker workflow did not terminate.")
+    failed=finish_manually()
+    assert failed["status"]=="failed"
+    assert failed["steps"]["area"]["status"]=="completed"
+    assert failed["steps"]["features"]["status"]=="failed"
+    assert "changed" in failed["steps"]["features"]["error"]
+    assert failed["steps"]["statistics"]["status"]=="blocked"
+    area_job=failed["steps"]["area"]["job_id"]
+    # Restore exact empty project input (no geometry revision survives deletion).
+    from storage.database import delete_feature
+    delete_feature(pid,feature)
+    retry=engine.retry(pid,uid)
+    assert retry["steps"]["area"]["job_id"]==area_job
+    assert retry["steps"]["features"]["attempt"]==2
+    complete=finish_manually()
+    assert complete["status"]=="completed",complete["steps"]
+    assert complete["steps"]["area"]["job_id"]==area_job
+    assert len(complete["steps"]["features"]["history"])==1
+
+def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypatch,tmp_path):
+    pid=project(client)
+    # Two physically separate 10x12 and 12x12 candidate buildings.
+    ref_a=region(12,12,22,24);ref_b=region(38,34,50,46)
+    add_feature(client,pid,ref_a,"Reference A")
+    add_feature(client,pid,ref_b,"Reference B")
+    workspace=client.get("/projects/"+pid+"/workspace").json()
+    layer=workspace["layers"][0]["id"]
+    before=np.full((3,64,64),20,np.uint8)
+    before[0]=0;before[0,12:24,12:22]=255;before[0,34:46,38:50]=255
+    after=before.copy();after[0,12:24,12:22]=0
+    yy,xx=np.indices((64,64))
+    dem=(100+.25*xx+.1*yy).astype(np.float32)[None]
+    context={"area":region(),"image_id":raster(tmp_path,"before",before),
+             "after_image_id":raster(tmp_path,"after",after),"dem_id":raster(tmp_path,"dem",dem),
+             "dem_meters_confirmed":True,"model_ids":models(tmp_path),"memory_mb":128,
+             "spectral_bands":{"index":"ndvi","first_band":1,"second_band":2},
+             "full_image_spectral_confirmed":True,
+             "reference_layer_id":layer,"reference_complete_confirmed":True}
+    proposed={"title":"Numerical multi-domain experiment","steps":[
+        {"id":"area","tool":"measure"},
+        {"id":"buildings","tool":"building_extraction","params":{"strategy":"ensemble","instance_mode":"connected","minimum_area_m2":0.}},
+        {"id":"terrain","tool":"terrain_summary"},
+        {"id":"footprint_stats","tool":"building_statistics","depends_on":["buildings","area"],"params":{"source_step":"buildings"}},
+        {"id":"terrain_join","tool":"building_terrain","depends_on":["buildings","terrain"],"params":{"source_step":"buildings","buffer_m":5.}},
+        {"id":"validate","tool":"building_reference_validation","depends_on":["buildings"],"params":{"source_step":"buildings"}},
+        {"id":"features","tool":"spatial_select"},
+        {"id":"spatial_stats","tool":"spatial_statistics","depends_on":["features"],"params":{"source_step":"features"}},
+        {"id":"qa","tool":"topology_qa"},
+        {"id":"index","tool":"spectral_index"},
+        {"id":"change","tool":"spectral_change","depends_on":["index"]},
+    ]}
+    class Planner:
+        settings=SimpleNamespace(llm_provider="test-transport",llm_model="structured-fixture")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt)
+            assert "geometry" not in data["available"] and context["image_id"] not in prompt
+            assert "registered tools" in system and len(data["tools"])==11
+            return proposed
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
+    draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context})
+    assert draft["planner"]["mode"]=="language_model"
+    assert draft["context"]["assets"]["image"]["sha256"]
+    run=post(client,root(pid)+"/runs",{"question":QUESTION,"context":context,
+            "plan":draft["plan"],"plan_sha256":draft["plan_sha256"]},201)
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",done["steps"]
+    steps=done["steps"]
+    assert steps["buildings"]["metrics"]["candidate_count"]==2
+    assert steps["buildings"]["metrics"]["mean_disagreement"]==pytest.approx(0,abs=1e-6)
+    assert steps["footprint_stats"]["metrics"]["retained_candidates"]==2
+    assert steps["footprint_stats"]["metrics"]["candidate_union_area_m2"]==pytest.approx(264,rel=.02)
+    assert steps["terrain"]["metrics"]["mean_slope_deg"]==pytest.approx(np.degrees(np.arctan(np.hypot(.25,.1))),abs=.08)
+    assert steps["terrain_join"]["metrics"]["valid_zones"]==2
+    assert steps["terrain_join"]["metrics"]["mean_of_zone_mean_slopes_deg"]==pytest.approx(steps["terrain"]["metrics"]["mean_slope_deg"],abs=.1)
+    assert steps["validate"]["metrics"]["f1"]==pytest.approx(1.)
+    assert steps["features"]["metrics"]["matching_features"]==2
+    assert steps["spatial_stats"]["metrics"]["inspected_features"]==2
+    assert steps["change"]["metrics"]["loss_pixels"]>0
+    assert steps["index"]["metrics"]["classified_pixels"]>0
+    report=get(client,root(pid)+"/runs/"+run["id"]+"/report")
+    signature=report.pop("report_sha256")
+    assert canonical_hash(report)==signature and report["complete"]
+    assert len(report["sections"])==11 and all(s["output_sha256"] for s in report["sections"])
+    csv=client.get(root(pid)+"/runs/"+run["id"]+"/report?format=csv",headers=TOKEN)
+    md=client.get(root(pid)+"/runs/"+run["id"]+"/report?format=markdown",headers=TOKEN)
+    assert csv.status_code==md.status_code==200
+    assert "candidate_union_area_m2" in csv.text and signature in md.text
+    assert "not a verified building census" in md.text
+    assert report["sections"][1]["evidence"]["artifact_manifest"]["footprints.geojson"]["sha256"]
+    assert len(get(client,root(pid)+"/runs")["runs"])==1
+    assert get(client,root(pid)+"/runs/"+run["id"])["status"]=="completed"
+    # An actual artifact comes from the scientific job, not a fabricated report.
+    child=steps["buildings"]["job_id"]
+    response=client.get("/projects/"+pid+"/jobs/"+child+"/download?asset=footprints.geojson")
+    assert response.status_code==200,response.text
+    assert len(response.json()["features"])==2
+    # Reports must refuse altered results even when a historical job says completed.
+    from storage.database import _connect
+    with _connect() as c:
+        c.execute("UPDATE gis_job_results SET content=? WHERE job_id=?",('{"changed":true}',child))
+    assert client.get(root(pid)+"/runs/"+run["id"]+"/report",headers=TOKEN).status_code==422
+
+def test_real_isolated_terrain_worker(client,tmp_path,monkeypatch):
+    monkeypatch.setenv("GEOFATHOM_RASTER_ISOLATE","1")
+    pid=project(client)
+    yy,xx=np.indices((64,64))
+    dem=raster(tmp_path,"isolated-dem",(50+.2*xx+.05*yy).astype(np.float32)[None])
+    _,run=approve(client,pid,{"area":region(),"dem_id":dem,"dem_meters_confirmed":True},"site_assessment")
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",done["steps"]
+    assert done["steps"]["terrain"]["metrics"]["mean_slope_deg"]==pytest.approx(np.degrees(np.arctan(np.hypot(.2,.05))),abs=.08)
+
+def test_model_transport_json_contract(monkeypatch):
+    import asyncio
+    import httpx
+    from core.config import Settings
+    from intelligence.llm import OpenAICompatibleProvider,OllamaProvider
+    seen=[]
+    def respond(request):
+        payload=json.loads(request.content)
+        seen.append(payload)
+        content=json.dumps({"title":"Measured site","steps":[{"id":"area","tool":"measure"}]})
+        if request.url.path.endswith("/api/chat"):
+            return httpx.Response(200,json={"message":{"content":content}})
+        return httpx.Response(200,json={"choices":[{"message":{"content":content}}]})
+    original=httpx.AsyncClient
+    monkeypatch.setattr("intelligence.llm.httpx.AsyncClient",
+                        lambda **kwargs:original(transport=httpx.MockTransport(respond),**kwargs))
+    settings=Settings(llm_provider="openai-compatible",llm_model="fixture")
+    for provider in (OpenAICompatibleProvider(settings),OllamaProvider(settings)):
+        result=asyncio.run(provider.complete_json("typed research system","research question"))
+        assert Plan.model_validate(result).steps[0].tool=="measure"
+    assert all(p["messages"][0]["content"]=="typed research system" for p in seen)
+
+
+def test_bounded_planner_schema_repair_without_execution(client,monkeypatch):
+    pid=project(client)
+    calls=[]
+    class Planner:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="fixture")
+        async def complete_json(self,system,prompt):
+            calls.append(json.loads(prompt))
+            if len(calls)==1:
+                return {"title":"Broken","steps":[{"id":"a","tool":"measure","depends_on":["a"]}]}
+            assert calls[-1]["validation_issues"]
+            return {"title":"Repaired","steps":[{"id":"a","tool":"measure"}]}
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
+    r=post(client,root(pid)+"/plan",{"question":QUESTION,"context":{"area":region()}})
+    assert r["planner"]["schema_repaired"] and len(calls)==2
+    assert r["status"]=="requires_approval"
+    assert get(client,root(pid)+"/runs")["runs"]==[]
+    assert client.get("/projects/"+pid+"/jobs").json()["jobs"]==[]

@@ -20,6 +20,7 @@ _SYSTEM = (
 
 class IntentProvider(Protocol):
     async def parse(self, message: str) -> dict: ...
+    async def complete_json(self, system: str, message: str) -> dict: ...
 
 
 class OllamaProvider:
@@ -27,13 +28,16 @@ class OllamaProvider:
         self.settings = settings
 
     async def parse(self, message: str) -> dict:
+        return _decode(json.dumps(await self.complete_json(_SYSTEM,message)))
+
+    async def complete_json(self, system: str, message: str) -> dict:
         async with httpx.AsyncClient(timeout=40) as client:
             response = await client.post(
                 f"{self.settings.ollama_url}/api/chat",
                 json={
                     "model": self.settings.llm_model,
                     "messages": [
-                        {"role": "system", "content": _SYSTEM},
+                        {"role": "system", "content": system},
                         {"role": "user", "content": message},
                     ],
                     "stream": False,
@@ -42,7 +46,7 @@ class OllamaProvider:
                 },
             )
             response.raise_for_status()
-            return _decode(response.json()["message"]["content"])
+            return _json_object(response.json()["message"]["content"])
 
 
 class OpenAICompatibleProvider:
@@ -50,13 +54,16 @@ class OpenAICompatibleProvider:
         self.settings = settings
 
     async def parse(self, message: str) -> dict:
+        return _decode(json.dumps(await self.complete_json(_SYSTEM,message)))
+
+    async def complete_json(self, system: str, message: str) -> dict:
         headers = {}
         if self.settings.openai_api_key:
             headers["Authorization"] = f"Bearer {self.settings.openai_api_key}"
         payload = {
             "model": self.settings.llm_model,
             "messages": [
-                {"role": "system", "content": _SYSTEM},
+                {"role": "system", "content": system},
                 {"role": "user", "content": message},
             ],
             "temperature": 0,
@@ -64,7 +71,7 @@ class OpenAICompatibleProvider:
         if self.settings.llm_provider == "groq":
             # Groq GPT-OSS supports JSON object mode and constrained output.
             payload["response_format"] = {"type": "json_object"}
-            payload["max_completion_tokens"] = 1024
+            payload["max_completion_tokens"] = 1024 if system==_SYSTEM else 4096
             payload["reasoning_effort"] = "low"
         async with httpx.AsyncClient(timeout=40, follow_redirects=False) as client:
             response = await client.post(
@@ -73,10 +80,12 @@ class OpenAICompatibleProvider:
                 json=payload,
             )
             response.raise_for_status()
-            return _decode(response.json()["choices"][0]["message"]["content"])
+            return _json_object(response.json()["choices"][0]["message"]["content"])
 
 
-def _decode(value: str) -> dict:
+def _json_object(value: str) -> dict:
+    if not isinstance(value,str) or len(value)>64_000:
+        raise ValueError("Invalid model response size.")
     text = value.strip()
     fence = chr(96) * 3
     if text.startswith(fence):
@@ -84,6 +93,11 @@ def _decode(value: str) -> dict:
     result = json.loads(text)
     if not isinstance(result, dict):
         raise ValueError("Model did not return an intent object.")
+    return result
+
+
+def _decode(value: str) -> dict:
+    result = _json_object(value)
     action, query = result.get("action"), result.get("query")
     if action not in {"locate", "discover"} or not isinstance(query, str):
         raise ValueError("Model returned an unsupported action.")

@@ -1,0 +1,284 @@
+"""Durable, project-scoped DAG orchestration over the existing GIS job queue.
+Advance is explicit and idempotent. Workers execute real scientific jobs;
+the orchestrator never occupies a worker waiting for another worker.
+"""
+import json
+import time
+from uuid import UUID, uuid4, uuid5
+from storage.database import _connect, _required_project, _now, StorageError
+from jobs.reproducibility import canonical_hash
+from .research_plan import Plan, freeze_context, seal
+from .research_tools import payload_for, verify_result
+
+TERMINAL = {"completed","failed","cancelled"}
+ACTIVE = {"queued","running"}
+JOB_TERMINAL = {"completed","failed","cancelled","interrupted"}
+MAX_PARALLEL = 2
+MAX_ATTEMPTS = 3
+LEASE_SECONDS = 120.
+
+def _schema(c):
+    c.execute("""CREATE TABLE IF NOT EXISTS research_runs(
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        plan TEXT NOT NULL, context TEXT NOT NULL, plan_sha256 TEXT NOT NULL,
+        state TEXT NOT NULL, status TEXT NOT NULL, cancel_requested INTEGER NOT NULL DEFAULT 0,
+        owner TEXT, expires REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    c.execute("CREATE INDEX IF NOT EXISTS research_runs_project ON research_runs(project_id,created_at)")
+
+def _row(c, project, run):
+    _required_project(c,project)
+    _schema(c)
+    row = c.execute("SELECT * FROM research_runs WHERE project_id=? AND id=?",(project,run)).fetchone()
+    if row is None:
+        raise StorageError("Research run not found.")
+    return row
+
+def _decode(row):
+    result = {k:row[k] for k in ("id","project_id","plan_sha256","status","created_at","updated_at")}
+    result.update(plan=json.loads(row["plan"]),context=json.loads(row["context"]),
+                  steps=json.loads(row["state"]),cancel_requested=bool(row["cancel_requested"]))
+    result["progress"] = sum(s["status"] in ("completed","failed","blocked","cancelled")
+                             for s in result["steps"].values())/len(result["steps"])
+    return result
+
+def _job_id(run, step, attempt):
+    return str(uuid5(UUID(run), step+":"+str(attempt)))
+
+def create(project, plan, supplied, approved_hash, question):
+    context = freeze_context(project,supplied,plan)
+    context["question"]=question
+    digest = seal(project,plan,context)
+    if approved_hash != digest:
+        raise ValueError("Plan or data changed; preview and approve the current plan again.")
+    uid = str(uuid4())
+    state = {s.id:{"status":"pending","attempt":1,"job_id":_job_id(uid,s.id,1),"history":[]}
+             for s in plan.steps}
+    now = _now()
+    with _connect() as c:
+        _required_project(c,project)
+        _schema(c)
+        c.execute("BEGIN IMMEDIATE")
+        if c.execute("SELECT COUNT(*) FROM research_runs WHERE project_id=? AND status NOT IN ('completed','failed','cancelled')",
+                     (project,)).fetchone()[0] >= 8:
+            raise StorageError("Too many active research runs in this project.")
+        c.execute("""INSERT INTO research_runs(id,project_id,plan,context,plan_sha256,state,status,created_at,updated_at)
+                  VALUES(?,?,?,?,?,?,'ready',?,?)""",
+                  (uid,project,plan.model_dump_json(),json.dumps(context,allow_nan=False),
+                   digest,json.dumps(state),now,now))
+    return get(project,uid)
+
+def get(project,run):
+    with _connect() as c:
+        return _decode(_row(c,project,run))
+
+def list_runs(project):
+    with _connect() as c:
+        _required_project(c,project)
+        _schema(c)
+        rows=c.execute("""SELECT id,status,plan_sha256,created_at,updated_at FROM research_runs
+                         WHERE project_id=? ORDER BY created_at DESC,id LIMIT 50""",(project,)).fetchall()
+        return [dict(r) for r in rows]
+
+def _claim(project,run):
+    owner=str(uuid4())
+    with _connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row=_row(c,project,run)
+        if row["status"] in TERMINAL or (row["owner"] and row["expires"]>time.time()):
+            return None,_decode(row)
+        c.execute("UPDATE research_runs SET owner=?,expires=? WHERE id=? AND project_id=?",
+                  (owner,time.time()+LEASE_SECONDS,run,project))
+        return owner,_decode(row)
+
+def _guard(c,project,run,owner):
+    row=c.execute("SELECT owner,expires,cancel_requested FROM research_runs WHERE id=? AND project_id=?",
+                  (run,project)).fetchone()
+    if row is None or row["owner"]!=owner or row["expires"]<=time.time() or row["cancel_requested"]:
+        raise StorageError("Research execution lease lost or cancelled.")
+
+def _renew(project,run,owner):
+    with _connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row=_row(c,project,run)
+        if row["owner"]!=owner or row["expires"]<=time.time():
+            raise StorageError("Research execution lease expired.")
+        c.execute("UPDATE research_runs SET expires=? WHERE id=? AND owner=?",
+                  (time.time()+LEASE_SECONDS,run,owner))
+        return bool(row["cancel_requested"])
+
+def _publish(project,run,owner,state,status):
+    with _connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row=_row(c,project,run)
+        if row["owner"]!=owner or row["expires"]<=time.time():
+            raise StorageError("Research execution lease expired before publication.")
+        # A concurrent cancel wins; child submission is also guarded atomically.
+        if row["cancel_requested"]:
+            status="cancelling" if any(s["status"] in ACTIVE or s["status"]=="pending" for s in state.values()) else "cancelled"
+        c.execute("""UPDATE research_runs SET state=?,status=?,updated_at=?,expires=?
+                     WHERE id=? AND owner=?""",
+                  (json.dumps(state,allow_nan=False),status,_now(),time.time()+LEASE_SECONDS,run,owner))
+
+def _release(project,run,owner):
+    with _connect() as c:
+        c.execute("UPDATE research_runs SET owner=NULL,expires=0 WHERE id=? AND project_id=? AND owner=?",
+                  (run,project,owner))
+
+def _read_child(project,job_id):
+    from jobs.queue import get_job
+    try:
+        return get_job(project,job_id)
+    except StorageError as error:
+        if str(error)=="Job not found.":
+            return None
+        raise
+
+def _finish(step,context,node,job):
+    if job["status"]=="completed":
+        try:
+            node.update(verify_result(step,context,job))
+            node["status"]="completed"
+        except (ValueError,TypeError,KeyError,OverflowError) as error:
+            node.update(status="failed",error="Scientific verification: "+str(error)[:300])
+    elif job["status"] in JOB_TERMINAL:
+        node.update(status="failed",error=str(job.get("error") or job["status"])[:300])
+    else:
+        node["status"]=job["status"]
+        node["progress"]=job.get("progress",0)
+
+def advance(project,run):
+    from jobs.queue import queue_job, cancel_job, _ensure
+    from jobs.leases import recover_expired
+    _ensure()
+    with _connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        recover_expired(c)
+    owner,record=_claim(project,run)
+    if owner is None:
+        return record
+    state=record["steps"]
+    plan=Plan.model_validate(record["plan"])
+    context=record["context"]
+    try:
+        cancelling=_renew(project,run,owner)
+        # Reconcile persisted child IDs even if the caller crashed after enqueue
+        # and before recording the status. A child is never submitted twice.
+        for step in plan.steps:
+            node=state[step.id]
+            if node["status"] not in ("pending","queued","running"):
+                continue
+            job=_read_child(project,node["job_id"])
+            if cancelling:
+                if job and job["status"] in ACTIVE:
+                    job=cancel_job(project,job["id"])
+                if job and job["status"] in ACTIVE:
+                    node["status"]=job["status"]
+                else:
+                    node["status"]="cancelled"
+                continue
+            if job:
+                _finish(step,context,node,job)
+            elif node["status"] in ACTIVE:
+                node.update(status="failed",error="Previously submitted job is no longer available.")
+        if not cancelling:
+            # Fixed point for dependent failures, independent branches may proceed.
+            changed=True
+            while changed:
+                changed=False
+                for step in plan.steps:
+                    node=state[step.id]
+                    if node["status"]=="pending" and any(state[d]["status"] in ("failed","blocked","cancelled") for d in step.depends_on):
+                        node.update(status="blocked",error="A prerequisite did not pass verification.")
+                        changed=True
+            capacity=MAX_PARALLEL-sum(n["status"] in ACTIVE for n in state.values())
+            for step in plan.steps:
+                node=state[step.id]
+                if capacity<=0:
+                    break
+                if node["status"]!="pending" or not all(state[d]["status"]=="completed" for d in step.depends_on):
+                    continue
+                if _renew(project,run,owner):
+                    break
+                try:
+                    kind,payload=payload_for(step,context,state)
+                    job=queue_job(project,kind,payload,job_id=node["job_id"],
+                                  guard=lambda c:_guard(c,project,run,owner),
+                                  research_receipt={"run_id":run,"step_id":step.id,"plan_sha256":record["plan_sha256"],"software":context["software"]})
+                    _finish(step,context,node,job)
+                    capacity-=1
+                except (StorageError,ValueError,TypeError,KeyError) as error:
+                    if _renew(project,run,owner):
+                        break
+                    # Queue congestion is backpressure, not a scientific failure.
+                    if str(error)=="Local background job queue is full.":
+                        break
+                    node.update(status="failed",error=str(error)[:300])
+        status="running"
+        if all(n["status"]=="completed" for n in state.values()):
+            status="completed"
+        elif all(n["status"] not in ("pending","queued","running") for n in state.values()):
+            status="cancelled" if cancelling else "failed"
+        _publish(project,run,owner,state,status)
+    finally:
+        _release(project,run,owner)
+    return get(project,run)
+
+def cancel(project,run):
+    with _connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row=_row(c,project,run)
+        if row["status"] not in TERMINAL:
+            c.execute("UPDATE research_runs SET cancel_requested=1,status='cancelling',updated_at=? WHERE id=? AND project_id=?",
+                      (_now(),run,project))
+    return advance(project,run)
+
+def retry(project,run):
+    """Explicit retry, with stable successful checkpoints and bounded attempts."""
+    with _connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row=_row(c,project,run)
+        if row["status"]!="failed" or (row["owner"] and row["expires"]>time.time()):
+            raise ValueError("Only terminal failed research runs may be retried.")
+        state=json.loads(row["state"])
+        for step,node in state.items():
+            if node["status"] in ("failed","blocked"):
+                if node["attempt"]>=MAX_ATTEMPTS:
+                    raise ValueError("Research retry limit reached.")
+                history=node["history"]+[{k:v for k,v in node.items() if k!="history"}]
+                attempt=node["attempt"]+1
+                state[step]={"status":"pending","attempt":attempt,
+                             "job_id":_job_id(run,step,attempt),"history":history}
+        c.execute("UPDATE research_runs SET state=?,status='ready',owner=NULL,expires=0,updated_at=? WHERE id=? AND project_id=?",
+                  (json.dumps(state),_now(),run,project))
+    return get(project,run)
+
+def report(project,run):
+    """Facts are assembled from validated outputs, never synthesized by a model."""
+    record=get(project,run)
+    sections=[]
+    for step in record["plan"]["steps"]:
+        node=record["steps"][step["id"]]
+        section={"step":step["id"],"tool":step["tool"],"status":node["status"]}
+        if node["status"]=="completed":
+            job=_read_child(project,node["job_id"])
+            if not job or job["status"]!="completed" or canonical_hash(job["result"])!=node["output_sha256"]:
+                raise StorageError("Recorded scientific result missing or altered; cannot issue report.")
+            section.update({k:node[k] for k in ("metrics","limitations","verification","accuracy_validation","output_sha256","artifacts")})
+            section["evidence"]={"project_id":project,"job_id":node["job_id"],
+                                 "kind":job["kind"],"parameters":job["payload"],
+                                 "created_at":job["created_at"],"completed_at":job["updated_at"],
+                                 "source_provenance":job["result"].get("provenance"),
+                                 "execution_receipt":job["result"].get("research_execution"),
+                                 "artifact_manifest":job["result"].get("artifacts",{})}
+        elif node.get("error"):
+            section["error"]=node["error"]
+        sections.append(section)
+    document={"schema":"geofathom-research-report-1","run_id":run,"project_id":project,
+              "status":record["status"],"plan_sha256":record["plan_sha256"],
+              "title":record["plan"]["title"],"plan":record["plan"],"context":record["context"],
+              "sections":sections,"qualification":"Engineering contract checks do not establish independent scientific accuracy.",
+              "complete":record["status"]=="completed"}
+    document["report_sha256"]=canonical_hash(document)
+    return document

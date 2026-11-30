@@ -24,7 +24,8 @@ from .leases import (PROCESS_ID,LEASE_SECONDS,ensure_lease_schema,
 
 KINDS={"vector_import","vector_export","topology_qa","spatial_select","export_geojson","postgis_sync",
        "rebuild_index","spectral_index","spectral_change","semantic_segmentation","building_extraction","building_train","building_compare",
-       "stac_ndvi","remote_windowed","remote_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment"}
+       "stac_ndvi","remote_windowed","remote_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment",
+       "research_measure","research_vector","research_terrain","research_statistics"}
 _POOL=ThreadPoolExecutor(max_workers=2,thread_name_prefix="geofathom-gis")
 _LOCK=Lock()
 _INITIALIZED=set()
@@ -139,10 +140,12 @@ def _ensure():
             for uid in pending:_POOL.submit(_worker,uid,path)
 
 
-def queue_job(project_id,kind,payload,reproduction=None):
+def queue_job(project_id,kind,payload,reproduction=None,*,job_id=None,guard=None,research_receipt=None):
     _ensure()
     if kind not in KINDS:raise StorageError("Unsupported background GIS operation.")
     if not isinstance(payload,dict):raise StorageError("Job payload must be a JSON object.")
+    if "_research_receipt" in payload:
+        raise StorageError("Reserved internal research field.")
     if kind=="stac_ndvi":
         payload={**payload,"full_resolution":True}
     if kind=="building_extraction":
@@ -174,6 +177,12 @@ def queue_job(project_id,kind,payload,reproduction=None):
         if prediction["kind"]!="remote_model_predict" or prediction["status"]!="completed":
             raise StorageError("Choose completed predictions from this project.")
     if reproduction is not None:payload={**payload,'_reproduction':reproduction}
+    if research_receipt is not None:
+        if guard is None or job_id is None:
+            raise StorageError("Research jobs require a guarded internal identity.")
+        payload={**payload,"_research_receipt":research_receipt}
+    if job_id is not None and str(UUID(job_id))!=job_id:
+        raise StorageError("Invalid internal job identity.")
     serialized=json.dumps(payload,allow_nan=False)
     if len(serialized.encode("utf-8"))>100_000:
         raise StorageError("Job request exceeds 100 KB.")
@@ -181,15 +190,23 @@ def queue_job(project_id,kind,payload,reproduction=None):
         c.execute("BEGIN IMMEDIATE")
         _required_project(c,project_id);_schema(c)
         recover_expired(c)
-        active=c.execute("""SELECT count(*) FROM gis_jobs
+        if guard is not None:guard(c)
+        existing=c.execute("SELECT project_id,kind,payload FROM gis_jobs WHERE id=?",(job_id,)).fetchone() if job_id else None
+        if existing is not None:
+            if existing["project_id"]!=project_id or existing["kind"]!=kind or json.loads(existing["payload"])!=payload:
+                raise StorageError("Internal job identity conflicts with an existing request.")
+        else:
+            active=c.execute("""SELECT count(*) FROM gis_jobs
            WHERE status IN ('queued','running')""").fetchone()[0]
-        if active>=32:raise StorageError("Local background job queue is full.")
-        uid=str(uuid4())
-        now=_now()
-        c.execute("""INSERT INTO gis_jobs(id,project_id,kind,payload,status,
-            progress,cancel_requested,created_at,updated_at)
-            VALUES(?,?,?,?,'queued',0,0,?,?)""",
-            (uid,project_id,kind,serialized,now,now))
+            if active>=32:raise StorageError("Local background job queue is full.")
+            uid=job_id or str(uuid4())
+            now=_now()
+            c.execute("""INSERT INTO gis_jobs(id,project_id,kind,payload,status,
+                progress,cancel_requested,created_at,updated_at)
+                VALUES(?,?,?,?,'queued',0,0,?,?)""",
+                (uid,project_id,kind,serialized,now,now))
+    if existing is not None:
+        return get_job(project_id,job_id)
     if os.getenv("GEOFATHOM_EXTERNAL_WORKER")!="1":
         _POOL.submit(_worker,uid,str(database_path().resolve()))
     return get_job(project_id,uid)
@@ -265,6 +282,21 @@ def cancel_job(project_id,job_id):
 
 
 def _execute(kind,project_id,payload):
+    receipt=payload.get("_research_receipt")
+    if receipt is None:
+        return _execute_scientific(kind,project_id,payload)
+    from intelligence.research_plan import research_software
+    if research_software()!=receipt["software"]:
+        raise StorageError("Research software changed after plan approval.")
+    clean={k:v for k,v in payload.items() if k!="_research_receipt"}
+    outcome=_execute_scientific(kind,project_id,clean)
+    if research_software()!=receipt["software"]:
+        raise StorageError("Research software changed during execution.")
+    outcome["research_execution"]={**receipt,"payload_sha256":__import__("jobs.reproducibility",fromlist=["canonical_hash"]).canonical_hash(clean)}
+    return outcome
+
+
+def _execute_scientific(kind,project_id,payload):
     if kind in {"building_train","building_compare"}:
         from vision.building_research_store import run_managed
         return run_managed(kind,payload,_ACTIVE_JOB.get(),_progress,check_cancelled)
@@ -313,6 +345,9 @@ def check_cancelled():
             raise RuntimeError("GIS operation cancelled before commit.")
 
 def _execute_impl(kind,project_id,payload):
+    if kind in {"research_measure","research_vector","research_terrain","research_statistics"}:
+        from intelligence.research_tools import execute_internal
+        return execute_internal(kind,project_id,payload,check_cancelled)
     if kind=="vector_import":
         from storage.exchange import execute_import
         return execute_import(project_id,payload,_progress,check_cancelled)
@@ -489,7 +524,7 @@ def _worker(uid,path):
             owner_token=_ACTIVE_OWNER.set(owner)
             try:
                 if (kind in {"spectral_index","spectral_change",
-                             "semantic_segmentation","building_extraction","building_train","building_compare","stac_ndvi","remote_windowed","remote_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment"}
+                             "semantic_segmentation","building_extraction","building_train","building_compare","stac_ndvi","remote_windowed","remote_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment","research_terrain"}
                         and (((payload.get("full_resolution") is True or kind in {"remote_windowed","remote_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment"})
                              and os.getenv("GEOFATHOM_RASTER_ISOLATE","1")=="1")
                              or os.getenv("GEOFATHOM_WORKER_MEMORY_MB","0")!="0")):

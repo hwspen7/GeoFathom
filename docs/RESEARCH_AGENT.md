@@ -1,0 +1,93 @@
+# Research Agent
+
+The existing Assistant remains available. Research Agent is an operator-only,
+project-scoped scientific workflow, not a free-form shell or a source of invented
+measurements. The workspace panel appears in Assistant; open it after choosing
+a project and a polygon AOI. Enter the configured model administration token,
+choose approved rasters, confirm units and band semantics, and choose the
+configured language model or an explicit offline preset. Inspect the proposed
+DAG and frozen input manifest before approving execution.
+
+## Core contracts
+
+| Capability | Implementation |
+|---|---|
+| Semantic understanding | Structured JSON from the existing local or OpenAI-compatible provider; one bounded schema repair before approval, no silent fallback for invalid model plans. Explicit presets are not represented as LLM reasoning. |
+| Tool registry | Eleven strict tool parameter schemas; no arbitrary paths, commands, geometry invented by a model, or unregistered tools. |
+| Planning | Typed bounded DAG, dependency/type validation, duplicate/cycle rejection, operator approval bound to plan, question, AOI and source identities. |
+| Execution | Persistent run and step states in SQLite; idempotent child identities, transactional submission guard and expiring orchestrator lease; two ready child jobs per run, existing GIS resource slots and subprocess isolation for raster work. |
+| Routing | Operator-approved installed ONNX models, task/band compatibility, explicit single/ensemble or conservative automatic choice under the chosen memory budget. Routing is not an accuracy ranking. |
+| Spatial reasoning | Exact AOI measurement, spatial selection and topology; candidate union area and density; metric buffered DEM slope per footprint; full-image spectral/temporal support clearly distinguished from AOI. |
+| Verification | Input/source/model byte hashes, software identity, output hashes, finite metrics and scientific consistency checks, ensemble disagreement and entropy, optional one-to-one IoU against an explicitly designated reference layer. |
+| Reporting | Verified evidence-linked JSON/Markdown reports, CSV metrics and checksum, per-step metrics and limitations, map preview of candidate geometries and existing building output artifacts. |
+
+## API
+
+All routes require the operator authorization used for model administration.
+Prefix: /projects/{project_id}/research.
+
+- GET /tools — discover registered tools and parameter schemas.
+- POST /plan — question, context, optional model_id or preset. Returns the proposed
+  plan, resolved context, SHA-256 and planner metadata. No analysis jobs submitted.
+- POST /runs — question, original context, plan, plan_sha256. Re-freezes inputs;
+  changed inputs or plan are rejected. Returns a ready run.
+- GET /runs and GET /runs/{id} — persisted state.
+- POST /runs/{id}/advance — reconcile child jobs, submit eligible work and
+  propagate dependency failures. The browser drives this operation with bounded
+  polling; external clients may do so too. Calls are safe to repeat or overlap.
+- POST /runs/{id}/cancel — record cancellation and cancel current children.
+  An already-running child may need further advance calls to acknowledge it.
+- POST /runs/{id}/retry — explicitly retry only failed/blocked nodes, at most
+  three attempts per node; successful checkpoints are retained.
+- GET /runs/{id}/report — revalidate output hashes before returning evidence.
+  Partial or failed runs are clearly labelled incomplete. Download report JSON
+  through the browser and existing GIS job artifact endpoints; optional format=markdown or format=csv exports verified metrics.
+
+The agent does not keep scheduling DAG steps while no client is advancing the
+run; already-queued jobs can finish independently. Reopen a previous run and
+resume it. This design does not consume a GIS worker waiting on other workers.
+A crash between queue submission and run checkpoint is reconciled by the stable
+child identity on the next advance. Existing jobs' retention policy applies;
+missing or altered evidence causes report verification to fail, not silently
+reconstruct from estimates.
+
+## Scientific qualification
+
+Model predictions are candidates, not surveyed building footprints. Auto routing
+uses approved preference order and compatibility/resource heuristics, not held-out
+accuracy. Full-image spectral statistics require explicit confirmation and do not
+claim AOI-only support. DEM slopes require confirmed meter heights and valid
+projected coordinates. Raster footprints can provide only approximate coverage
+indications; NoData and acquisition metadata remain important. Building terrain
+rings may overlap; the reported mean is across valid candidate zones, not an
+area-weighted urban slope. Reference evaluation requires an operator-designated
+reference and rejects truncated predictions or reference pages; operator
+assertions and model confidence do not establish independently certified accuracy.
+
+Research is non-destructive: the agent does not edit/delete features, install
+models, train new models, change server configuration or download remote imagery
+on a model's instruction. It does not automatically send actual AOI coordinates,
+raster/model IDs, imagery bytes or credentials to an external language model.
+The user-entered question is sent to the selected provider and may itself
+contain sensitive information.
+
+## Acceptance
+
+python -m pytest -q tests/test_research_agent.py
+
+The dedicated scientific workflow installs ONNX and runs real numerical
+fixtures (model ensemble, DEM, spectral change, reference matching), adversarial
+schema and approval tests, project isolation, concurrent advance, cancellation,
+input drift, retry, report tamper detection and a real browser workflow.
+The full Checks workflow also runs on the Agent development branch.
+These tests are engineering verification with numerical fixtures, not a
+held-out real-world building accuracy certification.
+
+## Remaining boundaries
+
+This release does not yet register every existing LiDAR, hydrology, network,
+geostatistics or remote catalog tool. It does not implement autonomous
+replanning, persistent server-side orchestration when no client advances it,
+LLM-produced interpretive prose, or standalone peer-review-grade PDF reports.
+Existing specialized engines can be integrated through the typed registry
+without relaxing the approval and evidence contracts.

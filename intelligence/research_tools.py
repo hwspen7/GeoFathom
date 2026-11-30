@@ -1,0 +1,373 @@
+"""Adapters to existing GIS workers, with explicit input identities and evidence."""
+from jobs.reproducibility import canonical_hash
+from .research_plan import route_models, vector_fingerprint
+
+def payload_for(step, context, state):
+    tool, args = step.tool, step.params
+    area = context["area"]
+    assets = context["assets"]
+    if tool == "measure":
+        return "research_measure", {"geometry":area}
+    if tool in ("spatial_select","topology_qa"):
+        return "research_vector", {"operation":tool,"geometry":area,"options":args,
+                                  "vector_sha256":context["vector_sha256"]}
+    if tool == "terrain_summary":
+        return "research_terrain", {"image_id":assets["dem"]["id"],"geometry":area,
+                                   "gradient_method":args["gradient_method"],
+                                   "source_sha256":assets["dem"]["sha256"],"full_resolution":True}
+    if tool in ("spectral_index","spectral_change"):
+        p = {"image_id":assets["image"]["id"],"full_resolution":True,
+             "max_pixels":context["max_pixels"],"memory_mb":context["memory_mb"],
+             "tile_size":256,**context["spectral_bands"],**args}
+        if tool == "spectral_change":
+            p.pop("index")
+            p["after_image_id"] = assets["after_image"]["id"]
+        return tool, p
+    if tool == "building_extraction":
+        primary, secondary = route_models(context["models"], args["strategy"],context["memory_mb"])
+        p = {k:v for k,v in args.items() if k!="strategy"}
+        return tool, {**p,"image_id":assets["image"]["id"],"aoi":area,
+                      "model_id":primary["id"],"secondary_model_id":secondary["id"] if secondary else None,
+                      "full_resolution":True,"max_pixels":context["max_pixels"],"memory_mb":context["memory_mb"]}
+    if tool in ("building_statistics","spatial_statistics","building_terrain","building_reference_validation"):
+        source = state[args["source_step"]]
+        p = {"operation":tool,"source_job_id":source["job_id"],
+             "source_output_sha256":source["output_sha256"],"geometry":area,"area_m2":context["area_m2"]}
+        if tool=="building_terrain":
+            return "research_terrain",{**p,"image_id":assets["dem"]["id"],"source_sha256":assets["dem"]["sha256"],
+                                       "full_resolution":True,"buffer_m":args["buffer_m"],"limit":args["limit"]}
+        if tool=="building_reference_validation":
+            p.update(reference_layer_id=context["reference_layer"]["id"],vector_sha256=context["vector_sha256"],
+                     iou_threshold=args["iou_threshold"])
+        return "research_statistics",p
+    raise ValueError("Unknown research tool.")
+
+def execute_internal(kind, project_id, payload, check):
+    from geometry.measure import measure_geometry
+    check()
+    if kind == "research_measure":
+        result = measure_geometry(payload["geometry"])
+    elif kind == "research_vector":
+        expected = payload["vector_sha256"]
+        if vector_fingerprint(project_id) != expected:
+            raise ValueError("Project vector inputs changed after plan approval.")
+        if payload["operation"] == "spatial_select":
+            from analysis.selection import select_features
+            result = select_features(project_id,payload["geometry"],**payload["options"])
+        elif payload["operation"] == "topology_qa":
+            from analysis.topology_qa import review_topology
+            result = review_topology(project_id,study_area=payload["geometry"],**payload["options"])
+        else:
+            raise ValueError("Invalid research vector operation.")
+        if vector_fingerprint(project_id) != expected:
+            raise ValueError("Project vector inputs changed during execution.")
+        result["vector_sha256"] = expected
+    elif kind == "research_terrain":
+        from storage.snapshots import analysis_snapshot
+        from imagery.store import image_file
+        from terrain.engine import analyze_area
+        from terrain.cancellation import runtime_guard
+        with analysis_snapshot(kind,payload) as provenance:
+            if provenance["source_sha256"].get(payload["image_id"]) != payload["source_sha256"]:
+                raise ValueError("DEM changed after plan approval.")
+            token = runtime_guard.set(check)
+            try:
+                if payload.get("operation")=="building_terrain":
+                    result=building_zones(project_id,payload,image_file(payload["image_id"]),check)
+                else:
+                    result = analyze_area(image_file(payload["image_id"]),payload["geometry"],
+                                          "meter",payload["gradient_method"])
+            finally:
+                runtime_guard.reset(token)
+            result["provenance"] = provenance
+    elif kind == "research_statistics":
+        from jobs.queue import get_job
+        job = get_job(project_id,payload["source_job_id"])
+        if job["status"] != "completed" or canonical_hash(job["result"]) != payload["source_output_sha256"]:
+            raise ValueError("Upstream scientific evidence is unavailable or changed.")
+        source = job["result"]
+        if payload["operation"] == "spatial_statistics" and job["kind"] == "research_vector":
+            from collections import Counter
+            result = {"matching_features":source["total"],"inspected_features":len(source["results"]),
+                      "sample_geometry_types":dict(Counter(f["geometry"]["type"] for f in source["results"])),
+                      "truncated":source["total"]>len(source["results"]),
+                      "warning":"Geometry type counts describe returned features only; not an exhaustive inventory."}
+        elif payload["operation"] == "building_statistics" and job["kind"] == "building_extraction":
+            from shapely.geometry import shape, mapping
+            from shapely.ops import unary_union
+            area = shape(payload["geometry"])
+            retained = []
+            for feature in source["features"]:
+                check()
+                measure_geometry(feature["geometry"])
+                clipped = shape(feature["geometry"]).intersection(area)
+                if not clipped.is_empty:
+                    retained.append(clipped)
+            union = unary_union(retained)
+            def polygon_area(geometry):
+                if geometry.is_empty:
+                    return 0.
+                if geometry.geom_type in ("Polygon","MultiPolygon"):
+                    return measure_geometry(mapping(geometry))["area_m2"]
+                if geometry.geom_type=="GeometryCollection":
+                    return sum(polygon_area(g) for g in geometry.geoms)
+                return 0.
+            union_area = polygon_area(union)
+            denominator = payload["area_m2"]
+            if union_area > denominator * 1.001:
+                raise ValueError("Candidate coverage is inconsistent with the study area.")
+            result = {"retained_candidates":len(source["features"]),
+                      "candidate_union_area_m2":union_area,"aoi_area_m2":denominator,
+                      "retained_candidate_coverage_fraction":min(1.,union_area/denominator),
+                      "retained_candidates_per_km2":len(source["features"])*1_000_000/denominator,
+                      "truncated":bool(source["truncated"]),
+                      "confidence_calibrated":False,
+                      "warning":"Retained image-derived candidates, not a verified building census. "
+                                "Coverage and density use the entire AOI and may be incomplete, especially with partial imagery or truncated candidates."}
+        elif payload["operation"]=="building_reference_validation" and job["kind"]=="building_extraction":
+            result=reference_comparison(project_id,payload,source,check)
+        else:
+            raise ValueError("Statistics input does not match its scientific operation.")
+        result["source_job_id"] = job["id"]
+        result["source_output_sha256"] = payload["source_output_sha256"]
+    else:
+        raise ValueError("Unknown internal research job.")
+    check()
+    return result
+
+def verify_result(step, context, job):
+    """Verify contracts and actual snapshot hashes, then expose only grounded evidence."""
+    from math import isfinite
+    result = job.get("result")
+    if job.get("status")!="completed" or not isinstance(result,dict):
+        raise ValueError("Missing successful scientific result.")
+    tool = step.tool
+    receipt=result.get("research_execution",{})
+    submitted=job["payload"].get("_research_receipt")
+    clean={k:v for k,v in job["payload"].items() if k!="_research_receipt"}
+    if (not isinstance(submitted,dict) or receipt!={**submitted,"payload_sha256":canonical_hash(clean)} or
+            receipt.get("software")!=context["software"] or receipt.get("step_id")!=step.id):
+        raise ValueError("Execution software, parameters or step identity differs from the approved plan.")
+    if tool in ("building_statistics","spatial_statistics","building_terrain","building_reference_validation"):
+        if any(result.get(key)!=clean.get(key) for key in ("source_job_id","source_output_sha256")):
+            raise ValueError("Upstream scientific result identity differs from the submitted dependency.")
+    warnings = []
+    def number(name, minimum=None, maximum=None):
+        v = result.get(name)
+        if isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v):
+            raise ValueError("Missing or nonfinite scientific metric: "+name)
+        if (minimum is not None and v<minimum) or (maximum is not None and v>maximum):
+            raise ValueError("Scientific metric outside its valid range: "+name)
+        return v
+    if tool in ("terrain_summary","building_terrain","spectral_index","spectral_change","building_extraction"):
+        provenance = result.get("provenance",{})
+        expected_roles = ["dem"] if tool in ("terrain_summary","building_terrain") else ["image","after_image"] if tool=="spectral_change" else ["image"]
+        expected = {context["assets"][role]["id"]:context["assets"][role]["sha256"] for role in expected_roles}
+        if provenance.get("source_sha256") != expected:
+            raise ValueError("Scientific result source bytes do not match approved inputs.")
+        if tool == "building_extraction":
+            primary, secondary = route_models(context["models"],step.params["strategy"],context["memory_mb"])
+            model_hashes = {}
+            for model in (primary,secondary):
+                if model:
+                    model_hashes[model["id"]+".onnx"]=model["weights_sha256"]
+                    model_hashes[model["id"]+".json"]=model["manifest_sha256"]
+            if provenance.get("model_files_sha256")!=model_hashes:
+                raise ValueError("Executed model bytes do not match approved model route.")
+        for role in expected_roles:
+            if not context["assets"][role]["covers_aoi"]:
+                warnings.append(role+" footprint does not cover the entire AOI.")
+        if tool!="building_terrain":number("valid_pixels",1)
+    if tool == "measure":
+        area=number("area_m2",0)
+        if abs(area-context["area_m2"])>max(.001,context["area_m2"]*1e-9):
+            raise ValueError("AOI area differs from approved geometry.")
+        metrics={"area_m2":area,"perimeter_m":number("perimeter_m",0)}
+    elif tool == "terrain_summary":
+        low=number("elevation_min_m"); high=number("elevation_max_m")
+        metrics={"elevation_min_m":low,"elevation_max_m":high,
+                 "elevation_mean_m":number("elevation_mean_m",low,high),
+                 "mean_slope_deg":number("mean_slope_deg",0,90),
+                 "maximum_slope_deg":number("maximum_slope_deg",0,90),
+                 "valid_pixels":number("valid_pixels",1)}
+        if metrics["mean_slope_deg"]>metrics["maximum_slope_deg"]:
+            raise ValueError("Mean slope exceeds maximum slope.")
+    elif tool=="building_terrain":
+        metrics={"sampled_candidates":number("sampled_candidates",0),
+                 "valid_zones":number("valid_zones",0),"unavailable_zones":number("unavailable_zones",0)}
+        if metrics["valid_zones"]+metrics["unavailable_zones"]!=metrics["sampled_candidates"]:
+            raise ValueError("Terrain sampling counts are inconsistent.")
+        if metrics["valid_zones"]:
+            metrics["mean_of_zone_mean_slopes_deg"]=number("mean_of_zone_mean_slopes_deg",0,90)
+        else:
+            warnings.append("No candidate zone contained usable DEM slope neighborhoods.")
+    elif tool in ("building_extraction","spectral_index","spectral_change"):
+        valid=number("valid_pixels",1)
+        metrics={"valid_pixels":valid,"returned_candidates":len(result.get("features",[]))}
+        if tool=="spectral_change":
+            metrics.update(gain_pixels=number("gain_pixels",0,valid),loss_pixels=number("loss_pixels",0,valid))
+            if metrics["gain_pixels"]+metrics["loss_pixels"]>valid:
+                raise ValueError("Change categories exceed valid support.")
+        else:
+            metrics["classified_pixels"]=number("classified_pixels",0,valid)
+        if tool=="building_extraction":
+            summary=result.get("summary",{})
+            if summary.get("candidate_count")!=metrics["returned_candidates"]:
+                raise ValueError("Building candidate count is inconsistent.")
+            metrics["candidate_count"]=summary["candidate_count"]
+            if result.get("ensemble"):
+                uncertainty=result["ensemble"]["uncertainty"]
+                for key in ("mean_disagreement","mean_binary_entropy","high_disagreement_fraction"):
+                    v=uncertainty[key]
+                    if isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) or not 0<=v<=1:
+                        raise ValueError("Invalid ensemble uncertainty field.")
+                    metrics[key]=v
+                warnings.append("Model disagreement and entropy are not calibrated error probabilities.")
+            warnings.append("Uncalibrated image-derived candidate footprints; independent reference accuracy not established.")
+        else:
+            warnings.append("Spectral statistics use full-image support, not an AOI clip.")
+    elif tool=="spatial_select":
+        metrics={"matching_features":number("total",0),"returned_features":len(result["results"])}
+        if result.get("vector_sha256")!=context["vector_sha256"] or metrics["returned_features"]>metrics["matching_features"]:
+            raise ValueError("Spatial selection evidence is inconsistent.")
+        if metrics["returned_features"]<metrics["matching_features"]:
+            warnings.append("Returned feature page is incomplete.")
+    elif tool=="topology_qa":
+        metrics={"checked_features":number("checked_features",0),"issue_count":number("issue_count",0)}
+        if result.get("vector_sha256")!=context["vector_sha256"] or sum(result["counts"].values())!=metrics["issue_count"]:
+            raise ValueError("Topology evidence is inconsistent.")
+    elif tool=="building_reference_validation":
+        metrics={k:number(k,0) for k in ("predictions","references","matched","false_positives","false_negatives")}
+        if metrics["matched"]+metrics["false_positives"]!=metrics["predictions"] or metrics["matched"]+metrics["false_negatives"]!=metrics["references"]:
+            raise ValueError("Reference matching counts are inconsistent.")
+        if result.get("vector_sha256")!=context["vector_sha256"]:
+            raise ValueError("Reference layer differs from approved source.")
+        for key in ("precision","recall","f1"):
+            if result.get(key) is not None:metrics[key]=number(key,0,1)
+        warnings.append("Reference comparison uses the operator-designated reference, not an independently certified accuracy benchmark.")
+    elif tool=="building_statistics":
+        metrics={k:number(k,0,1 if k=="retained_candidate_coverage_fraction" else None)
+                 for k in ("retained_candidates","candidate_union_area_m2","aoi_area_m2",
+                           "retained_candidate_coverage_fraction","retained_candidates_per_km2")}
+    else:
+        metrics={"matching_features":number("matching_features",0),"inspected_features":number("inspected_features",0)}
+        if metrics["inspected_features"]>metrics["matching_features"]:
+            raise ValueError("Spatial statistics exceed the matching population.")
+    if result.get("truncated"):
+        warnings.append("Output is truncated; do not generalize to the full population.")
+    for name in ("warning","note"):
+        if isinstance(result.get(name),str):
+            warnings.append(result[name][:1000])
+    return {"metrics":metrics,"limitations":warnings,"output_sha256":canonical_hash(result),
+            "verification":"contract_and_input_identity_checked",
+            "accuracy_validation":"not independently established",
+            "artifacts":sorted(result.get("artifacts",{}))}
+
+def _area(geometry):
+    from shapely.geometry import mapping
+    from geometry.measure import measure_geometry
+    if geometry.is_empty:return 0.
+    if geometry.geom_type in ("Polygon","MultiPolygon"):
+        return measure_geometry(mapping(geometry))["area_m2"]
+    if geometry.geom_type=="GeometryCollection":return sum(_area(g) for g in geometry.geoms)
+    return 0.
+
+def _source(project,payload):
+    from jobs.queue import get_job
+    job=get_job(project,payload["source_job_id"])
+    if job["kind"]!="building_extraction" or job["status"]!="completed" or canonical_hash(job["result"])!=payload["source_output_sha256"]:
+        raise ValueError("Building dependency is unavailable or changed.")
+    return job["result"]
+
+def building_zones(project,payload,dem_path,check):
+    """Per-candidate metric ring, clipped to AOI; overlapping rings are not
+    treated as independent area or merged into an area-weighted slope."""
+    import math
+    import rasterio
+    from pyproj import Transformer
+    from shapely.geometry import shape,mapping
+    from shapely.ops import transform
+    from terrain.engine import analyze_area,_check_dem
+    from imagery.raster import RasterError
+    from geometry.measure import GeometryError
+    source=_source(project,payload)
+    with rasterio.open(dem_path) as src:
+        _check_dem(src)
+        forward=Transformer.from_crs("EPSG:4326",src.crs,always_xy=True).transform
+        inverse=Transformer.from_crs(src.crs,"EPSG:4326",always_xy=True).transform
+    aoi=transform(forward,shape(payload["geometry"]))
+    rows=[]
+    for f in source["features"][:payload["limit"]]:
+        check()
+        geom=transform(forward,shape(f["geometry"]))
+        zone=geom.buffer(payload["buffer_m"]).difference(geom).intersection(aoi)
+        row={"candidate_id":f["id"]}
+        try:
+            if zone.is_empty or zone.geom_type not in ("Polygon","MultiPolygon"):
+                raise ValueError("No polygonal surrounding zone inside AOI.")
+            data=analyze_area(dem_path,mapping(transform(inverse,zone)),"meter","horn")
+            row.update(status="valid",mean_slope_deg=data["mean_slope_deg"],
+                       valid_pixels=data["valid_pixels"],zone_area_m2=_area(transform(inverse,zone)))
+        except (RasterError,GeometryError,ValueError) as error:
+            row.update(status="unavailable",reason=str(error)[:250])
+        rows.append(row)
+    valid=[r["mean_slope_deg"] for r in rows if r["status"]=="valid"]
+    return {"sampled_candidates":len(rows),"valid_zones":len(valid),"unavailable_zones":len(rows)-len(valid),
+            "mean_of_zone_mean_slopes_deg":math.fsum(valid)/len(valid) if valid else None,
+            "zones":rows,"truncated":len(source["features"])>len(rows) or bool(source["truncated"]),
+            "source_job_id":payload["source_job_id"],"source_output_sha256":payload["source_output_sha256"],
+            "warning":"Each slope statistic describes usable DEM cells in the surrounding ring, not building roof slope. "
+                      "Rings may overlap; the reported mean is unweighted across valid zones, not a citywide average."}
+
+def reference_comparison(project,payload,source,check):
+    from analysis.selection import select_features
+    from scipy.optimize import linear_sum_assignment
+    from shapely.geometry import shape
+    import numpy as np
+    if source["truncated"]:
+        raise ValueError("Truncated building output cannot establish reference precision or recall.")
+    expected=payload["vector_sha256"]
+    if vector_fingerprint(project)!=expected:
+        raise ValueError("Reference project changed after plan approval.")
+    selected=select_features(project,payload["geometry"],"intersects",[payload["reference_layer_id"]],limit=500,visible_only=False)
+    if selected["total"]>len(selected["results"]):
+        raise ValueError("Reference exceeds 500 objects; narrow the AOI.")
+    aoi=shape(payload["geometry"])
+    def polygons(features):
+        result=[]
+        for item in features:
+            check()
+            g=shape(item["geometry"])
+            if not g.is_valid or g.geom_type not in ("Polygon","MultiPolygon"):
+                raise ValueError("Reference comparison needs valid polygon footprints.")
+            clipped=g.intersection(aoi)
+            if _area(clipped)>0:result.append(clipped)
+        return result
+    candidates=polygons(source["features"]); references=polygons(selected["results"])
+    n,m=len(candidates),len(references)
+    scores=np.zeros((n,m),dtype=float)
+    # The maximum matching cardinality has priority over total IoU; each
+    # accepted match receives a bonus greater than the possible IoU sum.
+    if n and m:
+        candidate_areas=[_area(g) for g in candidates]; ref_areas=[_area(g) for g in references]
+        for i,a in enumerate(candidates):
+            check()
+            for j,b in enumerate(references):
+                if a.intersects(b):
+                    intersection=_area(a.intersection(b))
+                    denominator=candidate_areas[i]+ref_areas[j]-intersection
+                    if denominator>0:scores[i,j]=min(1.,intersection/denominator)
+        qualified=scores>=payload["iou_threshold"]
+        ii,jj=linear_sum_assignment(-(qualified*(min(n,m)+1)+scores*qualified))
+        matched=[float(scores[i,j]) for i,j in zip(ii,jj) if qualified[i,j]]
+    else:
+        matched=[]
+    tp=len(matched);fp=n-tp;fn=m-tp
+    if vector_fingerprint(project)!=expected:
+        raise ValueError("Reference project changed during comparison.")
+    return {"predictions":n,"references":m,"matched":tp,"false_positives":fp,"false_negatives":fn,
+            "precision":tp/n if n else None,"recall":tp/m if m else None,
+            "f1":2*tp/(n+m) if n+m else None,"mean_matched_iou":float(np.mean(matched)) if matched else None,
+            "iou_threshold":payload["iou_threshold"],"vector_sha256":expected,
+            "warning":"One-to-one geodesic IoU against the operator-designated reference inside the AOI. "
+                      "Reference completeness and image NoData are not independently certified; this is not a held-out benchmark."}

@@ -51,6 +51,7 @@ import DiscoveryPanel from './DiscoveryPanel';
 import type { DiscoveryResponse, GeoWorkspace, WorkspaceFeature, QualityIssue } from './api';
 import ProjectsPanel from './ProjectsPanel';
 import ModelControls from './ModelControls';
+import ResearchAgentPanel from './ResearchAgentPanel';
 import RasterPanel, { type TraceSettings } from './RasterPanel';
 import GeoAIAnalysisPanel from './GeoAIAnalysisPanel';
 import {
@@ -2339,6 +2340,9 @@ export default function App() {
           <section id="tools-ai" hidden={activeTool!=='tools-ai'} className="panel-section unified-tool-panel">
             <div className="section-heading"><SectionIcon role="assistant" size={16}/><span>Assistant</span></div>
             <ModelControls modelId={modelId} onChange={setModelId} />
+            <ResearchAgentPanel key={activeProjectId??'local'} projectId={activeProjectId} modelId={modelId}
+              area={preview||drawingMode?null:geometry} imageId={imageLayer?.id??null} demId={demLayer?.id??null}
+              onPreview={value=>{if(projectCurrent())setExternalFeatures(value);}}/>
             <form onSubmit={runAssistant} className="prompt-form">
               <textarea aria-label="Ask the geospatial assistant" placeholder="Measure Shanghai Hongqiao Airport's mapped boundary" value={prompt}
                 onChange={event => setPrompt(event.target.value)} maxLength={500} rows={3} />
