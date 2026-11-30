@@ -19,6 +19,13 @@ export default function CopilotAssessmentView({projectId,token,runId,status,onIn
  {data.controlled_experiment.valid_pixels!==undefined&&<p>Common valid pixels: {data.controlled_experiment.valid_pixels.toLocaleString()}</p>}
  {data.controlled_experiment.candidates.map(c=><div key={c.step}><button type="button" onClick={()=>onInspect(c.step)}>{c.level}{c.level===data.controlled_experiment?.reference_level?' · reference':''}</button><p>Value: {c.value.toPrecision(6)} · Difference from reference: {c.difference_from_reference.toPrecision(6)}</p></div>)}
  <p>{data.controlled_experiment.qualification}</p></section>}
+ {data.factorial_experiment&&<section aria-label="Factorial experiment comparison"><strong>Factorial experiment · {data.factorial_experiment.status.replaceAll('_',' ')}</strong>
+ <p>{data.factorial_experiment.metric.replaceAll('_',' ')} ({data.factorial_experiment.unit})</p><p>{data.factorial_experiment.reason}</p>
+ {data.factorial_experiment.valid_pixels!==undefined&&<p>Common valid pixels: {data.factorial_experiment.valid_pixels.toLocaleString()}</p>}
+ {data.factorial_experiment.arms.map(a=><div key={a.step}><button type="button" onClick={()=>onInspect(a.step)}>{Object.entries(a.levels).map(([k,v])=>k.replaceAll('_',' ')+': '+v).join(' · ')}</button><p>Value: {a.value.toPrecision(6)}</p></div>)}
+ {data.factorial_experiment.contrasts&&<><dl>{Object.entries(data.factorial_experiment.contrasts.main_effects).map(([k,v])=><div key={k}><dt>Main effect · {k.replaceAll('_',' ')}</dt><dd>{v.toPrecision(6)}</dd></div>)}<div><dt>Interaction · difference of differences</dt><dd>{data.factorial_experiment.contrasts.interaction_difference_of_differences.toPrecision(6)}</dd></div></dl>
+ <details><summary>Conditional effects</summary>{Object.entries(data.factorial_experiment.contrasts.simple_effects).map(([k,rows])=><div key={k}><strong>{k.replaceAll('_',' ')}</strong>{rows.map((r,i)=><p key={i}>{Object.entries(r.at).map(([key,value])=>key.replaceAll('_',' ')+': '+value).join(' · ')} — {r.difference.toPrecision(6)}</p>)}</div>)}</details></>}
+ <p>{data.factorial_experiment.qualification}</p>{data.factorial_experiment.next_action&&<p>{data.factorial_experiment.next_action}</p>}</section>}
  {data.findings.map(f=><details key={f.step}><summary>{f.step.replaceAll('_',' ')} · {f.kind.replaceAll('_',' ')}</summary>
  <p>{f.statement}</p><dl>{f.facts.map(x=><div key={x.metric}><dt>{x.metric.replaceAll('_',' ')}</dt><dd>{x.value.toLocaleString(undefined,{maximumFractionDigits:6})}</dd></div>)}</dl>
  {f.limitations.map((l,j)=><p key={j}>{l}</p>)}<p><strong>Next:</strong> {f.next_action}</p>
