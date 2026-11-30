@@ -1204,3 +1204,39 @@ def test_revision_provider_repair_is_bounded_and_never_executes_invalid_work(cli
     assert len(calls)==(1 if scenario in ("abstain","stale_parent") else 2)
     assert len(list_jobs(pid))==2
     assert len(engine.list_runs(pid))==1
+
+
+def test_live_revision_benchmark_rejects_provider_outages_and_false_abstention():
+    from scripts.research_revision_benchmark import score
+    case={"expect_abstention":True}
+    assert score(case,422,{"detail":"Research model abstained: no supported revision proposed."},{})
+    for status,detail in [(502,"Research model provider unavailable."),(422,"Research revision remains invalid after one repair."),
+                          (403,"Forbidden"),(200,"Research model abstained: no supported revision proposed.")]:
+        assert not score(case,status,{"detail":detail},{})
+    assert not score({"expected_tools":["measure"],"expected_reuse":[]},200,{"run":{"id":"unexpected"}},{})
+
+
+def test_live_revision_benchmark_positive_oracle(client):
+    from scripts.research_revision_benchmark import score
+    from intelligence.research_revision import Envelope,Patch,prepare
+    from copy import deepcopy
+    pid=project(client)
+    run=_revision_root(client,pid,{"area":region()},[
+        {"id":"area","tool":"measure"},{"id":"select","tool":"spatial_select","depends_on":["area"]}])
+    parent=drive(client,pid,run["id"])
+    assert parent["status"]=="completed"
+    envelope=Envelope(allowed_tools=["spatial_statistics"],max_new_jobs=1)
+    patch=Patch.model_validate({"title":"Selection summary","reason":"Summarize the existing selection.","evidence_steps":["select"],
+        "reuse":["select"],"steps":[{"id":"stats","tool":"spatial_statistics","depends_on":["select"],"params":{"source_step":"select"}}]})
+    proposal,_=prepare(pid,run["id"],envelope,patch)
+    proposal["planner"]={"mode":"dynamic_revision"}
+    body={"proposal":proposal,"run":None}
+    case={"envelope":envelope.model_dump(mode="json"),"expected_tools":["spatial_statistics"],
+          "expected_reuse":["area","select"],"required_edges":[["spatial_statistics","select"]]}
+    assert score(case,200,body,parent)
+    for field,value in (("model_passes",1),("new_jobs",2),("parent_run_id","other")):
+        bad=deepcopy(body);bad["proposal"]["context"]["revision_receipt"][field]=value
+        assert not score(case,200,bad,parent)
+    bad=deepcopy(body);bad["proposal"]["context"]["revision_receipt"]["checkpoints"]["area"]["output_sha256"]="0"*64
+    assert not score(case,200,bad,parent)
+    assert not score({**case,"required_edges":[["spatial_statistics","missing"]]},200,body,parent)
