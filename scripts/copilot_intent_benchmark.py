@@ -1,6 +1,6 @@
 """Live guided-intent acceptance: exact task, abstention and clarification.
 
-The bundled bilingual cases are authored reference cases, not an independent
+The bundled English-language cases are authored reference cases, not an independent
 held-out benchmark. A separately supplied JSON case file can be used for
 external evaluation. No actual analysis jobs are authorized by this script.
 """
@@ -22,6 +22,7 @@ def validate_cases(cases):
         if not isinstance(c,dict) or not isinstance(c.get("id"),str) or not c["id"] or c["id"] in ids:
             raise ValueError("Unique nonempty case IDs required.")
         ids.add(c["id"])
+        if c.get("language")!="en":raise ValueError("English-language intent cases are required.")
         if not isinstance(c.get("question"),str) or not 2<=len(c["question"])<=2000:
             raise ValueError("Invalid reference question.")
         if c.get("expected_status") not in ("recommended","clarification","unsupported"):
@@ -64,6 +65,7 @@ def run(url,project,token,model,cases,repeat):
     with httpx.Client(base_url=url,headers={"X-GeoFathom-Admin-Token":token},timeout=190,follow_redirects=False) as client:
         response=client.get(root+"/runs");response.raise_for_status()
         initial=response.json()["runs"]
+        identity=client.get(root+"/copilot/qualification-identity");identity.raise_for_status();software=identity.json()["software"]
         for trial in range(repeat):
             for case in cases:
                 row={"id":case["id"],"trial":trial+1,"language":case.get("language","unspecified"),"expected_status":case["expected_status"],"expected_task":case.get("expected_task"),"passed":False}
@@ -76,7 +78,9 @@ def run(url,project,token,model,cases,repeat):
                 rows.append(row)
         response=client.get(root+"/runs");response.raise_for_status()
         if response.json()["runs"]!=initial:raise RuntimeError("Run state changed during intent-only benchmark; isolate the project.")
-    return {"case_sha256":canonical_hash(cases),"repeat":repeat,"summary":summarize(rows),"results":rows,
+        identity=client.get(root+"/copilot/qualification-identity");identity.raise_for_status()
+        if identity.json()["software"]!=software:raise RuntimeError("Service identity changed during intent benchmark.")
+    return {"software":software,"case_sha256":canonical_hash(cases),"repeat":repeat,"summary":summarize(rows),"results":rows,
             "qualification":"Exact reference labels on this case set; not independent geographic accuracy or a guarantee of real-world intent understanding."}
 
 def main():

@@ -2160,3 +2160,17 @@ def test_production_retry_refuses_corrupted_successful_checkpoint(client,monkeyp
     with pytest.raises(ValueError,match="checkpoint evidence"):
         engine.retry(pid,uid)
     assert engine.get(pid,uid)["status"]=="failed" and len(list_jobs(pid))==count
+
+
+def test_rc_service_fingerprint_is_authenticated_and_matches_approved_execution(client):
+    from intelligence.research_plan import research_software
+    pid=project(client)
+    endpoint=root(pid)+"/copilot/qualification-identity"
+    assert client.get(endpoint).status_code==403
+    identity=get(client,endpoint)["software"]
+    assert identity==research_software()
+    proposal,run=approve(client,pid,{"area":region()},"vector_review")
+    assert proposal["context"]["software"]==identity
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed"
+    assert get(client,root(pid)+"/runs/"+run["id"]+"/report")["context"]["software"]==identity

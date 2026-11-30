@@ -104,7 +104,7 @@ Run from the repository root against a running backend using an explicitly autho
 python -m scripts.research_ai_benchmark --project PROJECT_UUID --context research-context.json --model-id MODEL_ID --output build/research-ai-benchmark.json
 ```
 
-The 25 bilingual and adversarial cases check tool selection, required DAG edges, exact conditional thresholds, explicit ensemble selection and refusal of impossible tasks. Missing fixture inputs and provider failures count as failures, not successful abstentions. This sends planning requests only; no jobs are approved or executed. CI tests the scoring oracle using controlled cases. A genuine online/local LLM benchmark result requires a configured provider and approved data; it is not inferred from fixture tests.
+The 25 English-language and adversarial cases check tool selection, required DAG edges, exact conditional thresholds, explicit ensemble selection and refusal of impossible tasks. Missing fixture inputs and provider failures count as failures, not successful abstentions. This sends planning requests only; no jobs are approved or executed. CI tests the scoring oracle using controlled cases. A genuine online/local LLM benchmark result requires a configured provider and approved data; it is not inferred from fixture tests.
 
 ## Preregistered decisions and controlled model selection
 
@@ -249,3 +249,47 @@ quality; they do not claim interactive latency or target GPU performance.
 The live intent benchmark and independent real-region manifest remain separate
 release qualifications and must be run with actual model credentials and
 reference data. No simulated provider score is a live accuracy measurement.
+
+
+## Release candidate: local operator gate
+
+Hosted scientific acceptance, building extraction and Checks must pass on the
+same clean commit. Older revision results are not acceptable. The release
+package workflow includes the LiDAR extra.
+
+With interactive API/Web servers stopped, run Windows host acceptance using
+the same commit and Python environment that will serve the candidate:
+
+    python scripts/host_acceptance.py --soak-seconds 300 --require-coverage-targets
+
+Preserve the resulting build/host-acceptance/<run>/ directory. Start a dedicated
+local service, configure a real language model and the operator token, and
+create an empty intent-test project. Supply separately approved real-region
+projects and a reference manifest. The separately authored English-only
+intent set uses the schema of scripts/copilot_intent_cases.json (language en):
+at least 100 recommendation, 50 unsupported, and 50 clarification cases,
+at least three cases for each of the 16 tasks, and no duplicated bundled
+questions. The bundled 66 reference cases are also English-only.
+Keep evaluation cases separate from development prompts. No language
+other than English is required for qualification.
+
+The gate checks same-commit CI and host evidence, executes the live benchmarks,
+verifies executable source and package identity, and measures at least 100
+installed ONNX-model CUDA inferences on the declared RTX 4070 Ti SUPER.
+At least three externally attested geographic cohorts and all six natural
+science domain groups must be represented. These are operator-selected
+qualification thresholds, not measured accuracy. Different source hashes
+alone cannot prove statistical or geographic independence.
+
+PowerShell (replace placeholders with approved local values):
+
+    python -m scripts.copilot_rc --host-report "build/host-acceptance/<run>" --intent-cases "data/rc-intent.json" --manifest "data/rc-regions.json" --project-id "<empty-intent-project-uuid>" --model-id "<configured-llm-id>" --onnx-model "<installed-onnx-model-id>" --output "build/copilot-rc/rc-1" --execute-approved-benchmarks
+
+Use an authenticated GitHub CLI (gh) and set GEOFATHOM_MODEL_ADMIN_TOKEN
+through the normal local environment. Do not write credentials into
+manifests or reports. Keep output in an ignored directory (build/ or data/);
+it must not exist before the run. A nonzero exit means the gate failed or
+is incomplete. The runner does not merge, publish, invent reference data
+or substitute a mocked model. GPU throughput uses synthetic input with
+installed weights; it is performance evidence, not model accuracy.
+Passing this finite protocol is not universal scientific certification.

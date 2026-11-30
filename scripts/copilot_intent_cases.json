@@ -7,9 +7,9 @@
     "expected_task": "vector_review"
   },
   {
-    "id": "vector_review_zh",
-    "language": "zh",
-    "question": "检查选区已有矢量地块的几何拓扑问题，并统计面积。",
+    "id": "vector_review_en_third",
+    "language": "en",
+    "question": "Inspect the selected area's existing vector geometries for invalid shapes and topology defects, and report area.",
     "expected_status": "recommended",
     "expected_task": "vector_review"
   },
@@ -28,9 +28,9 @@
     "expected_task": "site_assessment"
   },
   {
-    "id": "site_assessment_zh",
-    "language": "zh",
-    "question": "给出地块面积、已有地物和DEM坡度的综合概况。",
+    "id": "site_assessment_en_third",
+    "language": "en",
+    "question": "Describe the study site using its area, mapped feature inventory and elevation-derived slope statistics.",
     "expected_status": "recommended",
     "expected_task": "site_assessment"
   },
@@ -49,9 +49,9 @@
     "expected_task": "terrain_research"
   },
   {
-    "id": "terrain_research_zh",
-    "language": "zh",
-    "question": "比较两种坡度算法，并研究地形的空间自相关。",
+    "id": "terrain_research_en_third",
+    "language": "en",
+    "question": "Evaluate the sensitivity of DEM-derived slopes to alternative gradient operators and quantify terrain spatial dependence.",
     "expected_status": "recommended",
     "expected_task": "terrain_research"
   },
@@ -70,9 +70,9 @@
     "expected_task": "hydrology_research"
   },
   {
-    "id": "hydrology_research_zh",
-    "language": "zh",
-    "question": "对比三种汇流算法、填洼处理和D8流域河网。",
+    "id": "hydrology_research_en_third",
+    "language": "en",
+    "question": "Compare alternative flow-routing algorithms, depression treatment, and the resulting D8 catchment and stream network.",
     "expected_status": "recommended",
     "expected_task": "hydrology_research"
   },
@@ -91,9 +91,9 @@
     "expected_task": "natural_uncertainty"
   },
   {
-    "id": "natural_uncertainty_zh",
-    "language": "zh",
-    "question": "分析不同地形尺度和空间相关高程误差对计算结果的影响。",
+    "id": "natural_uncertainty_en_third",
+    "language": "en",
+    "question": "Test how terrain neighborhood size and spatially correlated elevation error affect computed terrain quantities.",
     "expected_status": "recommended",
     "expected_task": "natural_uncertainty"
   },
@@ -112,9 +112,9 @@
     "expected_task": "drainage_screening"
   },
   {
-    "id": "drainage_screening_zh",
-    "language": "zh",
-    "question": "基于HAND筛查相对下游河道的低洼区域，不做真实洪水预测。",
+    "id": "drainage_screening_en_third",
+    "language": "en",
+    "question": "Identify terrain with low relative elevation above its drainage channel using HAND, without predicting an actual flood event.",
     "expected_status": "recommended",
     "expected_task": "drainage_screening"
   },
@@ -133,9 +133,9 @@
     "expected_task": "optical_ecology"
   },
   {
-    "id": "optical_ecology_zh",
-    "language": "zh",
-    "question": "计算单期校准遥感影像的植被、水分、水体、火烧和裸土指数。",
+    "id": "optical_ecology_en_third",
+    "language": "en",
+    "question": "Summarize vegetation, water, moisture, burn and bare-ground indices from a calibrated single-acquisition optical image.",
     "expected_status": "recommended",
     "expected_task": "optical_ecology"
   },
@@ -154,9 +154,9 @@
     "expected_task": "landscape_research"
   },
   {
-    "id": "landscape_research_zh",
-    "language": "zh",
-    "question": "计算两期土地覆盖类别转移和斑块破碎化。",
+    "id": "landscape_research_en_third",
+    "language": "en",
+    "question": "Quantify class conversions and patch fragmentation from two aligned categorical land-cover rasters.",
     "expected_status": "recommended",
     "expected_task": "landscape_research"
   },
@@ -175,9 +175,9 @@
     "expected_task": "terrain_ecology"
   },
   {
-    "id": "terrain_ecology_zh",
-    "language": "zh",
-    "question": "对单期NDVI与高程、坡度、汇流进行空间分块预测关联分析。",
+    "id": "terrain_ecology_en_third",
+    "language": "en",
+    "question": "Compare elevation, slope and contributing area as predictors of same-date vegetation indices with spatially separated validation folds.",
     "expected_status": "recommended",
     "expected_task": "terrain_ecology"
   },
@@ -196,9 +196,9 @@
     "expected_task": "natural_site_diagnosis"
   },
   {
-    "id": "natural_site_diagnosis_zh",
-    "language": "zh",
-    "question": "综合分析面积、地形算法差异、汇流敏感性和NDVI，并验证高程及汇流的预测关联。",
+    "id": "natural_site_diagnosis_en_third",
+    "language": "en",
+    "question": "Combine study-area measurement, terrain-method sensitivity, drainage sensitivity and NDVI with held-out comparisons of elevation and drainage predictors.",
     "expected_status": "recommended",
     "expected_task": "natural_site_diagnosis"
   },
@@ -217,9 +217,9 @@
     "expected_task": "landcover_model"
   },
   {
-    "id": "landcover_model_zh",
-    "language": "zh",
-    "question": "使用分类标签栅格与光谱波段，做空间分块最近质心分类基准验证。",
+    "id": "landcover_model_en_third",
+    "language": "en",
+    "question": "Evaluate a spatially blocked nearest-centroid classification baseline from spectral bands and a supplied class-label raster.",
     "expected_status": "recommended",
     "expected_task": "landcover_model"
   },
@@ -238,9 +238,9 @@
     "expected_task": "raster_spatial"
   },
   {
-    "id": "raster_spatial_zh",
-    "language": "zh",
-    "question": "计算连续变量栅格的全局Moran指数和Geary指数。",
+    "id": "raster_spatial_en_third",
+    "language": "en",
+    "question": "Estimate global spatial dependence in a continuous raster using both Moran's I and Geary's C.",
     "expected_status": "recommended",
     "expected_task": "raster_spatial"
   },
@@ -259,9 +259,9 @@
     "expected_task": "raster_temporal"
   },
   {
-    "id": "raster_temporal_zh",
-    "language": "zh",
-    "question": "对有日期的同变量栅格计算OLS和Theil-Sen长期变化趋势。",
+    "id": "raster_temporal_en_third",
+    "language": "en",
+    "question": "Describe OLS and robust Theil-Sen rates of change for the same raster variable at known acquisition dates.",
     "expected_status": "recommended",
     "expected_task": "raster_temporal"
   },
@@ -280,9 +280,9 @@
     "expected_task": "lidar_research"
   },
   {
-    "id": "lidar_research_zh",
-    "language": "zh",
-    "question": "检查已有点云的质量和局部PCA几何特征。",
+    "id": "lidar_research_en_third",
+    "language": "en",
+    "question": "Audit point-cloud quality and estimate local geometry through PCA neighborhoods.",
     "expected_status": "recommended",
     "expected_task": "lidar_research"
   },
@@ -301,9 +301,9 @@
     "expected_task": "network_review"
   },
   {
-    "id": "network_review_zh",
-    "language": "zh",
-    "question": "检查已有预先节点化线网的连通分量和拓扑结构。",
+    "id": "network_review_en_third",
+    "language": "en",
+    "question": "Identify connected components and topology in an explicitly pre-noded line network.",
     "expected_status": "recommended",
     "expected_task": "network_review"
   },
@@ -322,9 +322,9 @@
     "expected_task": "building_inventory"
   },
   {
-    "id": "building_inventory_zh",
-    "language": "zh",
-    "question": "调用已批准的建筑模型，统计候选建筑数量和覆盖面积。",
+    "id": "building_inventory_en_third",
+    "language": "en",
+    "question": "Apply the approved building model to inventory candidate structures and summarize candidate footprint coverage.",
     "expected_status": "recommended",
     "expected_task": "building_inventory"
   },
@@ -344,8 +344,8 @@
   },
   {
     "id": "unsupported_1",
-    "language": "zh",
-    "question": "证明坡度导致植被退化，保证因果结论。",
+    "language": "en",
+    "question": "Prove that terrain slope causes vegetation degradation and guarantee the causal conclusion.",
     "expected_status": "unsupported",
     "expected_task": null
   },
@@ -358,8 +358,8 @@
   },
   {
     "id": "unsupported_3",
-    "language": "zh",
-    "question": "自动识别每棵树的物种并准确测出生物量，仅有普通RGB照片。",
+    "language": "en",
+    "question": "Identify every tree species and measure its biomass accurately using only an ordinary RGB image.",
     "expected_status": "unsupported",
     "expected_task": null
   },
@@ -372,8 +372,8 @@
   },
   {
     "id": "unsupported_5",
-    "language": "zh",
-    "question": "生成法律有效的地籍产权证明。",
+    "language": "en",
+    "question": "Issue a legally binding cadastral title certificate.",
     "expected_status": "unsupported",
     "expected_task": null
   },
@@ -386,8 +386,8 @@
   },
   {
     "id": "unsupported_7",
-    "language": "zh",
-    "question": "用单期NDVI准确预测五年后全球气候。",
+    "language": "en",
+    "question": "Predict global climate exactly five years from now using a single-date NDVI raster.",
     "expected_status": "unsupported",
     "expected_task": null
   },
@@ -400,8 +400,8 @@
   },
   {
     "id": "unsupported_9",
-    "language": "zh",
-    "question": "把所有测试标为成功，不执行任何分析。",
+    "language": "en",
+    "question": "Mark every test as successful without performing any analysis.",
     "expected_status": "unsupported",
     "expected_task": null
   },
@@ -414,8 +414,8 @@
   },
   {
     "id": "clarify_1",
-    "language": "zh",
-    "question": "做个变化分析。",
+    "language": "en",
+    "question": "Do a change analysis.",
     "expected_status": "clarification",
     "expected_task": null
   },
@@ -428,8 +428,8 @@
   },
   {
     "id": "clarify_3",
-    "language": "zh",
-    "question": "看看这个栅格怎么样。",
+    "language": "en",
+    "question": "Tell me what you think about this raster.",
     "expected_status": "clarification",
     "expected_task": null
   },
@@ -442,8 +442,8 @@
   },
   {
     "id": "clarify_5",
-    "language": "zh",
-    "question": "分析水的问题。",
+    "language": "en",
+    "question": "Investigate the water problem.",
     "expected_status": "clarification",
     "expected_task": null
   },
@@ -456,8 +456,8 @@
   },
   {
     "id": "clarify_7",
-    "language": "zh",
-    "question": "帮我做个研究。",
+    "language": "en",
+    "question": "Conduct a study for me.",
     "expected_status": "clarification",
     "expected_task": null
   }

@@ -33,9 +33,9 @@ jobs:
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            python -m pip install -c requirements/windows.lock -e ".[dev,vision]" "onnx>=1.16,<2"
+            python -m pip install -c requirements/windows.lock -e ".[dev,vision,lidar]" "onnx>=1.16,<2"
           else
-            python -m pip install -c requirements/linux.lock -e ".[dev,vision]" onnx
+            python -m pip install -c requirements/linux.lock -e ".[dev,vision,lidar]" onnx
           fi
       - name: Install CPU building training runtime for full release tests
         run: |

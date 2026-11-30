@@ -98,12 +98,16 @@ def check_report(case,proposal,report,project,run):
 
 def run(url,cases,token,model,timeout):
     validate_manifest(cases)
-    rows=[]
+    rows=[];software=None
     with httpx.Client(base_url=url,headers={"X-GeoFathom-Admin-Token":token},timeout=190,follow_redirects=False) as client:
         for case in cases:
             row={"name":case["name"],"cohort":case.get("cohort"),"passed":False};start=time.monotonic();uid=None
             project=str(UUID(case["project_id"]));root="/projects/"+project+"/research"
             try:
+                identity=client.get(root+"/copilot/qualification-identity");identity.raise_for_status()
+                observed=identity.json()["software"]
+                if software is None:software=observed
+                if observed!=software:raise ValueError("Service software changed during acceptance.")
                 response=client.post(root+"/plan",json={"question":case["question"],"context":case["context"],"model_id":model})
                 body=response.json()
                 if case.get("expect_abstention"):
@@ -122,6 +126,7 @@ def run(url,cases,token,model,timeout):
                         if state["status"] in ("failed","cancelled"):raise ValueError("Research execution failed.")
                         time.sleep(.5)
                     response=client.get(root+"/runs/"+uid+"/report");response.raise_for_status();report=response.json()
+                    if report["context"]["software"]!=software:raise ValueError("Executed scientific software differs from benchmark service.")
                     row["metrics"]=check_report(case,body,report,project,uid);row["report_sha256"]=report["report_sha256"];row["planner"]=body.get("planner",{});row["passed"]=True
             except (httpx.HTTPError,ValueError,TypeError,KeyError,TimeoutError) as error:
                 row["reason"]=str(error)[:240]
@@ -129,7 +134,7 @@ def run(url,cases,token,model,timeout):
                     try:client.post(root+"/runs/"+uid+"/cancel")
                     except httpx.HTTPError:pass
             row["elapsed_seconds"]=time.monotonic()-start;rows.append(row)
-    return {"cases":len(rows),"passed":sum(r["passed"] for r in rows),"results":rows,
+    return {"software":software,"manifest_sha256":canonical_hash(cases),"cases":len(rows),"passed":sum(r["passed"] for r in rows),"results":rows,
             "scope":"Live planner and executed manifest cases. Reference independence and metric validity depend on the externally supplied reference provenance; passing does not certify all real-world scientific accuracy."}
 
 

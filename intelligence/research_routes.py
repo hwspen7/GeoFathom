@@ -136,6 +136,16 @@ def research_cloud_upload(project_id:str,request:Request,cloud:UploadFile=File(.
     try:return upload_stream(project_id,cloud.file,cloud.filename or "",epsg,vertical_datum)
     except (StorageError,ValueError,OSError) as error:raise _fail(error) from error
 
+@router.get("/copilot/qualification-identity")
+def qualification_identity(project_id:str,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from storage.database import get_project
+    from .research_plan import research_software
+    try:
+        get_project(project_id)
+        return {"software":research_software(),"scope":"Executable source fingerprint; not independent accuracy or a signed build attestation."}
+    except (StorageError,ValueError,OSError) as error:raise _fail(error) from error
+
 @router.get("/tools")
 def tools(project_id:str,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
     _operator(request,token)
