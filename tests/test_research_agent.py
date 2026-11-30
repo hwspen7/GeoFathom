@@ -2335,3 +2335,54 @@ def test_scientific_design_parameter_requirements_and_conflicts(client):
     assert required["image"]["catalog_hints"]==["sentinel-2-l2a","landsat-c2-l2"]
     assert "raster_categorical" in required and "raster_timeseries" in required
     assert get(client,root(pid)+"/runs")=={"runs":[]}
+
+
+@pytest.mark.parametrize("family",["routing","connectivity","vegetation_threshold","spatial_neighborhood"])
+def test_controlled_experiment_real_raster_workflow(client,tmp_path,monkeypatch,family):
+    from intelligence.research_experiments import FAMILIES,recognize
+    def forbidden(*_):raise AssertionError("Controlled experiment must not use a provider")
+    monkeypatch.setattr("intelligence.research_routes.get_provider",forbidden)
+    pid=project(client);context={"area":region()};yy,xx=np.indices((64,64))
+    endpoint=root(pid)+"/experiments/prepare"
+    question="Run the selected controlled sensitivity protocol."
+    body={"family":family,"question":question,"context":context}
+    missing=post(client,endpoint,body)
+    assert missing["assessment"]["status"]=="needs_inputs" and missing["proposal"] is None
+    if family=="routing":
+        context.update(dem_id=raster(tmp_path,"experiment-dem",(100.-yy).astype(np.float32)[None]),dem_meters_confirmed=True)
+    elif family=="connectivity":
+        context.update(image_id=raster(tmp_path,"experiment-classes",(1+(xx+yy)%2).astype(np.uint16)[None]),
+                       raster_config={"mode":"categorical","bands":[1],"unit":"class code","semantics_confirmed":True})
+    elif family=="vegetation_threshold":
+        ndvi=np.where(xx<32,.25,.35)
+        image=np.stack([.3*(1-ndvi),.3*(1+ndvi)]).astype(np.float32)
+        context.update(image_id=raster(tmp_path,"experiment-optical",image),
+                       optical_config={"bands":{"red":1,"nir":2},"reflectance_confirmed":True,"clear_attested":True})
+    else:
+        context.update(image_id=raster(tmp_path,"experiment-spatial",(xx+yy).astype(np.float32)[None]),
+                       raster_config={"mode":"continuous","bands":[1],"unit":"m","semantics_confirmed":True})
+    prepared=post(client,endpoint,{**body,"context":context})
+    assert prepared["assessment"]["status"]=="ready_for_review",prepared
+    proposal=prepared["proposal"]
+    assert recognize(proposal["plan"])==family and prepared["execution_authorized"] is False
+    assert get(client,root(pid)+"/runs")=={"runs":[]}
+    assert client.post(endpoint,json={**body,"context":context}).status_code==403
+    run=post(client,root(pid)+"/runs",{"question":question,"context":context,
+             "plan":proposal["plan"],"plan_sha256":proposal["plan_sha256"]},201)
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",done["steps"]
+    assessment=get(client,root(pid)+"/runs/"+run["id"]+"/assessment")
+    comparison=assessment["controlled_experiment"]
+    assert comparison["status"]=="descriptive_comparison",comparison
+    assert assessment["accuracy_status"]=="not_independently_established"
+    assert comparison["valid_pixels"]==3136
+    assert len(comparison["candidates"])==len(FAMILIES[family][2])
+    if family=="connectivity":
+        assert [r["value"] for r in comparison["candidates"]]==[3136,2]
+    elif family=="vegetation_threshold":
+        assert [r["value"] for r in comparison["candidates"]]==pytest.approx([1.,.5,0.])
+    elif family=="routing":
+        assert all(r["value"]>0 for r in comparison["candidates"])
+    else:
+        assert all(r["value"]>.9 for r in comparison["candidates"])
+    assert canonical_hash({k:v for k,v in assessment.items() if k!="assessment_sha256"})==assessment["assessment_sha256"]
