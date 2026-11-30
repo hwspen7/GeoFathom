@@ -87,6 +87,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                     "Declare explicit dependencies for downstream statistics. Use optional when gates only with registered upstream metrics, not guessed outcomes. Keep tasks within "
                     "available inputs. For experiments, propose optional hypotheses with preregistered measurable criteria; never assert their outcomes. "
                     "For model comparison, use zero-based approved model_index values and identical reference IoU thresholds; optional model_selection ranks actual reference metrics only. "
+                    "Predeclare minimum reference and prediction counts, valid image fraction and ranking policy. Do not lower sample requirements just to force a winner; paired statistical results are exploratory under independent-object assumptions. "
                     "The plan is only a proposal requiring user approval. "
                     "If the requested research cannot be supported, return an empty steps array, "
                     "which the server will reject rather than execute unrelated research.")

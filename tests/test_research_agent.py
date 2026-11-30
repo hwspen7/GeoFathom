@@ -244,7 +244,8 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         {"id":"validate_variant","tool":"building_reference_validation","depends_on":["variant"],"params":{"source_step":"variant"}},
         {"id":"robustness","tool":"building_sensitivity","depends_on":["buildings","variant"],"params":{"source_step":"buildings","comparison_step":"variant"}},
     ],"hypotheses":[{"id":"agreement","statement":"Candidate variants have union IoU at least 0.95.","criteria":[{"step":"robustness","metric":"union_iou","operator":"ge","threshold":.95}]}],
-       "model_selection":{"validation_steps":["validate","validate_variant"],"minimum_precision":.9,"minimum_recall":.9,"minimum_f1":.9}}
+       "model_selection":{"validation_steps":["validate","validate_variant"],"minimum_precision":.9,"minimum_recall":.9,"minimum_f1":.9,
+                          "minimum_references":2,"minimum_predictions":2,"minimum_valid_fraction":1.}}
     class Planner:
         settings=SimpleNamespace(llm_provider="test-transport",llm_model="structured-fixture")
         async def complete_json(self,system,prompt):
@@ -283,6 +284,17 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
     comparison=report["decisions"]["model_selection"]
     assert comparison["status"]=="tie"
     assert comparison["preferred_steps"]==["validate","validate_variant"]
+    assert comparison["rule"]["protocol"]=="paired_reference_v1"
+    assert comparison["paired_recall"]==[{"a":"validate","b":"validate_variant","a_only":0,"b_only":0,
+                                          "recall_difference_b_minus_a":0.,"p_exact":1.,"p_holm":1.}]
+    for candidate in comparison["candidates"]:
+        assert candidate["valid_fraction"]==1.
+        assert candidate["precision_interval"][0]<1.
+        assert candidate["recall_interval"][0]<1.
+        assert sum(g["references"] for g in candidate["size_strata"])==2
+    cohorts=[s["comparison_evidence"] for s in report["sections"] if s["tool"]=="building_reference_validation"]
+    assert len(cohorts)==2 and cohorts[0]==cohorts[1]
+    assert len(cohorts[0]["observations"])==2
     variant=next(s for s in report["sections"] if s["step"]=="variant")
     assert variant["evidence"]["parameters"]["model_id"]==context["model_ids"][1]
     csv=client.get(root(pid)+"/runs/"+run["id"]+"/report?format=csv",headers=TOKEN)
@@ -581,3 +593,85 @@ def test_invalid_preregistered_comparisons_and_indices():
            {"id":"v2","tool":"building_reference_validation","depends_on":["b"],"params":{"source_step":"b","iou_threshold":.75}}]
     with pytest.raises(ValueError):
         Plan.model_validate({"title":"Unfair comparison","steps":steps,"model_selection":{"validation_steps":["v1","v2"]}})
+
+
+def test_paired_reference_protocol_oracles():
+    from copy import deepcopy
+    from intelligence.research_statistics import evaluate_reference_protocol,wilson,exact_discordance,validate_cohort
+    from intelligence.research_plan import ModelSelection
+    from jobs.reproducibility import canonical_hash
+    import math
+    assert wilson(10,10)==pytest.approx([.7224672001,1.])
+    assert wilson(0,10)==pytest.approx([0.,.2775327999])
+    assert exact_discordance(0,6)==pytest.approx(.03125)
+    assert exact_discordance(0,0)==1.
+    assert exact_discordance(3,3)==1.
+    assert math.isfinite(exact_discordance(250,250))
+    rule=ModelSelection(validation_steps=["a","b","c"],minimum_references=6,minimum_predictions=1,
+                        minimum_valid_fraction=.95).model_dump()
+    ids=[canonical_hash({"reference":j}) for j in range(6)]
+    def section(s,hits,n):
+        observations=[{"reference_sha256":identity,"area_m2":area,"matched_iou":.8 if j in hits else None}
+                      for j,(identity,area) in enumerate(zip(ids,[40.,80.,100.,200.,500.,1000.]))]
+        return {"step":s,"status":"completed","output_sha256":"a"*64,
+                "metrics":{"predictions":n,"references":6,"matched":len(hits)},
+                "comparison_evidence":{"observations":observations,"cohort_sha256":canonical_hash(ids),
+                "support":{"sha256":"b"*64,"aoi_pixels":100,"valid_pixels":100,"valid_fraction":1.},
+                "source_sha256":{"source":"c"*64},"iou_threshold":.5}}
+    a=section("a",set(range(6)),6);b=section("b",set(),6);c=section("c",{0,2,4},3)
+    steps={"a":a,"b":b,"c":c}
+    result=evaluate_reference_protocol(rule,steps)
+    assert result["status"]=="preferred" and result["preferred_steps"]==["a"]
+    assert result["candidates"][0]["f1"]==1.
+    assert result["candidates"][1]["f1"]==0.
+    assert result["candidates"][2]["size_strata"]==[
+        {"size":"under_100_m2","references":2,"matched":1,"recall":.5},
+        {"size":"100_to_500_m2","references":2,"matched":1,"recall":.5},
+        {"size":"at_least_500_m2","references":2,"matched":1,"recall":.5}]
+    ab=next(x for x in result["paired_recall"] if x["a"]=="a" and x["b"]=="b")
+    assert ab["recall_difference_b_minus_a"]==-1.
+    assert ab["p_exact"]==.03125 and ab["p_holm"]==.09375
+    assert evaluate_reference_protocol({**rule,"minimum_references":30},steps)["status"]=="inconclusive"
+    assert evaluate_reference_protocol({**rule,"minimum_recall":1.,"minimum_f1":1.,"minimum_precision":1.},steps)["preferred_steps"]==["a"]
+    for field,value in (("support",{"sha256":"d"*64,"aoi_pixels":100,"valid_pixels":100,"valid_fraction":1.}),
+                        ("source_sha256",{"source":"e"*64}),("iou_threshold",.75)):
+        changed=deepcopy(steps)
+        changed["b"]["comparison_evidence"][field]=value
+        decision=evaluate_reference_protocol(rule,changed)
+        assert decision["status"]=="inconclusive" and decision["preferred_steps"]==[]
+    changed=deepcopy(steps)
+    changed["b"]["comparison_evidence"]["support"].update(valid_pixels=90,valid_fraction=.9)
+    assert evaluate_reference_protocol(rule,changed)["status"]=="inconclusive"
+    changed=deepcopy(steps)
+    changed["b"]["comparison_evidence"]["observations"][0]["reference_sha256"]="f"*64
+    with pytest.raises(ValueError):
+        validate_cohort(changed["b"]["comparison_evidence"],changed["b"]["metrics"],.5)
+    changed=deepcopy(steps)
+    changed["b"]["comparison_evidence"]["observations"][0]["matched_iou"]=.8
+    assert evaluate_reference_protocol(rule,changed)["status"]=="inconclusive"
+    changed=deepcopy(steps)
+    del changed["b"]["comparison_evidence"]
+    assert evaluate_reference_protocol(rule,changed)["status"]=="inconclusive"
+    assert evaluate_reference_protocol({**rule,"ranking":"wilson_lower_f1"},steps)["preferred_steps"]==["a"]
+
+def test_reference_protocol_does_not_confuse_support_counts_with_spatial_identity():
+    from intelligence.research_statistics import validate_cohort,evaluate_reference_protocol
+    from intelligence.research_plan import ModelSelection
+    from jobs.reproducibility import canonical_hash
+    ids=[canonical_hash(i) for i in range(2)]
+    def section(s,digest):
+        return {"step":s,"status":"completed","output_sha256":"a"*64,
+                "metrics":{"predictions":2,"references":2,"matched":2},
+                "comparison_evidence":{"observations":[{"reference_sha256":x,"area_m2":100.,"matched_iou":1.} for x in ids],
+                 "cohort_sha256":canonical_hash(ids),"support":{"sha256":digest,"aoi_pixels":4,"valid_pixels":4,"valid_fraction":1.},
+                 "source_sha256":{"same":"c"*64},"iou_threshold":.5}}
+    rule=ModelSelection(validation_steps=["a","b"],minimum_references=2,minimum_predictions=2).model_dump()
+    assert evaluate_reference_protocol(rule,{"a":section("a","a"*64),"b":section("b","b"*64)})["status"]=="inconclusive"
+    assert evaluate_reference_protocol(rule,{"a":section("a","a"*64),"b":section("b","a"*64)})["status"]=="tie"
+    # A changed geometry-bound reference ID with a valid replacement digest is
+    # still a different cohort, even though counts and scores agree.
+    different=section("b","a"*64)
+    different["comparison_evidence"]["observations"][0]["reference_sha256"]="d"*64
+    different["comparison_evidence"]["cohort_sha256"]=canonical_hash(["d"*64,ids[1]])
+    validate_cohort(different["comparison_evidence"],different["metrics"],.5)
+    assert evaluate_reference_protocol(rule,{"a":section("a","a"*64),"b":different})["status"]=="inconclusive"

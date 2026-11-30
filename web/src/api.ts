@@ -1448,10 +1448,10 @@ export interface ResearchContext {
 }
 export interface ResearchCriterion {step:string;metric:string;operator:string;threshold:number}
 export interface ResearchHypothesis {id:string;statement:string;criteria:ResearchCriterion[]}
-export interface ResearchModelSelection {validation_steps:string[];minimum_precision:number;minimum_recall:number;minimum_f1:number;tie_tolerance:number}
+export interface ResearchModelSelection {validation_steps:string[];minimum_precision:number;minimum_recall:number;minimum_f1:number;tie_tolerance:number;protocol?:'paired_reference_v1';minimum_references?:number;minimum_predictions?:number;minimum_valid_fraction?:number;confidence_level?:number;ranking?:'point_f1'|'wilson_lower_f1'}
 export interface ResearchDecisions {
   hypotheses:{id:string;statement:string;status:string;criteria:(ResearchCriterion&{status:string;observed?:number;output_sha256?:string})[]}[];
-  model_selection:{status:string;preferred_steps:string[];candidates:{step:string;status:string;f1?:number;precision?:number;recall?:number;output_sha256?:string}[];scope:string;rule:ResearchModelSelection}|null;
+  model_selection:{status:string;preferred_steps:string[];candidates:{step:string;status:string;f1?:number;precision?:number;recall?:number;output_sha256?:string;reason?:string;predictions?:number;references?:number;valid_fraction?:number;precision_interval?:number[];recall_interval?:number[];rank_score?:number;size_strata?:{size:string;references:number;matched:number;recall:number|null}[]}[];scope:string;rule:ResearchModelSelection;reasons?:string[];paired_recall?:{a:string;b:string;a_only:number;b_only:number;recall_difference_b_minus_a:number;p_exact:number;p_holm:number}[]}|null;
   qualification:string;
 }
 export interface ResearchPlan {

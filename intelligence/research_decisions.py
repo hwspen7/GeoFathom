@@ -25,7 +25,10 @@ def evaluate_decisions(plan,sections):
         hypotheses.append({"id":h["id"],"statement":h["statement"],"status":status,"criteria":criteria})
     selection=plan.get("model_selection")
     comparison=None
-    if selection:
+    if selection and selection.get("protocol")=="paired_reference_v1":
+        from .research_statistics import evaluate_reference_protocol
+        comparison=evaluate_reference_protocol(selection,by_step)
+    elif selection:
         candidates=[]
         reference_counts=set()
         for sid in selection["validation_steps"]:

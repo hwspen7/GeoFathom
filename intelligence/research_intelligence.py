@@ -105,6 +105,9 @@ def safe_decisions(document):
                            "criteria":[{k:v for k,v in c.items() if k!="output_sha256"} for c in h["criteria"]]}
                           for h in decisions["hypotheses"]],
             "model_selection":({"status":decisions["model_selection"]["status"],
-                                "preferred_steps":decisions["model_selection"]["preferred_steps"]}
+                                "preferred_steps":decisions["model_selection"]["preferred_steps"],
+                                "candidates":[{k:v for k,v in c.items() if k not in ("output_sha256","reason")} for c in decisions["model_selection"]["candidates"]],
+                                "paired_recall":decisions["model_selection"].get("paired_recall",[]),
+                                "scope":decisions["model_selection"]["scope"]}
                                if decisions.get("model_selection") else None),
             "qualification":decisions["qualification"]}

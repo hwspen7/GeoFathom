@@ -284,6 +284,9 @@ def verify_result(step, context, job):
             else:
                 metrics[key]=number(key,0,1)
                 if abs(metrics[key]-expected)>1e-12:raise ValueError("Reference metric arithmetic is inconsistent.")
+        if result.get("comparison_evidence") is not None:
+            from .research_statistics import validate_cohort
+            validate_cohort(result["comparison_evidence"],metrics,step.params["iou_threshold"])
         warnings.append("Reference comparison uses the operator-designated reference, not an independently certified accuracy benchmark.")
     elif tool=="building_statistics":
         metrics={k:number(k,0,1 if k=="retained_candidate_coverage_fraction" else None)
@@ -383,8 +386,18 @@ def reference_comparison(project,payload,source,check):
             clipped=g.intersection(aoi)
             if _area(clipped)>0:result.append(clipped)
         return result
-    candidates=polygons(source["features"]); references=polygons(selected["results"])
+    candidates=polygons(source["features"])
+    # Retain a stable, geometry-bound reference cohort for paired comparisons.
+    # Digest identifiers are internal evidence, not coordinates sent to the LLM.
+    from shapely.geometry import mapping
+    cohort=[]
+    for item in sorted(selected["results"],key=lambda item:item["id"]):
+        for clipped in polygons([item]):
+            cohort.append((canonical_hash({"id":item["id"],"geometry":mapping(clipped)}),clipped))
+    references=[g for _,g in cohort]
     n,m=len(candidates),len(references)
+    if n>5000 or n*m>2_500_000:
+        raise ValueError("Reference matching exceeds the bounded comparison budget; narrow the AOI.")
     scores=np.zeros((n,m),dtype=float)
     # The maximum matching cardinality has priority over total IoU; each
     # accepted match receives a bonus greater than the possible IoU sum.
@@ -399,9 +412,17 @@ def reference_comparison(project,payload,source,check):
                     if denominator>0:scores[i,j]=min(1.,intersection/denominator)
         qualified=scores>=payload["iou_threshold"]
         ii,jj=linear_sum_assignment(-(qualified*(min(n,m)+1)+scores*qualified))
-        matched=[float(scores[i,j]) for i,j in zip(ii,jj) if qualified[i,j]]
+        pairs=[(int(j),float(scores[i,j])) for i,j in zip(ii,jj) if qualified[i,j]]
     else:
-        matched=[]
+        pairs=[]
+    matched=[score for _,score in pairs]
+    hit={j:score for j,score in pairs}
+    observations=[{"reference_sha256":identity,"area_m2":_area(g),"matched_iou":hit.get(j)}
+                  for j,(identity,g) in enumerate(cohort)]
+    comparison_evidence={"cohort_sha256":canonical_hash([r["reference_sha256"] for r in observations]),
+                         "observations":observations,"support":source.get("evaluation_support"),
+                         "source_sha256":source.get("provenance",{}).get("source_sha256"),
+                         "iou_threshold":payload["iou_threshold"]}
     tp=len(matched);fp=n-tp;fn=m-tp
     if vector_fingerprint(project)!=expected:
         raise ValueError("Reference project changed during comparison.")
@@ -409,5 +430,6 @@ def reference_comparison(project,payload,source,check):
             "precision":tp/n if n else None,"recall":tp/m if m else None,
             "f1":2*tp/(n+m) if n+m else None,"mean_matched_iou":float(np.mean(matched)) if matched else None,
             "iou_threshold":payload["iou_threshold"],"vector_sha256":expected,
+            "comparison_evidence":comparison_evidence,
             "warning":"One-to-one geodesic IoU against the operator-designated reference inside the AOI. "
                       "Reference completeness and image NoData are not independently certified; this is not a held-out benchmark."}

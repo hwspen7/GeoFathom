@@ -46,6 +46,17 @@ def markdown_report(document):
             lines.extend(["### Reference-based candidate comparison","", "Decision: "+selection["status"],"", "Preferred candidates: "+", ".join(selection["preferred_steps"]),""])
             for candidate in selection["candidates"]:
                 lines.append("- "+_text(candidate["step"])+": "+candidate["status"]+"; F1 "+str(candidate.get("f1")))
+            if selection.get("rule",{}).get("protocol"):
+                lines.extend(["",_text(selection["scope"]),""])
+                for reason in selection.get("reasons",[]):lines.append("- "+_text(reason))
+                for candidate in selection["candidates"]:
+                    lines.extend(["","#### "+_text(candidate["step"]),""])
+                    for key in ("references","predictions","valid_fraction","precision_interval","recall_interval","rank_score","reason"):
+                        if key in candidate:lines.append("- "+_text(key)+": "+_text(candidate[key]))
+                    for group in candidate.get("size_strata",[]):
+                        lines.append("- "+_text(group["size"])+": "+str(group["matched"])+"/"+str(group["references"]))
+                for pair in selection.get("paired_recall",[]):
+                    lines.extend(["","- "+_text(pair["a"]+" vs "+pair["b"])+": recall difference "+str(pair["recall_difference_b_minus_a"])+", exact p "+str(pair["p_exact"])+", Holm p "+str(pair["p_holm"])])
             lines.append("")
     return "\n".join(lines)+"\n"
 

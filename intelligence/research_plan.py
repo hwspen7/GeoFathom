@@ -166,6 +166,12 @@ class ModelSelection(Strict):
     minimum_recall: float = Field(default=0.,ge=0,le=1)
     minimum_f1: float = Field(default=0.,ge=0,le=1)
     tie_tolerance: float = Field(default=.001,ge=0,le=.1)
+    protocol: Literal["paired_reference_v1"] = "paired_reference_v1"
+    minimum_references: int = Field(default=30,ge=2,le=500)
+    minimum_predictions: int = Field(default=10,ge=1,le=500)
+    minimum_valid_fraction: float = Field(default=.99,ge=.8,le=1.)
+    confidence_level: Literal[.90,.95,.99] = .95
+    ranking: Literal["point_f1","wilson_lower_f1"] = "point_f1"
 
 class Plan(Strict):
     title: str = Field(min_length=1, max_length=180)
@@ -360,11 +366,15 @@ def freeze_context(project_id, supplied, plan):
                 raise ValueError("Model selection requires imagery covering the full AOI.")
             by_id={s.id:s for s in plan.steps}
             identities=[]
+            band_sets=set()
             for sid in plan.model_selection.validation_steps:
                 args=by_id[by_id[sid].params["source_step"]].params
                 a,b=route_models(models,args["strategy"],supplied.memory_mb,args.get("model_index"))
+                band_sets.update(tuple(sorted(x["bands"])) for x in (a,b) if x)
                 identities.append(canonical_hash({"models":sorted([(x["weights_sha256"],x["manifest_sha256"]) for x in (a,b) if x]),
                     "parameters":{k:v for k,v in args.items() if k not in ("strategy","model_index")}}))
+            if len(band_sets)!=1:
+                raise ValueError("Reference comparison requires all candidate routes to use the same source bands.")
             if len(set(identities))!=len(identities):
                 raise ValueError("Selection variants resolve to identical model bytes and parameters.")
     return {"area":area, "area_origin":origin, "area_sha256":canonical_hash(area),

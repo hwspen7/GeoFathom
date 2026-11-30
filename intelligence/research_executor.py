@@ -311,6 +311,20 @@ def report(project,run):
                 if verified["metrics"]!=node["metrics"]:
                     raise StorageError("Recorded scientific metrics differ from verified job output.")
             section.update({k:node[k] for k in ("metrics","limitations","verification","accuracy_validation","output_sha256","artifacts")})
+            if (record["plan"].get("model_selection") or {}).get("protocol")=="paired_reference_v1" and step["tool"]=="building_reference_validation":
+                from .research_statistics import validate_cohort
+                cohort=job["result"].get("comparison_evidence")
+                if cohort is not None:
+                    try:validate_cohort(cohort,node["metrics"],step["params"]["iou_threshold"])
+                    except (ValueError,TypeError,KeyError) as error:
+                        raise StorageError("Paired reference evidence failed revalidation.") from error
+                    upstream=_read_child(project,job["result"]["source_job_id"])
+                    if (not upstream or upstream["status"]!="completed" or
+                        canonical_hash(upstream["result"])!=job["result"]["source_output_sha256"] or
+                        cohort["support"]!=upstream["result"].get("evaluation_support") or
+                        cohort["source_sha256"]!=upstream["result"].get("provenance",{}).get("source_sha256")):
+                        raise StorageError("Paired comparison source support differs from its extraction evidence.")
+                    section["comparison_evidence"]=cohort
             section["evidence"]={"project_id":project,"job_id":node["job_id"],
                                  "kind":job["kind"],"parameters":job["payload"],
                                  "created_at":job["created_at"],"completed_at":job["updated_at"],

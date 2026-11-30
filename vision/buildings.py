@@ -369,7 +369,30 @@ def extract_buildings(path, options, output_dir, progress=None, cancelled=None):
                                            "connected_region_may_contain_touching_buildings"})
                     feature["id"] = f"building-{len(retained)+1}"
                     retained.append(feature)
+            # Compare actual inference support, not only bounding rectangles or
+            # equal pixel counts. Fixed blocks make identity independent of model tiles.
+            import hashlib
+            support_hash=hashlib.sha256()
+            support_hash.update(repr((str(src.crs),tuple(affine),width,height)).encode("utf-8"))
+            expected_pixels=observed_pixels=0
+            with rasterio.open(stage / "mask.tif") as classified:
+                for y in range(0,height,256):
+                    for x in range(0,width,256):
+                        tick(.95)
+                        block=Window(x,y,min(256,width-x),min(256,height-y))
+                        valid=classified.read(1,window=block)!=255
+                        expected=(geometry_mask([roi],valid.shape,classified.window_transform(block),invert=True)
+                                  if roi is not None else np.ones(valid.shape,dtype=bool))
+                        if np.any(valid & ~expected):
+                            raise RasterError("Building support extends beyond the selected AOI.")
+                        expected_pixels+=int(expected.sum()); observed_pixels+=int(valid.sum())
+                        support_hash.update(np.packbits(valid.reshape(-1),bitorder="little").tobytes())
+            if observed_pixels!=valid_pixels or not 0<observed_pixels<=expected_pixels:
+                raise RasterError("Building inference support is inconsistent with the published mask.")
+            support={"sha256":support_hash.hexdigest(),"aoi_pixels":expected_pixels,
+                     "valid_pixels":observed_pixels,"valid_fraction":observed_pixels/expected_pixels}
             result = {"type": "FeatureCollection", "features": retained,
+                "evaluation_support":support,
                 "analysis": "building_extraction", "engine": "rasterio-stream+onnxruntime-" + device,
                 "provider": "onnxruntime", "model_id": options.model_id,
                 "source_images": [options.image_id], "source_crs": str(src.crs),
