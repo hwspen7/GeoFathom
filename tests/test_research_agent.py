@@ -1418,3 +1418,60 @@ def test_natural_hydrology_rejects_invalid_params_missing_dem_and_small_budget(c
     done=drive(client,pid,run["id"])
     assert done["status"]=="failed"
     assert done["steps"]["flow"]["status"]=="failed"
+
+
+def test_natural_conditioning_physical_quantities_and_source_immutability():
+    from intelligence.research_nature import _condition,_conditioning_receipt
+    # A flat rim encloses one pit. The only physical fill is the central
+    # 8 m depression, not the ULP perturbation used to route flats.
+    z=np.full((5,5),10.,dtype=np.float64);z[2,2]=2.
+    valid=np.ones_like(z,dtype=bool);original=z.copy()
+    filled,meta=_condition(z,valid,2.,3.,"fill",lambda:None)
+    receipt=_conditioning_receipt("fill",meta,6.)
+    assert receipt["conditioned_cells"]==1
+    assert receipt["maximum_fill_depth_m"]==8.
+    assert receipt["fill_volume_m3"]==48.
+    assert receipt["flat_routing_cells"]>0
+    assert filled[2,2]>=10.
+    assert np.array_equal(z,original)
+    # A lower external boundary permits a genuine cut rather than filling.
+    z=np.full((5,5),10.,dtype=np.float64);z[2,2]=2.;z[0,2]=0.
+    original=z.copy()
+    breached,meta=_condition(z,valid,2.,3.,"breach",lambda:None)
+    receipt=_conditioning_receipt("breach",meta,6.)
+    assert receipt["breached_pits"]>=1
+    assert receipt["excavation_volume_m3"]>0
+    assert np.all(breached[valid]<=z[valid])
+    assert np.array_equal(z,original)
+
+
+def test_natural_dynamic_revision_preserves_grid_identity_and_parent(client,tmp_path,monkeypatch):
+    pid=project(client)
+    yy,xx=np.indices((64,64))
+    context={"area":region(),"dem_id":raster(tmp_path,"native-revision",(200.-yy+.2*xx).astype(np.float32)[None]),
+             "dem_meters_confirmed":True}
+    parent=_revision_root(client,pid,context,[{"id":"baseline","tool":"hydrology_flow"}])
+    done=drive(client,pid,parent["id"])
+    assert done["status"]=="completed"
+    endpoint=root(pid)+"/runs/"+parent["id"]
+    original=get(client,endpoint+"/report")
+    class Model:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="hydrology-revision")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt)
+            assert data["available"]["dem"]
+            assert data["previous_steps"][0]["metrics"]["conservation_error_cells"]==0
+            return {"title":"Compare fractional routing","reason":"Use the same native support for MFD sensitivity.",
+                    "evidence_steps":["baseline"],"reuse":["baseline"],
+                    "steps":[{"id":"fractional","tool":"hydrology_flow","params":{"routing":"mfd","mfd_exponent":2.}}]}
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Model())
+    child=post(client,endpoint+"/replan",{"envelope":{"allowed_tools":["hydrology_flow"],"max_new_jobs":1},"execute":True})["run"]
+    result=drive(client,pid,child["id"])
+    assert result["status"]=="completed",result["steps"]
+    assert result["steps"]["baseline"]["job_id"]==done["steps"]["baseline"]["job_id"]
+    from jobs.queue import get_job,list_jobs
+    first,second=[get_job(pid,result["steps"][sid]["job_id"])["result"] for sid in ("baseline","fractional")]
+    assert first["support_sha256"]==second["support_sha256"]
+    assert first["routing"]=="d8" and second["routing"]=="mfd"
+    assert len(list_jobs(pid))==2
+    assert get(client,endpoint+"/report")["report_sha256"]==original["report_sha256"]

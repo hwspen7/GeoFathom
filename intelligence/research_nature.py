@@ -20,6 +20,22 @@ def _condition(z,valid,dx,dy,method,check):
     raise ValueError("Unknown conditioning method.")
 
 
+def _conditioning_receipt(method,meta,cell):
+    if method=="fill":
+        return {"conditioning_method":method,"conditioned_cells":meta["conditioned_cells"],
+                "maximum_fill_depth_m":meta["maximum_fill_depth_m"],
+                "total_fill_depth_m":meta["total_fill_depth_m"],
+                "fill_volume_m3":meta["total_fill_depth_m"]*cell,
+                "flat_routing_cells":meta["flat_routing_cells"]}
+    if method=="breach":
+        return {"conditioning_method":method,"breached_pits":meta["breached_pits"],
+                "unresolved_pits":meta["unresolved_pits"],"breach_carved_cells":meta["breach_carved_cells"],
+                "breach_maximum_cut_m":meta["breach_maximum_cut_m"],
+                "breach_total_excavation_depth_m":meta["breach_total_excavation_depth_m"],
+                "excavation_volume_m3":meta["breach_total_excavation_depth_m"]*cell}
+    return {"conditioning_method":"none"}
+
+
 def _native(path,payload):
     from terrain.advanced import _window
     cap=min(MAX_CELLS,payload["max_pixels"])
@@ -86,6 +102,7 @@ def execute(path,payload,check):
         result.update(before_terminal_cells=int((valid&(original<0)).sum()),
                       after_terminal_cells=int((valid&(after<0)).sum()),
                       conditioning_metrics=meta)
+        result.update(_conditioning_receipt(options["conditioning"],meta,cell))
         result["warning"]="Terminal cells include valid open boundaries, flats and unresolved sinks; fewer terminal cells is not proof of a correct hydrological surface. Numerical flat adjustments are not physical earthwork."
     else:
         working,meta=_condition(z,valid,dx,dy,options["conditioning"],check)
@@ -96,6 +113,7 @@ def execute(path,payload,check):
                       terminal_contribution_cells=mass,conservation_error_cells=abs(mass-n),
                       maximum_contributing_cells=maximum,maximum_contributing_area_m2=maximum*cell,
                       mean_contributing_cells=float(acc[valid].mean()),conditioning_metrics=meta)
+        result.update(_conditioning_receipt(options["conditioning"],meta,cell))
         if operation=="hydrology_network":
             from terrain.multiflow import strahler_orders,shreve_magnitudes
             channel=valid&(acc>=options["stream_cells"])

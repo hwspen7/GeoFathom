@@ -262,6 +262,27 @@ def verify_result(step, context, job):
                     abs(metrics["dominant_basin_area_m2"]-metrics["dominant_basin_cells"]*cell)>max(1e-8,n*cell*1e-12) or
                     abs(metrics["drainage_density_m_per_km2"]-metrics["channel_length_m"]/(n*cell/1e6))>max(1e-8,metrics["drainage_density_m_per_km2"]*1e-12)):
                     raise ValueError("Drainage network or watershed arithmetic mismatch.")
+        if tool!="terrain_morphology":
+            method=step.params["conditioning"]
+            if result.get("conditioning_method")!=method:
+                raise ValueError("DEM conditioning method differs from the approved plan.")
+            if method=="fill":
+                count=number("conditioned_cells",0,n);flat=number("flat_routing_cells",0,n)
+                depth=number("maximum_fill_depth_m",0);total=number("total_fill_depth_m",0)
+                volume=number("fill_volume_m3",0)
+                if any(type(x) is not int for x in (count,flat)) or depth>total+1e-9 or total>count*depth+max(1e-8,total*1e-12) or abs(volume-total*cell)>max(1e-8,volume*1e-12):
+                    raise ValueError("Depression fill volume or count inconsistent.")
+                metrics.update(conditioned_cells=count,flat_routing_cells=flat,maximum_fill_depth_m=depth,fill_volume_m3=volume)
+            elif method=="breach":
+                completed=number("breached_pits",0,64);unresolved=number("unresolved_pits",0,64)
+                carved=number("breach_carved_cells",0,n)
+                depth=number("breach_maximum_cut_m",0);total=number("breach_total_excavation_depth_m",0)
+                volume=number("excavation_volume_m3",0)
+                if any(type(x) is not int for x in (completed,unresolved,carved)) or completed+unresolved>64 or depth>total+1e-9 or abs(volume-total*cell)>max(1e-8,volume*1e-12):
+                    raise ValueError("Depression breach volume or count inconsistent.")
+                metrics.update(breached_pits=completed,unresolved_pits=unresolved,breach_carved_cells=carved,
+                               breach_maximum_cut_m=depth,excavation_volume_m3=volume)
+                if unresolved:warnings.append("Bounded breaching left unresolved pits; drainage is not fully conditioned.")
     elif tool=="terrain_sensitivity":
         metrics={k:number(k,0,90) for k in ("horn_mean_slope_deg","zt_mean_slope_deg","absolute_mean_slope_difference_deg")}
         metrics["valid_pixels"]=number("valid_pixels",1)

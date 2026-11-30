@@ -134,7 +134,7 @@ TOOLS = {
 # Only verified, tool-specific numerical metrics can control a branch.
 GATE_METRICS={
     "terrain_morphology":{"mean_slope_deg","mean_tri_m","mean_tpi_m","mean_laplacian_per_m","aspect_resultant","gradient_pixels"},
-    "hydrology_conditioning":{"before_terminal_cells","after_terminal_cells"},
+    "hydrology_conditioning":{"before_terminal_cells","after_terminal_cells","conditioned_cells","fill_volume_m3","unresolved_pits","excavation_volume_m3"},
     "hydrology_flow":{"maximum_contributing_area_m2","terminal_cells","conservation_error_cells"},
     "hydrology_network":{"channel_cells","channel_length_m","dominant_basin_fraction","maximum_channel_order"},
     "measure":{"area_m2","perimeter_m"},
