@@ -81,7 +81,7 @@ async function rawRequest(path: string, init?: RequestInit): Promise<Response> {
   // Local geometry and project requests must not strand the editor indefinitely.
   const exchange=/\/(vector|package)(?:\/|$)/.test(path);
   const fast=!exchange&&/^\/(measure|edit\/|health|capabilities|projects(?:\/|$))/.test(path);
-  const timeout=/^\/terrain\/(analyze|advanced)$/.test(path)?1_800_000:/\/research\/plan$|\/research\/runs$|\/research\/runs\/[^/]+\/review$/.test(path)&&init?.method==='POST'?180000:fast?12000:120000;
+  const timeout=/^\/terrain\/(analyze|advanced)$/.test(path)?1_800_000:/\/research\/plan$|\/research\/runs$|\/research\/runs\/[^/]+\/(review|replan|approve-revision)$/.test(path)&&init?.method==='POST'?180000:fast?12000:120000;
   try{
     return await fetch(API_URL+path,{...init,headers:sessionHeaders(init?.headers),
       signal:init?.signal?AbortSignal.any([init.signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});
@@ -1471,6 +1471,7 @@ export interface ResearchStep {
   metrics?:Record<string,number>;limitations?:string[];artifacts?:string[];reason?:string;
   condition?:{metric:string;observed:number;operator:string;threshold:number;decision:boolean};
   optimization_trial?:{round:number;reason:string};
+  reused_checkpoint?:{run_id:string;job_id:string;output_sha256:string;plan_sha256:string};
 }
 export interface ResearchRun {
   id:string;project_id:string;status:string;plan:ResearchPlan;context:Record<string,unknown>;
@@ -1518,4 +1519,17 @@ export interface ResearchReview {
 }
 export function reviewResearch(projectId:string,token:string,runId:string,question:string,modelId:string):Promise<ResearchReview>{
  return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/review',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,model_id:modelId||null})});
+}
+
+
+export interface RevisionEnvelope {allowed_tools:string[];max_new_jobs:number;max_model_passes:number}
+export interface RevisionPatch {title:string;reason:string;evidence_steps:string[];reuse:string[];steps:ResearchPlan['steps']}
+export interface RevisionReceipt {round:number;parent_run_id:string;parent_report_sha256:string;envelope:RevisionEnvelope;patch:RevisionPatch;checkpoints:Record<string,{run_id:string;job_id:string;output_sha256:string;plan_sha256:string}>;new_jobs:number;model_passes:number;cumulative_new_jobs:number;cumulative_model_passes:number;qualification:string}
+export interface RevisionProposal extends ResearchProposal {context:Record<string,unknown>&{revision_receipt:RevisionReceipt}}
+export function proposeRevision(projectId:string,token:string,runId:string,modelId:string,envelope:RevisionEnvelope,execute=false):Promise<{proposal:RevisionProposal;run:ResearchRun|null}>{
+ return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/replan',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({envelope,model_id:modelId||null,execute})});
+}
+export function approveRevision(projectId:string,token:string,runId:string,proposal:RevisionProposal):Promise<ResearchRun>{
+ const receipt=proposal.context.revision_receipt;
+ return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/approve-revision',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({envelope:receipt.envelope,patch:receipt.patch,plan_sha256:proposal.plan_sha256})});
 }

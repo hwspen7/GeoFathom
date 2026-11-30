@@ -82,6 +82,15 @@ def markdown_report(document):
         for key,value in h["calibration_metrics"].items():
             lines.append("| "+_text(key)+" | "+str(value)+" | "+str(h["candidate"].get(key,"unavailable"))+" | "+str(h["holdout_minus_calibration"].get(key,"unavailable"))+" |")
         lines.append("")
+    if document.get("revision"):
+        rev=document["revision"]
+        lines.extend(["## Dynamic DAG revision","","Parent report SHA-256: "+rev["parent_report_sha256"],
+                      "Revision round: "+str(rev["round"]),
+                      "Reused checkpoints: "+", ".join(rev["reused_steps"]),
+                      "Additional jobs: "+str(rev["new_jobs"])+"; model passes: "+str(rev["model_passes"]),
+                      "Cumulative new jobs: "+str(rev["cumulative_new_jobs"]),
+                      "Proposed rationale (not a finding): "+_text(rev["patch"]["reason"]),
+                      _text(rev["qualification"]),""])
     return "\n".join(lines)+"\n"
 
 def csv_report(document):

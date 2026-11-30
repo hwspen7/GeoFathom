@@ -26,6 +26,9 @@ def _schema(c):
         owner TEXT, expires REAL NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
     c.execute("CREATE INDEX IF NOT EXISTS research_runs_project ON research_runs(project_id,created_at)")
+    c.execute("""CREATE TABLE IF NOT EXISTS research_revision_links(
+        parent_run_id TEXT PRIMARY KEY REFERENCES research_runs(id) ON DELETE CASCADE,
+        child_run_id TEXT NOT NULL UNIQUE REFERENCES research_runs(id) ON DELETE CASCADE)""")
     c.execute("""CREATE TABLE IF NOT EXISTS research_holdout_claims(
         parent_run_id TEXT PRIMARY KEY REFERENCES research_runs(id) ON DELETE CASCADE,
         holdout_run_id TEXT NOT NULL UNIQUE REFERENCES research_runs(id) ON DELETE CASCADE)""")
@@ -250,6 +253,24 @@ def advance(project,run):
                 _finish(step,context,node,job)
             elif node["status"] in ACTIVE:
                 node.update(status="failed",error="Previously submitted job is no longer available.")
+        if context.get("revision_receipt") and not cancelling:
+            from .research_revision import verify_run
+            try:verify_run(project,{**record,"steps":state},plan)
+            except (StorageError,ValueError,KeyError,TypeError,OverflowError):
+                # Never run new work on invalid historical evidence. Cancel
+                # only jobs owned by this revision, never imported checkpoints.
+                for sid,node in state.items():
+                    if sid in context["revision_receipt"]["checkpoints"]:continue
+                    if node["status"] in ("pending","queued","running"):
+                        child=_read_child(project,_job_id(run,sid,1))
+                        if child and child["status"] in ACTIVE:
+                            child=cancel_job(project,child["id"])
+                        if child and child["status"] in ACTIVE:
+                            node["status"]=child["status"]
+                        else:node.update(status="failed",error="Revision evidence failed revalidation.")
+                status="running" if any(n["status"] in ACTIVE for n in state.values()) else "failed"
+                _publish(project,run,owner,state,status)
+                return get(project,run)
         if not cancelling:
             # Fixed point for dependent failures, independent branches may proceed.
             changed=True
@@ -346,6 +367,8 @@ def retry(project,run):
         row=_row(c,project,run)
         if row["status"]!="failed" or (row["owner"] and row["expires"]>time.time()):
             raise ValueError("Only terminal failed research runs may be retried.")
+        if json.loads(row["context"]).get("revision_receipt") or c.execute("SELECT 1 FROM research_revision_links WHERE parent_run_id=?",(run,)).fetchone():
+            raise ValueError("Revision lineage checkpoints are immutable; retry is not permitted.")
         if json.loads(row["plan"]).get("holdout"):
             raise ValueError("Holdout is a one-shot evaluation; retry is not permitted.")
         if json.loads(row["plan"]).get("optimization"):
@@ -368,10 +391,16 @@ def report(project,run):
     record=get(project,run)
     if canonical_hash({"schema":"geofathom-research-plan-1","project_id":project,"plan":record["plan"],"context":record["context"]})!=record["plan_sha256"]:
         raise StorageError("Research plan or frozen inputs differ from the approved identity.")
+    if record["context"].get("revision_receipt"):
+        from .research_revision import verify_run
+        try:verify_run(project,record,Plan.model_validate(record["plan"]))
+        except (ValueError,KeyError,TypeError,OverflowError) as error:
+            raise StorageError("Revision report failed evidence verification.") from error
     sections=[]
     for step in record["plan"]["steps"]:
         node=record["steps"][step["id"]]
         section={"step":step["id"],"tool":step["tool"],"status":node["status"]}
+        if node.get("reused_checkpoint"):section["reused_checkpoint"]=node["reused_checkpoint"]
         if node.get("optimization_trial"):section["optimization_trial"]=node["optimization_trial"]
         if node.get("condition"):section["condition"]=node["condition"]
         if node.get("reason"):section["reason"]=node["reason"]
@@ -457,6 +486,10 @@ def report(project,run):
         if report(project,parent["id"])["report_sha256"]!=receipt["parent_report_sha256"]:
             raise StorageError("Calibration evidence changed after holdout approval.")
         document["holdout_validation"]=evaluate_holdout(receipt,sections,record["status"])
+    if record["context"].get("revision_receipt"):
+        receipt=record["context"]["revision_receipt"]
+        document["revision"]={**receipt,"reused_steps":list(receipt["checkpoints"]),
+                              "executed_new_steps":[s["step"] for s in sections if s["status"]=="completed" and not s.get("reused_checkpoint")]}
     document["report_sha256"]=canonical_hash(document)
     return document
 

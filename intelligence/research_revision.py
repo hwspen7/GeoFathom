@@ -1,0 +1,251 @@
+"""Append-only dynamic DAG revisions with a sealed scope and reusable checkpoints.
+
+A revision is a new durable run, not an edit to a historical plan. LLMs may
+generate a new graph inside an operator-authorized envelope. No provider
+output can mutate a checkpoint, change an original objective, or enlarge
+the frozen inputs or the additional workload budget.
+"""
+import copy
+import json
+from uuid import uuid4
+from pydantic import Field,model_validator
+from storage.database import _connect,_now,StorageError
+from jobs.reproducibility import canonical_hash
+from .research_plan import Strict,Step,Plan,ResearchContext,TOOLS,freeze_context,seal,route_models
+from .research_intelligence import capabilities,validate_capability
+from .research_tools import payload_for,verify_result
+from . import research_executor as engine
+
+MAX_ROUNDS=3
+MAX_ADDITIONAL_JOBS=12
+MAX_ADDITIONAL_MODEL_PASSES=12
+
+class Envelope(Strict):
+    allowed_tools:list[str]=Field(min_length=1,max_length=15)
+    max_new_jobs:int=Field(default=3,ge=1,le=6)
+    max_model_passes:int=Field(default=0,ge=0,le=12)
+    @model_validator(mode="after")
+    def tools(self):
+        if len(set(self.allowed_tools))!=len(self.allowed_tools) or any(t not in TOOLS for t in self.allowed_tools):
+            raise ValueError("Revision tool allowlist must contain distinct registered tools.")
+        return self
+
+class Patch(Strict):
+    title:str=Field(min_length=1,max_length=180)
+    reason:str=Field(min_length=2,max_length=500)
+    evidence_steps:list[str]=Field(min_length=1,max_length=24)
+    reuse:list[str]=Field(default_factory=list,max_length=24)
+    steps:list[Step]=Field(min_length=1,max_length=6)
+
+def _supplied(context):
+    assets=context["assets"]
+    return ResearchContext.model_validate({
+        "area":context["area"],"image_id":assets.get("image",{}).get("id"),
+        "after_image_id":assets.get("after_image",{}).get("id"),
+        "dem_id":assets.get("dem",{}).get("id"),"dem_meters_confirmed":"dem" in assets,
+        "spectral_bands":context["spectral_bands"],"full_image_spectral_confirmed":bool(context["spectral_bands"]),
+        "model_ids":[m["id"] for m in context["models"]],
+        "reference_layer_id":(context.get("reference_layer") or {}).get("id"),
+        "reference_complete_confirmed":bool(context.get("reference_layer")),
+        "network_layer_id":(context.get("network_layer") or {}).get("id"),
+        "network_topology_confirmed":bool(context.get("network_layer")),
+        "max_pixels":context["max_pixels"],"memory_mb":context["memory_mb"]})
+
+def _snapshot(project,parent_id):
+    parent=engine.get(project,parent_id)
+    if parent["status"] not in ("completed","failed") or parent["plan"].get("holdout"):
+        raise ValueError("Revision requires a completed or failed non-holdout run.")
+    with _connect() as c:
+        engine._schema(c)
+        if c.execute("SELECT 1 FROM research_revision_links WHERE parent_run_id=?",(parent_id,)).fetchone():
+            raise ValueError("This parent already has an approved DAG revision.")
+    document=engine.report(project,parent_id)
+    if engine.get(project,parent_id)!=parent:
+        raise ValueError("Parent changed during evidence review.")
+    return parent,document
+
+def _signature(step):
+    return canonical_hash({"tool":step.tool,"params":step.params})
+
+def _checkpoint(project,step,context,state,expected_run,expected_plan):
+    node=state[step.id]
+    job=engine._read_child(project,node["job_id"])
+    if not job or job["status"]!="completed" or canonical_hash(job["result"])!=node["output_sha256"]:
+        raise ValueError("Checkpoint output missing or changed.")
+    kind,payload=payload_for(step,context,state)
+    if kind=="building_extraction":
+        from vision.buildings import validate
+        payload=validate(payload).model_dump(mode="json")
+    submitted=job["payload"].get("_research_receipt",{})
+    actual={k:v for k,v in job["payload"].items() if k!="_research_receipt"}
+    if (job["kind"]!=kind or canonical_hash(actual)!=canonical_hash(payload) or
+            submitted.get("run_id")!=expected_run or submitted.get("plan_sha256")!=expected_plan):
+        raise ValueError("Checkpoint execution identity or parameters changed.")
+    verified=verify_result(step,context,job)
+    if verified["metrics"]!=node["metrics"]:
+        raise ValueError("Checkpoint cached metrics differ from verified output.")
+    return verified
+
+def _source(parent,node):
+    imported=node.get("reused_checkpoint")
+    return (imported["run_id"],imported["plan_sha256"]) if imported else (parent["id"],parent["plan_sha256"])
+
+def prepare(project,parent_id,envelope,patch,snapshot=None):
+    parent,document=snapshot or _snapshot(project,parent_id)
+    old_context=parent["context"]
+    old=Plan.model_validate(parent["plan"])
+    prior=old_context.get("revision_receipt",{})
+    round_no=prior.get("round",0)+1
+    if round_no>MAX_ROUNDS:raise ValueError("Revision lineage round limit reached.")
+    if len(patch.steps)>envelope.max_new_jobs:raise ValueError("Revision exceeds approved new-job budget.")
+    total_jobs=prior.get("cumulative_new_jobs",0)+len(patch.steps)
+    if total_jobs>MAX_ADDITIONAL_JOBS:raise ValueError("Revision lineage job budget exhausted.")
+    by_id={s.id:s for s in old.steps}
+    sections={s["step"]:s for s in document["sections"]}
+    if len(set(patch.evidence_steps))!=len(patch.evidence_steps) or any(s not in sections or sections[s]["status"] not in ("completed","failed","blocked") for s in patch.evidence_steps):
+        raise ValueError("Revision must cite existing completed, failed or blocked steps.")
+    # Expand the full dependency closure, never recreate a completed job.
+    if len(set(patch.reuse))!=len(patch.reuse):raise ValueError("Duplicate checkpoint.")
+    retained=set(patch.reuse)
+    while True:
+        if any(s not in by_id or parent["steps"][s]["status"]!="completed" for s in retained):
+            raise ValueError("Only verified completed steps can be reused.")
+        closure=retained|{d for s in retained for d in by_id[s].depends_on}
+        if closure==retained:break
+        retained=closure
+    history_ids=set(prior.get("historical_step_ids",[]))|set(by_id)
+    new_ids={s.id for s in patch.steps}
+    if len(new_ids)!=len(patch.steps) or history_ids&new_ids:
+        raise ValueError("New steps must have fresh identities across the revision lineage.")
+    seen=set(prior.get("seen_computations",[]))|{_signature(s) for s in old.steps}
+    for s in patch.steps:
+        if s.tool not in envelope.allowed_tools:raise ValueError("Revision tool not allowed by the operator.")
+        signature=_signature(s)
+        if signature in seen:raise ValueError("Revision repeats a previously planned computation; reuse completed evidence or change parameters.")
+        seen.add(signature)
+    # A revision of calibration may run new experiments but cannot silently
+    # redefine the IoU criterion. It never changes the parent decision.
+    if old.optimization or old.model_selection:
+        thresholds={s.params["iou_threshold"] for s in old.steps if s.tool=="building_reference_validation"}
+    else:
+        thresholds=set(prior.get("reference_thresholds",[]))
+    if thresholds and any(s.tool=="building_reference_validation" and s.params["iou_threshold"] not in thresholds for s in patch.steps):
+        raise ValueError("Revision changes the original reference IoU standard.")
+    plan=Plan.model_validate({"title":patch.title,"steps":[s.model_dump(mode="json") for s in old.steps if s.id in retained]+[s.model_dump(mode="json") for s in patch.steps]})
+    supplied=_supplied(old_context)
+    validate_capability(plan,capabilities(supplied))
+    fresh=freeze_context(project,supplied,plan)
+    for key in ("area_sha256","software","max_pixels","memory_mb"):
+        if fresh[key]!=old_context[key]:raise ValueError("Frozen revision input changed: "+key)
+    for role,asset in fresh["assets"].items():
+        if asset!=old_context["assets"].get(role):raise ValueError("Frozen raster changed: "+role)
+    for key in ("models","spectral_bands","reference_layer","network_layer","vector_sha256"):
+        if fresh[key] and fresh[key]!=old_context[key]:raise ValueError("Frozen revision input changed: "+key)
+    passes=0
+    for step in patch.steps:
+        if step.tool=="building_extraction":
+            _,secondary=route_models(old_context["models"],step.params["strategy"],old_context["memory_mb"],step.params.get("model_index"))
+            passes+=1+int(secondary is not None)
+    total_passes=prior.get("cumulative_model_passes",0)+passes
+    if passes>envelope.max_model_passes or total_passes>MAX_ADDITIONAL_MODEL_PASSES:
+        raise ValueError("Revision exceeds authorized model-pass budget.")
+    checkpoints={}
+    for step in old.steps:
+        if step.id in retained:
+            node=parent["steps"][step.id]
+            source_run,source_plan=_source(parent,node)
+            _checkpoint(project,step,old_context,parent["steps"],source_run,source_plan)
+            checkpoints[step.id]={"run_id":source_run,"plan_sha256":source_plan,"job_id":node["job_id"],"output_sha256":node["output_sha256"]}
+    # Explicitly revalidate every cited completed step, even when not imported.
+    for sid in patch.evidence_steps:
+        node=parent["steps"][sid]
+        if node["status"]=="completed":
+            source_run,source_plan=_source(parent,node)
+            _checkpoint(project,by_id[sid],old_context,parent["steps"],source_run,source_plan)
+    context=copy.deepcopy(old_context)
+    context["parent_research"]={"run_id":parent_id,"report_sha256":document["report_sha256"],"area_sha256":old_context["area_sha256"]}
+    context["revision_receipt"]={"protocol":"append_only_dag_v1","parent_run_id":parent_id,
+        "parent_report_sha256":document["report_sha256"],"round":round_no,"envelope":envelope.model_dump(mode="json"),
+        "patch":patch.model_dump(mode="json"),"checkpoints":checkpoints,"new_jobs":len(patch.steps),"model_passes":passes,
+        "cumulative_new_jobs":total_jobs,"cumulative_model_passes":total_passes,
+        "historical_step_ids":sorted(history_ids|new_ids),"seen_computations":sorted(seen),"reference_thresholds":sorted(thresholds),
+        "qualification":"New experiments are exploratory extensions. The original objectives, failures and decisions remain in the parent report; no retroactive claim of target attainment."}
+    return {"plan":plan.model_dump(mode="json"),"context":context,"plan_sha256":seal(project,plan,context),
+            "status":"requires_approval"},parent
+
+def prompt_data(project,parent_id,envelope):
+    parent,document=_snapshot(project,parent_id)
+    prior=parent["context"].get("revision_receipt",{})
+    if prior.get("round",0)>=MAX_ROUNDS:raise ValueError("Revision lineage round limit reached.")
+    old=Plan.model_validate(parent["plan"])
+    available=capabilities(_supplied(parent["context"]))
+    rows=[]
+    for step in old.steps:
+        n=parent["steps"][step.id]
+        row={"step":step.model_dump(mode="json"),"status":n["status"]}
+        if n["status"]=="completed":
+            source_run,source_plan=_source(parent,n)
+            row["metrics"]=_checkpoint(project,step,parent["context"],parent["steps"],source_run,source_plan)["metrics"]
+        elif n["status"] in ("failed","blocked"):
+            err=n.get("error","")
+            row["failure_class"]="scientific_verification" if err.startswith("Scientific verification:") else "dependency" if n["status"]=="blocked" else "execution_or_input_failure"
+        rows.append(row)
+    from .research_plan import catalog
+    data={"original_question":parent["context"]["question"],"previous_steps":rows,
+          "available":available,"tools":[t for t in catalog() if t["name"] in envelope.allowed_tools],
+          "envelope":envelope.model_dump(mode="json"),"remaining_lineage_jobs":MAX_ADDITIONAL_JOBS-prior.get("cumulative_new_jobs",0),
+          "patch_schema":Patch.model_json_schema()}
+    return data,(parent,document)
+
+def create(project,parent_id,envelope,patch,approved_hash,autonomous=True):
+    proposal,parent=prepare(project,parent_id,envelope,patch)
+    if proposal["plan_sha256"]!=approved_hash:
+        raise ValueError("Revision or evidence changed; approve the current preview.")
+    plan=Plan.model_validate(proposal["plan"]);context=proposal["context"]
+    uid=str(uuid4());now=_now()
+    state={s.id:{"status":"pending","attempt":1,"job_id":engine._job_id(uid,s.id,1),"history":[]} for s in plan.steps}
+    for step in plan.steps:
+        checkpoint=context["revision_receipt"]["checkpoints"].get(step.id)
+        if checkpoint:
+            node=parent["steps"][step.id]
+            state[step.id]={**copy.deepcopy(node),"reused_checkpoint":checkpoint}
+    with _connect() as c:
+        engine._schema(c)
+        c.execute("BEGIN IMMEDIATE")
+        current=engine._decode(engine._row(c,project,parent_id))
+        if current!=parent:raise ValueError("Parent changed before revision approval.")
+        if c.execute("SELECT 1 FROM research_revision_links WHERE parent_run_id=?",(parent_id,)).fetchone():
+            raise ValueError("This parent already has an approved DAG revision.")
+        if c.execute("SELECT COUNT(*) FROM research_runs WHERE project_id=? AND status NOT IN ('completed','failed','cancelled')",(project,)).fetchone()[0]>=8:
+            raise StorageError("Too many active research runs in this project.")
+        c.execute("""INSERT INTO research_runs(id,project_id,plan,context,plan_sha256,state,status,created_at,updated_at)
+                     VALUES(?,?,?,?,?,?,'ready',?,?)""",
+                  (uid,project,plan.model_dump_json(),json.dumps(context,allow_nan=False),approved_hash,json.dumps(state,allow_nan=False),now,now))
+        c.execute("INSERT INTO research_revision_links(parent_run_id,child_run_id) VALUES(?,?)",(parent_id,uid))
+        if autonomous:c.execute("INSERT INTO research_autonomous(run_id) VALUES(?)",(uid,))
+    return engine.get(project,uid)
+
+def verify_run(project,record,plan):
+    """Fail closed before submitting any new work or exporting a revision."""
+    receipt=record["context"]["revision_receipt"]
+    if not 1<=receipt["round"]<=MAX_ROUNDS:raise ValueError("Invalid revision depth.")
+    with _connect() as c:
+        row=c.execute("SELECT parent_run_id FROM research_revision_links WHERE child_run_id=?",(record["id"],)).fetchone()
+        if not row or row["parent_run_id"]!=receipt["parent_run_id"]:raise ValueError("Missing revision lineage link.")
+    parent=engine.get(project,receipt["parent_run_id"])
+    if parent["context"].get("revision_receipt",{}).get("round",0)!=receipt["round"]-1:
+        raise ValueError("Invalid revision ancestry.")
+    if engine.report(project,parent["id"])["report_sha256"]!=receipt["parent_report_sha256"]:
+        raise ValueError("Parent evidence changed after revision approval.")
+    for step in plan.steps:
+        node=record["steps"][step.id]
+        checkpoint=receipt["checkpoints"].get(step.id)
+        if checkpoint:
+            if node["status"]!="completed" or node.get("reused_checkpoint")!=checkpoint or any(node[k]!=checkpoint[k] for k in ("job_id","output_sha256")):
+                raise ValueError("Reused checkpoint identity changed.")
+            _checkpoint(project,step,record["context"],record["steps"],checkpoint["run_id"],checkpoint["plan_sha256"])
+        else:
+            if node.get("reused_checkpoint") or node["attempt"]!=1 or node["job_id"]!=engine._job_id(record["id"],step.id,1):
+                raise ValueError("New revision job identity changed.")
+            if node["status"]=="completed":
+                _checkpoint(project,step,record["context"],record["steps"],record["id"],record["plan_sha256"])

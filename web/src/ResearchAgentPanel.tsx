@@ -1,6 +1,6 @@
 import {useEffect,useState,useRef} from 'react';
 import {createPortal} from 'react-dom';
-import {reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,type ResearchHoldoutResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
+import {proposeRevision,approveRevision,type RevisionProposal,type RevisionReceipt,reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,type ResearchHoldoutResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
 
 interface Props {
  projectId:string|null;modelId:string;area:GeoJSON.Geometry|null;
@@ -26,6 +26,9 @@ export default function ResearchAgentPanel(p:Props){
  const [selectedStep,setSelectedStep]=useState('');
  const [review,setReview]=useState<ResearchReview|null>(null),[reviewQuestion,setReviewQuestion]=useState(''),[parentRun,setParentRun]=useState<string|null>(null);
  const [showReview,setShowReview]=useState(false);
+ const [showRevision,setShowRevision]=useState(false),[revisionProposal,setRevisionProposal]=useState<RevisionProposal|null>(null);
+ const [revisionTools,setRevisionTools]=useState<string[]>(['measure','spatial_select','spatial_statistics','topology_qa']);
+ const [revisionJobs,setRevisionJobs]=useState('3'),[revisionPasses,setRevisionPasses]=useState('0');
  const [decisions,setDecisions]=useState<ResearchDecisions|null>(null);
  const [optimizationResult,setOptimizationResult]=useState<ResearchOptimizationResult|null>(null);
  const [decisionError,setDecisionError]=useState('');
@@ -88,12 +91,34 @@ export default function ResearchAgentPanel(p:Props){
    }).catch(e=>{if(!disposed)setDecisionError(message(e));});
    return()=>{disposed=true;};
  },[p.projectId,token,run?.id,run?.status,hasDecisions,hasOptimization,hasHoldout,decisionRefresh]);
+ useEffect(()=>{setShowRevision(false);setRevisionProposal(null);},[run?.id]);
+ const receipt=run?.context.revision_receipt as RevisionReceipt|undefined;
+ const revisionEligible=Boolean(run&&['completed','failed'].includes(run.status)&&!run.plan.holdout&&(receipt?.round??0)<3);
+ const revisionToolOptions=['measure','spatial_select','spatial_statistics','topology_qa','terrain_summary','terrain_sensitivity','terrain_autocorrelation','spectral_index','spectral_change','building_extraction','building_statistics','building_terrain','building_reference_validation','building_sensitivity','network_topology'];
+ async function requestRevision(execute:boolean){
+   if(!run||!p.projectId)return;
+   const envelope={allowed_tools:revisionTools.slice(),max_new_jobs:Number(revisionJobs),max_model_passes:Number(revisionPasses)};
+   await perform(async()=>{const value=await proposeRevision(p.projectId!,token,run.id,p.modelId,envelope,execute);if(!alive.current)return;if(value.run){setRun(value.run);setPaused(false);setResultTab('overview');setSelectedStep('');}else setRevisionProposal(value.proposal);});
+ }
  const execution=run&&<section aria-label="Research execution" className="research-results unified-result-summary">
     <div className="section-heading">Research results</div><h3>{run.plan.title}</h3>
     <p role="status" className="research-status">Research status: {run.status}</p>
     <progress max={1} value={run.progress} aria-label="Research progress"/>
     <div className="research-metrics"><div><small>Completed</small><strong>{Object.values(run.steps).filter(s=>s.status==='completed').length}/{run.plan.steps.length}</strong></div><div><small>Failed / blocked</small><strong>{Object.values(run.steps).filter(s=>['failed','blocked'].includes(s.status)).length}</strong></div><div><small>Progress</small><strong>{Math.round(run.progress*100)}%</strong></div></div>
     <div className="research-tabs" role="group" aria-label="Research result view">{(['overview','evidence','exports'] as const).map(t=><button type="button" key={t} aria-pressed={resultTab===t} onClick={()=>setResultTab(t)}>{t==='overview'?'Overview':t==='evidence'?'Evidence':'Export'}</button>)}</div>
+    {resultTab==='overview'&&receipt&&<section aria-label="DAG revision lineage" className="research-step"><strong>Revision {receipt.round}</strong><p>Reused checkpoints: {Object.keys(receipt.checkpoints).join(', ')||'None'}</p><p>New jobs: {receipt.new_jobs} · model passes: {receipt.model_passes} · lineage jobs: {receipt.cumulative_new_jobs}/12</p><p>{receipt.qualification}</p><details><summary>Parent evidence identity</summary><p>{receipt.parent_report_sha256}</p></details></section>}
+    {resultTab==='overview'&&revisionEligible&&<section aria-label="Dynamic DAG revision" className="research-step">
+      <button type="button" aria-expanded={showRevision} disabled={busy} onClick={()=>setShowRevision(v=>!v)}>Dynamic DAG revision</button>
+      {showRevision&&<><p>Use verified completed evidence or failure classifications to propose new steps. Existing inputs, original decisions and completed checkpoints remain unchanged.</p>
+      <fieldset disabled={busy}><legend>Authorized new tools</legend>{revisionToolOptions.map(tool=><label key={tool} className="gis-check"><input type="checkbox" checked={revisionTools.includes(tool)} onChange={e=>{setRevisionTools(old=>e.target.checked?[...old,tool]:old.filter(t=>t!==tool));setRevisionProposal(null);}}/>{tool.replaceAll('_',' ')}</label>)}</fieldset>
+      <label>Additional job budget<select aria-label="Revision job budget" disabled={busy} value={revisionJobs} onChange={e=>{setRevisionJobs(e.target.value);setRevisionProposal(null);}}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+      <label>Additional model-pass budget<select aria-label="Revision model pass budget" disabled={busy} value={revisionPasses} onChange={e=>{setRevisionPasses(e.target.value);setRevisionProposal(null);}}>{[0,1,2,3,4,6,8,12].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+      <p>Only frozen data and models are available. The selected language model receives step names, parameters and verified metrics, not coordinates or raw errors.</p>
+      <button type="button" disabled={busy||!token||!revisionTools.length} onClick={()=>void requestRevision(false)}>Propose DAG revision</button>
+      <button type="button" disabled={busy||!token||!revisionTools.length} onClick={()=>void requestRevision(true)}>Authorize and execute one revision</button>
+      {revisionProposal&&<section aria-label="Proposed DAG revision" className="research-step"><strong>{revisionProposal.plan.title}</strong><p>Proposed rationale: {revisionProposal.context.revision_receipt.patch.reason}</p><p>Reused: {Object.keys(revisionProposal.context.revision_receipt.checkpoints).join(', ')||'None'} · new jobs: {revisionProposal.context.revision_receipt.new_jobs} · model passes: {revisionProposal.context.revision_receipt.model_passes}</p>{revisionProposal.context.revision_receipt.patch.steps.map(s=><div key={s.id}><strong>{s.id} · {s.tool.replaceAll('_',' ')}</strong><p>After: {s.depends_on.join(', ')||'Independent root'}</p><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(s.params,null,2)}</pre></div>)}<button type="button" disabled={busy} onClick={()=>void perform(async()=>{const value=await approveRevision(p.projectId!,token,run.id,revisionProposal);if(alive.current){setRun(value);setPaused(false);setResultTab('overview');setSelectedStep('');}})}>Approve DAG revision</button></section>}
+      </>}
+    </section>}
     {resultTab==='overview'&&run.plan.optimization&&<section aria-label="Adaptive optimization" className="research-step">
       <strong>Adaptive optimization</strong><p>Reserved trials: {Object.values(run.steps).filter(s=>s.optimization_trial).length}/{run.plan.optimization.max_trials} · job budget: {2*run.plan.optimization.max_trials}</p>
       {run.plan.steps.filter(s=>run.steps[s.id].optimization_trial).sort((a,b)=>run.steps[a.id].optimization_trial!.round-run.steps[b.id].optimization_trial!.round).map(s=>{
@@ -145,7 +170,8 @@ export default function ResearchAgentPanel(p:Props){
     {!terminal(run.status)&&<><button type="button" disabled={busy} onClick={()=>void perform(async()=>{const value=await researchAction(p.projectId!,token,run.id,'cancel');if(alive.current){setRun(value);setPaused(false);}})}>Cancel research</button>{paused&&<button type="button" disabled={busy} onClick={()=>{setError('');setPaused(false);}}>Resume monitoring</button>}</>}
     {run.status==='failed'&&run.plan.optimization&&<p>Trial budget is sealed. Review the evidence and approve a new campaign instead of retrying.</p>}
     {run.status==='failed'&&run.plan.holdout&&<p>Holdout is a one-shot evaluation; retry is not permitted.</p>}
-    {run.status==='failed'&&!run.plan.optimization&&!run.plan.holdout&&<button type="button" disabled={busy} onClick={()=>void perform(async()=>{const value=await researchAction(p.projectId!,token,run.id,'retry');if(alive.current){setRun(value);setPaused(false);}})}>Retry failed steps</button>}
+    {run.status==='failed'&&receipt&&<p>Revision checkpoints are immutable. Use a new approved revision rather than retrying.</p>}
+    {run.status==='failed'&&!run.plan.optimization&&!run.plan.holdout&&!receipt&&<button type="button" disabled={busy} onClick={()=>void perform(async()=>{const value=await researchAction(p.projectId!,token,run.id,'retry');if(alive.current){setRun(value);setPaused(false);}})}>Retry failed steps</button>}
     {error&&<p role="alert">{error}</p>}
  </section>;
  function previewStep(jobId:string){return perform(async()=>{const job=await getGISJob(p.projectId!,jobId);const data=job.result as {features?:GeoJSON.Feature[];results?:{geometry:GeoJSON.Geometry}[]};if(alive.current)p.onPreview((data.features??data.results??[]).map(f=>f.geometry).filter((g):g is GeoJSON.Geometry=>Boolean(g)));});}

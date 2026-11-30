@@ -68,4 +68,14 @@ test('Research Agent approves a real DAG and downloads verified project evidence
  expect(document.sections.find((s:{step:string})=>s.step==='area').metrics.area_m2).toBeGreaterThan(9000);
  expect(document.sections.find((s:{step:string})=>s.step==='features').metrics.matching_features).toBe(1);
  expect(document.report_sha256).toMatch(/^[0-9a-f]{64}$/);
+ await execution.getByRole('button',{name:'Overview',exact:true}).click();
+ const revision=execution.getByRole('region',{name:'Dynamic DAG revision',exact:true});
+ await revision.getByRole('button',{name:'Dynamic DAG revision',exact:true}).click();
+ await expect(revision.getByLabel('Revision model pass budget')).toHaveValue('0');
+ await revision.getByLabel('Revision job budget').selectOption('1');
+ for(const label of ['measure','spatial select','spatial statistics','topology qa'])await revision.getByRole('checkbox',{name:label,exact:true}).uncheck();
+ await expect(revision.getByRole('button',{name:'Propose DAG revision'})).toBeDisabled();
+ await expect(revision.getByRole('button',{name:'Authorize and execute one revision'})).toBeDisabled();
+ await revision.getByRole('checkbox',{name:'topology qa',exact:true}).check();
+ await expect(revision.getByRole('button',{name:'Propose DAG revision'})).toBeEnabled();
 });

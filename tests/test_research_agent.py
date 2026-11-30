@@ -934,3 +934,166 @@ def test_model_pass_budget_refuses_baseline_before_any_reservation():
     assert result["stop_reason"]=="model_pass_budget_exhausted"
     assert result["reserved_trials"]==0
     assert result["reserved_model_passes"]==0
+
+
+def _revision_root(client,pid,context,steps):
+    from intelligence.research_plan import freeze_context,seal
+    plan=Plan.model_validate({"title":"Initial revision study","steps":steps})
+    frozen=freeze_context(pid,ResearchContext.model_validate(context),plan);frozen["question"]=QUESTION
+    return post(client,root(pid)+"/runs",{"question":QUESTION,"context":context,"plan":plan.model_dump(mode="json"),
+                "plan_sha256":seal(pid,plan,frozen)},201)
+
+def test_revision_reuses_transitive_gis_checkpoints_and_seals_approval(client,monkeypatch):
+    pid=project(client)
+    add_feature(client,pid,region(10,10,20,20),"Test building")
+    run=_revision_root(client,pid,{"area":region()},[
+        {"id":"area","tool":"measure"},{"id":"select","tool":"spatial_select","depends_on":["area"]}])
+    parent=drive(client,pid,run["id"])
+    assert parent["status"]=="completed"
+    original=get(client,root(pid)+"/runs/"+run["id"]+"/report")
+    from jobs.queue import list_jobs
+    assert len(list_jobs(pid))==2
+    envelope={"allowed_tools":["spatial_statistics"],"max_new_jobs":1,"max_model_passes":0}
+    patch={"title":"Summarize selected objects","reason":"Use the measured selection to quantify object counts.",
+           "evidence_steps":["select"],"reuse":["select"],"steps":[
+               {"id":"stats","tool":"spatial_statistics","depends_on":["select"],"params":{"source_step":"select"}}]}
+    class Model:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="revision")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt)
+            assert "coordinates" not in prompt and pid not in prompt and run["id"] not in prompt
+            assert data["previous_steps"][1]["status"]=="completed"
+            assert "metrics" in data["previous_steps"][1]
+            return patch
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Model())
+    endpoint=root(pid)+"/runs/"+run["id"]
+    assert client.post(endpoint+"/replan",json={"envelope":envelope}).status_code==403
+    response=post(client,endpoint+"/replan",{"envelope":envelope})
+    assert response["run"] is None and len(list_jobs(pid))==2
+    proposal=response["proposal"];receipt=proposal["context"]["revision_receipt"]
+    assert set(receipt["checkpoints"])=={"area","select"} and receipt["new_jobs"]==1
+    assert receipt["parent_report_sha256"]==original["report_sha256"]
+    approval={"envelope":envelope,"patch":receipt["patch"],"plan_sha256":proposal["plan_sha256"]}
+    from copy import deepcopy
+    tampered=deepcopy(approval);tampered["envelope"]["max_new_jobs"]=2
+    assert client.post(endpoint+"/approve-revision",json=tampered,headers=TOKEN).status_code==422
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses=list(pool.map(lambda _:client.post(endpoint+"/approve-revision",json=approval,headers=TOKEN),range(2)))
+    assert sorted(r.status_code for r in responses)==[201,422]
+    revised=next(r.json() for r in responses if r.status_code==201)
+    result=drive(client,pid,revised["id"])
+    assert result["status"]=="completed",result["steps"]
+    for sid in ("area","select"):
+        assert result["steps"][sid]["job_id"]==parent["steps"][sid]["job_id"]
+    assert len(list_jobs(pid))==3
+    document=get(client,root(pid)+"/runs/"+revised["id"]+"/report")
+    assert set(document["revision"]["reused_steps"])=={"area","select"}
+    assert document["revision"]["executed_new_steps"]==["stats"]
+    assert get(client,endpoint+"/report")["report_sha256"]==original["report_sha256"]
+    assert client.post(endpoint+"/replan",json={"envelope":envelope},headers=TOKEN).status_code==422
+    from intelligence.research_revision import Envelope,Patch,prepare,create
+    next_envelope=Envelope(allowed_tools=["topology_qa"],max_new_jobs=1)
+    next_patch=Patch.model_validate({"title":"Extend topology review","reason":"Check geometry quality for the measured population.",
+        "evidence_steps":["stats"],"reuse":["stats"],"steps":[{"id":"qa","tool":"topology_qa","depends_on":["stats"]}]})
+    next_proposal,_=prepare(pid,revised["id"],next_envelope,next_patch)
+    grandchild=create(pid,revised["id"],next_envelope,next_patch,next_proposal["plan_sha256"],autonomous=False)
+    assert drive(client,pid,grandchild["id"])["status"]=="completed"
+    grand_report=get(client,root(pid)+"/runs/"+grandchild["id"]+"/report")
+    assert grand_report["revision"]["round"]==2
+    assert grand_report["revision"]["cumulative_new_jobs"]==2
+    assert set(grand_report["revision"]["reused_steps"])=={"area","select","stats"}
+    assert len(list_jobs(pid))==4
+    assert grand_report["revision"]["checkpoints"]["area"]["run_id"]==run["id"]
+    from storage.database import _connect
+    with _connect() as c:
+        row=c.execute("SELECT state FROM research_runs WHERE id=?",(revised["id"],)).fetchone()
+        state=json.loads(row["state"])
+        state["select"]["metrics"]["matching_features"]=987
+        c.execute("UPDATE research_runs SET state=? WHERE id=?",(json.dumps(state),revised["id"]))
+    assert client.get(root(pid)+"/runs/"+revised["id"]+"/report",headers=TOKEN).status_code==422
+    assert client.get(root(pid)+"/runs/"+grandchild["id"]+"/report",headers=TOKEN).status_code==422
+
+def test_revision_auto_execute_reuses_real_onnx_output_without_model_pass(client,monkeypatch,tmp_path):
+    pid=project(client)
+    image=np.zeros((3,64,64),np.uint8);image[0,12:24,12:24]=255
+    context={"area":region(),"image_id":raster(tmp_path,"revision-image",image),"model_ids":models(tmp_path)[:1]}
+    run=_revision_root(client,pid,context,[{"id":"buildings","tool":"building_extraction",
+           "params":{"strategy":"single","minimum_area_m2":0.,"instance_mode":"connected"}}])
+    parent=drive(client,pid,run["id"])
+    assert parent["status"]=="completed",parent["steps"]
+    envelope={"allowed_tools":["building_statistics"],"max_new_jobs":1,"max_model_passes":0}
+    from intelligence.research_revision import Envelope,Patch,prepare
+    with pytest.raises(ValueError,match="model-pass budget"):
+        prepare(pid,run["id"],Envelope(allowed_tools=["building_extraction"],max_new_jobs=1,max_model_passes=0),
+            Patch.model_validate({"title":"Unfunded model trial","reason":"Try a new threshold.","evidence_steps":["buildings"],
+                "steps":[{"id":"variant","tool":"building_extraction","params":{"strategy":"single","probability_threshold":.3}}]}))
+    class Model:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="revision")
+        async def complete_json(self,*_):
+            return {"title":"Measure footprints","reason":"Summarize the existing extraction.",
+                    "evidence_steps":["buildings"],"reuse":["buildings"],
+                    "steps":[{"id":"footprints","tool":"building_statistics","depends_on":["buildings"],"params":{"source_step":"buildings"}}]}
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Model())
+    response=post(client,root(pid)+"/runs/"+run["id"]+"/replan",{"envelope":envelope,"execute":True})
+    child=response["run"]
+    assert child and child["autonomous"]
+    result=drive(client,pid,child["id"])
+    assert result["status"]=="completed",result["steps"]
+    assert result["steps"]["buildings"]["job_id"]==parent["steps"]["buildings"]["job_id"]
+    assert result["steps"]["footprints"]["metrics"]["retained_candidates"]==1
+    from jobs.queue import list_jobs
+    assert len(list_jobs(pid))==2
+    document=get(client,root(pid)+"/runs/"+child["id"]+"/report")
+    assert document["revision"]["model_passes"]==0
+
+def test_revision_rejects_unapproved_work_duplicate_and_input_drift(client):
+    from intelligence.research_revision import Envelope,Patch,prepare
+    pid=project(client);add_feature(client,pid,region(10,10,20,20),"Initial reference")
+    run=_revision_root(client,pid,{"area":region()},[{"id":"select","tool":"spatial_select"}])
+    assert drive(client,pid,run["id"])["status"]=="completed"
+    envelope=Envelope(allowed_tools=["spatial_statistics"],max_new_jobs=1)
+    data={"title":"Revision","reason":"Analyze selected objects","evidence_steps":["select"],"reuse":["select"],
+          "steps":[{"id":"stats","tool":"spatial_statistics","depends_on":["select"],"params":{"source_step":"select"}}]}
+    from copy import deepcopy
+    for changes in ({"evidence_steps":["invented"]},{"reuse":["missing"]},
+                    {"steps":[{"id":"different","tool":"measure"}]},
+                    {"steps":[{"id":"select","tool":"spatial_statistics","depends_on":["select"],"params":{"source_step":"select"}}]}):
+        with pytest.raises(ValueError):prepare(pid,run["id"],envelope,Patch.model_validate({**data,**changes}))
+    with pytest.raises(ValueError,match="repeats"):
+        prepare(pid,run["id"],Envelope(allowed_tools=["spatial_select"]),Patch.model_validate({**data,"steps":[{"id":"again","tool":"spatial_select"}]}))
+    add_feature(client,pid,region(30,30,40,40),"Changed project")
+    with pytest.raises(ValueError,match="Frozen revision input changed"):
+        prepare(pid,run["id"],envelope,Patch.model_validate(data))
+
+
+def test_revision_recovers_from_real_network_failure_without_rewriting_parent(client,monkeypatch):
+    pid=project(client)
+    add_feature(client,pid,region(10,10,20,20),"Polygon, not a network edge")
+    layer=client.get("/projects/"+pid+"/workspace").json()["layers"][0]["id"]
+    root_run=_revision_root(client,pid,{"area":region(),"network_layer_id":layer,"network_topology_confirmed":True},
+        [{"id":"area","tool":"measure"},{"id":"network","tool":"network_topology"}])
+    failed=drive(client,pid,root_run["id"])
+    assert failed["status"]=="failed" and failed["steps"]["area"]["status"]=="completed"
+    original=get(client,root(pid)+"/runs/"+root_run["id"]+"/report")
+    class Model:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="revision")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt)
+            assert data["previous_steps"][1]["failure_class"]=="execution_or_input_failure"
+            assert "error" not in data["previous_steps"][1]
+            return {"title":"Inspect vector sources","reason":"Inspect the available vector population instead of claiming network topology.",
+                    "evidence_steps":["network","area"],"reuse":["area"],"steps":[
+                       {"id":"inspect","tool":"spatial_select","depends_on":["area"]}]}
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Model())
+    envelope={"allowed_tools":["spatial_select"],"max_new_jobs":1,"max_model_passes":0}
+    endpoint=root(pid)+"/runs/"+root_run["id"]
+    child=post(client,endpoint+"/replan",{"envelope":envelope,"execute":True})["run"]
+    result=drive(client,pid,child["id"])
+    assert result["status"]=="completed"
+    assert result["steps"]["inspect"]["metrics"]["matching_features"]==1
+    assert result["steps"]["area"]["job_id"]==failed["steps"]["area"]["job_id"]
+    assert get(client,endpoint+"/report")["report_sha256"]==original["report_sha256"]
+    assert get(client,endpoint)["status"]=="failed"
+    assert client.post(endpoint+"/retry",headers=TOKEN).status_code==422
+    from jobs.queue import list_jobs
+    assert len(list_jobs(pid))==3
