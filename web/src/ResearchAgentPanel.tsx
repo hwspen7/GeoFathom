@@ -4,6 +4,7 @@ import ResearchEvidenceView from './ResearchEvidenceView';
 import GuidedParameters,{numericOptions,validOptions} from './GuidedParameters';
 import CopilotAssessmentView from './CopilotAssessmentView';
 import ResearchAlignment from './ResearchAlignment';
+import {designResearch,assessResearchDesign,type ResearchDesign} from './api';
 import {recommendResearchWorkflow,checkResearchReadiness,type CopilotIntent,type CopilotReadiness,type ResearchMapPreview,listResearchClouds,uploadResearchCloud,type ResearchCloud,proposeRevision,approveRevision,type RevisionProposal,type RevisionReceipt,reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,type ResearchHoldoutResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
 
 interface Props {
@@ -21,6 +22,7 @@ export default function ResearchAgentPanel(p:Props){
  const [open,setOpen]=useState(false),[question,setQuestion]=useState(''),[token,setToken]=useState('');
  const [intent,setIntent]=useState<CopilotIntent|null>(null),[readiness,setReadiness]=useState<CopilotReadiness|null>(null);
  const guidedTasks:ResearchPreset[]=['vector_review','site_assessment','terrain_research','hydrology_research','natural_uncertainty','drainage_screening','optical_ecology','landscape_research','terrain_ecology','natural_site_diagnosis','landcover_model','raster_spatial','raster_temporal','lidar_research','network_review','building_inventory'];
+ const [design,setDesign]=useState<ResearchDesign|null>(null),[designGeneration,setDesignGeneration]=useState(-1);
  const [parameterValues,setParameterValues]=useState<Record<string,string>>({});
  const [preset,setPreset]=useState<ResearchPreset|''>(''),[models,setModels]=useState<VisionModel[]>([]),[assets,setAssets]=useState<RasterAsset[]>([]);
  const [modelIds,setModelIds]=useState<string[]>([]),[image,setImage]=useState(''),[dem,setDem]=useState(''),[after,setAfter]=useState('');
@@ -95,6 +97,7 @@ export default function ResearchAgentPanel(p:Props){
  useEffect(()=>{setParameterValues({});},[preset]);
  function invalidate(){approvalRequest.current=null;revision.current++;setIntent(null);setReadiness(null);setProposal(null);setApprovedInput(null);}
  const validArea=p.area&&['Polygon','MultiPolygon'].includes(p.area.type);
+ useEffect(()=>{setDesign(null);setDesignGeneration(-1);},[question,areaKey,p.modelId,p.projectId,token,parentRun,preset]);
  const ready=Boolean(p.projectId&&token&&validArea&&question.trim().length>=2&&!busy);
  useEffect(()=>{setReview(null);setReviewQuestion('');setShowReview(false);},[run?.id,run?.status]);
  const hasDecisions=Boolean(run?.plan.hypotheses?.length||run?.plan.model_selection);
@@ -222,6 +225,36 @@ export default function ResearchAgentPanel(p:Props){
       <optgroup label="Time and three-dimensional science"><option value="raster_temporal">Multi-date raster trends</option><option value="lidar_research">Point cloud research</option></optgroup>
       <optgroup label="Building research"><option value="building_inventory">Building candidate inventory</option><option value="building_optimization">Adaptive building calibration</option>{parentRun&&preset==='building_holdout'&&<option value="building_holdout">Locked geographic holdout</option>}</optgroup>
     </select></label>
+    {!parentRun&&!preset&&<section className="research-step" aria-label="Scientific design preview">
+      <button type="button" disabled={!ready} onClick={()=>void perform(async()=>{
+        const generation=revision.current;const input={question:question.trim(),context:context()};
+        const value=await designResearch(p.projectId!,token,input.question,input.context,p.modelId);
+        if(alive.current&&revision.current===generation){setDesign(value);setDesignGeneration(generation);}
+      })}>Design scientific workflow</button>
+      <p>Design the study independently of available data, then inspect required inputs. No jobs are created.</p>
+      {design?.status==='unsupported'&&<p>No supported scientific design was proposed.</p>}
+      {design?.status==='clarification'&&<p>{design.clarification}</p>}
+      {design?.plan&&design.assessment&&<>
+        <strong>{design.plan.title}</strong>
+        <p>{designGeneration===revision.current?design.assessment.status.replaceAll('_',' '):'Inputs changed; reassessment required.'}</p>
+        <ol>{design.plan.steps.map(s=><li key={s.id}>{s.id} · {s.tool.replaceAll('_',' ')}</li>)}</ol>
+        <p>Dependency waves: {design.assessment.dependency_layers.map(layer=>layer.join(', ')).join(' → ')}</p>
+        {design.assessment.requirements.map(r=><p key={r.key}>{r.key.replaceAll('_',' ')} · {r.status} · {r.steps.join(', ')}{r.catalog_hints.length>0?' · catalog hints: '+r.catalog_hints.join(', '):''}</p>)}
+        {design.assessment.conflicts.map(c=><p key={c}>{c}</p>)}
+        {design.assessment.diagnostic&&<p>{design.assessment.diagnostic}</p>}
+        <p>{design.assessment.qualification}</p>
+        <button type="button" disabled={busy} onClick={()=>setInputTab('sources')}>Configure required inputs</button>
+        <button type="button" disabled={!ready} onClick={()=>void perform(async()=>{
+          if(!design.plan)return;
+          const input={question:question.trim(),context:context()};const generation=revision.current;
+          const value=await assessResearchDesign(p.projectId!,token,input.question,input.context,design.plan,true);
+          if(alive.current&&revision.current===generation){
+            setDesign(value);setDesignGeneration(generation);setProposal(null);setApprovedInput(null);approvalRequest.current=null;
+            if(value.proposal){approvalRequest.current=crypto.randomUUID();setApprovedInput(input);setProposal(value.proposal);}
+          }
+        })}>Recheck and prepare this design</button>
+      </>}
+    </section>}
     {!parentRun&&<GuidedParameters task={preset} values={parameterValues} onChange={value=>{setParameterValues(value);invalidate();}}/>}
     {preset&&guidedTasks.includes(preset)&&<section aria-label="Workflow source readiness" className="research-step">
       <button type="button" disabled={!ready||!validOptions(preset,parameterValues)} onClick={()=>void perform(async()=>{const generation=revision.current;const value=await checkResearchReadiness(p.projectId!,token,preset,context(),numericOptions(preset,parameterValues));if(alive.current&&generation===revision.current)setReadiness(value);})}>Check selected inputs</button>
