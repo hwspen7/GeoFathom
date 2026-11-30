@@ -2174,3 +2174,45 @@ def test_rc_service_fingerprint_is_authenticated_and_matches_approved_execution(
     done=drive(client,pid,run["id"])
     assert done["status"]=="completed"
     assert get(client,root(pid)+"/runs/"+run["id"]+"/report")["context"]["software"]==identity
+
+
+def test_research_discovery_api_metadata_only(client,monkeypatch):
+    from imagery import stac
+    calls=[]
+    async def fake_search(bbox,collection,limit,start_date,end_date):
+        calls.append((bbox,collection,limit,start_date,end_date))
+        return {"items":[{"id":"clear","collection":collection,"datetime":"2026-01-20T00:00:00Z",
+                           "bbox":list(bbox),"cloud_cover":5},
+                          {"id":"cloudy","collection":collection,"datetime":"2026-01-20T00:00:00Z",
+                           "bbox":list(bbox),"cloud_cover":90}]}
+    monkeypatch.setattr(stac,"search_stac",fake_search)
+    pid=project(client)
+    url=root(pid)+"/data/discover"
+    body={"bbox":[-83.0,39.0,-82.0,40.0],"collection":"sentinel-2-l2a",
+          "start_date":"2026-01-01","end_date":"2026-02-01"}
+    result=post(client,url,body)
+    assert [r["id"] for r in result["candidates"]]==["clear"]
+    assert result["rejected"][0]["reasons"]==["excessive_cloud_cover"]
+    assert result["asset_approval"] is False
+    assert get(client,root(pid)+"/runs") == {"runs":[]}
+    assert len(calls)==1
+    post(client,url,{**body,"bbox":[-83.0,39.0,-79.0,40.0]},422)
+    post(client,url,{**body,"start_date":"2026-02-30"},422)
+    post(client,url,{**body,"unexpected_url":"https://example.org"},422)
+    assert len(calls)==1
+    response=client.post(url,json=body)
+    assert response.status_code==403
+    assert len(calls)==1
+
+
+def test_research_discovery_api_provider_failure(client,monkeypatch):
+    import httpx
+    from imagery import stac
+    async def unavailable(*args):
+        raise httpx.ConnectError("catalog offline")
+    monkeypatch.setattr(stac,"search_stac",unavailable)
+    pid=project(client)
+    result=post(client,root(pid)+"/data/discover",
+                {"bbox":[-83.0,39.0,-82.0,40.0],"collection":"sentinel-1-grd",
+                 "start_date":"2026-01-01","end_date":"2026-02-01"},502)
+    assert result["detail"]=="Public catalog discovery unavailable or invalid."
