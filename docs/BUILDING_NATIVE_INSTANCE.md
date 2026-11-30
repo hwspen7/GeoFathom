@@ -22,9 +22,9 @@ Run from the DINO environment, using the expanded region-disjoint training
 dataset and the licensed local ViT-S/16 weights:
 
 ```powershell
-python scripts/building_native_experiment.py audit --dataset data/building-training-expanded/dataset.json --output data/native-instance-audit-v1
-python scripts/building_native_experiment.py train --dataset data/building-training-expanded/dataset.json --backbone data/backbones/dinov3-vits16 --output data/native-instance-run-v1 --device cuda --authorized
-python scripts/building_native_experiment.py validate --dataset data/building-training-expanded/dataset.json --backbone data/backbones/dinov3-vits16 --checkpoint data/native-instance-run-v1 --output data/native-instance-validation-v1 --device cuda --authorized
+python scripts/building_native_experiment.py audit --dataset data/building-training-expanded/dataset.json --output data/native-instance-audit
+python scripts/building_native_experiment.py train --dataset data/building-training-expanded/dataset.json --backbone data/backbones/dinov3-vits16 --output data/native-instance-training --device cuda --authorized
+python scripts/building_native_experiment.py validate --dataset data/building-training-expanded/dataset.json --backbone data/backbones/dinov3-vits16 --checkpoint data/native-instance-training --output data/native-instance-validation --device cuda --authorized
 ```
 
 The experiment rejects silently missing CUDA, grid mismatch, invalid RGB and
@@ -39,7 +39,7 @@ To compare with the same frozen ROI development plan (retain the prior
 --plan, --suite and --reconstruct options), append:
 
 ```powershell
---native-checkpoint data/native-instance-run-v1 --native-backbone data/backbones/dinov3-vits16 --native-device cuda
+--native-checkpoint data/native-instance-training --native-backbone data/backbones/dinov3-vits16 --native-device cuda
 ```
 
 Use the existing `all --authorized` command to compute uncached native fields.

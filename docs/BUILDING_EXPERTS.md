@@ -1,0 +1,110 @@
+# Independent building experts
+
+This research workflow evaluates pretrained experts on exactly the frozen
+Urban48 development ROI plan. No training, no held-out test, no automatic
+model promotion, and no changes to old raw prediction caches.
+
+| Expert | Source | Local path |
+| --- | --- | --- |
+| HiSup | CrowdAI HRNet48 official checkpoint | Direct adapter, pinned code |
+| SAM 3 | Meta official gated checkpoint | Direct text-prompt adapter, explicitly pinned local checkout |
+| ACPV-Net | Official WHU checkpoint and upstream VAE/VMamba | Import actual native COCO outputs from upstream topology pipeline |
+| LOFT | Official BONAI research checkpoint | Direct adapter, roof and predicted footprint offset separate |
+| HOT DINOv3-L | Official decoder-only checkpoint | Import native probability outputs from complete upstream encoder/decoder |
+
+Run each model in a separate reviewed environment. CUDA kernels, legacy
+MMCV/MMDetection, model permissions, GPU memory and numerical execution
+must be verified locally. Do not change the existing geofathom-dino
+environment. No implicit weight downloads and no unsafe pickle fallback.
+HiSup uses the published CrowdAI configuration (300px source, internal
+512px input); SAM 3 internally resizes its 512px source tile. Neither
+resizing operation adds observed detail. LOFT can predict a displaced
+roof or ground footprint; compare both, do not treat them as independent
+votes. ACPV COCO polygon components cannot represent holes unless the
+upstream output provides a true RLE mask. HOT large is a dense semantic
+expert, not a native instance detector.
+
+## Common commands
+
+```powershell
+python scripts/building_expert_study.py catalog
+python scripts/building_expert_study.py prepare --model hisup --plan $plan --suite --small-pass
+```
+
+Use the exact same plan, halo, dataset, old results and output parameters
+as the previous nine-scene study. Preserve the previous --small-pass
+setting; it controls the old raw pool lookup during scoring. Preparation
+writes image-only tiles and a hash-bound inputs.json. No reference rasters
+or annotations are exported. Repeat prepare for sam3, acpv, loft, and
+hot-dino-large. Paths are under data/building-experts/<model>.
+
+For the direct adapters, clone the official repository in a separate
+directory, check out the catalog revision (SAM3: explicitly provide the
+reviewed revision), obtain the authorized weights and review all
+dependencies. HiSup direct official checkpoint link is in catalog.
+For SAM3 request access at https://huggingface.co/facebook/sam3.
+For LOFT the official weights and digest are at
+https://huggingface.co/jwwangchn/BONAI. Use the upstream project's
+environment setup; legacy runtime compatibility is not established.
+
+```powershell
+$checkpoint = (Resolve-Path 'data/weights/hisup/crowdai_hrnet48_e100.pth').Path
+$hash = (Get-FileHash $checkpoint -Algorithm SHA256).Hash.ToLower()
+python scripts/building_expert_study.py capture --model hisup --upstream data/upstream/HiSup --checkpoint $checkpoint --checkpoint-sha256 $hash --device cuda --authorized
+```
+
+Repeat with the actual SAM3 and LOFT paths and their own isolated Python
+environments. For SAM3 also specify --upstream-revision with the reviewed
+commit. The locally computed hash identifies the file; it is not proof
+that the source is authentic. Review licensing and checkpoint origin
+before authorizing. A rejected tensor-only checkpoint is a blocker; do
+not bypass it. Completed tile receipts allow continuation after an
+interruption without redoing identical prediction work.
+
+## External expert outputs
+
+ACPV: see https://github.com/HeinzJiao/ACPV-Net#inference-and-topological-reconstruction.
+The upstream release demonstrates Deventer; use WHU config, its
+building checkpoint and matching VAE/VMamba. The full upstream inference
+plus latent decoding, vertex extraction and PSLG reconstruction must
+actually run on the image-only tiles. The compiled selective-scan
+environment may require WSL2. No direct ACPV runner is asserted here.
+
+HOT: https://huggingface.co/kshitijrajsharma/dinov3-hot-buildings.
+The large checkpoint contains only the decoder. Run the actual complete
+ViT-L/16 + UperNet upstream with the published normalization. Export the
+native 256x256 probabilities, not logits, not a small-model ONNX. No
+direct large-model loader is asserted here.
+
+The external outputs require an explicit JSON manifest with input_sha256
+from inputs.json, checkpoint_sha256, and tiles keyed by the numeric
+tile_id as strings. ACPV values are lists of COCO prediction records
+for the building class only (including explicit [] for empty tiles).
+HOT values are objects with file (relative .npy path) and sha256, for a
+finite floating probability array of shape (256,256). The producer must
+provide actual outputs for every tile. The importer verifies identity
+and bytes but cannot independently attest how externally supplied
+predictions were generated. Include the upstream commit, auxiliary
+weight identities and exact command in your external experiment records.
+Capture imports with --predictions PATH and the reviewed checkpoint/hash.
+
+## Score
+
+```powershell
+python scripts/building_expert_study.py score --plan $plan --suite --small-pass --models hisup sam3 loft
+```
+
+Add acpv and hot-dino-large only when their capture receipts exist.
+Reports include independent expert Core IoU50/75/90 scores, per-scene
+oracle, old-plus-each and union oracle. All candidate masks are mapped
+back to the original image grid. Exact duplicates are removed; tile-edge
+alternatives remain, so oracle is deliberately optimistic. Actual
+per-expert competition is independent of old semantic gates. No
+cross-model confidence calibration or automatic fusion/routing is
+claimed. The study uses the original raw/resolved base pool, not the
+trained native DINO checkpoint; compare on the same ROI and reference
+contract before interpreting improvement.
+
+Synthetic tests cover grid transforms, candidate attribution, basic
+polygon conversion, roof offsets and oracle compatibility. Real
+upstream inference and GPU acceptance remain outstanding.

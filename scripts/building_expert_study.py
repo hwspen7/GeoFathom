@@ -1,0 +1,294 @@
+"""Independent expert admission on the existing frozen nine-scene ROI plan."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import numpy as np
+import rasterio
+from PIL import Image
+
+from imagery.store import file_sha256
+from vision.building_experts import (EXPERTS, layout, tile_rgb, place, deduplicate,
+    independent_prediction, coco_candidates, probability_candidates)
+from vision.building_candidate_pool import validate_pool, oracle
+from vision.building_study_cache import sealed, read_sealed
+from vision.building_urban_metrics import urban_score
+from scripts import building_urban_upgrade as u
+from scripts.building_candidate_study import context
+from scripts.building_four_model_study import original_pool, clipped_pool
+from scripts.building_geometry_diagnostics import suite_rows
+
+
+def frozen(a):
+    ds, rows, plan = u.verify_plan(a)
+    if a.suite:
+        rows = suite_rows(a, ds, plan, rows)
+    if (ds["definition"]["provenance"].get("development_only") is not True
+            or not rows or any(r["split"] != "validation" or "roi" not in r for r in rows)):
+        raise ValueError("Expert study requires frozen validation ROIs")
+    return ds, rows, plan
+
+
+def prepare(a):
+    ds, rows, plan = frozen(a)
+    spec = EXPERTS[a.model]
+    directory = a.workspace / a.model
+    if directory.exists():
+        raise ValueError("Expert workspace already exists")
+    directory.mkdir(parents=True)
+    (directory / "images").mkdir()
+    records = []
+    for row in rows:
+        rgb, valid, gsd, extent, core = context(row, a.halo)
+        for tile in layout(valid.shape, spec["tile"], spec["stride"]):
+            name = "tile-%06d.png" % len(records)
+            file = directory / "images" / name
+            Image.fromarray(tile_rgb(rgb, valid, tile, spec["tile"])).save(file)
+            records.append({"tile_id": len(records)+1, "file": name, "sample": row["id"],
+                            "source": row["image_sha256"], "extent": extent, "core": core,
+                            "tile": list(tile), "image_sha256": file_sha256(file)})
+    if len(records) > a.max_tiles:
+        raise ValueError("Expert tile budget exceeded")
+    receipt = sealed({"schema": "building-expert-input", "model": a.model,
+                      "dataset": ds["fingerprint"], "plan": plan["sha256"], "halo": a.halo,
+                      "suite": a.suite, "tile_size": spec["tile"], "stride": spec["stride"],
+                      "tiles": records})
+    u.atomic_json(directory / "inputs.json", receipt)
+    return {"workspace": str(directory), "tiles": len(records), "model": a.model,
+            "reference_labels_exported": False, "qualified": False}
+
+
+def manifest(directory, model):
+    value = read_sealed(directory / "inputs.json")
+    if value["schema"] != "building-expert-input" or value["model"] != model:
+        raise ValueError("Expert input identity differs")
+    for row in value["tiles"]:
+        path = directory / "images" / row["file"]
+        if path.name != row["file"] or file_sha256(path) != row["image_sha256"]:
+            raise ValueError("Expert input bytes differ")
+    return value
+
+
+def save_tile(directory, identity, row, candidates, size):
+    validate_pool(candidates, (size, size))
+    if any(c["family"] != identity["model"] for c in candidates):
+        raise ValueError("Unexpected expert source")
+    dest = directory / "predictions" / ("%06d.json" % row["tile_id"])
+    u.atomic_json(dest, sealed({"identity": identity, "tile": row, "candidates": candidates}))
+
+
+def identity(a, m):
+    if a.checkpoint is None or not a.checkpoint.is_file():
+        raise ValueError("Provide a reviewed local checkpoint")
+    digest = file_sha256(a.checkpoint)
+    if digest != a.checkpoint_sha256:
+        raise ValueError("Checkpoint SHA-256 differs from explicit review")
+    official = EXPERTS[a.model].get("official_sha256")
+    if official is not None and official != digest:
+        raise ValueError("BONAI weights differ from official checkpoint")
+    material = {"model": a.model, "input": m["sha256"], "checkpoint_sha256": digest,
+                "mode": EXPERTS[a.model]["mode"], "device": a.device,
+                "implementation": u.hashes(("vision/building_experts.py",
+                                             "vision/building_expert_adapters.py",
+                                             "scripts/building_expert_study.py"))}
+    if a.upstream is not None:
+        head = subprocess.check_output(["git", "-C", str(a.upstream), "rev-parse", "HEAD"], text=True).strip()
+        changed = subprocess.check_output(["git", "-C", str(a.upstream), "status", "--porcelain",
+                                          "--untracked-files=no"], text=True).strip()
+        if changed:
+            raise ValueError("Upstream tracked source differs from its commit")
+        expected = EXPERTS[a.model].get("revision") or a.upstream_revision
+        if head != expected:
+            raise ValueError("Upstream revision differs; pin the reviewed checkout")
+        material["upstream_revision"] = head
+    return material
+
+
+def capture(a):
+    if not a.authorized:
+        raise ValueError("Explicit authorization after license and source review required")
+    directory = a.workspace / a.model
+    m = manifest(directory, a.model)
+    ident = identity(a, m)
+    mode = EXPERTS[a.model]["mode"]
+    size = m["tile_size"]
+    if mode == "direct":
+        if a.upstream is None:
+            raise ValueError("Provide the reviewed upstream repository")
+        from vision.building_expert_adapters import load
+        predict = load(a.model, a.upstream, a.checkpoint, a.device)
+    elif mode == "coco":
+        # Require an explicit output manifest with one entry for EVERY tile,
+        # including explicit empty predictions. Do not infer missing as empty.
+        raw = json.loads(a.predictions.read_text(encoding="utf-8"))
+        if raw["input_sha256"] != m["sha256"] or raw["checkpoint_sha256"] != ident["checkpoint_sha256"]:
+            raise ValueError("COCO output provenance differs")
+        outputs = raw["tiles"]
+        if set(outputs) != {str(r["tile_id"]) for r in m["tiles"]}:
+            raise ValueError("Missing or unexpected COCO tile")
+        ident["import_sha256"] = file_sha256(a.predictions)
+    else:
+        # Large model decoder-only release is not a complete ONNX. Use only
+        # actual native probability outputs from the authorized upstream model.
+        raw = json.loads(a.predictions.read_text(encoding="utf-8"))
+        if raw["input_sha256"] != m["sha256"] or raw["checkpoint_sha256"] != ident["checkpoint_sha256"]:
+            raise ValueError("Probability output provenance differs")
+        outputs = raw["tiles"]
+        if set(outputs) != {str(r["tile_id"]) for r in m["tiles"]}:
+            raise ValueError("Missing or unexpected probability tile")
+        ident["import_sha256"] = file_sha256(a.predictions)
+    root = directory / "predictions"
+    root.mkdir(exist_ok=True)
+    for row in m["tiles"]:
+        target = root / ("%06d.json" % row["tile_id"])
+        if target.exists():
+            previous = read_sealed(target)
+            if previous["identity"] != ident or previous["tile"] != row:
+                raise ValueError("Prediction cache identity differs")
+            continue
+        if mode == "direct":
+            rgb = np.asarray(Image.open(directory / "images" / row["file"]).convert("RGB"))
+            candidates = predict(rgb)
+        elif mode == "coco":
+            candidates = coco_candidates(outputs[str(row["tile_id"])], (size, size))
+        else:
+            rec = outputs[str(row["tile_id"])]
+            path = (a.predictions.parent / rec["file"]).resolve()
+            if not path.is_relative_to(a.predictions.parent.resolve()) or file_sha256(path) != rec["sha256"]:
+                raise ValueError("Probability tile bytes differ")
+            candidates = probability_candidates(np.load(path, allow_pickle=False), (size, size))
+        save_tile(directory, ident, row, candidates, size)
+        print(json.dumps({"model": a.model, "tile": row["tile_id"], "candidates": len(candidates)}), flush=True)
+    if file_sha256(a.checkpoint) != ident["checkpoint_sha256"]:
+        raise ValueError("Checkpoint changed during inference")
+    receipt = sealed({"identity": ident, "input": m["sha256"],
+                      "tiles": len(m["tiles"]), "qualified": False})
+    u.atomic_json(directory / "completed.json", receipt)
+    return receipt
+
+
+def score(a):
+    ds, rows, plan = frozen(a)
+    experts = {}
+    for model in a.models:
+        directory = a.workspace / model
+        m = manifest(directory, model)
+        complete = read_sealed(directory / "completed.json")
+        if (m["dataset"] != ds["fingerprint"] or m["plan"] != plan["sha256"]
+                or m["halo"] != a.halo or m["suite"] != a.suite
+                or complete["input"] != m["sha256"] or complete["tiles"] != len(m["tiles"])):
+            raise ValueError("Expert study scope differs")
+        experts[model] = (directory, m, complete["identity"])
+    records = []
+    for row, rgb, valid, gsd, extent, core, q, base, old_receipts in original_pool(a, ds, rows, plan):
+        pools, independent = {}, {}
+        for model, (directory, m, ident) in experts.items():
+            raw = []
+            tiles = [t for t in m["tiles"] if t["sample"] == row["id"]]
+            expected = layout(valid.shape, m["tile_size"], m["stride"])
+            if [tuple(t["tile"]) for t in tiles] != expected:
+                raise ValueError("Expert tile coverage differs")
+            for t in tiles:
+                if t["extent"] != extent or t["core"] != core or t["source"] != row["image_sha256"]:
+                    raise ValueError("Native ROI transform differs")
+                result = read_sealed(directory / "predictions" / ("%06d.json" % t["tile_id"]))
+                if result["identity"] != ident or result["tile"] != t:
+                    raise ValueError("Expert tile receipt differs")
+                validate_pool(result["candidates"], (m["tile_size"], m["tile_size"]))
+                raw.extend(place(result["candidates"], t["tile"], valid, model))
+            pools[model] = deduplicate(raw, valid.shape)
+            # Do not mix roof and shifted footprint as independent detections.
+            primary = [c for c in pools[model] if c["source"] == "footprint"] if model == "loft" else pools[model]
+            independent[model] = independent_prediction(primary, valid)[0]
+        # Ground truth is opened only after all candidates and predictions are fixed.
+        cut = u.roi_slice(core)
+        with rasterio.open(row["paths"]["labels"]) as src:
+            eligible = valid[cut] & (src.read_masks(1, window=u.raster_window(row)) > 0)
+        with rasterio.open(row["paths"]["instances"]) as src:
+            truth = src.read(1, window=u.raster_window(row))
+        area = ds["definition"]["provenance"]["core_area_m2"]
+        cb = clipped_pool(base, core, valid[cut])
+        alternatives = {"old": cb}
+        union = list(cb)
+        for model, pool in pools.items():
+            cp = clipped_pool(pool, core, valid[cut])
+            alternatives[model] = cp
+            alternatives["old_plus_"+model] = cb + cp
+            union.extend(cp)
+            if model == "loft":
+                alternatives["loft_roof"] = [c for c in cp if c["source"] == "roof"]
+                alternatives["loft_footprint"] = [c for c in cp if c["source"] == "footprint"]
+        alternatives["all_experts"] = union
+        report = {k: oracle(v, truth, eligible, gsd, core_area_m2=area)[0]
+                  for k, v in alternatives.items()}
+        metrics = {k: {str(t): urban_score(v[cut], truth, eligible, gsd,
+                           threshold=t, core_area_m2=area) for t in (.5, .75, .9)}
+                   for k, v in independent.items()}
+        records.append({"sample": row["id"], "pool_kind": "resolved_only" if row.get("resolved_only") else "raw_and_resolved",
+                        "old_raw_receipts": old_receipts, "oracle": report, "independent": metrics})
+        print(json.dumps({"sample": row["id"], "oracle75": {k: v["thresholds"]["0.75"]
+                         for k, v in report.items()}}), flush=True)
+    aggregate = {}
+    for key in records[0]["oracle"]:
+        total = sum(r["oracle"][key]["thresholds"]["0.75"]["reference"] for r in records)
+        hit = sum(r["oracle"][key]["thresholds"]["0.75"]["matched"] for r in records)
+        aggregate[key] = {"matched": hit, "reference": total, "recall": hit/total if total else None}
+    report = sealed({"schema": "building-expert-admission", "plan": plan["sha256"],
+                     "dataset": ds["fingerprint"], "models": {k: x[2] for k,x in experts.items()},
+                     "aggregate_oracle75": aggregate, "samples": records,
+                     "test_evaluated": False, "qualified": False, "model_promoted": False})
+    dest = a.workspace / "studies" / report["sha256"] / "report.json"
+    u.atomic_json(dest, report)
+    return {"report": str(dest), "aggregate_oracle75": aggregate, "qualified": False}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("action", choices=("catalog", "prepare", "capture", "score"))
+    p.add_argument("--model", choices=tuple(EXPERTS))
+    p.add_argument("--models", nargs="+", choices=tuple(EXPERTS))
+    p.add_argument("--workspace", type=Path, default=ROOT/"data/building-experts")
+    p.add_argument("--dataset", type=Path, default=ROOT/"data/building-urban48-development/dataset.json")
+    p.add_argument("--results", type=Path, default=ROOT/"data/building-urban48-results")
+    p.add_argument("--output", type=Path, default=ROOT/"data/building-urban48-upgrade")
+    p.add_argument("--plan", type=Path)
+    p.add_argument("--suite", action="store_true")
+    p.add_argument("--halo", type=int, default=96)
+    p.add_argument("--small-pass", action="store_true")
+    p.add_argument("--max-tiles", type=int, default=512)
+    p.add_argument("--upstream", type=Path)
+    p.add_argument("--upstream-revision")
+    p.add_argument("--checkpoint", type=Path)
+    p.add_argument("--checkpoint-sha256")
+    p.add_argument("--predictions", type=Path)
+    p.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+    p.add_argument("--authorized", action="store_true")
+    a = p.parse_args()
+    if a.action == "catalog":
+        print(json.dumps(EXPERTS, indent=2))
+        return
+    if not 0 <= a.halo <= 256 or not 1 <= a.max_tiles <= 4096:
+        raise ValueError("Invalid expert budget")
+    for key in ("workspace", "dataset", "results", "output", "plan", "upstream", "checkpoint", "predictions"):
+        if getattr(a, key) is not None:
+            setattr(a, key, getattr(a, key).resolve())
+    if a.action in ("prepare", "capture") and a.model is None:
+        p.error("--model required")
+    if a.action in ("prepare", "score") and a.plan is None:
+        p.error("--plan required")
+    if a.action == "score" and (not a.models or len(set(a.models)) != len(a.models)):
+        p.error("--models requires unique expert names")
+    if a.action == "capture" and EXPERTS[a.model]["mode"] != "direct" and a.predictions is None:
+        p.error("--predictions required for externally executed expert")
+    print(json.dumps({"prepare": prepare, "capture": capture, "score": score}[a.action](a),
+                     indent=2, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()
