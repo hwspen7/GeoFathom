@@ -1506,12 +1506,16 @@ export type ResearchExperimentFamily='routing'|'connectivity'|'vegetation_thresh
 export function prepareResearchExperiment(projectId:string,token:string,question:string,context:ResearchContext,family:ResearchExperimentFamily):Promise<ResearchDesign>{
  return request(researchPath(projectId)+'/experiments/prepare',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,context,family})});
 }
+export type ResearchFactorialFamily='runoff_factorial'|'routing_factorial'|'savi_factorial';
+export function prepareResearchFactorial(projectId:string,token:string,question:string,context:ResearchContext,family:ResearchFactorialFamily,maxJobs:number):Promise<ResearchDesign>{
+ return request(researchPath(projectId)+'/experiments/factorial/prepare',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,context,family,max_jobs:maxJobs})});
+}
 export interface ResearchDesign {
  status:'designed'|'clarification'|'unsupported';clarification:string|null;plan:ResearchPlan|null;
  assessment:{status:'needs_inputs'|'incompatible_design'|'incompatible_inputs'|'ready_for_review';
  requirements:{key:string;status:'declared'|'missing';steps:string[];catalog_hints:string[]}[];
  conflicts:string[];dependency_layers:string[][];qualification:string;diagnostic?:string}|null;
- execution_authorized:false;proposal:ResearchProposal|null;design_sha256?:string;
+ execution_authorized:false;proposal:ResearchProposal|null;design_sha256?:string;budget?:{authorized_max_jobs:number;planned_jobs:number;unused_jobs:number};
 }
 export function designResearch(projectId:string,token:string,question:string,context:ResearchContext,modelId:string):Promise<ResearchDesign>{
  return request(researchPath(projectId)+'/design',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,context,model_id:modelId||null})});
@@ -1552,6 +1556,7 @@ export interface CopilotAssessment {
  criteria:{id:string;statement:string;status:string}[];
  adaptive_comparison?:{status:string;preferred_step:string|null;reason:string;qualification:string;candidates:{step:string;predictor:string;cv_skill:number;cv_rmse:number;output_sha256:string}[]};
  controlled_experiment?:{family:ResearchExperimentFamily;tool:string;factor:string;metric:string;unit:string;reference_level:string|number;status:'inconclusive'|'descriptive_comparison';reason:string;qualification:string;valid_pixels?:number;support_sha256?:string;candidates:{step:string;level:string|number;value:number;difference_from_reference:number;output_sha256:string}[]};
+ factorial_experiment?:{family:ResearchFactorialFamily;tool:string;factors:string[];metric:string;unit:string;status:'inconclusive'|'descriptive_comparison';reason:string;qualification:string;valid_pixels?:number;support_sha256?:string;arms:{step:string;levels:Record<string,string|number>;value:number;output_sha256:string}[];contrasts:{main_effects:Record<string,number>;simple_effects:Record<string,{at:Record<string,string|number>;difference:number}[]>;interaction_difference_of_differences:number}|null;next_action?:string};
  qualification:string;report_sha256:string;assessment_sha256:string;
 }
 export function researchAssessment(projectId:string,token:string,runId:string):Promise<CopilotAssessment>{
