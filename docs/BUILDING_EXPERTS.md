@@ -120,3 +120,15 @@ aliases only during HiSup construction and inference and removes any
 aliases it added afterward. Do not downgrade NumPy further or edit the
 pinned upstream checkout to fix these aliases. Real-weight smoke tests
 remain required.
+
+### Reuse an exact historical baseline
+
+If raw pool keys changed, pass `--baseline-report PATH` to score. This
+reads the sealed four-model report, resolves its exact raw receipt hashes,
+checks the model, source, native layout, ROI and halo, and verifies the
+recomputed old oracle counts at every threshold. Missing original receipts
+remain a hard error; no resolved-only substitution or recapture is performed.
+The historical raw receipt path is checked against its own identity, not the
+current adapter hash. This accommodates changed adapter/AST fingerprints
+without claiming new inference provenance. Existing expert predictions are
+read unchanged; do not recapture completed experts merely to score them.

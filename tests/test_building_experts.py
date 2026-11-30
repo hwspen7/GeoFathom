@@ -77,3 +77,38 @@ def test_hisup_legacy_numpy_aliases_are_scoped(monkeypatch):
             raise RuntimeError("synthetic")
     assert "int" not in vars(np)
     assert "int0" not in vars(np)
+
+
+def test_frozen_expert_baseline_uses_historical_receipt(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from scripts import building_four_model_study as study
+    from vision.building_study_cache import sealed
+    from vision.building_dataset import canonical_sha
+    import json
+    import pytest
+    row = {"id":"scene"}
+    extent = [0,0,32,32]
+    core = [4,4,24,24]
+    ds = {"fingerprint":"dataset"}
+    plan = {"sha256":"plan"}
+    keys = [(n,tag,{"adapter":"current","tag":tag,"model":n,"extent":extent})
+            for n,tag in (("pix2poly","detail"),("pix2poly","context"),("sampolybuild","detail"),("pix2poly","small"))]
+    monkeypatch.setattr(study.raw,"jobs",lambda a,rows,p: [(row,n,tag,k,None,None,core) for n,tag,k in keys])
+    monkeypatch.setattr(study.raw,"context",lambda row,halo: (None,None,None,extent,core))
+    digests = []
+    for n,tag,k in keys[:3]:
+        actual = {**k,"adapter":"historical"}
+        receipt = sealed({"identity":actual,"core":core,"candidates":[]})
+        path = tmp_path/"candidate-pools"/canonical_sha(actual)/"pool.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(receipt),encoding="utf-8")
+        digests.append(receipt["sha256"])
+    baseline = {"schema":"four-model-development-1","dataset":"dataset","parent_plan":"plan",
+                "test_evaluated":False,"samples":[{"sample":"scene","extent":extent,"core":core,
+                "pool_kind":"raw_and_resolved","old_raw_receipts":digests}]}
+    args = SimpleNamespace(output=tmp_path,halo=96)
+    jobs = study.frozen_raw_jobs(args,ds,[row],plan,baseline)
+    assert [v["sha256"] for _,v in jobs["scene"]] == digests
+    baseline["samples"][0]["old_raw_receipts"] = digests[:2]
+    with pytest.raises(ValueError,match="passes incomplete"):
+        study.frozen_raw_jobs(args,ds,[row],plan,baseline)

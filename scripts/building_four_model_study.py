@@ -73,21 +73,93 @@ def cached_fields(cache,key,row,rgb,v,*,authorized=False):
     return dict(zip(("probability","boundary","distance","valid"),[values[0],values[1],values[2],v]))
 
 
-def original_pool(a,ds,rows,p):
+def frozen_raw_jobs(a, ds, rows, p, baseline):
+    """Reuse exact historical raw receipts, never substitute a different pool.
+
+    The original report binds source, ROI, and raw receipt digests. Current
+    inference implementation hashes may differ (including Python AST versions).
+    Only the adapter digest may differ from today's expected capture identity.
+    """
+    from types import SimpleNamespace
+    if (baseline.get("schema") != "four-model-development-1"
+            or baseline.get("dataset") != ds["fingerprint"]
+            or baseline.get("parent_plan") != p["sha256"]
+            or baseline.get("test_evaluated") is not False):
+        raise ValueError("Historical baseline dataset or plan differs.")
+    old = {r["sample"]: r for r in baseline["samples"]}
+    if len(old) != len(rows) or set(old) != {r["id"] for r in rows}:
+        raise ValueError("Historical baseline scene coverage differs.")
+    wanted = {digest for r in old.values() for digest in r["old_raw_receipts"]}
+    found = {}
+    if wanted:
+        for path in sorted((a.output/"candidate-pools").glob("*/pool.json")):
+            # Inspect receipts only, never launch historical inference.
+            value = json.loads(path.read_text(encoding="utf-8"))
+            if value.get("sha256") not in wanted:
+                continue
+            value = read_sealed(path)
+            if path.parent.name != canonical_sha(value["identity"]):
+                raise ValueError("Historical raw receipt path identity differs.")
+            if value["sha256"] in found:
+                raise ValueError("Duplicate historical raw receipt.")
+            found[value["sha256"]] = value
+        if set(found) != wanted:
+            raise ValueError("Historical raw receipts missing: " + ", ".join(sorted(wanted-set(found))))
+    jobs = {}
+    opts = SimpleNamespace(halo=a.halo, small_pass=True)
+    raw_rows = [r for r in rows if not r.get("resolved_only", False)]
+    expected = {}
+    for row, name, tag, key, _, _, core in raw.jobs(opts, raw_rows, p):
+        expected.setdefault(row["id"], {})[(name,tag)] = (key,core)
+    for row in rows:
+        prior = old[row["id"]]
+        _, _, _, extent, core = raw.context(row, a.halo)
+        if prior["extent"] != extent or prior["core"] != core:
+            raise ValueError("Historical baseline ROI/halo differs: "+row["id"])
+        is_resolved = row.get("resolved_only", False)
+        if prior["pool_kind"] != ("resolved_only" if is_resolved else "raw_and_resolved"):
+            raise ValueError("Historical baseline pool kind differs.")
+        receipts = prior["old_raw_receipts"]
+        if is_resolved:
+            if receipts:
+                raise ValueError("Resolved-only baseline contains raw receipts.")
+            continue
+        candidates = expected[row["id"]]
+        remaining = set(candidates)
+        for digest in receipts:
+            value = found[digest]
+            actual = value["identity"]
+            matches = [k for k in remaining
+                       if {n:v for n,v in candidates[k][0].items() if n!="adapter"}
+                       == {n:v for n,v in actual.items() if n!="adapter"}
+                       and value["core"] == candidates[k][1]]
+            if len(matches) != 1 or not actual.get("adapter"):
+                raise ValueError("Historical raw model/grid identity differs: "+digest)
+            remaining.remove(matches[0])
+            jobs.setdefault(row["id"], []).append((actual,value))
+        if remaining not in (set(), {("pix2poly","small")}):
+            raise ValueError("Historical raw passes incomplete: "+row["id"])
+    return jobs
+
+
+def original_pool(a,ds,rows,p,*,baseline=None):
     readers={}
     for name in u.MODELS:
         _,receipt,reader=u.read_bundle(a.results/name,ds,lazy=True)
         if receipt["model"]!=p["models"][name] or (name=="unibuild" and receipt["sha256"]!=p["semantic_bundle_sha256"]):
             raise ValueError("Frozen old bundle differs.")
         readers[name]=reader
-    jobs={}
-    raw_rows=[row for row in rows if not row.get("resolved_only",False)]
-    for row,name,tag,key,_,_,core in raw.jobs(a,raw_rows,p):
-        path=raw.raw_path(a,key)
-        if not path.exists():raise ValueError("Missing prior raw pool: "+str(path))
-        receipt=read_sealed(path)
-        if receipt["identity"]!=key or receipt["core"]!=core:raise ValueError("Raw cache identity differs.")
-        jobs.setdefault(row["id"],[]).append((key,receipt))
+    if baseline is not None:
+        jobs = frozen_raw_jobs(a,ds,rows,p,baseline)
+    else:
+        jobs={}
+        raw_rows=[row for row in rows if not row.get("resolved_only",False)]
+        for row,name,tag,key,_,_,core in raw.jobs(a,raw_rows,p):
+            path=raw.raw_path(a,key)
+            if not path.exists():raise ValueError("Missing prior raw pool: "+str(path))
+            receipt=read_sealed(path)
+            if receipt["identity"]!=key or receipt["core"]!=core:raise ValueError("Raw cache identity differs.")
+            jobs.setdefault(row["id"],[]).append((key,receipt))
     for row in rows:
         rgb,v,gsd,extent,core=raw.context(row,a.halo)
         pool=[];receipts=[]
