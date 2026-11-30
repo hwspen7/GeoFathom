@@ -2593,3 +2593,77 @@ def test_research_native_optical_stack_api_and_ndvi(client,tmp_path):
     metrics=done["steps"]["ndvi"]["metrics"]
     assert metrics["index_mean"]==pytest.approx(.5)
     assert metrics["valid_pixels"]==3136-64 and metrics["selected_fraction"]==1.
+
+
+def test_research_public_acquisition_assembly_and_ndvi(client,tmp_path,monkeypatch):
+    """Real TIFF bytes and kernels; only the external HTTP transport is simulated."""
+    import httpx
+    from rasterio.warp import transform_bounds
+    from imagery import research_acquisition as acquisition
+    from imagery.store import image_file,describe,list_images
+    from imagery.harmonize import digest
+    item="S2A_17TKE_20250623_0_L2A"
+    prefix="https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/KE/2025/6/"+item+"/"
+    doc={"type":"Feature","id":item,"collection":"sentinel-2-l2a",
+         "properties":{"datetime":"2025-06-23T15:00:00Z"},"assets":{}}
+    raw={}
+    for role,code,res,data in [
+        ("red","B04",10,np.full((16,16),3000,np.uint16)),
+        ("nir","B08",10,np.full((16,16),7000,np.uint16)),
+        ("scl","SCL",20,np.tile(np.array([9,9,9,4,4,4,4,4],np.uint8),(8,1)))]:
+        p=tmp_path/(role+".tif")
+        with rasterio.open(p,"w",driver="GTiff",width=data.shape[1],height=data.shape[0],count=1,
+                           dtype=str(data.dtype),crs="EPSG:32617",transform=from_origin(500000,4500000,res,res)) as ds:
+            ds.write(data,1)
+        href=prefix+code+".tif";raw[href]=p.read_bytes()
+        doc["assets"][role]={"href":href}
+        if role!="scl":doc["assets"][role]["raster:bands"]=[{"scale":.0001,"offset":-.1}]
+    requests=[]
+    def handler(request):
+        url=str(request.url);requests.append(url)
+        content=json.dumps(doc).encode() if url==acquisition.item_url(item) else raw[url]
+        return httpx.Response(200,stream=httpx.ByteStream(content))
+    monkeypatch.setattr(acquisition,"client",lambda:httpx.Client(transport=httpx.MockTransport(handler),follow_redirects=False))
+    pid=project(client);base=root(pid)+"/data"
+    assert client.post(base+"/acquisition/resolve",json={"item":item,"role":"red"}).status_code==403
+    assert not requests
+    sources={}
+    for role in ("red","nir","scl"):
+        selection={"item":item,"role":role}
+        manifest=post(client,base+"/acquisition/resolve",selection)
+        body={**selection,"manifest_sha256":manifest["manifest_sha256"],"confirm_download":True}
+        if role=="red":
+            post(client,base+"/acquisition/download",{**body,"manifest_sha256":"0"*64},422)
+            assert list_images()["count"]==0
+        acquired=post(client,base+"/acquisition/download",body,201)
+        assert acquired["research_approval"] is False
+        asset=acquired["asset"];assert digest(image_file(asset["id"]))==asset["sha256"]
+        assert json.loads(describe(asset["id"])["provenance"])["item"]==item
+        sources[role]={"image_id":asset["id"],"sha256":asset["sha256"],"band":1}
+    body={"template_id":sources["red"]["image_id"],"template_sha256":sources["red"]["sha256"],
+          "bbox":list(transform_bounds("EPSG:32617","EPSG:4326",500021,4499861,500139,4499979)),
+          "bindings":{r:{**sources[r],"encoding":"explicit","scale":.0001,"offset":-.1} for r in ("red","nir")},
+          "qa":{**sources["scl"],"scheme":"sentinel_clear"},"acquisition_date":"2025-06-23",
+          "minimum_valid_fraction":.4,"confirm_same_acquisition_and_calibration":True}
+    post(client,base+"/assemble",{**body,"acquisition_date":"2025-06-24"},422)
+    post(client,base+"/assemble",{**body,"template_sha256":"0"*64},422)
+    post(client,base+"/assemble",{**body,"bindings":{**body["bindings"],"red":{**body["bindings"]["red"],"offset":0.}}},422)
+    assert list_images()["count"]==3 and get(client,root(pid)+"/runs")=={"runs":[]}
+    result=post(client,base+"/assemble",body,201)
+    assert result["research_approval"] is False and list_images()["count"]==4
+    assert result["asset"]["sha256"]==result["assembly"]["output_sha256"]
+    assert result["assembly"]["common_valid_fraction"]<1
+    assert result["suggested_optical_config"]["reflectance_confirmed"] is False
+    context={"area":region(40,40,120,120),"image_id":result["asset"]["id"],
+             "optical_config":{**result["suggested_optical_config"],"reflectance_confirmed":True}}
+    question="Assess NDVI threshold sensitivity on the assembled calibrated scene."
+    prepared=post(client,root(pid)+"/experiments/prepare",{"family":"vegetation_threshold","question":question,"context":context})
+    assert prepared["assessment"]["status"]=="ready_for_review",prepared
+    proposal=prepared["proposal"]
+    run=post(client,root(pid)+"/runs",{"question":question,"context":context,
+            "plan":proposal["plan"],"plan_sha256":proposal["plan_sha256"]},201)
+    done=drive(client,pid,run["id"]);assert done["status"]=="completed",done["steps"]
+    for node in done["steps"].values():
+        assert node["metrics"]["index_mean"]==pytest.approx(.5)
+        assert node["metrics"]["selected_fraction"]==1.
+        assert 0<node["metrics"]["valid_pixels"]<64
