@@ -251,7 +251,7 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         async def complete_json(self,system,prompt):
             data=json.loads(prompt)
             assert "geometry" not in data["available"] and context["image_id"] not in prompt
-            assert "registered tools" in system and len(data["tools"])==37
+            assert "registered tools" in system and len(data["tools"])==39
             return proposed
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
     draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context})
@@ -1718,3 +1718,40 @@ def test_lidar_research_project_clouds_and_surface_change(client,tmp_path):
     with _connect() as conn:conn.execute("UPDATE research_clouds SET data=? WHERE id=?",(b"altered",first["id"]))
     bad=client.post(root(pid)+"/plan",json={"question":"Cloud analysis","context":context,"preset":"lidar_research"},headers=TOKEN)
     assert bad.status_code==422
+
+
+def test_cross_domain_optical_terrain_and_spatial_classification(client,tmp_path):
+    pid=project(client);yy,xx=np.indices((64,64))
+    red=np.full(xx.shape,.2);nir=.2+.008*xx
+    image=raster(tmp_path,"cross-optical",np.stack([red,nir]).astype(np.float32))
+    dem=raster(tmp_path,"cross-dem",(100.+xx).astype(np.float32)[None])
+    context={"area":region(),"image_id":image,"dem_id":dem,"dem_meters_confirmed":True,
+             "optical_config":{"bands":{"red":1,"nir":2},"reflectance_confirmed":True,"clear_attested":True}}
+    run=_revision_root(client,pid,context,[{"id":"joint","tool":"terrain_optical_association"}])
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    m=done["steps"]["joint"]["metrics"]
+    assert m["pearson_r"]>.95 and m["cv_rmse"]<m["baseline_rmse"]
+    labels=np.where(xx<32,1,2).astype(np.uint16)
+    bands=np.stack([np.where(labels==1,.1,.7),np.where(labels==1,.7,.1)]).astype(np.float32)
+    context={"area":region(),"image_id":raster(tmp_path,"class-reflectance",bands),
+             "after_image_id":raster(tmp_path,"class-labels",labels[None]),
+             "optical_config":context["optical_config"],
+             "raster_config":{"mode":"categorical","bands":[1],"unit":"positive labels","semantics_confirmed":True}}
+    _,run=approve(client,pid,context,"landcover_model")
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    m=done["steps"]["classifier"]["metrics"]
+    assert m["overall_accuracy"]==1. and m["macro_recall"]==1.
+    assert m["majority_baseline_accuracy"]<1.
+
+
+def test_cross_domain_spatial_folds_exclude_all_buffer_neighbors():
+    from intelligence.research_fusion import splits
+    from scipy.ndimage import binary_dilation
+    valid=np.ones((32,32),bool);valid[3:5,3:5]=False
+    hits=np.zeros(valid.shape,int)
+    for _,train,test in splits(valid,8,3,2):
+        assert not np.any(train&binary_dilation(test,iterations=2))
+        hits+=test
+    assert np.array_equal(hits,valid.astype(int))

@@ -232,7 +232,23 @@ class CloudCanopyArgs(Strict):
 class CloudChangeArgs(Strict):
     cell_size_m: float=Field(default=2.,ge=.1,le=1000)
 
+class SpatialFoldArgs(Strict):
+    block_cells: int=Field(default=16,ge=2,le=256)
+    folds: int=Field(default=3,ge=3,le=5)
+    buffer_cells: int=Field(default=1,ge=0,le=16)
+
+class TerrainOpticalArgs(SpatialFoldArgs):
+    index: OpticalIndex="ndvi"
+    predictor: Literal["elevation","slope","log_flow"]="elevation"
+    soil_l: float=Field(default=.5,ge=0,le=1)
+    @model_validator(mode="after")
+    def active_soil(self):
+        if self.index!="savi" and self.soil_l!=.5:raise ValueError("Soil L applies only to SAVI.")
+        return self
+
 TOOLS = {
+    "terrain_optical_association": (TerrainOpticalArgs,"Native aligned DEM and optical index association, with spatially blocked buffered predictive validation."),
+    "landcover_classification": (SpatialFoldArgs,"Spatially blocked optical nearest-centroid classification on separate positive label raster; out-of-fold assessment, not deployed model."),
     "lidar_quality": (Empty,"Project-scoped point-cloud AOI quality, duplicate counts and elevation distribution."),
     "lidar_geometry": (CloudGeometryArgs,"Local PCA point-cloud geometry and roughness on identifiable neighborhoods."),
     "lidar_canopy": (CloudCanopyArgs,"Ground-normalized canopy return distribution using a separate ground cloud and bounded TIN support."),
@@ -274,6 +290,8 @@ TOOLS = {
 
 # Only verified, tool-specific numerical metrics can control a branch.
 GATE_METRICS={
+    "terrain_optical_association":{"pearson_r","r_squared","cv_rmse","baseline_rmse","cv_skill"},
+    "landcover_classification":{"overall_accuracy","macro_recall","majority_baseline_accuracy"},
     "lidar_quality":{"input_points","unique_points","median_z_m"},
     "lidar_geometry":{"valid_neighborhoods","mean_roughness_m","mean_planarity"},
     "lidar_canopy":{"supported_returns","return_fraction_above_threshold"},
@@ -326,7 +344,7 @@ class Step(Strict):
                   "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
                   "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","optical_profile","optical_change",
                   "landscape_metrics","landcover_transition","landcover_agreement","raster_spatial_stat","raster_association","raster_trend","raster_seasonal_break",
-                  "hydrology_runoff_scenario","hydrology_hand","lidar_quality","lidar_geometry","lidar_canopy","lidar_surface_change"]
+                  "hydrology_runoff_scenario","hydrology_hand","lidar_quality","lidar_geometry","lidar_canopy","lidar_surface_change","terrain_optical_association","landcover_classification"]
     depends_on: list[str] = Field(default_factory=list, max_length=24)
     params: dict = Field(default_factory=dict)
     when: Condition | None = None
@@ -513,15 +531,15 @@ def freeze_context(project_id, supplied, plan):
     used = {s.tool for s in plan.steps}
     needed = {}
     from .research_raster import MODES,PAIRED
-    if used & ({"building_extraction","spectral_index","spectral_change","optical_profile","optical_change"}|set(MODES)):
+    if used & ({"building_extraction","spectral_index","spectral_change","optical_profile","optical_change","terrain_optical_association","landcover_classification"}|set(MODES)):
         needed["image"] = supplied.image_id
     if used & {"terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation",
                "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
-               "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand"}:
+               "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand","terrain_optical_association"}:
         if not supplied.dem_meters_confirmed:
             raise ValueError("Explicitly confirm DEM elevations in meters.")
         needed["dem"] = supplied.dem_id
-    if used & ({"spectral_change","optical_change"}|PAIRED):
+    if used & ({"spectral_change","optical_change","landcover_classification"}|PAIRED):
         needed["after_image"] = supplied.after_image_id
     assets = {}
     for role, uid in needed.items():
@@ -559,6 +577,20 @@ def freeze_context(project_id, supplied, plan):
                         raise ValueError("Optical band mapping exceeds selected image.")
                     if not assets[role]["covers_aoi"]:
                         raise ValueError("Optical research requires imagery covering the full AOI.")
+    if used & {"terrain_optical_association","landcover_classification"}:
+        from .research_optical import ROLES
+        cfg=supplied.optical_config
+        if cfg is None:raise ValueError("Confirm calibrated optical band roles and quality policy.")
+        if max([*cfg.bands.values(),cfg.qa_band or 0])>assets["image"]["bands"] or not assets["image"]["covers_aoi"]:
+            raise ValueError("Cross-domain optical imagery must cover AOI and provide approved bands.")
+        for step in plan.steps:
+            if step.tool=="terrain_optical_association":
+                if set(ROLES[step.params["index"]])-set(cfg.bands) or not assets["dem"]["covers_aoi"]:
+                    raise ValueError("Missing approved optical roles or full DEM coverage.")
+            elif step.tool=="landcover_classification":
+                lc=supplied.raster_config
+                if lc is None or lc.mode!="categorical" or max(lc.bands)>assets["after_image"]["bands"] or not assets["after_image"]["covers_aoi"]:
+                    raise ValueError("Confirm aligned positive categorical training labels in the selected after/reference raster.")
     if used & set(MODES):
         cfg=supplied.raster_config
         if cfg is None:raise ValueError("Confirm native raster semantics, band roles and units.")
@@ -710,6 +742,10 @@ def preset(name):
             {"id":"sensitivity","tool":"terrain_sensitivity"},
             {"id":"moran","tool":"terrain_autocorrelation","depends_on":["terrain"],
              "when":{"source_step":"terrain","metric":"valid_pixels","operator":"ge","threshold":3.}}]),
+        "terrain_ecology": ("Terrain–optical ecology association", [
+            {"id":"elevation","tool":"terrain_optical_association"},{"id":"slope","tool":"terrain_optical_association","params":{"predictor":"slope"}},
+            {"id":"drainage","tool":"terrain_optical_association","params":{"predictor":"log_flow"}}]),
+        "landcover_model": ("Spatially blocked land-cover baseline", [{"id":"classifier","tool":"landcover_classification"}]),
         "lidar_research": ("Point cloud quality and local geometry", [
             {"id":"quality","tool":"lidar_quality"},{"id":"geometry","tool":"lidar_geometry"}]),
         "drainage_screening": ("Drainage-relative terrain screening", [

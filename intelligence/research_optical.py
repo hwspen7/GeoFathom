@@ -16,11 +16,11 @@ ROLES={
 TOOLS={"optical_profile","optical_change"}
 
 
-def _read(path,geometry,options,config,cap,check):
+def reflectance(path,geometry,roles,config,cap,check):
     import rasterio
     from rasterio.features import geometry_window,geometry_mask
     from rasterio.warp import transform_geom
-    from imagery.remote_kernels import optical,quality_mask
+    from imagery.remote_kernels import quality_mask
     from terrain.projection import grid_scale_error_percent
     with rasterio.open(path) as src:
         if not src.crs or not src.crs.is_projected or src.crs.linear_units.lower() not in ("metre","meter","metres","meters"):
@@ -43,7 +43,7 @@ def _read(path,geometry,options,config,cap,check):
             mask &= quality_mask(raw,config["qa_scheme"])==1
         qa_pixels=int(mask.sum())
         bands={}
-        for role in ROLES[options["index"]]:
+        for role in roles:
             check()
             index=config["bands"][role]
             scale=float(src.scales[index-1]);offset=float(src.offsets[index-1])
@@ -55,12 +55,17 @@ def _read(path,geometry,options,config,cap,check):
             # silently convert raw DN to reflectance. Invalid values excluded.
             mask &= np.isfinite(data)&(data>=0)&(data<=1)
             bands[role]=data
-        values=optical(options["index"],{k:np.where(mask,x,np.nan) for k,x in bands.items()},options)
-        mask &= np.isfinite(values)
-        if not mask.any():raise ValueError("No usable calibrated, QA-valid optical pixels.")
-        values=np.where(mask,values,np.nan)
-        grid={"shape":list(values.shape),"affine":list(affine),"crs":str(src.crs)}
-        return values,mask,covered,grid,qa_pixels,abs(affine.a*affine.e)
+        grid={"shape":list(covered.shape),"affine":list(affine),"crs":str(src.crs)}
+        return {k:np.where(mask,x,np.nan) for k,x in bands.items()},mask,covered,grid,qa_pixels,abs(affine.a*affine.e)
+
+
+def _read(path,geometry,options,config,cap,check):
+    from imagery.remote_kernels import optical
+    bands,mask,covered,grid,qa,cell=reflectance(path,geometry,ROLES[options["index"]],config,cap,check)
+    values=optical(options["index"],bands,options)
+    mask &= np.isfinite(values)
+    if not mask.any():raise ValueError("No usable calibrated, QA-valid optical pixels.")
+    return np.where(mask,values,np.nan),mask,covered,grid,qa,cell
 
 
 def execute(path,after,payload,check):

@@ -77,6 +77,7 @@ def input_requirements(available):
       "landscape_metrics":["image","raster_categorical"],"landcover_transition":["image","after_image","raster_categorical"],
       "landcover_agreement":["image","after_image","raster_categorical"],"raster_spatial_stat":["image","raster_continuous"],
       "raster_association":["image","raster_continuous"],"raster_trend":["image","raster_timeseries"],"raster_seasonal_break":["image","raster_timeseries"],
+      "terrain_optical_association":["image","dem","optical_config"],"landcover_classification":["image","after_image","optical_config","raster_categorical"],
       "optical_profile":["image","optical_config"],"optical_change":["image","after_image","optical_config"],
       "spectral_index":["image","spectral_full_image_confirmed"],
       "spectral_change":["image","after_image","spectral_full_image_confirmed","ndvi"],
@@ -101,7 +102,7 @@ def validate_capability(plan,available):
     for step in plan.steps:
         if missing[step.tool]:
             raise ValueError("Unavailable tool inputs: "+step.tool+": "+", ".join(missing[step.tool]))
-        if step.tool in ("optical_profile","optical_change"):
+        if step.tool in ("optical_profile","optical_change","terrain_optical_association"):
             from .research_optical import ROLES
             if set(ROLES[step.params["index"]])-set(available["optical_roles"]):raise ValueError("Missing approved optical band roles.")
         if step.tool=="building_extraction":

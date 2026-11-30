@@ -11,9 +11,18 @@ def payload_for(step, context, state):
     if tool in ("spatial_select","topology_qa"):
         return "research_vector", {"operation":tool,"geometry":area,"options":args,
                                   "vector_sha256":context["vector_sha256"]}
+    from .research_fusion import TOOLS as FUSION_TOOLS
+    if tool in FUSION_TOOLS:
+        other="dem" if tool=="terrain_optical_association" else "after_image"
+        payload={"operation":tool,"geometry":area,"image_id":assets["image"]["id"],"after_image_id":assets[other]["id"],
+                 "source_sha256":{assets[role]["id"]:assets[role]["sha256"] for role in ("image",other)},
+                 "optical_config":context["optical_config"],"options":args,"full_resolution":True,
+                 "max_pixels":context["max_pixels"],"memory_mb":context["memory_mb"]}
+        if tool=="landcover_classification":payload["raster_config"]=context["raster_config"]
+        return "research_optical",payload
     from .research_cloud import TOOLS as CLOUD_TOOLS,PAIRED as CLOUD_PAIRED
     if tool in CLOUD_TOOLS:
-        payload={"operation":tool,"geometry":area,"cloud":context["cloud_assets"]["cloud"],"options":args}
+        payload={"operation":tool,"geometry":area,"cloud":context["cloud_assets"]["cloud"],"options":args,"full_resolution":True}
         if tool in CLOUD_PAIRED:payload["reference_cloud"]=context["cloud_assets"]["reference_cloud"]
         return "research_lidar",payload
     from .research_raster import MODES,PAIRED
@@ -118,6 +127,8 @@ def execute_internal(kind, project_id, payload, check):
         from storage.snapshots import analysis_snapshot
         from imagery.store import image_file
         from .research_optical import execute
+        from .research_fusion import TOOLS as FUSION_TOOLS,execute as fusion
+        if payload["operation"] in FUSION_TOOLS:execute=fusion
         with analysis_snapshot(kind,payload) as provenance:
             if provenance["source_sha256"]!=payload["source_sha256"]:
                 raise ValueError("Optical source bytes changed after plan approval.")
@@ -252,9 +263,16 @@ def verify_result(step, context, job):
             if not context["assets"][role]["covers_aoi"]:
                 warnings.append(role+" footprint does not cover the entire AOI.")
         if tool!="building_terrain":number("valid_pixels",1)
+    from .research_fusion import TOOLS as FUSION_TOOLS
     from .research_cloud import TOOLS as CLOUD_TOOLS,PAIRED as CLOUD_PAIRED
     from .research_raster import MODES,PAIRED
-    if tool in CLOUD_TOOLS:
+    if tool in FUSION_TOOLS:
+        from .research_fusion_verify import verify
+        other="dem" if tool=="terrain_optical_association" else "after_image"
+        expected={context["assets"][role]["id"]:context["assets"][role]["sha256"] for role in ("image",other)}
+        if result.get("provenance",{}).get("source_sha256")!=expected:raise ValueError("Cross-domain source identity mismatch.")
+        metrics=verify(tool,step.params,context,result,number)
+    elif tool in CLOUD_TOOLS:
         cloud=context["cloud_assets"]["cloud"]
         if result.get("source_sha256")!=cloud["sha256"] or result.get("horizontal_epsg")!=cloud["epsg"] or result.get("vertical_datum")!=cloud["datum"]:
             raise ValueError("Point cloud source identity mismatch.")
