@@ -58,6 +58,9 @@ def polyrcnn(checkpoint, device, auxiliary):
         with torch.inference_mode():
             r = model([{"image":x,"height":h,"width":w}])[0]["instances"].to("cpu")
         scores = r.scores.numpy()
+        from .building_experts import checked_proposals
+        predict.proposals=checked_proposals([{"xyxy":list(map(float,box)),"score":float(score)}
+                         for box,score in zip(r.pred_boxes.tensor.numpy(),scores)],(h,w))
         corners = r.corner_scores.numpy()
         polygons = r.pred_polygons.numpy().reshape(len(scores),corners.shape[1],2)
         out = []
@@ -166,4 +169,59 @@ def satlas_building(checkpoint,device,auxiliary):
         with torch.inference_mode():
             p=model(x)[0,0].sigmoid().cpu().numpy()
         return probability_candidates(p,rgb.shape[:2],family="satlas-building")
+    return predict
+
+
+def roipoly(checkpoint,device,auxiliary):
+    """Refine independently predicted PolyR-CNN boxes; no GT boxes or masks.
+
+    The upstream inference API calls its proposal container gt_boxes, but the
+    values supplied here come exclusively from sealed detector predictions.
+    This is a correlated PolyR-CNN -> RoIPoly chain, not an independent
+    discovery model or reproduction of the paper's Sparse R-CNN proposals.
+    """
+    import torch
+    from detectron2.config import get_cfg
+    from detectron2.modeling import build_model
+    from detectron2.structures import Instances,Boxes
+    from roipoly import add_roipoly_config
+    from .building_experts import checked_proposals
+    cfg=get_cfg()
+    add_roipoly_config(cfg)
+    cfg.merge_from_file("configs/roipoly.res50.34pro.aicrowd.yaml")
+    cfg.MODEL.DEVICE=device
+    cfg.MODEL.WEIGHTS=""
+    model=build_model(cfg)
+    raw=torch.load(str(checkpoint),map_location="cpu",weights_only=True)
+    model.load_state_dict({k.removeprefix("module."):v for k,v in raw["model"].items()},strict=True)
+    model.to(device).eval()
+    capacity=int(model.num_proposals)
+    if capacity<1:
+        raise ValueError("RoIPoly proposal budget differs")
+    def predict(rgb,proposals):
+        h,w=rgb.shape[:2]
+        proposals=checked_proposals(proposals,(h,w))
+        image=rgb if cfg.INPUT.FORMAT=="RGB" else rgb[:,:,::-1]
+        tensor=torch.from_numpy(np.ascontiguousarray(image.transpose(2,0,1)))
+        result=[]
+        for start in range(0,len(proposals),capacity):
+            batch=proposals[start:start+capacity]
+            instances=Instances((h,w))
+            instances.gt_boxes=Boxes(torch.tensor([r["xyxy"] for r in batch],dtype=torch.float32))
+            with torch.inference_mode():
+                output=model([{"image":tensor,"instances":instances,"height":h,"width":w}])
+                logits=output["pred_logits"][0,:len(batch)].sigmoid().cpu().numpy()
+                coords=output["pred_coords"][0,:len(batch)].cpu().numpy()
+            if coords.shape!=(len(batch),logits.shape[1],2):
+                raise ValueError("RoIPoly corner output differs")
+            for p,probs,proposal in zip(coords,logits,batch):
+                for threshold in (.3,.4,.5):
+                    keep=probs>threshold
+                    if keep.sum()<3:continue
+                    c=from_polygon(p[keep],(h,w),"roipoly","polyrcnn-proposals-"+str(threshold),
+                                   float(proposal["score"]*probs[keep].mean()))
+                    if c is not None:
+                        c["metadata"]["proposal_family"]="polyrcnn"
+                        result.append(c)
+        return result
     return predict

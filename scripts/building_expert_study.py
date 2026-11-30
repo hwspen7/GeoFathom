@@ -85,12 +85,13 @@ def manifest(directory, model):
     return value
 
 
-def save_tile(directory, identity, row, candidates, size):
+def save_tile(directory, identity, row, candidates, size, proposals=None):
     validate_pool(candidates, (size, size))
     if any(c["family"] != identity["model"] for c in candidates):
         raise ValueError("Unexpected expert source")
     dest = directory / "predictions" / ("%06d.json" % row["tile_id"])
-    u.atomic_json(dest, sealed({"identity": identity, "tile": row, "candidates": candidates}))
+    u.atomic_json(dest, sealed({"identity": identity, "tile": row, "candidates": candidates,
+                                **({"detector_proposals":proposals} if proposals is not None else {})}))
 
 
 def identity(a, m):
@@ -142,6 +143,24 @@ def capture(a):
     m = manifest(directory, a.model)
     ident = identity(a, m)
     mode = EXPERTS[a.model]["mode"]
+    proposals_by_tile={}
+    if a.model=="roipoly":
+        proposal_dir=(a.proposals_workspace or a.workspace)/"polyrcnn"
+        pm=manifest(proposal_dir,"polyrcnn")
+        complete=read_sealed(proposal_dir/"completed.json")
+        if (pm["tiles"]!=m["tiles"] or pm["dataset"]!=m["dataset"] or pm["plan"]!=m["plan"]
+                or complete["input"]!=pm["sha256"] or complete["tiles"]!=len(pm["tiles"])):
+            raise ValueError("RoIPoly requires matching completed PolyR-CNN detector predictions")
+        from vision.building_experts import checked_proposals
+        digests=[]
+        for row in pm["tiles"]:
+            r=read_sealed(proposal_dir/"predictions"/("%06d.json"%row["tile_id"]))
+            if r["tile"]!=row or r["identity"]!=complete["identity"] or "detector_proposals" not in r:
+                raise ValueError("RoIPoly predicted proposal receipt differs")
+            proposals_by_tile[row["tile_id"]]=checked_proposals(r["detector_proposals"],(m["tile_size"],m["tile_size"]))
+            digests.append(r["sha256"])
+        ident["proposal_receipts"]=digests
+        ident["proposal_identity"]=complete["identity"]
     if a.predictions is not None and mode == "direct":
         raise ValueError("Direct expert does not accept external predictions")
     size = m["tile_size"]
@@ -190,7 +209,9 @@ def capture(a):
             continue
         if mode == "direct":
             rgb = np.asarray(Image.open(directory / "images" / row["file"]).convert("RGB"))
-            if a.scales == [1.0]:
+            if a.model=="roipoly":
+                candidates=predict(rgb,proposals_by_tile[row["tile_id"]])
+            elif a.scales == [1.0]:
                 candidates = predict(rgb)
             else:
                 from vision.building_experts import scaled_candidates
@@ -203,7 +224,8 @@ def capture(a):
             if not path.is_relative_to(a.predictions.parent.resolve()) or file_sha256(path) != rec["sha256"]:
                 raise ValueError("Probability tile bytes differ")
             candidates = probability_candidates(np.load(path, allow_pickle=False), (size, size), family=a.model)
-        save_tile(directory, ident, row, candidates, size)
+        proposals=getattr(predict,"proposals",None) if mode=="direct" and a.model=="polyrcnn" and a.scales==[1.] else None
+        save_tile(directory, ident, row, candidates, size, proposals=proposals)
         print(json.dumps({"model": a.model, "tile": row["tile_id"], "candidates": len(candidates)}), flush=True)
     if file_sha256(a.checkpoint) != ident["checkpoint_sha256"]:
         raise ValueError("Checkpoint changed during inference")
@@ -267,11 +289,11 @@ def score(a):
                 raw.extend(place(result["candidates"], t["tile"], valid, model))
             pools[model] = deduplicate(raw, valid.shape)
             # Do not mix roof and shifted footprint as independent detections.
-            primary = [c for c in pools[model] if c["source"] == "footprint"] if model == "loft" else pools[model]
+            primary = [c for c in pools[model] if c["source"].split("@")[0] == "footprint"] if model == "loft" else pools[model]
             independent[model] = independent_prediction(primary, valid)[0]
         if calibration is not None:
             independent["calibrated_fusion"], _ = fuse([c for k,pool in pools.items() for c in pool
-                if k!="loft" or c["source"]=="footprint"], valid,gsd,calibration,{k:{n:v for n,v in ident.items() if n not in ("input","import_sha256")} for k,ident in identities.items()},row["region"],row["group"])
+                if k!="loft" or c["source"].split("@")[0]=="footprint"], valid,gsd,calibration,{k:{n:v for n,v in ident.items() if n not in ("input","import_sha256")} for k,ident in identities.items()},row["region"],row["group"])
         # Ground truth is opened only after all candidates and predictions are fixed.
         cut = u.roi_slice(core)
         with rasterio.open(row["paths"]["labels"]) as src:
@@ -288,8 +310,8 @@ def score(a):
             alternatives["old_plus_"+model] = cb + cp
             union.extend(cp)
             if model == "loft":
-                alternatives["loft_roof"] = [c for c in cp if c["source"] == "roof"]
-                alternatives["loft_footprint"] = [c for c in cp if c["source"] == "footprint"]
+                alternatives["loft_roof"] = [c for c in cp if c["source"].split("@")[0] == "roof"]
+                alternatives["loft_footprint"] = [c for c in cp if c["source"].split("@")[0] == "footprint"]
         alternatives["all_experts"] = union
         scored = {k: oracle(v, truth, eligible, gsd, core_area_m2=area)
                   for k, v in alternatives.items()}
@@ -353,6 +375,7 @@ def main():
     p.add_argument("--checkpoint", type=Path)
     p.add_argument("--checkpoint-sha256")
     p.add_argument("--predictions", type=Path)
+    p.add_argument("--proposals-workspace",type=Path)
     p.add_argument("--auxiliary", nargs="*", default=[], metavar="NAME=PATH")
     p.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     p.add_argument("--authorized", action="store_true")
@@ -382,6 +405,8 @@ def main():
         p.error("--plan required")
     if a.action == "score" and (not a.models or len(set(a.models)) != len(a.models)):
         p.error("--models requires unique expert names")
+    if a.action=="capture" and a.model=="roipoly" and a.scales!=[1.]:
+        p.error("RoIPoly requires native-grid detector proposals")
     if len(set(a.scales))!=len(a.scales):
         p.error("Duplicate inference scale")
     if a.action == "capture" and a.scales != [1.] and EXPERTS[a.model]["mode"] != "direct":

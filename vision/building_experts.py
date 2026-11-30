@@ -47,11 +47,11 @@ EXPERTS = {
                  "repository": "https://github.com/HeinzJiao/PolyR-CNN",
                  "revision": "efa155276f6862b4df218b7f20ab69706c61eeef",
                  "checkpoint": "https://github.com/HeinzJiao/PolyR-CNN", "weights_status": "unverified"},
-    "roipoly": {"tile": 300, "stride": 200, "role": "geometry", "mode": "coco",
+    "roipoly": {"tile": 300, "stride": 200, "role": "geometry", "mode": "direct",
                 "repository": "https://github.com/HeinzJiao/RoIPoly",
                 "revision": "77dd0f43240a2ea0a23e661d6d5440837cf94a2b",
                 "checkpoint": "https://github.com/HeinzJiao/RoIPoly", "weights_status": "unverified",
-                "auxiliary": ["detector"]},
+                "proposal_model": "polyrcnn"},
     "polyfootnet": {"tile": 512, "stride": 384, "role": "perspective", "mode": "coco",
                     "repository": "https://github.com/likaiucas/PolyFootNet",
                     "checkpoint": None, "weights_status": "upstream_not_released"},
@@ -293,3 +293,17 @@ def scaled_candidates(predict,rgb,family,scales):
                                       "interpolated":factor!=1})
                 if obj is not None:out.append(obj)
     return deduplicate(out,(h,w))
+
+
+def checked_proposals(records,shape):
+    """Detector boxes are separate from segmentation candidates."""
+    h,w=shape;out=[]
+    for record in records:
+        box=np.asarray(record["xyxy"],float)
+        score=float(record["score"])
+        if box.shape!=(4,) or not np.isfinite(box).all() or not np.isfinite(score) or not 0<=score<=1:
+            raise ValueError("Malformed predicted proposal")
+        x0,y0,x1,y1=np.clip(box,[0,0,0,0],[w,h,w,h])
+        if x1>x0 and y1>y0 and score>=.1:
+            out.append({"xyxy":[float(x0),float(y0),float(x1),float(y1)],"score":score})
+    return out

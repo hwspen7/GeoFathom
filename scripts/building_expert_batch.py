@@ -81,7 +81,7 @@ def main():
             cmd=["conda","run","--no-capture-output","-n",cfg["environment"],"python",script,
                  "capture",*common,"--model",k,"--checkpoint",str(checkpoint),
                  "--checkpoint-sha256",cfg["checkpoint_sha256"],"--device",cfg.get("device","cuda"),"--authorized"]
-            for field,flag in (("upstream","--upstream"),("revision","--upstream-revision"),("predictions","--predictions")):
+            for field,flag in (("upstream","--upstream"),("revision","--upstream-revision"),("predictions","--predictions"),("proposals_workspace","--proposals-workspace")):
                 if cfg.get(field):cmd += [flag,str(cfg[field])]
             if cfg.get("auxiliary"):
                 cmd+=["--auxiliary",*[n+"="+v for n,v in cfg["auxiliary"].items()]]
