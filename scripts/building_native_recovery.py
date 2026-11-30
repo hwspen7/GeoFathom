@@ -32,6 +32,7 @@ def aggregate(records):
 
 
 def run(a):
+    if a.output.exists():raise ValueError("Choose a fresh report directory")
     ds=load_dataset(a.dataset)
     rows=[r for r in ds["samples"] if r["split"] in ("train","validation")]
     captures=[]
@@ -63,7 +64,7 @@ def run(a):
         receipt=read_sealed(a.trained/"report.json")
         if (receipt["dataset"]!=ds["fingerprint"] or receipt["checkpoint_sha256"]!=file_sha256(a.trained/"model.safetensors")
                 or receipt["learner_sha256"]!=file_sha256(ROOT/"vision/building_proposal_correction.py")
-                or {x[1] for x in captures}!={*receipt["capture_receipts"]}):
+                or not set(receipt["capture_receipts"]).issubset({x[1] for x in captures})):
             raise ValueError("Original learned checkpoint/capture contract differs")
         if a.device=="cuda" and not torch.cuda.is_available():raise RuntimeError("CUDA unavailable")
         net=build_model();net.load_state_dict(load_file(str(a.trained/"model.safetensors")),strict=True);net.to(a.device).eval()
@@ -79,7 +80,9 @@ def run(a):
         actual={k:summarize(independent_prediction([c for c in p if c["family"]==k],valid)[0],truth,valid) for k in names}
         actual["raw_union"]=summarize(independent_prediction(p,valid)[0],truth,valid)
         if net is not None:
-            proposed,scores,extra,_=score_proposals(net,p,rgb,valid,a.device)
+            old_families={x["model"] for x in receipt["captures"]}
+            original=[c for c in raw if c["family"] in old_families]
+            proposed,scores,extra,_=score_proposals(net,original,rgb,valid,a.device)
             for key,refine in (("learned_raw",False),("learned_corrected",True)):
                 actual[key]=summarize(select_scored(proposed,scores,valid,receipt["threshold"],allow_refined=refine)[0],truth,valid)
             lo,_=oracle(proposed,truth,valid,(1.,1.),core_area_m2=0)
@@ -96,7 +99,6 @@ def run(a):
     diagnostic=sealed({"schema":"native-recovery-diagnostic","dataset":ds["fingerprint"],"captures":[x[2] for x in captures],
         "aggregate":base,"best_baseline":best,"samples":records,"pixel_area_units":"pixels, not square meters",
         "test_evaluated":False,"qualified":False})
-    if a.output.exists():raise ValueError("Choose a fresh report directory")
     a.output.mkdir(parents=True)
     atomic_json(a.output/"diagnostic.json",diagnostic)
     print(json.dumps({"baseline":base,"best_baseline":best},indent=2),flush=True)

@@ -35,6 +35,7 @@ def evidence(pool,rgb,valid,*,recover=False):
     # Independent family occupancy maps. Duplicate prompts never add votes.
     votes={}
     for c,m in zip(pool,masks):
+        if c["metadata"].get("native_recovery",False):continue
         if c["family"] not in votes:votes[c["family"]]=np.zeros(valid.shape,bool)
         votes[c["family"]][window(c)] |= m
     def overlap(i,j):
@@ -53,6 +54,7 @@ def evidence(pool,rgb,valid,*,recover=False):
         # chatty model monopolize the neighbor budget.
         groups=defaultdict(list)
         for j in near:
+            if pool[j]["metadata"].get("native_recovery",False):continue
             a,b,d,e=pool[j]["box"]
             inter=max(0,min(y+h,a+d)-max(y,a))*max(0,min(x+w,b+e)-max(x,b))
             if inter:groups[pool[j]["family"]].append((inter/(h*w+d*e-inter),j))
@@ -201,3 +203,23 @@ def size_oracle(report):
         a=r["area_m2"];k="under_64px" if a<64 else "64_to_255px" if a<256 else "256px_plus"
         bins[k][0]+=1;bins[k][1]+=int(r["best_iou"]>=.75)
     return {k:{"reference":n,"matched75":m} for k,(n,m) in bins.items()}
+
+
+def semantic_partitions(probability,valid):
+    """Independent semantic discovery at multiple native sizes, not a mask gate."""
+    from .building_candidate_pool import from_ids
+    from .building_instances import separate_components
+    q=np.asarray(probability,np.float32)
+    if q.shape!=valid.shape or not np.isfinite(q[valid]).all() or np.any((q[valid]<0)|(q[valid]>1)):
+        raise ValueError("Invalid native semantic evidence")
+    q=np.where(valid,q,0)
+    out=[]
+    for t,seed in ((.35,3),(.50,3),(.50,6),(.65,6),(.50,12)):
+        ids=separate_components(valid&(q>=t),q,seed_distance=seed,adaptive=True)
+        for c in from_ids(ids,"semantic",f"semantic-native-{t}-{seed}"):
+            if mask(c).sum()<4:continue
+            c["native_score"]=float(q[window(c)][mask(c)].mean())
+            out.append(c)
+    out=unique_pool(out)
+    validate_pool(out,valid.shape)
+    return out

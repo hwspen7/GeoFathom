@@ -35,3 +35,14 @@ def test_native_quality_and_conflict_selection():
     assert balanced_samples(p,x,targets,"group",np.random.default_rng(1))
     ids,_=select(p,[.9,.8,.1],v,.25)
     assert ids.max()==1 and summarize(ids,truth,v)["0.75"]["f1"]==1
+
+
+def test_native_semantic_discovery_preserves_separate_small_buildings():
+    from vision.building_native_recovery import semantic_partitions
+    from vision.building_candidate_pool import mask
+    v=np.ones((48,48),bool)
+    q=np.zeros(v.shape,np.float32)
+    q[10:14,10:14]=.9;q[30:34,30:34]=.9
+    p=semantic_partitions(q,v)
+    assert len(p)>=2 and all(c["family"]=="semantic" for c in p)
+    assert {tuple(c["box"][:2]) for c in p}.issuperset({(10,10),(30,30)})
