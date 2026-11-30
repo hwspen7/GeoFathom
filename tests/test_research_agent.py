@@ -1893,3 +1893,15 @@ def test_native_preview_support_and_verified_evidence_endpoint(client,tmp_path):
     from storage.database import _connect
     with _connect() as conn:conn.execute("UPDATE gis_jobs SET result=? WHERE id=?",(json.dumps({"preview":p}),done["steps"]["index"]["job_id"]))
     assert client.get(endpoint,headers=TOKEN).status_code==422
+
+
+def test_live_acceptance_rejects_shared_source_between_independent_cohorts():
+    from scripts.research_live_acceptance import validate_manifest
+    base={"name":"first","project_id":str(uuid4()),"question":"Measure calibrated natural imagery",
+          "context":{"area":region(),"image_id":str(uuid4())},"cohort":"A","reference_source":"external reference protocol",
+          "source_sha256":{"image":"a"*64},"expected_steps":[{"tool":"optical_profile","params":{},"metrics":{"index_mean":[.4,.6]}}]}
+    validate_manifest([base])
+    with pytest.raises(ValueError,match="share source bytes"):
+        validate_manifest([base,{**base,"name":"second","cohort":"B"}])
+    with pytest.raises(ValueError,match="metric interval"):
+        validate_manifest([{**base,"expected_steps":[{"tool":"optical_profile","params":{},"metrics":{"index_mean":[.6,.4]}}]}])

@@ -13,7 +13,7 @@ DAG and frozen input manifest before approving execution.
 | Capability | Implementation |
 |---|---|
 | Semantic understanding | Structured JSON from the existing local or OpenAI-compatible provider; one bounded schema repair before approval, no silent fallback for invalid model plans. Explicit presets are not represented as LLM reasoning. |
-| Tool registry | Fifteen strict tool parameter schemas; no arbitrary paths, commands, geometry invented by a model, or unregistered tools. |
+| Tool registry | Registered strict tool parameter schemas; no arbitrary paths, commands, geometry invented by a model, or unregistered tools. |
 | Planning | Typed bounded DAG, dependency/type validation, duplicate/cycle rejection, operator approval bound to plan, question, AOI and source identities. |
 | Execution | Persistent run and step states in SQLite; idempotent child identities, transactional submission guard and expiring orchestrator lease; two ready child jobs per run, existing GIS resource slots and subprocess isolation for raster work. |
 | Routing | Operator-approved installed ONNX models, task/band compatibility, explicit single/ensemble or conservative automatic choice under the chosen memory budget. Routing is not an accuracy ranking. |
@@ -129,3 +129,49 @@ After a completed calibration with a verified incumbent, choose Prepare geograph
 ### Append-only dynamic DAG revisions
 
 A completed or failed non-holdout run can be extended by the selected language model using Dynamic DAG revision in Results. The operator explicitly selects allowed new tools and authorizes up to six new jobs and a model-pass budget (zero by default). The model proposes a typed patch referencing existing evidence, reusable completed node IDs and new nodes. The server expands dependency closure, rejects cycles, unknown/duplicate computation identities, unapproved tools and changed data, validates actual job payloads and output hashes, and seals the entire revision. Preview requires separate approval; the explicit Authorize and execute one revision action allows immediate execution within the submitted envelope. A new run reuses the same job IDs and verified results without rerunning completed checkpoints. One child per parent is enforced atomically, with at most three revision generations and 12 additional jobs/model passes across a revision lineage. Original scientific criteria and decisions remain in the immutable parent report; revisions are exploratory, not retroactive proof of original target attainment. Holdout cannot be a revision parent. The model does not receive geometry, file IDs or raw error logs, although the original user question is included. Revalidation guards execution and reports, and lineage retry is disabled. This is a one-generation, operator-triggered dynamic DAG extension with optional preauthorization, not an unsupervised infinite model loop or a mutation of an active DAG.
+
+
+## Natural and cross-domain research (expanded agent)
+
+Advanced methods use approved native projected grids and exact band order.
+Choose **Ordered physical bands** for complex SAR (master real, master imaginary,
+slave real, slave imaginary), hyperspectral reflectance (explicit increasing nm),
+GLS fusion (estimate A, estimate B, SD A, SD B), kriging (finite target mask,
+sparse observations), spatial error models (response, predictors), or distributed
+runoff (rainfall mm, curve number). Missing or misaligned support fails closed.
+
+The closed-domain diffusive-wave method is a conservative screening approximation,
+not full shallow-water momentum equations or calibrated event inundation.
+The refinement target is a numerical sensitivity gate, not an accuracy claim.
+LAS/LAZ streaming accepts up to 128 MiB and 10 million points subject to occupied
+tile, halo-work and disk limits; smaller ICP and covariance methods remain
+bounded to 100,000 points. Install the lidar extra.
+
+Scientific raster previews aggregate all finite native cells into at most
+32 × 32 blocks. They retain coordinates and count support, not a substitute
+for full-resolution output. Evidence is rechecked before visualization.
+
+## Live and independent acceptance
+
+Use scripts/research_ai_benchmark.py for planner-only intent tests and
+scripts/research_revision_benchmark.py for preview-only revision validation.
+The additional scripts/research_live_acceptance.py executes a strictly
+preregistered manifest against a running backend and the configured real
+provider. Use a dedicated project, approved actual region assets and
+externally established numeric reference tolerances. It fails on missing
+fixtures, source mismatch, unapproved tools or parameters, provider errors,
+incomplete runs, changed reports and failed bounds; it never silently
+substitutes a preset. The manifest declares name, project_id, question,
+context, cohort, reference_source, source_sha256 (role -> SHA-256), and
+expected_steps (ordered tool, complete normalized params, dependency indices
+and metrics as inclusive [minimum,maximum] bounds). Negative cases may
+declare expect_abstention instead of positive expectations. Distinct cohorts
+must not share source hashes. Real reference independence remains externally
+attested, not automatically proven by byte inequality.
+
+Run from the repo root (configured live service required):
+
+    python -m scripts.research_live_acceptance --manifest data/real-acceptance.json --output data/real-acceptance-results.json --execute-approved-manifest
+
+The harness does not fabricate real datasets, credentials, reference values
+or pass results. Synthetic fixture CI is separate from real-region qualification.

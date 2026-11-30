@@ -4,7 +4,7 @@ on:
     branches: [feature/ai-research-agent]
   pull_request:
     branches: [main, develop]
-    paths: ['intelligence/**','jobs/**','core/**','storage/**','tests/test_research_agent.py','web/src/ResearchAgentPanel.tsx','web/src/api.ts','web/src/App.tsx','web/e2e/research-agent.spec.ts','.github/workflows/research-agent.yml']
+    paths: ['intelligence/**','jobs/**','core/**','storage/**','tests/test_research_agent.py','web/src/ResearchAgentPanel.tsx','web/src/ResearchEvidenceView.tsx','web/src/api.ts','scripts/research_live_acceptance.py','analysis/lidar_tiles.py','web/src/App.tsx','web/e2e/research-agent.spec.ts','.github/workflows/research-agent.yml']
   workflow_dispatch:
 jobs:
   scientific-contracts:
