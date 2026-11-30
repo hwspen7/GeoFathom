@@ -11,12 +11,20 @@ OPERATIONS={"terrain_morphology","hydrology_conditioning","hydrology_flow","hydr
 MAX_CELLS=250_000
 
 
+class _Cancellation:
+    """Bridge the queue's raising callback to terrain's Event contract."""
+    def __init__(self,check):self.check=check
+    def is_set(self):
+        self.check()
+        return False
+
+
 def _condition(z,valid,dx,dy,method,check):
     from terrain.hydrology import condition_dem
     from terrain.scientific_kernels import breach_depressions
     if method=="none":return z,{}
-    if method=="fill":return condition_dem(z,valid,check)
-    if method=="breach":return breach_depressions(z,valid,dx,dy,cancel=check)
+    if method=="fill":return condition_dem(z,valid,_Cancellation(check))
+    if method=="breach":return breach_depressions(z,valid,dx,dy,cancel=_Cancellation(check))
     raise ValueError("Unknown conditioning method.")
 
 
@@ -54,14 +62,14 @@ def _flow(z,valid,dx,dy,method,exponent,check):
     from terrain.multiflow import mfd_accumulation
     from terrain.scientific_kernels import dinfinity_accumulation
     if method=="d8":
-        dst,_,acc=d8_flow(z,valid,dx,dy,check)
+        dst,_,acc=d8_flow(z,valid,dx,dy,_Cancellation(check))
         terminal=valid&(dst<0)
     elif method=="mfd":
-        dst,_=d8_directions(z,valid,dx,dy,check)
-        acc=mfd_accumulation(z,valid,dx,dy,exponent=exponent,cancel=check)
+        dst,_=d8_directions(z,valid,dx,dy,_Cancellation(check))
+        acc=mfd_accumulation(z,valid,dx,dy,exponent=exponent,cancel=_Cancellation(check))
         terminal=valid&(dst<0)
     elif method=="dinf":
-        acc,angles=dinfinity_accumulation(z,valid,dx,dy,cancel=check)
+        acc,angles=dinfinity_accumulation(z,valid,dx,dy,cancel=_Cancellation(check))
         terminal=valid&~np.isfinite(angles)
         dst=None
     else:raise ValueError("Unknown flow routing method.")
@@ -98,7 +106,7 @@ def execute(path,payload,check):
         from terrain.professional import d8_directions
         original,_=d8_directions(z,valid,dx,dy,check)
         working,meta=_condition(z,valid,dx,dy,options["conditioning"],check)
-        after,_=d8_directions(working,valid,dx,dy,check)
+        after,_=d8_directions(working,valid,dx,dy,_Cancellation(check))
         result.update(before_terminal_cells=int((valid&(original<0)).sum()),
                       after_terminal_cells=int((valid&(after<0)).sum()),
                       conditioning_metrics=meta)
@@ -125,13 +133,13 @@ def execute(path,payload,check):
             channels=int(channel.sum());order=0
             if channels:
                 fn=strahler_orders if options["order_scheme"]=="strahler" else shreve_magnitudes
-                order=int(np.nanmax(fn(dst,channel,check)))
+                order=int(np.nanmax(fn(dst,channel,_Cancellation(check))))
             # The dominant terminal is chosen deterministically from the
             # actual raster, not invented by the language model.
             terminals=np.flatnonzero(terminal.ravel())
             outlet=int(terminals[np.argmax(acc.ravel()[terminals])])
             from terrain.advanced import _watershed
-            basin=_watershed(working,valid,divmod(outlet,widths),affine,check)
+            basin=_watershed(working,valid,divmod(outlet,widths),affine,_Cancellation(check))
             basin_cells=int(basin.sum())
             if basin_cells!=int(acc.ravel()[outlet]):
                 raise ValueError("Reverse watershed traversal differs from D8 accumulation.")

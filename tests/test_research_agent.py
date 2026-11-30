@@ -1368,7 +1368,7 @@ def test_natural_research_real_dem_hydrology_and_geomorphology(client,tmp_path):
     context={"area":region(),"dem_id":raster(tmp_path,"natural-plane",dem),"dem_meters_confirmed":True}
     _,run=approve(client,pid,context,"hydrology_research")
     done=drive(client,pid,run["id"])
-    assert done["status"]=="completed",done["steps"]
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
     steps=done["steps"]
     morph=steps["morphology"]["metrics"]
     assert morph["mean_slope_deg"]==pytest.approx(45.)
@@ -1475,3 +1475,20 @@ def test_natural_dynamic_revision_preserves_grid_identity_and_parent(client,tmp_
     assert first["routing"]=="d8" and second["routing"]=="mfd"
     assert len(list_jobs(pid))==2
     assert get(client,endpoint+"/report")["report_sha256"]==original["report_sha256"]
+
+
+@pytest.mark.parametrize("operation",["d8","dinf","mfd","fill","breach"])
+def test_nature_cancellation_propagates_through_production_kernels(operation):
+    from intelligence.research_nature import _condition,_flow
+    z=np.arange(81,dtype=float).reshape(9,9)
+    valid=np.ones(z.shape,bool)
+    def check():raise RuntimeError("scientific lease lost")
+    with pytest.raises(RuntimeError,match="scientific lease lost"):
+        if operation in ("fill","breach"):
+            # Tiny grids may finish before internal periodic checkpoints.
+            # Force a pit for breach and a sufficiently large flood grid.
+            z=np.arange(10000,dtype=float).reshape(100,100)
+            valid=np.ones(z.shape,bool)
+            if operation=="breach":z[50,50]=-1.
+            _condition(z,valid,1.,1.,operation,check)
+        else:_flow(z,valid,1.,1.,operation,1.1,check)
