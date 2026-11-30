@@ -42,3 +42,14 @@ def test_quality_training_uses_native_iou_and_numeric_heads():
     h=fit(x,y,[str(i%8) for i in range(len(y))])
     q=quality_scores(h,x)
     assert q.shape==(len(x),) and q[y>=.75].mean()>q[y<.5].mean()
+
+def test_locked_policy_does_not_select_untrained_or_rejected_family():
+    from scripts.building_selection_study import training_indices,predict
+    rows=[{"region":"a","group":"g1","split":"train"}]*8+[{"region":"b","group":"g2","split":"train"}]*3+[{"region":"c","group":"g3","split":"validation"}]
+    ix=training_indices(rows,6)
+    assert sum(i>=8 for i in ix)==3 and len(set(ix))==6 and max(ix)<11
+    v=np.ones((40,40),bool);a=np.zeros(v.shape,bool);b=a.copy()
+    a[4:12,4:12]=1;b[20:28,20:28]=1
+    p=[make(a),make(b,family="hisup")]
+    out,_=predict(p,2,np.array([.8,.99]),v,{"mode":"sam3_raw","threshold":.3,"touching":False})
+    assert out.max()==1 and not out[b].any()
