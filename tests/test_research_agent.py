@@ -251,7 +251,7 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         async def complete_json(self,system,prompt):
             data=json.loads(prompt)
             assert "geometry" not in data["available"] and context["image_id"] not in prompt
-            assert "registered tools" in system and len(data["tools"])==31
+            assert "registered tools" in system and len(data["tools"])==33
             return proposed
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
     draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context})
@@ -1663,3 +1663,26 @@ def test_landscape_connectivity_nodata_and_trend_exact_oracles():
     assert result["ols_mean_per_day"]==pytest.approx(2.)
     assert result["sen_mean_per_day"]==pytest.approx(2.)
     assert result["increasing_pixels"]==7
+
+
+@pytest.mark.parametrize("rain,cn,depth",[(0.,100.,0.),(20.,50.,0.),(100.,100.,100.),(100.,80.,(100-12.7)**2/(100-12.7+63.5))])
+def test_hydrology_runoff_scenario_exact_depth(rain,cn,depth):
+    from intelligence.research_hazards import curve_number_depth
+    assert curve_number_depth(rain,cn)==pytest.approx(depth)
+
+
+def test_drainage_height_and_runoff_real_research(client,tmp_path):
+    pid=project(client);yy,xx=np.indices((64,64))
+    dem=(100.-yy).astype(np.float32)[None]
+    context={"area":region(),"dem_id":raster(tmp_path,"hydro-scenario",dem),"dem_meters_confirmed":True}
+    run=_revision_root(client,pid,context,[
+        {"id":"runoff","tool":"hydrology_runoff_scenario","params":{"rainfall_mm":100.,"curve_number":100.,"conditioning":"none"}},
+        {"id":"hand","tool":"hydrology_hand","params":{"stream_cells":56,"height_threshold_m":2.,"conditioning":"none"}}])
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    runoff=done["steps"]["runoff"]["metrics"];hand=done["steps"]["hand"]["metrics"]
+    assert runoff["generated_runoff_volume_m3"]==pytest.approx(313.6)
+    assert runoff["runoff_volume_residual_m3"]==0.
+    assert hand["supported_pixels"]==3136
+    assert hand["low_relative_height_pixels"]==56*3
+    assert hand["channel_cells"]==56

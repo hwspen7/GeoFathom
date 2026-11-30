@@ -207,7 +207,19 @@ class SeasonalBreakArgs(Strict):
     period: float=Field(default=365.25,gt=0,le=1e6)
     bic_threshold: float=Field(default=6.,ge=0,le=100)
 
+class RunoffScenarioArgs(Strict):
+    rainfall_mm: float=Field(ge=0,le=2000)
+    curve_number: float=Field(ge=1,le=100)
+    conditioning: Literal["none","fill","breach"]="fill"
+
+class HandArgs(Strict):
+    stream_cells: int=Field(default=100,ge=1,le=250000)
+    height_threshold_m: float=Field(default=2.,ge=0,le=1000)
+    conditioning: Literal["none","fill","breach"]="fill"
+
 TOOLS = {
+    "hydrology_runoff_scenario": (RunoffScenarioArgs,"Assumed uniform event rainfall and curve-number runoff generation and local terminal volume conservation. Not a forecast or hydraulic model."),
+    "hydrology_hand": (HandArgs,"D8 drainage-relative height and low-height screening on conditioned DEM; not predicted inundation."),
     "landscape_metrics": (LandscapeArgs,"Class composition, patch connectivity, density, largest patch, internal edge and Shannon diversity on native labels."),
     "landcover_transition": (Empty,"Exact categorical before/after transition matrix on aligned native class maps."),
     "landcover_agreement": (Empty,"Confusion matrix and kappa against operator-designated comparison map; not independently certified accuracy."),
@@ -243,6 +255,8 @@ TOOLS = {
 
 # Only verified, tool-specific numerical metrics can control a branch.
 GATE_METRICS={
+    "hydrology_runoff_scenario":{"runoff_depth_mm","generated_runoff_volume_m3","runoff_fraction","runoff_volume_residual_m3"},
+    "hydrology_hand":{"supported_pixels","low_relative_height_fraction","low_relative_height_area_m2"},
     "landscape_metrics":{"class_count","patch_count","largest_patch_fraction","shannon_diversity","patch_density_per_km2"},
     "landcover_transition":{"changed_fraction","changed_pixels"},
     "landcover_agreement":{"overall_accuracy","kappa"},
@@ -288,7 +302,8 @@ class Step(Strict):
                   "terrain_sensitivity","terrain_autocorrelation","network_topology","building_sensitivity",
                   "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
                   "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","optical_profile","optical_change",
-                  "landscape_metrics","landcover_transition","landcover_agreement","raster_spatial_stat","raster_association","raster_trend","raster_seasonal_break"]
+                  "landscape_metrics","landcover_transition","landcover_agreement","raster_spatial_stat","raster_association","raster_trend","raster_seasonal_break",
+                  "hydrology_runoff_scenario","hydrology_hand"]
     depends_on: list[str] = Field(default_factory=list, max_length=24)
     params: dict = Field(default_factory=dict)
     when: Condition | None = None
@@ -479,7 +494,7 @@ def freeze_context(project_id, supplied, plan):
         needed["image"] = supplied.image_id
     if used & {"terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation",
                "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
-               "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity"}:
+               "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand"}:
         if not supplied.dem_meters_confirmed:
             raise ValueError("Explicitly confirm DEM elevations in meters.")
         needed["dem"] = supplied.dem_id
@@ -660,6 +675,9 @@ def preset(name):
             {"id":"sensitivity","tool":"terrain_sensitivity"},
             {"id":"moran","tool":"terrain_autocorrelation","depends_on":["terrain"],
              "when":{"source_step":"terrain","metric":"valid_pixels","operator":"ge","threshold":3.}}]),
+        "drainage_screening": ("Drainage-relative terrain screening", [
+            {"id":"height","tool":"hydrology_hand"},
+            {"id":"routing","tool":"hydrology_sensitivity"}]),
         "landscape_research": ("Landscape composition and categorical change", [
             {"id":"patches4","tool":"landscape_metrics"},{"id":"patches8","tool":"landscape_metrics","params":{"connectivity":8}},
             {"id":"transition","tool":"landcover_transition"}]),

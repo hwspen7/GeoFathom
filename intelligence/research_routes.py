@@ -21,7 +21,7 @@ class PlanRequest(Strict):
     context: ResearchContext
     model_id: str | None = Field(default=None,max_length=63)
     parent_run_id: str | None = Field(default=None,max_length=36)
-    preset: Literal["site_assessment","building_inventory","change_detection","vector_review","terrain_research","hydrology_research","natural_uncertainty","optical_ecology","landscape_research","raster_spatial","raster_temporal","network_review","building_optimization","building_holdout"] | None = None
+    preset: Literal["site_assessment","building_inventory","change_detection","vector_review","terrain_research","hydrology_research","natural_uncertainty","optical_ecology","landscape_research","drainage_screening","raster_spatial","raster_temporal","network_review","building_optimization","building_holdout"] | None = None
 
 class ApproveRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)

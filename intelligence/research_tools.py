@@ -131,7 +131,7 @@ def execute_internal(kind, project_id, payload, check):
                 elif payload.get("operation") in ("terrain_sensitivity","terrain_autocorrelation"):
                     from .research_science import terrain_analysis
                     result=terrain_analysis(image_file(payload["image_id"]),payload,check)
-                elif payload.get("operation") in ("terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network","terrain_multiscale","terrain_uncertainty","hydrology_sensitivity"):
+                elif payload.get("operation") in ("terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network","terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand"):
                     from .research_nature import execute
                     result=execute(image_file(payload["image_id"]),payload,check)
                 else:
@@ -311,7 +311,27 @@ def verify_result(step, context, job):
         if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
             raise ValueError("Missing native spatial support identity.")
         if abs(metrics["valid_fraction"]-n/covered)>1e-12:raise ValueError("Native support arithmetic mismatch.")
-        if tool=="terrain_multiscale":
+        if tool=="hydrology_runoff_scenario":
+            from .research_hazards import curve_number_depth
+            rain=step.params["rainfall_mm"];depth=curve_number_depth(rain,step.params["curve_number"])
+            expected={"rainfall_volume_m3":rain/1000*cell*n,"runoff_depth_mm":depth,
+                      "generated_runoff_volume_m3":depth/1000*cell*n,"terminal_runoff_volume_m3":depth/1000*cell*n,
+                      "runoff_fraction":depth/rain if rain else 0.}
+            for key,value in expected.items():
+                metrics[key]=number(key,0)
+                if abs(metrics[key]-value)>max(1e-8,abs(value)*1e-9):raise ValueError("Runoff volume arithmetic mismatch.")
+            metrics["runoff_volume_residual_m3"]=number("runoff_volume_residual_m3",0,max(1e-8,expected["generated_runoff_volume_m3"]*1e-9))
+            metrics["terminal_cells"]=number("terminal_cells",1,n)
+        elif tool=="hydrology_hand":
+            supported=number("supported_pixels",1,n);unknown=number("unsupported_pixels",0,n)
+            low=number("low_relative_height_pixels",0,supported);channels=number("channel_cells",1,supported)
+            area=number("low_relative_height_area_m2",0);fraction=number("low_relative_height_fraction",0,1)
+            if any(type(x) is not int for x in (supported,unknown,low,channels)) or supported+unknown!=n or low<channels or abs(area-low*cell)>max(1e-8,area*1e-12) or abs(fraction-low/supported)>1e-12:
+                raise ValueError("Drainage height support or area arithmetic mismatch.")
+            metrics.update(supported_pixels=supported,unsupported_pixels=unknown,channel_cells=channels,
+                           low_relative_height_pixels=low,low_relative_height_area_m2=area,low_relative_height_fraction=fraction,
+                           height_mean_m=number("height_mean_m",0),height_p95_m=number("height_p95_m",0))
+        elif tool=="terrain_multiscale":
             common=number("common_pixels",1,n)
             rows=result["scales"]
             if [row["radius"] for row in rows]!=step.params["radii"]:raise ValueError("Terrain scale sequence differs.")
