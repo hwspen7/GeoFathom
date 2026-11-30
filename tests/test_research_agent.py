@@ -2546,3 +2546,50 @@ def test_adaptive_campaign_real_savi_rejects_drift_and_concurrent_approval(clien
         expected=float(np.mean((1+soil)*(n-r)/(n+r+soil)>=opts["threshold"]))
         assert run["steps"][step["id"]]["metrics"]["selected_fraction"]==pytest.approx(expected)
     assert get(client,root(pid)+"/runs/"+root_id+"/report")==root_report
+
+
+def test_research_native_optical_stack_api_and_ndvi(client,tmp_path):
+    from imagery.store import image_file,list_images
+    from imagery.harmonize import digest
+    from imagery.research_optical_stack import _quality
+    from imagery.remote_kernels import quality_mask
+    for scheme,maximum in (("binary",1),("sentinel_clear",11),("landsat_clear",65535)):
+        values=np.r_[np.arange(maximum+1,dtype=float),np.nan]
+        np.testing.assert_array_equal(_quality(values,scheme),quality_mask(values,scheme)==1)
+    pid=project(client)
+    ids=[raster(tmp_path,"stack-red",np.full((1,64,64),.2,np.float32)),
+         raster(tmp_path,"stack-nir",np.full((1,64,64),.6,np.float32))]
+    qa=np.ones((1,64,64),np.uint8);qa[:,12:20,12:20]=0
+    ids.append(raster(tmp_path,"stack-qa",qa))
+    refs=[{"image_id":uid,"sha256":digest(image_file(uid)),"band":1} for uid in ids]
+    body={"bands":{"red":refs[0],"nir":refs[1]},"quality":refs[2],"quality_scheme":"binary",
+          "acquisition_date":"2025-06-23","minimum_valid_fraction":.9,
+          "confirm_reflectance":True,"confirm_same_acquisition":True}
+    endpoint=root(pid)+"/data/optical-stack";before=list_images()["count"]
+    assert client.post(endpoint,json=body).status_code==403
+    post(client,endpoint,{**body,"confirm_same_acquisition":False},422)
+    post(client,endpoint,{**body,"quality":{**refs[2],"sha256":"0"*64}},422)
+    post(client,endpoint,{**body,"quality":refs[0]},422)
+    assert list_images()["count"]==before
+    result=post(client,endpoint,body,201);receipt=result["stack"];asset=result["asset"]
+    assert result["research_approval"] is False and receipt["research_approval"] is False
+    assert receipt["valid_pixels"]==4096-64 and asset["sha256"]==receipt["output_sha256"]
+    assert json.loads(asset["provenance"])==receipt
+    assert all(digest(image_file(ref["image_id"]))==ref["sha256"] for ref in refs)
+    assert get(client,root(pid)+"/runs")=={"runs":[]}
+    context={"area":region(),"image_id":asset["id"],
+             "optical_config":{"bands":receipt["band_roles"],"reflectance_confirmed":True,
+                               "qa_band":receipt["qa_band"],"qa_scheme":"binary"}}
+    question="Verify native calibrated vegetation index."
+    prepared=post(client,root(pid)+"/design/assess",{"question":question,"context":context,"prepare":True,
+                  "plan":{"title":"Native optical NDVI","steps":[{"id":"ndvi","tool":"optical_profile",
+                                                                 "params":{"index":"ndvi","threshold":.3}}]}})
+    assert prepared["assessment"]["status"]=="ready_for_review",prepared
+    proposal=prepared["proposal"]
+    run=post(client,root(pid)+"/runs",{"question":question,"context":context,
+             "plan":proposal["plan"],"plan_sha256":proposal["plan_sha256"]},201)
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",done["steps"]
+    metrics=done["steps"]["ndvi"]["metrics"]
+    assert metrics["index_mean"]==pytest.approx(.5)
+    assert metrics["valid_pixels"]==3136-64 and metrics["selected_fraction"]==1.
