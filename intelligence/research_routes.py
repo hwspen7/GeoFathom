@@ -252,6 +252,64 @@ def tools(project_id:str,request:Request,token:str|None=Header(default=None,alia
     except (StorageError,ValueError) as error:
         raise _fail(error) from error
 
+class DesignAssessmentRequest(Strict):
+    question: str = Field(min_length=2,max_length=2000)
+    context: ResearchContext
+    plan: Plan
+
+
+@router.post("/design")
+async def design_research(project_id:str,body:CopilotRequest,request:Request,
+                          token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    """Design the requested research independently of current data availability."""
+    _operator(request,token)
+    from starlette.concurrency import run_in_threadpool
+    from storage.database import get_project
+    from .research_design import Design,preview
+    try:
+        await run_in_threadpool(get_project,project_id)
+        provider=_provider(body.model_id)
+        data={"question":body.question,"tools":catalog(),
+              "tool_input_requirements":intelligence.input_requirements({}),
+              "schema":Design.model_json_schema()}
+        system=("Design a bounded geospatial experiment answering the question using only registered tools. "
+                "Return schema-valid JSON. Choose designed, clarification or unsupported. "
+                "Do not assume any inputs are available; the server derives missing requirements after planning. "
+                "Do not substitute unrelated tasks for the requested goal or claim outcomes, causal effects or accuracy. "
+                "Declare real dependencies, conditional metrics and preregistered criteria when applicable. "
+                "The design is a preview, not execution approval; locked holdout is not permitted. "
+                "If one shared image or raster configuration cannot serve all required physical roles, "
+                "ask for clarification or abstain instead of inventing additional inputs.")
+        prompt=json.dumps(data,ensure_ascii=False)
+        for attempt in range(2):
+            raw=await provider.complete_json(system,prompt)
+            try:
+                proposal=Design.model_validate(raw)
+                break
+            except ValueError as error:
+                if attempt:raise ValueError("Research design remains invalid after one repair.") from error
+                prompt=json.dumps({"original_request":data,
+                    "instruction":"Return a valid complete design, clarification, or unsupported response."},ensure_ascii=False)
+        result=await run_in_threadpool(preview,proposal,body.context,project_id,body.question)
+        return {**result,"planner":{"mode":"data_independent_design","provider":provider.settings.llm_provider,
+                      "model":provider.settings.llm_model,"schema_repaired":bool(attempt)}}
+    except httpx.HTTPError as error:raise HTTPException(status_code=502,detail="Research model provider unavailable.") from error
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
+@router.post("/design/assess")
+def assess_design(project_id:str,body:DesignAssessmentRequest,request:Request,
+                  token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    """Recheck the same design against new inputs without a language model."""
+    _operator(request,token)
+    from storage.database import get_project
+    from .research_design import Design,preview
+    try:
+        get_project(project_id)
+        return preview(Design(status="designed",plan=body.plan),body.context,project_id,body.question)
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
 @router.post("/plan")
 async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
     _operator(request,token)
