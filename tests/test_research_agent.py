@@ -2444,3 +2444,47 @@ def test_factorial_real_raster_workflow(client,tmp_path,monkeypatch,family):
     assert c["main_effects"][b]==pytest.approx(((v01-v00)+(v11-v10))/2)
     assert c["interaction_difference_of_differences"]==pytest.approx(v11-v10-v01+v00)
     assert canonical_hash({k:v for k,v in assessment.items() if k!="assessment_sha256"})==assessment["assessment_sha256"]
+
+
+def test_adaptive_campaign_real_dem_reuses_jobs_and_stops(client,tmp_path,monkeypatch):
+    def forbidden(*_):raise AssertionError("Adaptive campaign must not call the LLM")
+    monkeypatch.setattr("intelligence.research_routes.get_provider",forbidden)
+    pid=project(client);yy,xx=np.indices((64,64))
+    context={"area":region(),"dem_id":raster(tmp_path,"campaign-dem",(100.-yy).astype(np.float32)[None]),
+             "dem_meters_confirmed":True}
+    question="Explore nonlinear rainfall and curve number response."
+    prepared=post(client,root(pid)+"/experiments/factorial/prepare",
+                  {"family":"runoff_factorial","question":question,"context":context,"max_jobs":4})
+    proposal=prepared["proposal"]
+    run=post(client,root(pid)+"/runs",{"question":question,"context":context,
+             "plan":proposal["plan"],"plan_sha256":proposal["plan_sha256"]},201)
+    run=drive(client,pid,run["id"]);assert run["status"]=="completed",run["steps"]
+    root_id=run["id"]
+    root_report=get(client,root(pid)+"/runs/"+root_id+"/report")
+    seen={s["job_id"] for s in run["steps"].values()}
+    for round_no in range(3):
+        endpoint=root(pid)+"/runs/"+run["id"]+"/campaign"
+        assert client.get(endpoint).status_code==403
+        before=get(client,root(pid)+"/runs")
+        result=get(client,endpoint)
+        assert result==get(client,endpoint) and get(client,root(pid)+"/runs")==before
+        assert result["total_planned_jobs"]==len(seen)<=10
+        if result["status"]!="next_round":
+            assert result["status"] in ("sampled_tolerance_met","budget_exhausted"),result
+            assert not result["next_steps"] and result["proposal"] is None
+            break
+        assert len(result["next_steps"])==(2 if round_no==0 else 4)
+        post(client,endpoint+"/approve",{"plan_sha256":"0"*64},422)
+        digest=result["proposal"]["plan_sha256"]
+        child=post(client,endpoint+"/approve",{"plan_sha256":digest},201)
+        assert get(client,endpoint)["status"]=="already_extended"
+        post(client,endpoint+"/approve",{"plan_sha256":digest},422)
+        assert all(child["steps"][sid]["job_id"]==node["job_id"] for sid,node in run["steps"].items())
+        jobs={s["job_id"] for s in child["steps"].values()}
+        assert len(jobs-seen)==len(result["next_steps"])
+        seen=jobs
+        run=drive(client,pid,child["id"]);assert run["status"]=="completed",run["steps"]
+    else:pytest.fail("Campaign did not stop within the fixed round budget")
+    assert get(client,root(pid)+"/runs/"+root_id+"/report")==root_report
+    assert len(seen) in (6,10)
+    assert result["remaining_jobs"]==10-len(seen)
