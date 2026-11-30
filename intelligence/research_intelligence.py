@@ -74,6 +74,7 @@ def input_requirements(available):
       "building_extraction":["image","building_models"],"building_terrain":["dem","image","building_models"],
       "building_statistics":["image","building_models"],"building_sensitivity":["image","building_models"],
       "building_reference_validation":["image","building_models","reference_layer"],
+      "lidar_registration":["cloud","reference_cloud"],"lidar_covariance_change":["cloud","reference_cloud"],"lidar_stream_radius":["cloud"],
       "lidar_quality":["cloud"],"lidar_geometry":["cloud"],"lidar_canopy":["cloud","reference_cloud"],"lidar_surface_change":["cloud","reference_cloud"],
       "sar_coherence":["image","raster_multiband"],"hyperspectral_absorption":["image","raster_multiband"],"sensor_fusion":["image","raster_multiband"],"raster_kriging":["image","raster_multiband"],"spatial_error_model":["image","raster_multiband"],"raster_local_hotspots":["image","raster_continuous"],"raster_forecast":["image","raster_timeseries"],"raster_temporal_inference":["image","raster_timeseries"],
       "landscape_metrics":["image","raster_categorical"],"landcover_transition":["image","after_image","raster_categorical"],

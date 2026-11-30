@@ -293,7 +293,34 @@ class DiffusiveWaveArgs(Strict):
     wet_threshold_m: float=Field(default=.05,gt=0,le=10)
     refinement_tolerance_m: float=Field(default=.01,gt=0,le=1)
 
+class CloudRegistrationArgs(Strict):
+    max_distance_m: float=Field(default=2.,gt=0,le=1000)
+    trim_fraction: float=Field(default=.8,ge=.5,le=1)
+    max_iterations: int=Field(default=60,ge=1,le=100)
+    tolerance_m: float=Field(default=1e-5,ge=1e-9,le=1)
+
+class CloudCovarianceArgs(Strict):
+    cell_size_m: float=Field(default=2.,ge=.1,le=1000)
+    neighbors: int=Field(default=16,ge=3,le=64)
+    radius_m: float=Field(default=2.,ge=.001,le=1000)
+    half_depth_m: float=Field(default=3.,ge=.001,le=1000)
+    horizontal_sigma_m: float=Field(ge=0,le=1000)
+    vertical_sigma_m: float=Field(ge=0,le=1000)
+    registration_sigma_m: float=Field(ge=0,le=1000)
+    minimum_neighbors: int=Field(default=5,ge=3,le=1000)
+
+class CloudStreamArgs(Strict):
+    tile_width_m: float=Field(default=10.,ge=.001,le=1000)
+    radius_m: float=Field(default=2.,ge=.001,le=1000)
+    @model_validator(mode="after")
+    def check_radius(self):
+        if self.radius_m>self.tile_width_m:raise ValueError("Radius must not exceed tile width.")
+        return self
+
 TOOLS = {
+    "lidar_registration": (CloudRegistrationArgs,"Trimmed rigid ICP with initial approximate alignment; diagnostic residuals, not control-point accuracy."),
+    "lidar_covariance_change": (CloudCovarianceArgs,"Anisotropic normal-change covariance and BY adjustment on supported cores; explicit instrument and registration uncertainty."),
+    "lidar_stream_radius": (CloudStreamArgs,"Disk-backed LAS/LAZ native AOI exact radius neighborhoods with complete tile halos; up to 10 million points."),
     "hydrology_diffusive_wave": (DiffusiveWaveArgs,"Closed-domain 2-D Manning diffusive-wave runoff screening, conservative flux and coarse/fine numerical sensitivity; not operational inundation forecasting."),
     "distributed_runoff": (Empty,"Native ordered rainfall-depth mm and curve-number bands; cellwise NRCS effective runoff volume. No routing."),
     "sar_coherence": (CoherenceArgs,"Sample complex SAR coherence; ordered bands master real, master imaginary, slave real, slave imaginary, operator-confirmed co-registration."),
@@ -347,6 +374,9 @@ TOOLS = {
 
 # Only verified, tool-specific numerical metrics can control a branch.
 GATE_METRICS={
+    "lidar_registration":{"inlier_fraction","before_rmse_m","after_rmse_m","inlier_rmse_m"},
+    "lidar_covariance_change":{"tested_cores","fdr_significant_cores"},
+    "lidar_stream_radius":{"input_points","occupied_tiles","mean_neighbors","directed_neighbor_pairs"},
     "hydrology_diffusive_wave":{"generated_volume_m3","stored_volume_m3","mass_residual_m3","maximum_final_depth_m","wet_area_m2","refinement_mean_absolute_depth_m","refinement_target_met"},
     "distributed_runoff":{"rainfall_volume_m3","runoff_volume_m3","runoff_fraction","runoff_mean_mm"},
     "sar_coherence":{"coherence_mean","coherence_output_pixels"},
@@ -411,7 +441,7 @@ class Step(Strict):
                   "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
                   "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","optical_profile","optical_change",
                   "landscape_metrics","landcover_transition","landcover_agreement","raster_spatial_stat","raster_association","raster_trend","raster_seasonal_break",
-                  "hydrology_runoff_scenario","hydrology_hand","lidar_quality","lidar_geometry","lidar_canopy","lidar_surface_change","terrain_optical_association","landcover_classification","sar_coherence","hyperspectral_absorption","sensor_fusion","raster_kriging","spatial_error_model","raster_local_hotspots","raster_forecast","raster_temporal_inference","hydrology_diffusive_wave","distributed_runoff"]
+                  "hydrology_runoff_scenario","hydrology_hand","lidar_quality","lidar_geometry","lidar_canopy","lidar_surface_change","terrain_optical_association","landcover_classification","sar_coherence","hyperspectral_absorption","sensor_fusion","raster_kriging","spatial_error_model","raster_local_hotspots","raster_forecast","raster_temporal_inference","hydrology_diffusive_wave","distributed_runoff","lidar_registration","lidar_covariance_change","lidar_stream_radius"]
     depends_on: list[str] = Field(default_factory=list, max_length=24)
     params: dict = Field(default_factory=dict)
     when: Condition | None = None
@@ -680,13 +710,13 @@ def freeze_context(project_id, supplied, plan):
                 if max(cfg.bands)>assets[role]["bands"] or not assets[role]["covers_aoi"]:
                     raise ValueError("Native raster science requires full AOI coverage and approved available bands.")
     cloud_assets={}
-    from .research_cloud import TOOLS as CLOUD_TOOLS,PAIRED as CLOUD_PAIRED,load as load_cloud
+    from .research_cloud import TOOLS as CLOUD_TOOLS,PAIRED as CLOUD_PAIRED,approved_asset
     if used & CLOUD_TOOLS:
         if not supplied.cloud_id:raise ValueError("Choose a project point cloud.")
-        cloud_assets["cloud"]=load_cloud(project_id,supplied.cloud_id)[0]
+        cloud_assets["cloud"]=approved_asset(project_id,supplied.cloud_id,streaming=not bool((used&CLOUD_TOOLS)-{"lidar_stream_radius"}))
         if used & CLOUD_PAIRED:
             if not supplied.reference_cloud_id:raise ValueError("Choose a separate reference point cloud.")
-            cloud_assets["reference_cloud"]=load_cloud(project_id,supplied.reference_cloud_id)[0]
+            cloud_assets["reference_cloud"]=approved_asset(project_id,supplied.reference_cloud_id)
             a,b=cloud_assets["cloud"],cloud_assets["reference_cloud"]
             if a["epsg"]!=b["epsg"] or a["datum"]!=b["datum"]:
                 raise ValueError("Point clouds require the same declared metric CRS and vertical datum.")

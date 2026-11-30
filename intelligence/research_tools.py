@@ -289,6 +289,30 @@ def verify_result(step, context, job):
             metrics.update(unique_points=number("unique_points",1,n),minimum_z_m=low,maximum_z_m=high,median_z_m=number("median_z_m",low,high))
         elif tool=="lidar_geometry":
             metrics.update(valid_neighborhoods=number("valid_neighborhoods",1,n),mean_roughness_m=number("mean_roughness_m",0),mean_planarity=number("mean_planarity",0,1))
+        elif tool=="lidar_stream_radius":
+            tiles=number("occupied_tiles",1,min(n,100000));pairs=number("directed_neighbor_pairs",0,n*(n-1))
+            mean=number("mean_neighbors",0,n-1)
+            if type(tiles) is not int or type(pairs) is not int or pairs%2 or abs(mean-pairs/n)>1e-9:raise ValueError("Invalid symmetric neighborhood accounting.")
+            metrics.update(occupied_tiles=tiles,directed_neighbor_pairs=pairs,mean_neighbors=mean,halo_point_visits=number("halo_point_visits",n,50_000_000))
+        elif tool=="lidar_registration":
+            import numpy as np
+            rot=np.asarray(result["rotation_matrix"],float);shift=np.asarray(result["translation_m"],float)
+            if rot.shape!=(3,3) or shift.shape!=(3,) or not np.isfinite(rot).all() or not np.isfinite(shift).all() or not np.allclose(rot.T@rot,np.eye(3),atol=1e-8) or abs(np.linalg.det(rot)-1)>1e-8:
+                raise ValueError("Registration is not a proper rigid transform.")
+            count=number("inlier_points",1,n);fraction=number("inlier_fraction",0,1)
+            if abs(fraction-count/n)>1e-12:raise ValueError("Registration inlier arithmetic mismatch.")
+            if type(result["converged"]) is not bool:raise ValueError("Invalid convergence flag.")
+            metrics.update(inlier_points=count,inlier_fraction=fraction,inlier_rmse_m=number("inlier_rmse_m",0,step.params["max_distance_m"]+1e-8),
+                           before_rmse_m=number("before_rmse_m",0),after_rmse_m=number("after_rmse_m",0),
+                           iterations=number("iterations",1,step.params["max_iterations"]),converged=int(result["converged"]))
+            if not result["converged"]:warnings.append("ICP iteration tolerance was not reached.")
+        elif tool=="lidar_covariance_change":
+            cores=number("core_count",1,metrics["reference_points"]);tested=number("tested_cores",1,cores)
+            unknown=number("unsupported_cores",0,cores);significant=number("fdr_significant_cores",0,tested)
+            if tested+unknown!=cores:raise ValueError("Covariance core partition mismatch.")
+            for k in ("horizontal_sigma_m","vertical_sigma_m","registration_sigma_m"):
+                if number(k,0)!=step.params[k]:raise ValueError("Covariance uncertainty differs from approval.")
+            metrics.update(core_count=cores,tested_cores=tested,unsupported_cores=unknown,fdr_significant_cores=significant)
         elif tool=="lidar_canopy":
             valid=number("supported_returns",1,n);unknown=number("unsupported_returns",0,n)
             if valid+unknown!=n:raise ValueError("Canopy return support mismatch.")

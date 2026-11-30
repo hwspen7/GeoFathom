@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial import cKDTree
 
-def tiled_radius_summary(chunks,tile,radius,*,point_limit=10_000_000):
+def tiled_radius_summary(chunks,tile,radius,*,point_limit=10_000_000,check=lambda:None):
     if not .001<=radius<=tile<=1e6:
         raise ValueError("Tile width must be at least the positive neighborhood radius.")
     with tempfile.TemporaryDirectory(prefix="geofathom-lidar-halo-") as tmp:
@@ -14,6 +14,7 @@ def tiled_radius_summary(chunks,tile,radius,*,point_limit=10_000_000):
             db.execute("CREATE TABLE points (i INTEGER,j INTEGER,k INTEGER,x REAL,y REAL,z REAL)")
             total=0
             for p in chunks:
+                check()
                 if not len(p):continue
                 if p.ndim!=2 or p.shape[1]!=3 or not np.isfinite(p).all() or np.max(np.abs(p))>1e9:
                     raise ValueError("Invalid point chunk.")
@@ -29,6 +30,7 @@ def tiled_radius_summary(chunks,tile,radius,*,point_limit=10_000_000):
             if len(tiles)>100000:raise ValueError("Tile output exceeds 100,000; increase tile width.")
             rows=[];halo_work=0
             for i,j,k,number in tiles:
+                check()
                 # Because radius <= tile width, all possible neighbors lie in
                 # these 27 tiles. Include exact same-tile points and duplicates.
                 where="i BETWEEN ? AND ? AND j BETWEEN ? AND ? AND k BETWEEN ? AND ?"

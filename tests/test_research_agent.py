@@ -251,7 +251,7 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         async def complete_json(self,system,prompt):
             data=json.loads(prompt)
             assert "geometry" not in data["available"] and context["image_id"] not in prompt
-            assert "registered tools" in system and len(data["tools"])==49
+            assert "registered tools" in system and len(data["tools"])==52
             return proposed
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
     draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context})
@@ -1830,3 +1830,42 @@ def test_diffusive_wave_closed_domain_mass_and_flat_oracle(client,tmp_path):
     assert result["maximum_final_depth_m"]>.1
     assert result["mass_residual_m3"]<1e-8
     assert distributed_depth(np.array([0.,100.,100.]),np.array([100.,100.,50.])).tolist()[:2]==[0.,100.]
+
+
+def test_research_lidar_streaming_las_uses_native_aoi_and_exact_pairs(client,tmp_path):
+    import laspy,io
+    from pyproj import CRS
+    pid=project(client)
+    header=laspy.LasHeader(point_format=3,version="1.2")
+    header.scales=[.01,.01,.01];header.offsets=[500000.,4500000.,0.]
+    header.add_crs(CRS.from_epsg(32617))
+    las=laspy.LasData(header)
+    las.x=np.array([500010.,500011.,500012.,500040.,500080.])
+    las.y=np.full(5,4499990.);las.z=np.zeros(5)
+    raw=io.BytesIO();las.write(raw);raw.seek(0)
+    response=client.post(root(pid)+"/clouds?epsg=32617&vertical_datum=NAVD88",
+                         files={"cloud":("points.las",raw.read(),"application/octet-stream")},headers=TOKEN)
+    assert response.status_code==201,response.text
+    ctx={"area":region(),"cloud_id":response.json()["id"]}
+    run=_revision_root(client,pid,ctx,[{"id":"stream","tool":"lidar_stream_radius","params":{"tile_width_m":2.,"radius_m":1.1}}])
+    done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    m=done["steps"]["stream"]["metrics"]
+    assert m["source_points"]==5 and m["input_points"]==4
+    assert m["directed_neighbor_pairs"]==4 and m["mean_neighbors"]==1.
+
+
+def test_research_lidar_registration_exact_translation(client,tmp_path):
+    pid=project(client)
+    rng=np.random.default_rng(117)
+    points=rng.uniform(8,20,(48,3));points[:,0]+=500000.;points[:,1]=4500000.-points[:,1]
+    def put(pts):
+        raw="x,y,z\n"+"".join(",".join(str(v) for v in row)+"\n" for row in pts)
+        response=client.post(root(pid)+"/clouds?epsg=32617&vertical_datum=NAVD88",
+                             files={"cloud":("cloud.csv",raw.encode(),"text/csv")},headers=TOKEN)
+        assert response.status_code==201,response.text
+        return response.json()["id"]
+    context={"area":region(),"cloud_id":put(points+np.array([.01,-.02,.03])),"reference_cloud_id":put(points)}
+    run=_revision_root(client,pid,context,[{"id":"register","tool":"lidar_registration"}])
+    done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    m=done["steps"]["register"]["metrics"]
+    assert m["after_rmse_m"]<1e-6 and m["inlier_fraction"]==1.

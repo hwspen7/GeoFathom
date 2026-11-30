@@ -77,8 +77,8 @@ def research_cloud_upload(project_id:str,request:Request,cloud:UploadFile=File(.
                           epsg:int=Query(ge=1,le=999999),vertical_datum:str=Query(min_length=1,max_length=160),
                           token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
     _operator(request,token)
-    from .research_cloud import upload,MAX_BYTES
-    try:return upload(project_id,cloud.file.read(MAX_BYTES+1),cloud.filename or "",epsg,vertical_datum)
+    from .research_cloud import upload_stream
+    try:return upload_stream(project_id,cloud.file,cloud.filename or "",epsg,vertical_datum)
     except (StorageError,ValueError,OSError) as error:raise _fail(error) from error
 
 @router.get("/tools")
