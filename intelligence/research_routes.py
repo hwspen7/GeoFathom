@@ -298,6 +298,30 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
 
 
+class ExperimentRequest(Strict):
+    family: Literal["routing","connectivity","vegetation_threshold","spatial_neighborhood"]
+    question: str = Field(min_length=2,max_length=2000)
+    context: ResearchContext
+
+
+@router.post("/experiments/prepare")
+def prepare_experiment(project_id:str,body:ExperimentRequest,request:Request,
+                       token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    """Prepare a fixed controlled experiment without consulting a model or running jobs."""
+    _operator(request,token)
+    from storage.database import get_project
+    from .research_design import Design,preview
+    from .research_experiments import specification,recognize
+    try:
+        get_project(project_id)
+        candidate=Plan.model_validate(specification(body.family))
+        if recognize(candidate.model_dump(mode="json"))!=body.family:
+            raise ValueError("Experiment protocol differs from registered tool defaults.")
+        return preview(Design(status="designed",plan=candidate),body.context,
+                       project_id,body.question,prepare=True)
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
 @router.post("/design/assess")
 def assess_design(project_id:str,body:DesignAssessmentRequest,request:Request,
                   token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
