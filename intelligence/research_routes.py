@@ -210,7 +210,7 @@ def assemble_data(project_id:str,body:AssemblyRequest,request:Request,
         get_project(project_id)
         if body.confirm_same_acquisition_and_calibration is not True:raise ValueError("Explicit same-acquisition and calibration attestation required.")
         expected={body.template_id:body.template_sha256}
-        known_items=set()
+        known_items=set();catalog_calibration={}
         for role,binding in [*body.bindings.items(),("scl" if body.qa.scheme=="sentinel_clear" else "binary_qa",body.qa)]:
             if binding.image_id in expected and expected[binding.image_id]!=binding.sha256:
                 raise ValueError("Conflicting source hash approvals.")
@@ -222,6 +222,8 @@ def assemble_data(project_id:str,body:AssemblyRequest,request:Request,
                 if metadata.get("role")!=role or binding.band!=1 or metadata.get("source_sha256")!=binding.sha256:
                     raise ValueError("Selected catalog band or approved byte identity differs from acquisition receipt.")
                 known_items.add(metadata["item"])
+                if role in body.bindings and metadata.get("catalog_calibration") is not None:
+                    catalog_calibration[role]=metadata["catalog_calibration"]
         if len(known_items)>1:raise ValueError("Catalog inputs are from different acquisitions.")
         paths={uid:image_file(uid) for uid in expected}
         total=0
@@ -242,6 +244,12 @@ def assemble_data(project_id:str,body:AssemblyRequest,request:Request,
             with rasterio.open(snapshots[body.template_id]) as ds:grid_scale_error_percent(ds)
             def spec(binding):
                 return {**binding.model_dump(mode="json"),"path":snapshots[binding.image_id]}
+            for role,calibration in catalog_calibration.items():
+                b=body.bindings[role]
+                with rasterio.open(snapshots[b.image_id]) as src:
+                    actual=(b.scale,b.offset) if b.encoding=="explicit" else (src.scales[b.band-1],src.offsets[b.band-1])
+                if actual!=(calibration["scale"],calibration["offset"]):
+                    raise ValueError("Selected calibration differs from catalog metadata: "+role)
             target=base/"assembly.tif"
             receipt=assemble(snapshots[body.template_id],{r:spec(b) for r,b in body.bindings.items()},
                              spec(body.qa),target,bbox=body.bbox,minimum_valid_fraction=body.minimum_valid_fraction)
