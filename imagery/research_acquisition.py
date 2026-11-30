@@ -54,7 +54,7 @@ def manifest(item,role,document):
     url=urlsplit(href)
     # Exact HTTPS origin, no credentials, queries, escapes, redirects or path traversal.
     pattern=r"/sentinel-s2-l2a-cogs/[0-9]{1,2}/[A-Z]/[A-Z]{2}/[0-9]{4}/[0-9]{1,2}/"+re.escape(item)+"/"+band+r"\.tif"
-    if url.scheme!="https" or url.netloc not in HOSTS or url.query or url.fragment or not re.fullmatch(pattern,url.path):
+    if url.geturl()!=href or url.scheme!="https" or url.netloc not in HOSTS or url.query or url.fragment or not re.fullmatch(pattern,url.path):
         raise ValueError("Asset is outside the approved Sentinel COG origin or item path.")
     calibration=None
     rb=asset.get("raster:bands")
@@ -80,7 +80,7 @@ def _stream(client,url,limit,sink):
         if size is not None and (not size.isascii() or not size.isdecimal() or len(size)>12 or not 0<int(size)<=limit):
             raise ValueError("Public response exceeds byte budget.")
         count=0;h=sha256()
-        for block in response.iter_raw(chunk_size=256*1024):
+        for block in response.iter_raw():
             count+=len(block)
             if count>limit or time.monotonic()>deadline:
                 raise ValueError("Public response exceeds transfer budget.")
@@ -120,6 +120,9 @@ def download(client,approved,output):
                     not all(math.isfinite(x) for x in ds.transform) or ds.transform.b!=0 or ds.transform.d!=0 or
                     ds.transform.a<=0 or ds.transform.e>=0 or ds.transform.is_identity):
                     raise ValueError("Downloaded asset is not a supported native Sentinel raster.")
+                resolution=10 if current["role"] in ("blue","green","red","nir") else 20
+                if not math.isclose(ds.transform.a,resolution,rel_tol=0,abs_tol=1e-6) or not math.isclose(-ds.transform.e,resolution,rel_tol=0,abs_tol=1e-6):
+                    raise ValueError("Downloaded band does not have the registered native resolution.")
                 grid={"crs":str(ds.crs),"shape":[ds.height,ds.width],"affine":list(ds.transform),
                       "dtype":ds.dtypes[0],"scale":ds.scales[0],"offset":ds.offsets[0]}
         return {**current,"source_sha256":digest,"bytes":count,"native_grid":grid,"research_approval":False}
