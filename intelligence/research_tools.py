@@ -419,7 +419,12 @@ def reference_comparison(project,payload,source,check):
     hit={j:score for j,score in pairs}
     observations=[{"reference_sha256":identity,"area_m2":_area(g),"matched_iou":hit.get(j)}
                   for j,(identity,g) in enumerate(cohort)]
+    from .research_spatial_statistics import memberships,PROTOCOL,SCALES
+    for row,blocks in zip(observations,memberships(aoi,references)):
+        row["block_ids"]=blocks
     comparison_evidence={"cohort_sha256":canonical_hash([r["reference_sha256"] for r in observations]),
+                         "spatial_blocks":{"protocol":PROTOCOL,"scales_m":list(SCALES),
+                             "membership_sha256":canonical_hash([[r["reference_sha256"],r["block_ids"]] for r in observations])},
                          "observations":observations,"support":source.get("evaluation_support"),
                          "source_sha256":source.get("provenance",{}).get("source_sha256"),
                          "iou_threshold":payload["iou_threshold"]}

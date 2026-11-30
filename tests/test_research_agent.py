@@ -295,6 +295,10 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
     cohorts=[s["comparison_evidence"] for s in report["sections"] if s["tool"]=="building_reference_validation"]
     assert len(cohorts)==2 and cohorts[0]==cohorts[1]
     assert len(cohorts[0]["observations"])==2
+    spatial=comparison["spatial_block_recall"]
+    assert spatial["scales_m"]==[250,500,1000]
+    assert len(spatial["comparisons"])==3
+    assert all(r["status"]=="inconclusive" and "p_block_exact" not in r for r in spatial["comparisons"])
     variant=next(s for s in report["sections"] if s["step"]=="variant")
     assert variant["evidence"]["parameters"]["model_id"]==context["model_ids"][1]
     csv=client.get(root(pid)+"/runs/"+run["id"]+"/report?format=csv",headers=TOKEN)
@@ -1240,3 +1244,59 @@ def test_live_revision_benchmark_positive_oracle(client):
     bad=deepcopy(body);bad["proposal"]["context"]["revision_receipt"]["checkpoints"]["area"]["output_sha256"]="0"*64
     assert not score(case,200,bad,parent)
     assert not score({**case,"required_edges":[["spatial_statistics","missing"]]},200,body,parent)
+
+
+def test_exact_spatial_block_sign_flip_matches_brute_force():
+    from itertools import product
+    from intelligence.research_spatial_statistics import exact_block_sign_flip
+    rng=np.random.default_rng(9201)
+    for n in range(1,11):
+        for _ in range(10):
+            values=rng.integers(-5,6,size=n).tolist()
+            observed=abs(sum(values))
+            oracle=sum(abs(sum(s*v for s,v in zip(signs,values)))>=observed
+                       for signs in product((-1,1),repeat=n))/2**n
+            assert exact_block_sign_flip(values)==oracle
+    assert exact_block_sign_flip([1]*8)==2/256
+    assert exact_block_sign_flip([500])==1.
+    assert exact_block_sign_flip([0]*500)==1.
+    assert exact_block_sign_flip([1]*500)==2.**-499
+    for bad in ([True],[1.0],[501],[0]*501):
+        with pytest.raises(ValueError):exact_block_sign_flip(bad)
+
+
+def test_spatial_block_inference_does_not_treat_neighbors_as_independent():
+    from copy import deepcopy
+    from intelligence.research_spatial_statistics import compare,validate_memberships,PROTOCOL,SCALES
+    from intelligence.research_statistics import exact_discordance
+    def evidence(group_count,matched):
+        rows=[{"reference_sha256":canonical_hash(i),"area_m2":100.,
+               "matched_iou":.9 if matched else None,
+               "block_ids":{str(s):canonical_hash([s,i%group_count]) for s in SCALES}}
+              for i in range(80)]
+        return {"observations":rows,"spatial_blocks":{"protocol":PROTOCOL,"scales_m":list(SCALES),
+                "membership_sha256":canonical_hash([[r["reference_sha256"],r["block_ids"]] for r in rows])}}
+    assert exact_discordance(0,80)<1e-20
+    assert all(r["status"]=="inconclusive" for r in compare({"a":evidence(2,False),"b":evidence(2,True)})["comparisons"])
+    result=compare({"a":evidence(8,False),"b":evidence(8,True)})
+    assert len(result["comparisons"])==3
+    for row in result["comparisons"]:
+        assert row["blocks"]==row["informative_blocks"]==8
+        assert row["p_block_exact"]==2/256 and row["p_block_holm"]==6/256
+    changed=deepcopy(evidence(8,True));changed["observations"][0]["block_ids"]["250"]="f"*64
+    with pytest.raises(ValueError,match="checksum"):validate_memberships(changed)
+    changed["spatial_blocks"]["membership_sha256"]=canonical_hash([[r["reference_sha256"],r["block_ids"]] for r in changed["observations"]])
+    with pytest.raises(ValueError,match="memberships differ"):compare({"a":evidence(8,False),"b":changed})
+
+
+def test_spatial_metric_grid_deterministic_and_multiscale():
+    from shapely.geometry import shape
+    from intelligence.research_spatial_statistics import memberships,SCALES
+    aoi=shape(region(-3000,-3000,3000,3000))
+    geometries=[shape(region(100,100,110,110)),shape(region(101,101,111,111)),
+                shape(region(1800,1800,1810,1810))]
+    a=memberships(aoi,geometries)
+    assert a==memberships(aoi,geometries)
+    assert a==list(reversed(memberships(aoi,list(reversed(geometries)))))
+    assert a[0]==a[1]
+    assert all(a[0][str(scale)]!=a[2][str(scale)] for scale in SCALES)

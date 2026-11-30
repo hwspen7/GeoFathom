@@ -35,6 +35,8 @@ def validate_cohort(evidence,metrics,threshold):
                 not _digest(support["sha256"]) or not _numeric(support["valid_fraction"]) or
                 abs(support["valid_fraction"]-k/n)>1e-12):
             raise ValueError("Invalid inference support evidence.")
+    from .research_spatial_statistics import validate_memberships
+    validate_memberships(evidence)
     return rows
 
 def wilson(success,total,confidence=.95):
@@ -118,7 +120,7 @@ def evaluate_reference_protocol(rule,by_step):
     if comparable:
         first=next(iter(cohorts.values()))
         identity=lambda e:(e["cohort_sha256"],e["support"],e["source_sha256"],e["iou_threshold"],
-                           [(x["reference_sha256"],x["area_m2"]) for x in e["observations"]])
+                           [(x["reference_sha256"],x["area_m2"]) for x in e["observations"]],e.get("spatial_blocks"))
         comparable=all(identity(e)==identity(first) for e in cohorts.values())
         if not comparable:reasons.append("Candidate reference cohorts, actual valid pixel masks, source identities or IoU thresholds differ.")
     if not comparable:
@@ -133,6 +135,12 @@ def evaluate_reference_protocol(rule,by_step):
             best=max(c["rank_score"] for c in eligible)
             preferred=[c["step"] for c in eligible if best-c["rank_score"]<=rule["tie_tolerance"]+1e-12]
             status="tie" if len(preferred)>1 else "preferred"
-    return {"status":status,"preferred_steps":preferred,"candidates":candidates,"rule":rule,
+    result={"status":status,"preferred_steps":preferred,"candidates":candidates,"rule":rule,
             "paired_recall":pairs,"reasons":reasons,
             "scope":"Same approved reference cohort and actual native image support. Size-stratum recall is descriptive. Wilson intervals and Holm-adjusted exact paired recall tests assume independent objects; spatial dependence is not accounted for. The harmonic lower score is not an F1 confidence interval. No held-out generalization, significance-based promotion or automatic deployment."}
+    # Preserve legacy report serialization when historical evidence lacks
+    # spatial memberships. New evidence carries a separate qualified analysis.
+    if comparable and len(cohorts)>1 and all("spatial_blocks" in e for e in cohorts.values()):
+        from .research_spatial_statistics import compare
+        result["spatial_block_recall"]=compare(cohorts)
+    return result
