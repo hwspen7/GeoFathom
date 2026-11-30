@@ -23,10 +23,11 @@ RULES={
 }
 
 def configured_preset(task,options=None):
-    plan=preset(task);options=options or {}
-    if not options:return plan
+    options=options or {}
     rules={r[0]:r for r in RULES.get(task,[])}
     if set(options)-set(rules):raise ValueError("Unsupported parameter for selected guided workflow.")
+    plan=preset(task)
+    if not options:return plan
     data=plan.model_dump(mode="json");steps={s["id"]:s for s in data["steps"]}
     for key,value in options.items():
         _,targets,field,integer,low,high=rules[key]

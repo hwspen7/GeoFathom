@@ -268,7 +268,7 @@ export default function ResearchAgentPanel(p:Props){
     <label>Raster memory budget (MiB)<select value={memory} onChange={e=>{setMemory(e.target.value);invalidate();}}>{[32,64,128,256,512].map(v=><option key={v} value={v}>{v}</option>)}</select></label>
     {models.length>0&&<fieldset><legend>Approved building models (selection order = preference)</legend>{models.map(m=><label key={m.id} className="gis-check"><input type="checkbox" checked={modelIds.includes(m.id)} disabled={modelIds.length>=4&&!modelIds.includes(m.id)} onChange={e=>{setModelIds(old=>e.target.checked?[...old,m.id]:old.filter(id=>id!==m.id));invalidate();}}/>{m.id}</label>)}{modelIds.length>0&&<p>Approved order: {modelIds.map((id,index)=>index+': '+id).join(' · ')}</p>}</fieldset>}
     </div><div className="research-input-page" hidden={inputTab!=='question'}>
-    <button type="button" disabled={!ready} onClick={()=>void perform(async()=>{
+    <button type="button" disabled={!ready||!validOptions(preset,parameterValues)} onClick={()=>void perform(async()=>{
       const input={question:question.trim(),context:context()};
       const generation=revision.current;
       const value=await proposeResearch(p.projectId!,token,input.question,input.context,p.modelId,preset||null,parentRun,numericOptions(preset,parameterValues));
