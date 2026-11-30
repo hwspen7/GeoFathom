@@ -202,3 +202,54 @@ with tempfile.TemporaryDirectory() as directory:
  await page.getByRole('button',{name:'Clear research overlay'}).click();
  await expect(map).toHaveAttribute('data-research-feature-count','0');
 });
+
+
+test('Research raster alignment creates a derived asset without approving a run',async({page})=>{
+ const fixture=JSON.parse(execFileSync('python',['-c',`
+import json,tempfile
+from pathlib import Path
+import numpy as np,rasterio
+from rasterio.transform import from_origin
+from imagery.store import store_upload
+with tempfile.TemporaryDirectory() as directory:
+ rows=[]
+ for name,size,side in [('Alignment source fixture',2,4),('Alignment template fixture',1,8)]:
+  p=Path(directory)/(name+'.tif')
+  with rasterio.open(p,'w',driver='GTiff',width=side,height=side,count=1,dtype='float32',
+    crs='EPSG:32617',transform=from_origin(500000,4500000,size,size)) as ds:
+   ds.write(np.arange(side*side,dtype=np.float32).reshape(side,side),1)
+  rows.append(store_upload(p,name+'.tif')['id'])
+ print(json.dumps(rows))
+`],{cwd:resolve('..'),env:{...process.env,GEOFATHOM_IMAGERY_DIR:resolve('..',process.env.GEOFATHOM_E2E_DATABASE_PATH||'data/e2e-geofathom.sqlite')+'.imagery'},encoding:'utf8'})) as string[];
+ const api='http://127.0.0.1:8000',token=process.env.GEOFATHOM_MODEL_ADMIN_TOKEN||'building-browser-admin';
+ const created=await page.request.post(api+'/projects',{data:{name:'Alignment '+Date.now()}});
+ expect(created.status(),await created.text()).toBe(201);
+ const project=(await created.json()).id as string;
+ await page.route('**/tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:Buffer.from(
+   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/ZecAAAAASUVORK5CYII=','base64')}));
+ await page.setViewportSize({width:1600,height:900});await page.goto('/');
+ await page.getByLabel('Active project').selectOption(project);
+ await expect(page.locator('#tools-raster')).toHaveAttribute('data-project-id',project);
+ await activateWorkspaceModule(page,'Assistant');await page.getByText('Research Agent',{exact:true}).click();
+ const panel=page.getByRole('region',{name:'Research agent',exact:true});
+ await panel.getByLabel('Research operator token').fill(token);
+ await panel.getByRole('button',{name:'Sources',exact:true}).click();
+ const alignment=panel.getByRole('group',{name:'Explicit raster alignment'});
+ await alignment.getByLabel('Alignment source').selectOption(fixture[0]);
+ await alignment.getByLabel('Alignment template').selectOption(fixture[1]);
+ await alignment.getByLabel('Raster semantics',{exact:true}).selectOption('categorical');
+ await expect(alignment.getByLabel('Resampling',{exact:true})).toHaveValue('nearest');
+ const create=alignment.getByRole('button',{name:'Create aligned raster'});
+ await expect(create).toBeDisabled();
+ await alignment.getByLabel('Approve this derived grid and resampling method').check();
+ const responseEvent=page.waitForResponse(r=>r.url().endsWith('/research/data/align')&&r.request().method()==='POST');
+ await create.click();
+ const response=await responseEvent;expect(response.status(),await response.text()).toBe(201);
+ const result=await response.json();
+ expect(result.research_approval).toBe(false);
+ await expect(alignment.getByRole('region',{name:'Alignment receipt'})).toContainText('100.00% valid');
+ await expect(panel.getByLabel('Research image').locator('option[value="'+result.asset.id+'"]')).toHaveCount(1);
+ await expect(panel.getByLabel('Research image')).not.toHaveValue(result.asset.id);
+ const runs=await page.request.get(api+'/projects/'+project+'/research/runs',{headers:{'X-GeoFathom-Admin-Token':token}});
+ expect(runs.status()).toBe(200);expect((await runs.json()).runs).toHaveLength(0);
+});
