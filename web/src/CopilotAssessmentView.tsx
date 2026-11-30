@@ -13,6 +13,12 @@ export default function CopilotAssessmentView({projectId,token,runId,status,onIn
  {data.unresolved.length>0&&<p>Unresolved: {data.unresolved.map(x=>x.step+' ('+x.status+')').join(', ')}</p>}
  {data.adaptive_comparison&&<section aria-label="Adaptive predictor comparison"><strong>Method comparison · {data.adaptive_comparison.status.replaceAll('_',' ')}</strong><p>{data.adaptive_comparison.reason}</p>
  {data.adaptive_comparison.candidates.map(c=><div key={c.step}><button type="button" onClick={()=>onInspect(c.step)}>{c.predictor}{c.step===data.adaptive_comparison?.preferred_step?' · exploratory preference':''}</button><p>Held-out skill: {c.cv_skill.toFixed(4)} · RMSE: {c.cv_rmse.toPrecision(5)}</p></div>)}<p>{data.adaptive_comparison.qualification}</p></section>}
+ {data.controlled_experiment&&<section aria-label="Controlled experiment comparison"><strong>Controlled experiment · {data.controlled_experiment.status.replaceAll('_',' ')}</strong>
+ <p>{data.controlled_experiment.family.replaceAll('_',' ')} · {data.controlled_experiment.metric.replaceAll('_',' ')} ({data.controlled_experiment.unit})</p>
+ <p>{data.controlled_experiment.reason}</p>
+ {data.controlled_experiment.valid_pixels!==undefined&&<p>Common valid pixels: {data.controlled_experiment.valid_pixels.toLocaleString()}</p>}
+ {data.controlled_experiment.candidates.map(c=><div key={c.step}><button type="button" onClick={()=>onInspect(c.step)}>{c.level}{c.level===data.controlled_experiment?.reference_level?' · reference':''}</button><p>Value: {c.value.toPrecision(6)} · Difference from reference: {c.difference_from_reference.toPrecision(6)}</p></div>)}
+ <p>{data.controlled_experiment.qualification}</p></section>}
  {data.findings.map(f=><details key={f.step}><summary>{f.step.replaceAll('_',' ')} · {f.kind.replaceAll('_',' ')}</summary>
  <p>{f.statement}</p><dl>{f.facts.map(x=><div key={x.metric}><dt>{x.metric.replaceAll('_',' ')}</dt><dd>{x.value.toLocaleString(undefined,{maximumFractionDigits:6})}</dd></div>)}</dl>
  {f.limitations.map((l,j)=><p key={j}>{l}</p>)}<p><strong>Next:</strong> {f.next_action}</p>
