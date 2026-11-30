@@ -77,7 +77,8 @@ def assess(project,run):
     document=report(project,run)
     if document["status"] not in TERMINAL:raise ValueError("Finish the analysis before assessing its findings.")
     from .research_experiments import recognize,evaluate
-    family=recognize(document["plan"]);experiment_evidence={}
+    from .research_factorial import recognize as recognize_factorial,evaluate as evaluate_factorial
+    family=recognize(document["plan"]);factorial=recognize_factorial(document["plan"]);experiment_evidence={}
     plans={s["id"]:s for s in document["plan"]["steps"]};findings=[];unresolved=[];predictors=[]
     for section in document["sections"]:
         sid=section["step"];tool=section["tool"]
@@ -88,7 +89,7 @@ def assess(project,run):
         evidence=verify_result(Step.model_validate(plans[sid]),document["context"],job)
         if evidence["output_sha256"]!=section["output_sha256"] or evidence["metrics"]!=section["metrics"] or evidence["limitations"]!=section["limitations"]:
             raise ValueError("Analysis assessment evidence differs from verified results.")
-        if family:
+        if family or factorial:
             from .research_tools import payload_for
             step=Step.model_validate(plans[sid])
             expected_kind,expected_payload=payload_for(step,document["context"],{})
@@ -120,5 +121,6 @@ def assess(project,run):
             result["adaptive_comparison"]={"status":"incomplete","preferred_step":None,"candidates":[],"reason":"A planned predictor did not complete verification; no preference issued.","qualification":"No independent accuracy claim."}
         else:result["adaptive_comparison"]=compare_predictors(predictors)
     if family:result["controlled_experiment"]=evaluate(family,experiment_evidence)
+    if factorial:result["factorial_experiment"]=evaluate_factorial(factorial,experiment_evidence)
     result["assessment_sha256"]=canonical_hash(result)
     return result
