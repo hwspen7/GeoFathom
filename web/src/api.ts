@@ -1618,3 +1618,16 @@ export function approveRevision(projectId:string,token:string,runId:string,propo
  const receipt=proposal.context.revision_receipt;
  return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/approve-revision',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({envelope:receipt.envelope,patch:receipt.patch,plan_sha256:proposal.plan_sha256})});
 }
+
+export interface ResearchCampaign {
+ family:string;metric:string;unit:string;axis?:string;tolerance:number;total_planned_jobs:number;max_total_jobs:number;remaining_jobs:number;
+ status:'next_round'|'sampled_tolerance_met'|'budget_exhausted'|'inconclusive'|'already_extended';
+ reason:string;qualification:string;endpoint_effects?:number[];midpoint_residuals?:number[];local_residuals?:number[];
+ next_steps:ResearchPlan['steps'];proposal:RevisionProposal|null;parent_report_sha256:string;child_run_id?:string;
+}
+export function reviewResearchCampaign(projectId:string,token:string,runId:string):Promise<ResearchCampaign>{
+ return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/campaign',{headers:researchHeaders(token)});
+}
+export function approveResearchCampaign(projectId:string,token:string,runId:string,hash:string):Promise<ResearchRun>{
+ return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/campaign/approve',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({plan_sha256:hash})});
+}
