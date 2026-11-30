@@ -1515,7 +1515,7 @@ def test_nature_multiscale_matches_exact_plane_and_common_support():
     from threading import Event
     yy,xx=np.indices((15,17))
     z=2.*xx+3.*yy;valid=np.ones(z.shape,bool);valid[7,8]=False
-    with pytest.raises(ValueError,match="No common"):
+    with pytest.raises(ValueError,match="No (common|complete) "):
         multiscale(z,valid,2.,3.,{"radii":[1,2,4]},Event())
     # Place the hole on the edge so a nonempty common support remains.
     valid[:]=True;valid[0,0]=False

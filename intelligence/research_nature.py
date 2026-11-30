@@ -110,7 +110,7 @@ def execute(path,payload,check):
         result["warning"]="Native complete 3x3 neighborhoods only; circular aspect excludes flats; curvature is the elevation Laplacian, not a survey accuracy estimate."
     elif operation=="hydrology_conditioning":
         from terrain.professional import d8_directions
-        original,_=d8_directions(z,valid,dx,dy,check)
+        original,_=d8_directions(z,valid,dx,dy,_Cancellation(check))
         working,meta=_condition(z,valid,dx,dy,options["conditioning"],check)
         after,_=d8_directions(working,valid,dx,dy,_Cancellation(check))
         result.update(before_terminal_cells=int((valid&(original<0)).sum()),
