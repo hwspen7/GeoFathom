@@ -1925,3 +1925,59 @@ def test_integrated_natural_diagnosis_with_preregistered_predictive_decisions(cl
     assert hypotheses["elevation_predictive_skill"]["criteria"][0]["observed"]>0
     assert hypotheses["drainage_predictive_skill"]["status"] in ("satisfied","not_satisfied")
     assert all(h["criteria"][0]["output_sha256"] for h in hypotheses.values())
+
+
+def test_guided_copilot_missing_inputs_and_real_execution(client,tmp_path,monkeypatch):
+    pid=project(client);calls=[]
+    class Provider:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="guided-fixture")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt);calls.append(data)
+            assert "available" not in data and "context" not in data
+            assert "question" in data and len(data["tasks"])==16
+            return {"status":"recommended","task":"hydrology_research"}
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Provider())
+    endpoint=root(pid)+"/copilot/intent"
+    ctx={"area":region()}
+    missing=post(client,endpoint,{"question":"Compare drainage routing and watersheds.","context":ctx})
+    assert missing["status"]=="recommended" and missing["readiness"]["status"]=="needs_inputs"
+    assert [m["key"] for m in missing["readiness"]["missing"]]==["dem"]
+    from jobs.queue import list_jobs
+    assert list_jobs(pid)==[] and get(client,root(pid)+"/runs")["runs"]==[]
+    yy,xx=np.indices((64,64))
+    ctx.update(dem_id=raster(tmp_path,"guided-dem",(100.-yy+.2*xx).astype(np.float32)[None]),dem_meters_confirmed=True)
+    ready=post(client,endpoint,{"question":"Compare drainage routing and watersheds.","context":ctx})
+    assert ready["readiness"]["status"]=="ready_for_review"
+    assert ready["readiness"]["sources"]==["dem"] and list_jobs(pid)==[]
+    _,run=approve(client,pid,ctx,ready["task"],question="Compare drainage routing and watersheds.")
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    assert done["steps"]["mfd"]["metrics"]["conservation_error_cells"]<1e-6
+    assert len(calls)==2
+
+
+@pytest.mark.parametrize("reply",[{"status":"unsupported"},{"status":"clarification","clarification":"Which variable and dates?"}])
+def test_guided_copilot_abstains_without_running_jobs(client,monkeypatch,reply):
+    pid=project(client)
+    class Provider:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="guided-fixture")
+        async def complete_json(self,*_):return reply
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Provider())
+    response=post(client,root(pid)+"/copilot/intent",{"question":"An unsupported or ambiguous research question","context":{"area":region()}})
+    assert response["status"]==reply["status"] and response["readiness"] is None
+    assert get(client,root(pid)+"/runs")["runs"]==[]
+    assert client.post(root(pid)+"/copilot/intent",json={"question":"test","context":{"area":region()}}).status_code==403
+
+
+def test_guided_readiness_validates_optical_roles_and_actual_asset(client,tmp_path):
+    from intelligence.research_copilot import readiness
+    pid=project(client)
+    image=raster(tmp_path,"guided-optical",np.full((2,64,64),.2,np.float32))
+    ctx=ResearchContext.model_validate({"area":region(),"image_id":image,
+          "optical_config":{"bands":{"nir":1,"red":2},"reflectance_confirmed":True,"clear_attested":True}})
+    value=readiness(pid,ctx,"optical_ecology")
+    assert value["status"]=="needs_inputs"
+    assert "optical_role:swir1" in [m["key"] for m in value["missing"]]
+    offsite=raster(tmp_path,"guided-offsite",np.zeros((1,64,64),np.float32),x_offset=1000)
+    ctx=ResearchContext.model_validate({"area":region(),"dem_id":offsite,"dem_meters_confirmed":True})
+    assert readiness(pid,ctx,"hydrology_research")["status"]=="incompatible_inputs"

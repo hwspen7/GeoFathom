@@ -189,3 +189,16 @@ scientific finding, not a software error. The preset is explicit, not evidence
 of live LLM reasoning. It tests within-scene associations, not long-term
 vegetation degradation or causal effects. Those require approved time series,
 independent regions and an appropriate causal study design.
+
+
+## Guided GIS Copilot
+
+The recommendation endpoint /copilot/intent uses the configured provider to
+select one of 16 explicit, scoped workflows, request clarification, or abstain.
+Selection is based on the question, not which data happen to be present.
+The deterministic readiness stage checks missing approved roles, selected
+assets, AOI compatibility and band metadata; it does not launch jobs.
+The operator must select the recommendation, create a fresh sealed proposal
+and approve execution. Advanced free-form planning remains available.
+A recommendation is not measured intent accuracy; live held-out intent tests
+are required before reporting accuracy. No fallback to an unrelated task.

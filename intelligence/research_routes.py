@@ -23,6 +23,41 @@ class PlanRequest(Strict):
     parent_run_id: str | None = Field(default=None,max_length=36)
     preset: Literal["site_assessment","building_inventory","change_detection","vector_review","terrain_research","hydrology_research","natural_uncertainty","optical_ecology","landscape_research","drainage_screening","lidar_research","terrain_ecology","natural_site_diagnosis","landcover_model","raster_spatial","raster_temporal","network_review","building_optimization","building_holdout"] | None = None
 
+class CopilotRequest(Strict):
+    question: str=Field(min_length=2,max_length=2000)
+    context: ResearchContext
+    model_id: str|None=Field(default=None,max_length=63)
+
+@router.post("/copilot/intent")
+async def copilot_intent(project_id:str,body:CopilotRequest,request:Request,
+                         token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from starlette.concurrency import run_in_threadpool
+    from storage.database import get_project
+    from .research_copilot import Intent,task_catalog,readiness
+    try:
+        await run_in_threadpool(get_project,project_id)
+        provider=_provider(body.model_id)
+        # Select on question semantics, NOT currently available data; a
+        # missing DEM must not cause an irrelevant vector recommendation.
+        data={"question":body.question,"tasks":task_catalog(),"schema":Intent.model_json_schema()}
+        system=("You are a professional geospatial workflow selector. Return ONLY schema-valid JSON. "
+                "Select one task only if its stated scope answers the question. "
+                "Do not choose a superficially related task for unsupported causal, forecast, or accuracy claims. "
+                "If ambiguous ask a short clarification question. If outside scope return unsupported. "
+                "Missing inputs will be checked separately; do not invent them. No results, parameters, or execution.")
+        raw=await provider.complete_json(system,json.dumps(data,ensure_ascii=False))
+        try:choice=Intent.model_validate(raw)
+        except ValueError:
+            choice=Intent.model_validate(await provider.complete_json(system,json.dumps({"original_request":data,"instruction":"Return valid Intent JSON, or abstain."},ensure_ascii=False)))
+        result={"status":choice.status,"task":choice.task,"clarification":choice.clarification,
+                "planner":{"mode":"guided_intent","provider":provider.settings.llm_provider,"model":provider.settings.llm_model},
+                "readiness":None}
+        if choice.task:result["readiness"]=await run_in_threadpool(readiness,project_id,body.context,choice.task)
+        return result
+    except httpx.HTTPError as error:raise HTTPException(status_code=502,detail="Research model provider unavailable.") from error
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
 class ApproveRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)
     plan: Plan

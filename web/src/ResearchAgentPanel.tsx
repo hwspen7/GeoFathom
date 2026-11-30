@@ -1,7 +1,7 @@
 import {useEffect,useState,useRef} from 'react';
 import {createPortal} from 'react-dom';
 import ResearchEvidenceView from './ResearchEvidenceView';
-import {listResearchClouds,uploadResearchCloud,type ResearchCloud,proposeRevision,approveRevision,type RevisionProposal,type RevisionReceipt,reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,type ResearchHoldoutResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
+import {recommendResearchWorkflow,type CopilotIntent,listResearchClouds,uploadResearchCloud,type ResearchCloud,proposeRevision,approveRevision,type RevisionProposal,type RevisionReceipt,reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,type ResearchHoldoutResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
 
 interface Props {
  projectId:string|null;modelId:string;area:GeoJSON.Geometry|null;
@@ -16,6 +16,7 @@ function saveJson(data:unknown,name:string){
 }
 export default function ResearchAgentPanel(p:Props){
  const [open,setOpen]=useState(false),[question,setQuestion]=useState(''),[token,setToken]=useState('');
+ const [intent,setIntent]=useState<CopilotIntent|null>(null);
  const [preset,setPreset]=useState<ResearchPreset|''>(''),[models,setModels]=useState<VisionModel[]>([]),[assets,setAssets]=useState<RasterAsset[]>([]);
  const [modelIds,setModelIds]=useState<string[]>([]),[image,setImage]=useState(''),[dem,setDem]=useState(''),[after,setAfter]=useState('');
  const [reference,setReference]=useState(''),[referenceConfirmed,setReferenceConfirmed]=useState(false),[memory,setMemory]=useState('64');
@@ -85,7 +86,7 @@ export default function ResearchAgentPanel(p:Props){
      full_image_spectral_confirmed:spectral,reference_layer_id:reference||null,
      reference_complete_confirmed:referenceConfirmed,holdout_unused_confirmed:preset==='building_holdout'&&holdoutConfirmed,memory_mb:Number(memory),network_layer_id:network||null,network_topology_confirmed:networkConfirmed};
  }
- function invalidate(){revision.current++;setProposal(null);setApprovedInput(null);}
+ function invalidate(){revision.current++;setIntent(null);setProposal(null);setApprovedInput(null);}
  const validArea=p.area&&['Polygon','MultiPolygon'].includes(p.area.type);
  const ready=Boolean(p.projectId&&token&&validArea&&question.trim().length>=2&&!busy);
  useEffect(()=>{setReview(null);setReviewQuestion('');setShowReview(false);},[run?.id,run?.status]);
@@ -195,8 +196,18 @@ export default function ResearchAgentPanel(p:Props){
     <div className="research-input-page" hidden={inputTab!=='question'}>
     {parentRun&&<div className="research-step"><strong>{preset==='building_holdout'?'Locked geographic holdout':'Follow-up research'}</strong><p>{preset==='building_holdout'?'Select a new disjoint map area, different imagery and separate reference layer. The calibrated parameters are locked.':'Uses verified metrics from the selected historical run. Current input sources still require confirmation.'}</p><button type="button" onClick={()=>{setParentRun(null);setPreset('');setHoldoutConfirmed(false);invalidate();}}>Start independent research</button></div>}
     <label>Research question<textarea aria-label="Research question" rows={3} maxLength={2000} value={question} onChange={e=>{setQuestion(e.target.value);invalidate();}}/></label>
+    {!parentRun&&<section className="research-step" aria-label="Guided workflow recommendation">
+      <button type="button" disabled={!ready} onClick={()=>void perform(async()=>{const generation=revision.current;const value=await recommendResearchWorkflow(p.projectId!,token,question.trim(),context(),p.modelId);if(alive.current&&generation===revision.current)setIntent(value);})}>Recommend workflow</button>
+      <p>AI selects a bounded workflow. Review its scope and input requirements before creating a plan.</p>
+      {intent?.status==='clarification'&&<p>{intent.clarification}</p>}
+      {intent?.status==='unsupported'&&<p>No guided workflow covers this request. Refine the question or use advanced planning; unsupported conclusions are not guaranteed.</p>}
+      {intent?.readiness&&<><strong>{intent.readiness.title}</strong><p>{intent.readiness.scope}</p><p>{intent.readiness.step_count} analysis steps · {intent.readiness.status.replaceAll('_',' ')}</p>
+       {intent.readiness.missing.map(m=><p key={m.key}>{m.instruction}</p>)}{intent.readiness.diagnostic&&<p>{intent.readiness.diagnostic}</p>}
+       {intent.readiness.status!=='ready_for_review'?<button type="button" onClick={()=>setInputTab('sources')}>Review required sources</button>:<button type="button" onClick={()=>{setPreset(intent.readiness!.task);invalidate();}}>Use recommended workflow</button>}
+       <p>{intent.readiness.qualification}</p></>}
+    </section>}
     <label>Planning<select aria-label="Research planning mode" value={preset} onChange={e=>{setPreset(e.target.value as ResearchPreset|'');if(e.target.value!=='building_holdout')setParentRun(null);setHoldoutConfirmed(false);invalidate();}}>
-      <option value="">Selected language model</option>
+      <option value="">Advanced: selected language model</option>
       <optgroup label="General GIS and spatial science"><option value="vector_review">Project vector review</option><option value="site_assessment">Site assessment (DEM)</option><option value="raster_spatial">Spatial statistics</option><option value="network_review">Network topology review</option></optgroup>
       <optgroup label="Terrain and hydrology"><option value="terrain_research">Terrain sensitivity and Moran I</option><option value="hydrology_research">Terrain and hydrology research</option><option value="natural_uncertainty">Terrain and drainage uncertainty</option><option value="drainage_screening">Drainage-relative terrain screening</option></optgroup>
       <optgroup label="Remote sensing and ecology"><option value="change_detection">Spectral change study</option><option value="optical_ecology">Calibrated optical ecology</option><option value="landscape_research">Landscape and land cover change</option><option value="terrain_ecology">Terrain–optical ecology association</option><option value="natural_site_diagnosis">Integrated natural landscape diagnosis</option><option value="landcover_model">Spatially blocked land-cover baseline</option></optgroup>
