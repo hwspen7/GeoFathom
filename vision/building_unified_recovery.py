@@ -44,7 +44,7 @@ def _part(c,roi):
     return out
 
 
-def seam_alternatives(pool,valid,semantic,*,limit=192):
+def seam_alternatives(pool,valid,semantic,*,limit=192,loft_roof=False):
     """Stitch tile-truncated hypotheses with shared overlap and exterior support.
 
     One-to-one matching within each tile pair prevents one large fragment from
@@ -56,7 +56,7 @@ def seam_alternatives(pool,valid,semantic,*,limit=192):
     for i,c in enumerate(pool):
         t=_tile(c,valid.shape)
         if t is not None and not c["metadata"].get("native_recovery",False):
-            if c["family"]=="loft" and c["source"].split("@")[0]!="footprint":continue
+            if c["family"]=="loft" and c["source"].split("@")[0]!=("roof" if loft_roof else "footprint"):continue
             groups[(c["family"],t)].append(i)
     edges=[]
     from scipy.optimize import linear_sum_assignment
@@ -69,6 +69,8 @@ def seam_alternatives(pool,valid,semantic,*,limit=192):
                 a,b,d,e=u;yy,xx=max(y,a),max(x,b);Y,X=min(y+h,a+d),min(x+w,b+e)
                 if Y<=yy or X<=xx:continue
                 roi=(yy,xx,Y-yy,X-xx)
+                # Bound local overlap masks before allocating all candidates.
+                if (len(groups[(f,t)])+len(groups[(f,u)]))*(Y-yy)*(X-xx)>64_000_000:continue
                 aa=[];bb=[]
                 for side,indices in ((aa,groups[(f,t)]),(bb,groups[(f,u)])):
                     for i in indices:
@@ -115,9 +117,24 @@ def seam_alternatives(pool,valid,semantic,*,limit=192):
         if float(semantic[sl][m].mean())<.30:continue
         holes=np.logical_and.reduce([ndi.binary_fill_holes(z)&~z for z in local])
         if (holes&m).any():continue
+        meta={"native_recovery":True,"seam_recovery":True,"tile_edge":False,"tiles":[list(_tile(z,valid.shape)) for z in cs]}
+        if loft_roof:
+            offsets=np.asarray([z["metadata"].get("roof_offset_xy",[np.nan,np.nan]) for z in cs],float)
+            if offsets.shape!=(len(cs),2) or not np.isfinite(offsets).all():continue
+            med=np.median(offsets,axis=0)
+            if np.max(np.linalg.norm(offsets-med,axis=1))>2:continue
+            # Require a complete stitched roof, not a mosaic-edge fragment.
+            py,px=max(0,y-1),max(0,x-1);PY,PX=min(valid.shape[0],Y+1),min(valid.shape[1],X+1)
+            cover=np.zeros((PY-py,PX-px),bool)
+            local_roof=np.zeros_like(cover);local_roof[y-py:Y-py,x-px:X-px]=m
+            for ty,tx,th,tw in meta["tiles"]:
+                ay,ax=max(ty,py),max(tx,px);by,bx=min(ty+th,PY),min(tx+tw,PX)
+                if by>ay and bx>ax:cover[ay-py:by-py,ax-px:bx-px]=True
+            if y==0 or x==0 or Y==valid.shape[0] or X==valid.shape[1] or (ndi.binary_dilation(local_roof)&~cover).any():continue
+            meta["roof_offset_xy"]=med.tolist()
         c=candidate(m,offset=(y,x),family=cs[0]["family"],source=cs[0]["source"].split("@")[0]+"@seam",
             representation="derived_mask",score=max((z["native_score"] for z in cs if z["native_score"] is not None),default=None),
-            metadata={"native_recovery":True,"seam_recovery":True,"tile_edge":False,"tiles":[list(_tile(z,valid.shape)) for z in cs]})
+            metadata=meta)
         if c:out.append(c)
     return out
 
@@ -128,14 +145,40 @@ def ground_candidates(pool,valid):
     Generic roofs and roof/footprint-ambiguous models cannot establish
     ground position under oblique viewing. No global guessed shift.
     """
-    accepted=[]
-    for c in pool:
-        if c["family"]!="loft" or c["source"].split("@")[0]!="footprint":continue
-        offset=c["metadata"].get("roof_offset_xy")
-        if not isinstance(offset,(tuple,list)) or len(offset)!=2 or not np.isfinite(offset).all():
-            continue
+    loft=[c for c in pool if c["family"]=="loft"]
+    roofs=[c for c in loft if c["source"].split("@")[0]=="roof"]
+    # A known roof can be translated in the scene rather than clipped at
+    # its inference tile. Where two views extend the roof, stitch first.
+    observed=np.zeros(valid.shape,np.float32)
+    for c in roofs:observed[window(c)][mask(c)]=1.
+    stitched=seam_alternatives(roofs,valid,observed,loft_roof=True)
+    recovered=[]
+    for c in roofs+stitched:
+        off=c["metadata"].get("roof_offset_xy")
+        if not isinstance(off,(tuple,list)) or len(off)!=2 or not np.isfinite(off).all():continue
         if c["metadata"].get("tile_edge",False):continue
-        if (mask(c)&~valid[window(c)]).any():continue
+        y,x,h,w=c["box"];dx,dy=map(float,off)
+        # Offset convention from the verified BONAI adapter: ground-to-roof.
+        # Native integer translation is nearest-cell; do not extrapolate.
+        yy=y-int(np.rint(dy));xx=x-int(np.rint(dx))
+        if min(yy,xx)<0 or yy+h>valid.shape[0] or xx+w>valid.shape[1]:continue
+        b=mask(c)
+        if (b&~valid[yy:yy+h,xx:xx+w]).any():continue
+        rec=candidate(b,offset=(yy,xx),family="loft",source="footprint@scene-offset",
+            representation="derived_mask",score=c["native_score"],
+            metadata={**c["metadata"],"roof_offset_xy":[dx,dy],"tile_edge":False,
+                "native_recovery":True,"scene_offset":True})
+        if rec:recovered.append(rec)
+    # Raw shifted masks are only trusted without roof evidence (legacy
+    # imported footprint-only records). Paired roofs are translated on the
+    # complete scene so tile clipping cannot masquerade as a valid footprint.
+    if roofs:return unique_pool(recovered)
+    accepted=[]
+    for c in loft:
+        if c["source"].split("@")[0]!="footprint":continue
+        offset=c["metadata"].get("roof_offset_xy")
+        if not isinstance(offset,(tuple,list)) or len(offset)!=2 or not np.isfinite(offset).all():continue
+        if c["metadata"].get("tile_edge",False) or (mask(c)&~valid[window(c)]).any():continue
         accepted.append(c)
     return accepted
 
@@ -155,7 +198,7 @@ def fixed_select(pool,rgb,q,valid,*,ground=False):
     return select(p,scores,valid,.35)
 
 
-def recover(pool,rgb,valid,q,*,geometry="observed",stages=True):
+def recover(pool,rgb,valid,q,*,geometry="observed",stages=True,gsd=None,secondary=None,boundary=None):
     """One common operational chain, used by both evaluation and GIS output."""
     if rgb.shape!=(*valid.shape,3) or valid.dtype!=np.bool_ or q.shape!=valid.shape:
         raise ValueError("Native source grid differs")
@@ -181,5 +224,21 @@ def recover(pool,rgb,valid,q,*,geometry="observed",stages=True):
     pool,drops["peer"]=append_bounded(pool,extra);pools["peer"]=pool
     pool,drops["split"]=append_bounded(pool,split_alternatives(pool,rgb,valid));pools["split"]=pool
     pool,drops["boundary"]=append_bounded(pool,boundary_alternatives(pool,rgb,valid,q));pools["boundary"]=pool
+    # Continuous rings and courtyard candidates use the existing independently
+    # reviewed reconstruction functions. Distinct semantic fields are required
+    # for two-model hole evidence; never invent a second probability source.
+    if gsd is not None and secondary is not None:
+        from .building_vector_reconstruction import reconstruction
+        from .building_identity_reconstruction import shared_wall_alternatives
+        if secondary.shape!=valid.shape or not np.isfinite(secondary[valid]).all() or np.any((secondary[valid]<0)|(secondary[valid]>1)):
+            raise ValueError("Invalid secondary semantic evidence")
+        raw=[c for c in pool if not c["metadata"].get("native_recovery",False)]
+        extra,detail=reconstruction(raw,q,secondary,valid,rgb,gsd)
+        for c in extra:c["metadata"]["native_recovery"]=True
+        pool,drops["vector"]=append_bounded(pool,extra);pools["vector"]=pool
+        if boundary is not None:
+            walls,detail=shared_wall_alternatives(raw,q,secondary,boundary,valid,rgb)
+            for c in walls:c["metadata"]["native_recovery"]=True
+            pool,drops["wall"]=append_bounded(pool,walls);pools["wall"]=pool
     ids,trace=fixed_select(pool,rgb,q,valid)
     return ids,pools if stages else {"final":pool},{"selection":trace,"budget_drops":drops,"geometry":"image-space building outline"}

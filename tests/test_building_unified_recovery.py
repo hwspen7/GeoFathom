@@ -23,8 +23,9 @@ def test_roof_is_not_ground_footprint():
                    metadata={"roof_offset_xy":[2.,3.]})
     footprint=candidate(np.ones((8,8),bool),offset=(5,6),family="loft",source="footprint",representation="mask",score=.9,
                    metadata={"roof_offset_xy":[2.,3.]})
-    assert ground_candidates([roof,footprint],v)==[footprint]
-    with pytest.raises(ValueError,match="LOFT"):recover([roof],rgb,v,q,geometry="oblique-ground")
+    assert ground_candidates([footprint],v)==[footprint]
+    assert ground_candidates([roof,footprint],v)[0]["box"]==footprint["box"]
+    with pytest.raises(ValueError,match="LOFT"):recover([{**roof,"metadata":{}}],rgb,v,q,geometry="oblique-ground")
     ids,_,_=recover([roof,footprint],rgb,v,q,geometry="oblique-ground")
     assert ids.max()==1 and (ids[window(footprint)]>0).all()
 
@@ -36,3 +37,26 @@ def test_common_chain_retains_raw_geometry_and_semantic_discovery():
     assert all(c in pool for pool in pools.values())
     assert any(p["box"][:2]==[25,25] for p in pools["semantic"])
     assert ids.shape==v.shape and not (ids[~v]>0).any()
+
+
+def test_scene_offset_can_cross_tile_border_without_clipping():
+    v=np.ones((40,40),bool)
+    c=candidate(np.ones((8,8),bool),offset=(10,14),family="loft",source="roof",representation="mask",score=.9,
+        metadata={"roof_offset_xy":[8.,0.],"tile":[0,12,32,28],"tile_edge":False})
+    p=ground_candidates([c],v)
+    assert len(p)==1 and p[0]["box"]==[10,6,8,8] and mask(p[0]).sum()==64
+
+def test_unified_aoi_receipts_reuse_actual_tiles_and_reject_changed_identity(tmp_path):
+    from scripts.building_unified_aoi import prepare,cached_pool
+    from scripts.building_urban_upgrade import atomic_json
+    from vision.building_study_cache import sealed
+    v=np.ones((40,40),bool);rgb=np.zeros((*v.shape,3),np.uint8)
+    d=tmp_path/"sam3";m=prepare(d,"sam3",rgb,v,"source",(.2,.2),size=64,stride=48)
+    ident={"model":"sam3","input":m["sha256"],"checkpoint_sha256":"reviewed"}
+    c=candidate(np.ones((8,8),bool),offset=(10,10),family="sam3",source="roof",representation="mask",score=.9)
+    atomic_json(d/"predictions"/"000001.json",sealed({"identity":ident,"tile":m["tiles"][0],"candidates":[c]}))
+    atomic_json(d/"completed.json",sealed({"identity":ident,"input":m["sha256"],"tiles":1}))
+    p,i=cached_pool(d,m,v)
+    assert len(p)==1 and p[0]["box"]==[10,10,8,8] and i==ident
+    assert prepare(d,"sam3",rgb,v,"source",(.2,.2),size=64,stride=48)==m
+    with pytest.raises(ValueError,match="differs"):prepare(d,"sam3",rgb,v,"changed",(.2,.2),size=64,stride=48)

@@ -104,6 +104,7 @@ def run(a):
             if name=="loft":pool=[c for c in pool if c["source"].split("@")[0]=="footprint"]
             pred[name]=independent_prediction(pool,valid)[0]
             allpool+=pool
+        secondary=None;native_boundary=None
         if native is not None:
             from vision.building_upgrade_cache import PredictionCache
             from vision.building_dense_recovery import dense_pool
@@ -119,14 +120,16 @@ def run(a):
                 cache.put(key,values,{"native_grid":True,"roi_context_only":True})
             else:values=saved[0]
             if values.shape!=(11,*valid.shape) or not np.array_equal(values[10],valid):raise ValueError("Native field receipt differs")
+            from scipy.special import expit
+            secondary=expit(values[0]);native_boundary=expit(values[1])
             npool=dense_pool(values[:10],valid,a.native_identity["tile_size"])
             pred["dense_dino"]=independent_prediction(npool,valid)[0]
             allpool+=npool
         validate_pool(allpool,valid.shape)
         pred["all_fixed_fusion"]=fixed_semantic_select(allpool,rgb,q,valid)
-        result,recovery,trace=recover(allpool,rgb,valid,q)
+        result,recovery,trace=recover(allpool,rgb,valid,q,gsd=gsd,secondary=secondary,boundary=native_boundary)
         for key,p in recovery.items():
-            pred["unified_"+key]=fixed_select(p,rgb,q,valid)[0] if key!="boundary" else result
+            pred["unified_"+key]=fixed_select(p,rgb,q,valid)[0] if key!=next(reversed(recovery)) else result
         cut=u.roi_slice(core)
         with rasterio.open(row["paths"]["labels"]) as src:
             eligible=valid[cut]&(src.read_masks(1,window=u.raster_window(row))>0)

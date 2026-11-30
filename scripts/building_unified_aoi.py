@@ -24,6 +24,7 @@ from vision.building_geo_export import export_footprints
 from vision.building_aoi_research import load_aoi
 
 LEGACY={"unibuild":"fast","pix2poly":"precision","sampolybuild":"sam"}
+NATIVE="native-dino"
 
 
 def read_source(source):
@@ -131,6 +132,29 @@ def legacy(a,name,valid):
     return from_ids(ids,family,"aoi-"+name),q,receipt
 
 
+def native_dino(a,rgb,valid,source_sha):
+    from scripts.building_four_model_study import load_native_experiment
+    from vision.building_dense_recovery import dense_pool
+    from vision.building_native_experiment import full_fields
+    from vision.building_upgrade_cache import PredictionCache
+    from scipy.special import expit
+    # Load only reviewed local weights; no claims of independent geography for arbitrary AOI.
+    a.native_device="cuda"
+    if not a.native_checkpoint or not a.native_backbone:raise ValueError("Native DINO checkpoint and backbone required")
+    net=load_native_experiment(a,[])
+    key={"schema":"unified-aoi-native-fields","source":source_sha,"model":a.native_identity}
+    cache=PredictionCache(a.work/"native-dino")
+    saved=cache.get(key)
+    if saved is None:
+        if not a.authorized:raise ValueError("Missing native DINO inference cache")
+        raw=full_fields(net,np.moveaxis(rgb,-1,0),a.native_identity["tile_size"],a.native_identity["halo"],"cuda")
+        values=np.concatenate([raw,valid[None].astype(np.float32)])
+        cache.put(key,values,{"native_grid":True})
+    else:values=saved[0]
+    if values.shape!=(11,*valid.shape) or not np.array_equal(values[10],valid):raise ValueError("Native DINO AOI cache support differs")
+    return dense_pool(values[:10],valid,a.native_identity["tile_size"]),expit(values[0]),expit(values[1]),a.native_identity
+
+
 def run(a):
     if a.output.exists():raise ValueError("Choose a fresh AOI output")
     rgb,valid,gsd=read_source(a.source);source_sha=file_sha256(a.source)
@@ -141,13 +165,15 @@ def run(a):
     if a.geometry=="observed" and "unibuild" not in requested:raise ValueError("Observed fusion requires real semantic evidence")
     # Dependent detector chain is always executed in dependency order.
     if "roipoly" in requested and "polyrcnn" not in requested:raise ValueError("RoIPoly requires PolyR-CNN")
-    ordered=[k for k in (*LEGACY,*EXPERTS) if k in requested]
-    pools=[];receipts={};blocked={};q=None
+    ordered=[k for k in (*LEGACY,NATIVE,*EXPERTS) if k in requested]
+    pools=[];receipts={};blocked={};q=None;secondary=None;boundary=None
     for name in ordered:
         try:
             if name in LEGACY:
                 p,prob,receipt=legacy(a,name,valid)
                 if prob is not None:q=np.where(valid,prob,0)
+            elif name==NATIVE:
+                p,secondary,boundary,receipt=native_dino(a,rgb,valid,source_sha)
             else:
                 p,receipt=run_expert(a,name,runtime.get(name,{}),rgb,valid,gsd,source_sha)
             pools.extend(p);receipts[name]=receipt
@@ -166,7 +192,7 @@ def run(a):
         if a.geometry!="oblique-ground":raise ValueError("Missing native semantic probability")
         q=np.zeros(valid.shape,np.float32)
     if file_sha256(a.source)!=source_sha:raise ValueError("Source changed during inference")
-    ids,stages,trace=recover(pools,rgb,valid,q,geometry=a.geometry)
+    ids,stages,trace=recover(pools,rgb,valid,q,geometry=a.geometry,gsd=gsd,secondary=secondary,boundary=boundary)
     a.output.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(prefix=".unified-aoi-",dir=a.output.parent) as temp:
         stage=Path(temp)/"result";stage.mkdir()
@@ -191,11 +217,13 @@ if __name__=="__main__":
     p.add_argument("--runtime",type=Path)
     p.add_argument("--study",type=Path,default=ROOT/"data/building-qualification-20261128-144423")
     p.add_argument("--data",type=Path,default=ROOT/"data")
-    p.add_argument("--models",nargs="+",choices=(*LEGACY,*EXPERTS),default=["unibuild","pix2poly","sampolybuild","sam3","hisup","polyworld"])
+    p.add_argument("--models",nargs="+",choices=(*LEGACY,NATIVE,*EXPERTS),default=["unibuild","pix2poly","sampolybuild","sam3","hisup","polyworld"])
     p.add_argument("--geometry",choices=("observed","oblique-ground"),default="observed")
+    p.add_argument("--native-checkpoint",type=Path,default=ROOT/"data/native-instance-training")
+    p.add_argument("--native-backbone",type=Path,default=ROOT/"data/backbones/dinov3-vits16")
     p.add_argument("--authorized",action="store_true")
     p.add_argument("--allow-partial",action="store_true")
     a=p.parse_args()
-    for k in ("source","work","output","runtime","study","data"):
+    for k in ("source","work","output","runtime","study","data","native_checkpoint","native_backbone"):
         if getattr(a,k) is not None:setattr(a,k,getattr(a,k).resolve())
     run(a)
