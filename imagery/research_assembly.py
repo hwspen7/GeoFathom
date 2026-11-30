@@ -1,5 +1,6 @@
 """Assemble explicitly calibrated optical bands on a bounded metric template."""
 import math
+from datetime import date
 from pathlib import Path
 from hashlib import sha256
 
@@ -79,8 +80,10 @@ def _qa(raw,scheme):
     raise ValueError("Unsupported QA scheme.")
 
 
-def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5):
+def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5,acquisition_date=None):
     """Nearest center sampling only; no mixing cloud-contaminated neighbors."""
+    if acquisition_date is not None and (not isinstance(acquisition_date,str) or date.fromisoformat(acquisition_date).isoformat()!=acquisition_date):
+        raise ValueError("Declare a valid ISO acquisition day.")
     output=Path(output);template=Path(template)
     if output.exists():raise ValueError("Output must be new.")
     if not isinstance(bindings,dict) or not 2<=len(bindings)<=7 or not set(bindings)<=set(ROLES):
@@ -140,9 +143,11 @@ def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5):
             out.write(common.astype(np.float64),len(roles)+1)
             out.set_band_description(len(roles)+1,"common_binary_qa")
             out.update_tags(ASSEMBLY_SCHEMA="geofathom-optical-assembly-1",RESAMPLING="nearest")
+            if acquisition_date:out.update_tags(ACQUISITION_DATE=acquisition_date,ACQUISITION_DATE_STATUS="operator_declared")
         return {"schema":"geofathom-optical-assembly-1","output_sha256":digest(output),
                 "template_sha256":digest(template),"qa_source_sha256":digest(qa["path"]),
                 "qa_source_band":qa["band"],"qa_scheme":qa["scheme"],"bands":receipts,
+                "acquisition_date":acquisition_date,
                 "band_roles":{r:i for i,r in enumerate(roles,1)},"qa_band":len(roles)+1,
                 "shape":list(shape),"target_crs":str(target_crs),"target_affine":list(grid),
                 "qa_valid_pixels":qa_count,"common_valid_pixels":count,"common_valid_fraction":count/common.size,
