@@ -150,7 +150,7 @@ def execute_internal(kind, project_id, payload, check):
                 elif payload.get("operation") in ("terrain_sensitivity","terrain_autocorrelation"):
                     from .research_science import terrain_analysis
                     result=terrain_analysis(image_file(payload["image_id"]),payload,check)
-                elif payload.get("operation") in ("terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network","terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand"):
+                elif payload.get("operation") in ("terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network","terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand","hydrology_diffusive_wave"):
                     from .research_nature import execute
                     result=execute(image_file(payload["image_id"]),payload,check)
                 else:
@@ -366,7 +366,23 @@ def verify_result(step, context, job):
         if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
             raise ValueError("Missing native spatial support identity.")
         if abs(metrics["valid_fraction"]-n/covered)>1e-12:raise ValueError("Native support arithmetic mismatch.")
-        if tool=="hydrology_runoff_scenario":
+        if tool=="hydrology_diffusive_wave":
+            from .research_hazards import curve_number_depth
+            expected=curve_number_depth(step.params["rainfall_mm"],step.params["curve_number"])/1000*n*cell
+            for k in ("generated_volume_m3","stored_volume_m3"):
+                metrics[k]=number(k,0)
+                if abs(metrics[k]-expected)>max(1e-8,expected*1e-9):raise ValueError("Diffusive-wave volume mismatch.")
+            residual=number("mass_residual_m3",0,max(1e-8,expected*1e-9))
+            if abs(residual-abs(metrics["generated_volume_m3"]-metrics["stored_volume_m3"]))>1e-8:raise ValueError("Mass residual mismatch.")
+            mean=number("mean_final_depth_m",0);maximum=number("maximum_final_depth_m",mean-1e-12);peak=number("peak_depth_m",maximum)
+            wet=number("wet_pixels",0,n);area=number("wet_area_m2",0);err=number("refinement_mean_absolute_depth_m",0)
+            met=number("refinement_target_met",0,1);steps=number("fine_steps",2*step.params["steps"],2*step.params["steps"])
+            limited=number("limited_cell_steps",0,n*steps)
+            if abs(mean*n*cell-expected)>max(1e-8,expected*1e-9) or abs(wet*cell-area)>1e-8 or met!=int(err<=step.params["refinement_tolerance_m"]):raise ValueError("Diffusive-wave support or refinement mismatch.")
+            metrics.update(mass_residual_m3=residual,mean_final_depth_m=mean,maximum_final_depth_m=maximum,peak_depth_m=peak,
+                           wet_pixels=wet,wet_area_m2=area,refinement_mean_absolute_depth_m=err,refinement_target_met=met,fine_steps=steps,limited_cell_steps=limited)
+            if not met:warnings.append("Coarse/fine depth tolerance not met; numerical scenario remains inconclusive.")
+        elif tool=="hydrology_runoff_scenario":
             from .research_hazards import curve_number_depth
             rain=step.params["rainfall_mm"];depth=curve_number_depth(rain,step.params["curve_number"])
             expected={"rainfall_volume_m3":rain/1000*cell*n,"runoff_depth_mm":depth,

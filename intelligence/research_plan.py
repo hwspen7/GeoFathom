@@ -284,7 +284,18 @@ class TemporalInferenceArgs(Strict):
     seed: int=Field(default=42,ge=0,le=2147483647)
     alpha: float=Field(default=.05,gt=0,lt=1)
 
+class DiffusiveWaveArgs(Strict):
+    rainfall_mm: float=Field(ge=0,le=1000)
+    curve_number: float=Field(ge=1,le=100)
+    duration_s: float=Field(default=3600.,ge=1,le=86400)
+    manning_n: float=Field(default=.04,ge=.01,le=.5)
+    steps: int=Field(default=100,ge=10,le=2000)
+    wet_threshold_m: float=Field(default=.05,gt=0,le=10)
+    refinement_tolerance_m: float=Field(default=.01,gt=0,le=1)
+
 TOOLS = {
+    "hydrology_diffusive_wave": (DiffusiveWaveArgs,"Closed-domain 2-D Manning diffusive-wave runoff screening, conservative flux and coarse/fine numerical sensitivity; not operational inundation forecasting."),
+    "distributed_runoff": (Empty,"Native ordered rainfall-depth mm and curve-number bands; cellwise NRCS effective runoff volume. No routing."),
     "sar_coherence": (CoherenceArgs,"Sample complex SAR coherence; ordered bands master real, master imaginary, slave real, slave imaginary, operator-confirmed co-registration."),
     "hyperspectral_absorption": (Empty,"Continuum absorption depth for calibrated reflectance with operator-supplied wavelength metadata."),
     "sensor_fusion": (FusionArgs,"GLS same-quantity fusion: ordered bands estimate A, estimate B, standard deviation A, standard deviation B; supplied correlation."),
@@ -336,6 +347,8 @@ TOOLS = {
 
 # Only verified, tool-specific numerical metrics can control a branch.
 GATE_METRICS={
+    "hydrology_diffusive_wave":{"generated_volume_m3","stored_volume_m3","mass_residual_m3","maximum_final_depth_m","wet_area_m2","refinement_mean_absolute_depth_m","refinement_target_met"},
+    "distributed_runoff":{"rainfall_volume_m3","runoff_volume_m3","runoff_fraction","runoff_mean_mm"},
     "sar_coherence":{"coherence_mean","coherence_output_pixels"},
     "hyperspectral_absorption":{"absorption_mean","absorption_output_pixels"},
     "sensor_fusion":{"fused_mean","uncertainty_mean"},
@@ -398,7 +411,7 @@ class Step(Strict):
                   "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
                   "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","optical_profile","optical_change",
                   "landscape_metrics","landcover_transition","landcover_agreement","raster_spatial_stat","raster_association","raster_trend","raster_seasonal_break",
-                  "hydrology_runoff_scenario","hydrology_hand","lidar_quality","lidar_geometry","lidar_canopy","lidar_surface_change","terrain_optical_association","landcover_classification","sar_coherence","hyperspectral_absorption","sensor_fusion","raster_kriging","spatial_error_model","raster_local_hotspots","raster_forecast","raster_temporal_inference"]
+                  "hydrology_runoff_scenario","hydrology_hand","lidar_quality","lidar_geometry","lidar_canopy","lidar_surface_change","terrain_optical_association","landcover_classification","sar_coherence","hyperspectral_absorption","sensor_fusion","raster_kriging","spatial_error_model","raster_local_hotspots","raster_forecast","raster_temporal_inference","hydrology_diffusive_wave","distributed_runoff"]
     depends_on: list[str] = Field(default_factory=list, max_length=24)
     params: dict = Field(default_factory=dict)
     when: Condition | None = None
@@ -589,7 +602,7 @@ def freeze_context(project_id, supplied, plan):
         needed["image"] = supplied.image_id
     if used & {"terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation",
                "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
-               "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand","terrain_optical_association"}:
+               "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand","terrain_optical_association","hydrology_diffusive_wave"}:
         if not supplied.dem_meters_confirmed:
             raise ValueError("Explicitly confirm DEM elevations in meters.")
         needed["dem"] = supplied.dem_id
@@ -652,6 +665,7 @@ def freeze_context(project_id, supplied, plan):
             if step.tool not in MODES:continue
             if cfg.mode!=MODES[step.tool]:raise ValueError("Raster input mode differs from requested tool.")
             if step.tool in ("sar_coherence","sensor_fusion") and len(cfg.bands)!=4:raise ValueError("Four ordered physical input bands required.")
+            if step.tool=="distributed_runoff" and len(cfg.bands)!=2:raise ValueError("Distributed runoff needs rainfall mm and curve number bands.")
             if step.tool=="raster_kriging" and len(cfg.bands)!=2:raise ValueError("Kriging needs target and sparse observations.")
             if step.tool=="spatial_error_model" and not 2<=len(cfg.bands)<=5:raise ValueError("Spatial model needs response and 1–4 predictors.")
             if step.tool=="hyperspectral_absorption" and (not 6<=len(cfg.bands)<=24 or len(cfg.wavelengths_nm)!=len(cfg.bands)):raise ValueError("Hyperspectral research needs approved wavelength metadata.")

@@ -8,7 +8,7 @@ import numpy as np
 from jobs.reproducibility import canonical_hash
 
 from .research_nature_experiments import TOOLS as EXPERIMENTS
-HAZARDS={"hydrology_runoff_scenario","hydrology_hand"}
+HAZARDS={"hydrology_runoff_scenario","hydrology_hand","hydrology_diffusive_wave"}
 OPERATIONS={"terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network"}|EXPERIMENTS|HAZARDS
 MAX_CELLS=250_000
 
@@ -90,7 +90,10 @@ def execute(path,payload,check):
     z,valid,affine,result=_native(path,payload)
     dx,dy=abs(affine.a),abs(affine.e);n=result["valid_pixels"];cell=result["cell_area_m2"]
     check()
-    if operation in HAZARDS:
+    if operation=="hydrology_diffusive_wave":
+        from .research_hydrodynamics import simulate
+        result.update(simulate(z,valid,dx,dy,options,check))
+    elif operation in HAZARDS:
         from .research_hazards import execute as hazard
         result.update(hazard(operation,z,valid,dx,dy,options,check))
     elif operation in EXPERIMENTS:

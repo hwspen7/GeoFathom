@@ -2,7 +2,7 @@
 import math
 import numpy as np
 
-MODES={"sar_coherence":"multiband","hyperspectral_absorption":"multiband","sensor_fusion":"multiband",
+MODES={"distributed_runoff":"multiband","sar_coherence":"multiband","hyperspectral_absorption":"multiband","sensor_fusion":"multiband",
        "raster_kriging":"multiband","spatial_error_model":"multiband","raster_local_hotspots":"continuous",
        "raster_forecast":"timeseries","raster_temporal_inference":"timeseries"}
 
@@ -22,7 +22,13 @@ def execute(op,stack,common,grid,cfg,opt,check):
     def g(j):
         return Grid(str(j),stack[j],Affine(*grid["affine"][:6]),CRS.from_string(grid["crs"]),cfg["unit"],"")
     check()
-    if op=="sar_coherence":
+    if op=="distributed_runoff":
+        from .research_hydrodynamics import distributed_depth
+        rainfall,cn=stack[:,common];depth=distributed_depth(rainfall,cn);cell=abs(grid["affine"][0]*grid["affine"][4])
+        rain=float(rainfall.sum()*cell/1000);runoff=float(depth.sum()*cell/1000)
+        result={"rainfall_volume_m3":rain,"runoff_volume_m3":runoff,"runoff_fraction":runoff/rain if rain else 0.,
+                "runoff_mean_mm":float(depth.mean()),"warning":"Cellwise NRCS effective runoff from operator-provided rainfall mm and curve number fields. Not routed discharge or observed flooding."}
+    elif op=="sar_coherence":
         from imagery.remote_sar_complex import complex_products
         names=("master_real","master_imag","slave_real","slave_imag")
         values=dict(zip(names,stack))
@@ -101,7 +107,12 @@ def verify(op,params,cfg,result,number,n,metrics):
         if type(count) is not int:raise ValueError("Invalid output count.")
         metrics.update({prefix+"_minimum":lo,prefix+"_maximum":hi,prefix+"_mean":number(prefix+"_mean",lo,hi),prefix+"_output_pixels":count})
         return count
-    if op=="sar_coherence":summary("coherence",0,1)
+    if op=="distributed_runoff":
+        rain=number("rainfall_volume_m3",0);runoff=number("runoff_volume_m3",0,rain+1e-8)
+        metrics.update(rainfall_volume_m3=rain,runoff_volume_m3=runoff)
+        compare("runoff_fraction",runoff/rain if rain else 0.,0,1+1e-12)
+        compare("runoff_mean_mm",runoff*1000/(n*metrics["cell_area_m2"]),0,2000)
+    elif op=="sar_coherence":summary("coherence",0,1)
     elif op=="hyperspectral_absorption":summary("absorption",0,1)
     elif op=="sensor_fusion":
         c=summary("fused");d=summary("uncertainty",0)

@@ -251,7 +251,7 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         async def complete_json(self,system,prompt):
             data=json.loads(prompt)
             assert "geometry" not in data["available"] and context["image_id"] not in prompt
-            assert "registered tools" in system and len(data["tools"])==47
+            assert "registered tools" in system and len(data["tools"])==49
             return proposed
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
     draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context})
@@ -1810,3 +1810,23 @@ def test_advanced_hyperspectral_and_kriging_exact_oracles():
     assert result["prediction_mean"]==pytest.approx(7.)
     assert result["prediction_output_pixels"]==25 and result["observations"]==4
     assert result["loo_rmse"]==pytest.approx(0.)
+
+
+def test_diffusive_wave_closed_domain_mass_and_flat_oracle(client,tmp_path):
+    pid=project(client);dem=np.full((1,64,64),100.,np.float32)
+    context={"area":region(4,4,12,12),"dem_id":raster(tmp_path,"flat-water",dem),"dem_meters_confirmed":True}
+    run=_revision_root(client,pid,context,[{"id":"wave","tool":"hydrology_diffusive_wave","params":{"rainfall_mm":100.,"curve_number":100.,"duration_s":60.,"steps":20}}])
+    done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    m=done["steps"]["wave"]["metrics"]
+    assert m["stored_volume_m3"]==pytest.approx(6.4)
+    assert m["mean_final_depth_m"]==pytest.approx(.1)
+    assert m["maximum_final_depth_m"]==pytest.approx(.1)
+    assert m["refinement_target_met"]==1 and m["wet_pixels"]==64
+    from intelligence.research_hydrodynamics import simulate,distributed_depth
+    z=np.array([[1.,0.],[1.,0.]])
+    opts={"rainfall_mm":100.,"curve_number":100.,"duration_s":10.,"steps":50,"manning_n":.04,"wet_threshold_m":.05,"refinement_tolerance_m":.1}
+    result=simulate(z,np.ones(z.shape,bool),1.,1.,opts,lambda:None)
+    assert result["stored_volume_m3"]==pytest.approx(.4)
+    assert result["maximum_final_depth_m"]>.1
+    assert result["mass_residual_m3"]<1e-8
+    assert distributed_depth(np.array([0.,100.,100.]),np.array([100.,100.,50.])).tolist()[:2]==[0.,100.]

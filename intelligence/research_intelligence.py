@@ -68,6 +68,7 @@ def input_requirements(available):
     required={
       "terrain_summary":["dem"],"terrain_sensitivity":["dem"],"terrain_autocorrelation":["dem"],
       "terrain_morphology":["dem"],"hydrology_conditioning":["dem"],"hydrology_flow":["dem"],"hydrology_network":["dem"],
+      "hydrology_diffusive_wave":["dem"],"distributed_runoff":["image","raster_multiband"],
       "hydrology_runoff_scenario":["dem"],"hydrology_hand":["dem"],
       "terrain_multiscale":["dem"],"terrain_uncertainty":["dem"],"hydrology_sensitivity":["dem"],
       "building_extraction":["image","building_models"],"building_terrain":["dem","image","building_models"],
