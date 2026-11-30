@@ -1,6 +1,7 @@
 """Assemble explicitly calibrated optical bands on a bounded metric template."""
 import math
 from pathlib import Path
+from hashlib import sha256
 
 import numpy as np
 import rasterio
@@ -145,6 +146,7 @@ def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5):
                 "band_roles":{r:i for i,r in enumerate(roles,1)},"qa_band":len(roles)+1,
                 "shape":list(shape),"target_crs":str(target_crs),"target_affine":list(grid),
                 "qa_valid_pixels":qa_count,"common_valid_pixels":count,"common_valid_fraction":count/common.size,
+                "common_mask_sha256":sha256(np.packbits(common).tobytes()).hexdigest(),
                 "qualification":"Nearest target-center sampling, common support across selected bands. No cloud-free guarantee, independent calibration, temporal co-registration, anti-aliasing or increased native resolution."}
     except BaseException:
         if created:output.unlink(missing_ok=True)
