@@ -1,7 +1,8 @@
-from scripts.copilot_product_qualification import REQUIRED,BROWSER,evaluate,read_cases
+from scripts.copilot_product_qualification import REQUIRED,BROWSER,REQUIRED_CASE_COUNTS,evaluate,read_cases
 
 def fixtures():
-    py=[{"name":n,"class":"tests.test_research_agent","status":"passed","seconds":.2} for names in REQUIRED.values() for n in names]
+    py=[{"name":n if n not in REQUIRED_CASE_COUNTS else f"{n}[{i}]","class":"tests.test_research_agent","status":"passed","seconds":.2}
+        for names in REQUIRED.values() for n in names for i in range(REQUIRED_CASE_COUNTS.get(n,1))]
     browser=[{"name":n,"class":"research-agent.spec.ts","status":"passed","seconds":1.} for n in BROWSER]
     return py,browser
 
@@ -21,3 +22,15 @@ def test_product_qualification_rejects_unrelated_failure_and_bad_report(tmp_path
     path.write_text('<testsuite><testcase name="a" time="nan"/></testsuite>')
     rows,error=read_cases(path)
     assert rows==[] and error
+
+
+def test_product_qualification_requires_complete_parameterized_inventory():
+    py,br=fixtures()
+    for name,count in REQUIRED_CASE_COUNTS.items():
+        selected=[r for r in py if r["name"].startswith(name+"[")]
+        assert len(selected)==count
+        assert not evaluate([r for r in py if r is not selected[0]],br)["passed"]
+        duplicate={**selected[0],"class":"different_module"}
+        assert not evaluate(py+[duplicate],br)["passed"]
+        altered=[{**r,"status":"skipped"} if r is selected[-1] else r for r in py]
+        assert not evaluate(altered,br)["passed"]
