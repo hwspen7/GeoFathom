@@ -137,3 +137,19 @@ A fitted portable quality ranker can now be loaded into a frozen evaluation
 using `--quality-ranker PATH` only if its exact source-family identities and
 feature implementation match and training/model-selection geography is
 disjoint. It is evaluated as an independent ablation. No automatic promotion.
+
+## Managed Web execution
+
+The existing local operator can explicitly enable a background unified
+building job by setting `GEOFATHOM_BUILDING_UNIFIED_PROFILE` to a reviewed
+JSON file. Required keys are schema `building-unified-operator-profile`,
+authorized=true, models (explicit list including unibuild), runtime (path to
+the reviewed runtime manifest), and runtime_sha256 (SHA-256 of that file).
+Optional keys: study, data, native_checkpoint, native_backbone,
+proposal_checkpoint, environment (default geofathom-dino), timeout_seconds.
+Paths are operator-configured, never submitted from the browser. The existing
+admin token, queue, image snapshot, accelerator lease, cancellation, artifact
+hash verification, and GIS review panel are reused. No dependency setup,
+training, automatic partial success or model promotion is performed by this job.
+The CLI remains the resumable research route; managed jobs use isolated
+temporary work and publish only complete output.

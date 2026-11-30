@@ -42,7 +42,7 @@ def region_order(rows,hardness,rng,count):
     for region,ix in regions.items():
         n=(count+len(names)-1)//len(names)
         local=group_balanced_order([rows[i]["group"] for i in ix],np.asarray(hardness)[ix],rng,n)
-        queues[region]=iter(ix[i] for i in local)
+        queues[region]=iter([ix[i] for i in local])
     out=[]
     while len(out)<count:
         for region in rng.permutation(names):

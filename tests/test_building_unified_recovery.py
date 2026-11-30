@@ -113,3 +113,22 @@ def test_measured_relief_uses_affine_and_correct_view_direction():
     assert "positional accuracy not established" in trace["geometry"]
     with pytest.raises(ValueError,match="sufficient"):
         relief_ground([roof],rgb,v,h,np.zeros_like(v),Affine(1,0,0,0,-1,0),1.,90.,45.)
+
+def test_managed_unified_requires_operator_profile_and_no_client_paths(tmp_path,monkeypatch):
+    import json
+    from imagery.store import file_sha256
+    from vision.building_unified_managed import validate
+    from jobs.leases import _resources
+    monkeypatch.delenv("GEOFATHOM_BUILDING_UNIFIED_PROFILE",raising=False)
+    with pytest.raises(ValueError,match="not enabled"):validate({"image_id":"img"})
+    runtime=tmp_path/"runtime.json";runtime.write_text("{}")
+    profile=tmp_path/"profile.json"
+    profile.write_text(json.dumps({"schema":"building-unified-operator-profile","authorized":True,
+        "models":["unibuild"],"runtime":str(runtime),"runtime_sha256":file_sha256(runtime)}))
+    monkeypatch.setenv("GEOFATHOM_BUILDING_UNIFIED_PROFILE",str(profile))
+    p=validate({"image_id":"img"})
+    assert p["profile_sha256"]==file_sha256(profile)
+    assert set(_resources("building_unified",p))=={"raster","inference","accelerator"}
+    with pytest.raises(ValueError):validate({"image_id":"img","runtime":"untrusted"})
+    runtime.write_text('{"changed":true}')
+    with pytest.raises(ValueError,match="checksum"):validate({"image_id":"img"})
