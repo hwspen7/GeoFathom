@@ -191,6 +191,7 @@ def snap_boundary(c,rgb,valid,semantic,peer_masks=(),*,max_pixels=65536):
     locked_in=m&~band;locked_out=~m&~band
     if not locked_in.any():locked_in[np.unravel_index(np.argmax(inside),m.shape)]=True
     locked_out|=~v
+    locked_out|=(ndi.binary_fill_holes(m)&~m)&(q<.5)
     n=v.size;source=n;sink=n+1
     i=np.arange(n).reshape(v.shape)
     a=[np.full(n,source),i.ravel()];b=[i.ravel(),np.full(n,sink)]
@@ -234,4 +235,69 @@ def boundary_alternatives(pool,rgb,valid,semantic,*,limit=192):
         if new:
             size=new["box"][2]*new["box"][3]
             if size<=budget:out.append(new);budget-=size
+    return out
+
+
+def split_alternatives(pool,rgb,valid,*,limit=128):
+    """Recover merged adjacent buildings using a corroborating partition.
+
+    A separate expert must support two mostly disjoint objects contained in
+    the merged proposal. Watershed may assign ambiguous boundary pixels,
+    but cannot invent foreground beyond the original merged mask.
+    """
+    from collections import defaultdict
+    validate_pool(pool,valid.shape)
+    pool=unique_pool(pool)
+    observed=[c for c in pool if not c["metadata"].get("native_recovery",False)]
+    index=defaultdict(list)
+    def cells(c):
+        y,x,h,w=c["box"]
+        return [(a,b) for a in range(y//64,(y+h-1)//64+1) for b in range(x//64,(x+w-1)//64+1)]
+    for i,c in enumerate(observed):
+        for k in cells(c):index[k].append(i)
+    gray=rgb.astype(np.float32).mean(2)/255.
+    grad=np.hypot(ndi.sobel(gray,axis=0),ndi.sobel(gray,axis=1))/8.
+    budget=MAX_MASK_PIXELS-sum(c["box"][2]*c["box"][3] for c in pool)
+    out=[];seen=set()
+    for c in observed:
+        if len(out)>=min(limit,MAX_CANDIDATES-len(pool)):break
+        y,x,h,w=c["box"];m=mask(c);n=int(m.sum())
+        if n<16 or n>65536 or ndi.label(m)[1]!=1:continue
+        groups=defaultdict(list)
+        near={j for k in cells(c) for j in index[k]}
+        for j in near:
+            p=observed[j]
+            if p["family"]==c["family"]:continue
+            a,b,d,e=p["box"];Y,X=max(y,a),max(x,b);z,k=min(y+h,a+d),min(x+w,b+e)
+            if z<=Y or k<=X:continue
+            pm=mask(p);region=pm[Y-a:z-a,X-b:k-b]&m[Y-y:z-y,X-x:k-x]
+            hits=int(region.sum())
+            if hits<4 or hits<.8*pm.sum() or hits>.8*n:continue
+            local=np.zeros(m.shape,bool);local[Y-y:z-y,X-x:k-x]=region
+            groups[p["family"]].append((hits,local))
+        for family,options in groups.items():
+            # Only select disjoint seed masks from the same peer partition.
+            markers=np.zeros(m.shape,np.int32);k=0
+            for _,p in sorted(options,key=lambda item:-item[0])[:16]:
+                if np.any(markers[p]>0):continue
+                k+=1;markers[p]=k
+            if k<2 or (markers>0).sum()<.65*n:continue
+            distance=ndi.distance_transform_edt(np.pad(m,1))[1:-1,1:-1]
+            cost=grad[window(c)]-.15*distance/max(1.,float(distance.max()))
+            parts=watershed(cost,markers,mask=m,connectivity=1)
+            proposal=[]
+            for j in range(1,k+1):
+                piece=parts==j
+                if piece.sum()<4 or ndi.label(piece)[1]!=1:
+                    proposal=[];break
+                r=candidate(piece,offset=(y,x),family=c["family"],source=c["source"]+"@peer-split",
+                    representation="derived_mask",metadata={"native_recovery":True,"peer_family":family,
+                     "partition_recovery":True})
+                key=(tuple(r["box"]),tuple(r["runs"]))
+                if key not in seen:proposal.append((key,r))
+            size=sum(r["box"][2]*r["box"][3] for _,r in proposal)
+            if proposal and len(out)+len(proposal)<=min(limit,MAX_CANDIDATES-len(pool)) and size<=budget:
+                for key,r in proposal:seen.add(key);out.append(r)
+                budget-=size
+            break
     return out

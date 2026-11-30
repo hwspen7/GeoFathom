@@ -22,7 +22,8 @@ def evidence(pool,rgb,valid,*,recover=False):
     validate_pool(pool,valid.shape)
     pool=unique_pool(pool)
     # Remove unscorable tiny masks and invalid ownership before fitting or selection.
-    pool=[c for c in pool if mask(c).sum()>=4 and not (mask(c)&~valid[window(c)]).any()]
+    pool=[c for c in pool if mask(c).sum()>=4 and not (mask(c)&~valid[window(c)]).any()
+          and (c["family"]!="loft" or c["source"].split("@")[0]=="footprint")]
     masks=[mask(c) for c in pool];areas=np.array([m.sum() for m in masks])
     bins=defaultdict(list)
     def keys(c):
@@ -132,7 +133,8 @@ def balanced_samples(pool,x,targets,group,rng,limit=192):
         level=0 if q<.25 else 1 if q<.5 else 2 if q<.75 else 3
         # A particular reference/family/quality bin can contribute only one
         # row per round, regardless of its number of duplicate proposals.
-        key=(level,j,pool[i]["family"],int(x[i,0]>=np.log1p(128)))
+        obj=j if j else ("background",pool[i]["box"][0]//32,pool[i]["box"][1]//32)
+        key=(level,obj,pool[i]["family"],int(x[i,0]>=np.log1p(128)))
         strata[key].append(i)
     for v in strata.values():rng.shuffle(v)
     keys=list(strata);rng.shuffle(keys)
@@ -148,8 +150,9 @@ def balanced_samples(pool,x,targets,group,rng,limit=192):
     if not selected:return []
     counts=defaultdict(int)
     for i in selected:
-        q,j=targets[i];counts[(j,pool[i]["family"])]+=1
-    return [(x[i],float(targets[i][0]>=.75),group,1./counts[(targets[i][1],pool[i]["family"])]) for i in selected]
+        q,j=targets[i];obj=j if j else ("background",pool[i]["box"][0]//32,pool[i]["box"][1]//32)
+        counts[(obj,pool[i]["family"])]+=1
+    return [(x[i],float(targets[i][0]>=.75),group,1./counts[(targets[i][1] or ("background",pool[i]["box"][0]//32,pool[i]["box"][1]//32),pool[i]["family"])]) for i in selected]
 
 
 def fit(rows):
@@ -182,7 +185,7 @@ def select(pool,p,valid,threshold):
         if key not in best or p[i]>p[best[key]]:best[key]=i
     # Existing graph optimizer subtracts .25 internally. Shift it so the
     # weight represents the chosen marginal utility, not an unrelated floor.
-    utility=.25+np.maximum(0,p-threshold)
+    utility=.25+100*np.maximum(0,p-threshold)
     chosen,trace=optimize_conflicts(pool,list(best.values()),utility)
     ids=np.zeros(valid.shape,np.int32)
     for j,i in enumerate(chosen,1):
@@ -226,3 +229,44 @@ def semantic_partitions(probability,valid):
     out=unique_pool(out)
     validate_pool(out,valid.shape)
     return out
+
+
+def export_ranker(net):
+    """Explicit numeric tree contract; no pickle or executable model objects."""
+    trees=[]
+    for iteration in net._predictors:
+        if len(iteration)!=1:raise ValueError("Expected binary quality ranker")
+        nodes=iteration[0].nodes
+        if nodes["is_categorical"].any():raise ValueError("Categorical split is unsupported")
+        trees.append([[float(n["value"]),int(n["feature_idx"]),float(n["num_threshold"]),
+            int(n["left"]),int(n["right"]),bool(n["is_leaf"])] for n in nodes])
+    return {"schema":"native-quality-trees","feature_count":21+len(FAMILIES),
+            "family_order":list(FAMILIES),"bias":float(net._baseline_prediction.ravel()[0]),"trees":trees}
+
+
+def ranker_scores(model,x):
+    from scipy.special import expit
+    x=np.asarray(x,float)
+    nfeatures=21+len(FAMILIES)
+    if (model.get("schema")!="native-quality-trees" or model.get("family_order")!=list(FAMILIES)
+        or model.get("feature_count")!=nfeatures or x.ndim!=2 or x.shape[1]!=nfeatures
+        or not np.isfinite(x).all() or not np.isfinite(model["bias"]) or not 1<=len(model["trees"])<=256):
+        raise ValueError("Invalid portable quality model")
+    result=np.full(len(x),model["bias"],float)
+    for tree in model["trees"]:
+        if not 1<=len(tree)<=255:raise ValueError("Invalid quality tree size")
+        for i,node in enumerate(tree):
+            if len(node)!=6:raise ValueError("Invalid quality node")
+            val,f,t,l,r,leaf=node
+            if not np.isfinite([val,t]).all() or not 0<=f<nfeatures:raise ValueError("Invalid quality split")
+            if not leaf and not (i<l<len(tree) and i<r<len(tree)):raise ValueError("Cyclic quality tree")
+        current=np.zeros(len(x),int)
+        a=np.asarray(tree,float)
+        for _ in range(len(tree)):
+            leaf=a[current,5].astype(bool)
+            if leaf.all():break
+            rows=np.flatnonzero(~leaf);node=a[current[rows]]
+            current[rows]=np.where(x[rows,node[:,1].astype(int)]<=node[:,2],node[:,3],node[:,4]).astype(int)
+        else:raise ValueError("Quality traversal did not terminate")
+        result+=a[current,0]
+    return expit(result)

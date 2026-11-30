@@ -14,7 +14,8 @@ from vision.building_native_experiment import read_row
 from vision.building_study_cache import read_sealed,sealed
 from vision.building_candidate_pool import oracle,validate_pool
 from vision.building_experts import independent_prediction
-from vision.building_native_recovery import evidence,labels,balanced_samples,fit,select,summarize,size_oracle
+from vision.building_native_recovery import evidence,labels,balanced_samples,fit,select,summarize,size_oracle,export_ranker,ranker_scores
+from vision.building_dense_recovery import split_alternatives
 from scripts.building_urban_upgrade import atomic_json
 from vision.building_proposal_correction import build_model,score_proposals,select_scored
 
@@ -74,7 +75,8 @@ def run(a):
         if r["split"]!="validation":continue
         rgb,truth,valid,raw=load(i)
         p,x,new=evidence(raw,rgb,valid,recover=True)
-        full,fx,_=evidence(p+new,rgb,valid)
+        split=split_alternatives(p+new,rgb,valid)
+        full,fx,_=evidence(p+new+split,rgb,valid)
         raw_oracle,_=oracle(p,truth,valid,(1.,1.),core_area_m2=0)
         recovered_oracle,_=oracle(full,truth,valid,(1.,1.),core_area_m2=0)
         actual={k:summarize(independent_prediction([c for c in p if c["family"]==k],valid)[0],truth,valid) for k in names}
@@ -110,13 +112,17 @@ def run(a):
         if r["split"]!="train":continue
         rgb,truth,valid,raw=load(i)
         p,x,new=evidence(raw,rgb,valid,recover=True)
-        full,fx,_=evidence(p+new,rgb,valid)
+        split=split_alternatives(p+new,rgb,valid)
+        full,fx,_=evidence(p+new+split,rgb,valid)
         examples+=balanced_samples(full,fx,labels(full,truth,valid),r["group"],rng)
         if (i+1)%48==0:print(json.dumps({"training_chips":i+1,"examples":len(examples)}),flush=True)
     ranker=fit(examples)
+    portable=export_ranker(ranker)
     thresholds=(.05,.10,.15,.20,.25,.30,.40,.50,.60,.70)
     for rec,(p,x,truth,valid) in zip(records,cache):
-        scores=ranker.predict_proba(x)[:,1] if len(x) else np.empty(0)
+        scores=ranker_scores(portable,x)
+        if len(x) and not np.allclose(scores,ranker.predict_proba(x)[:,1],atol=1e-7,rtol=1e-7):
+            raise ValueError("Portable ranker disagrees with trained model")
         for t in thresholds:
             for key,raw_only in (("native_rank",True),("native_recovery",False)):
                 idx=[j for j,c in enumerate(p) if not raw_only or not c["metadata"].get("native_recovery",False)]
@@ -129,6 +135,13 @@ def run(a):
         "aggregate":total,"best_baseline":best,"best_candidate":ranked,"validation_improved":improved,
         "recommended":ranked if improved else best,"samples":records,"fit_examples":len(examples),
         "test_evaluated":False,"qualified":False,"model_promoted":False})
+    if improved:
+        model=sealed({"schema":"reviewed-native-quality","dataset":ds["fingerprint"],"model":portable,
+            "mode":ranked.split("@")[0],"threshold":float(ranked.split("@")[1]),
+            "captures":[x[2] for x in captures],"seen_regions":sorted({r["region"] for r in rows}),
+            "seen_groups":sorted({r["group"] for r in rows}),"seen_images":sorted({r["image_sha256"] for r in rows}),
+            "report_sha256":report["sha256"],"qualified":False,"model_promoted":False})
+        atomic_json(a.output/"quality-model.json",model)
     atomic_json(a.output/"report.json",report)
     print(json.dumps({k:report[k] for k in ("best_baseline","best_candidate","recommended","validation_improved","aggregate")},indent=2))
 

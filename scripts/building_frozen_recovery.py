@@ -17,7 +17,7 @@ from vision.building_candidate_pool import validate_pool,oracle,MAX_MASK_PIXELS,
 from vision.building_external import vector_consensus,corroborated_additions
 from vision.building_instances import separate_components
 from vision.building_native_recovery import evidence,semantic_partitions,select
-from vision.building_dense_recovery import boundary_alternatives
+from vision.building_dense_recovery import boundary_alternatives,split_alternatives
 from vision.building_study_cache import sealed,read_sealed
 from vision.building_urban_metrics import urban_score
 from vision.building_proposal_correction import unique_pool
@@ -107,8 +107,11 @@ def run(a):
         _,_,geometry=evidence(semantic_pool,rgb,valid,recover=True)
         full,skip2=bounded_add(semantic_pool,geometry)
         pred["native_geometry_recovery"]=fixed_semantic_select(full,rgb,q,valid)
-        native_cut=boundary_alternatives(full,rgb,valid,q)
-        final,skip3=bounded_add(full,native_cut)
+        split=split_alternatives(full,rgb,valid)
+        full_split,split_drop=bounded_add(full,split)
+        pred["native_partition_recovery"]=fixed_semantic_select(full_split,rgb,q,valid)
+        native_cut=boundary_alternatives(full_split,rgb,valid,q)
+        final,skip3=bounded_add(full_split,native_cut)
         pred["native_boundary_recovery"]=fixed_semantic_select(final,rgb,q,valid)
         cut=u.roi_slice(core)
         with rasterio.open(row["paths"]["labels"]) as src:
@@ -117,9 +120,9 @@ def run(a):
             truth=src.read(1,window=u.raster_window(row))
         actual={k:{str(t):urban_score(v[cut],truth,eligible,gsd,threshold=t,core_area_m2=area)
                    for t in (.5,.75,.9)} for k,v in pred.items()}
-        pools={"old":base,"all":allpool,"semantic_recovery":semantic_pool,"native_geometry_recovery":full,"native_boundary_recovery":final}
+        pools={"old":base,"all":allpool,"semantic_recovery":semantic_pool,"native_geometry_recovery":full,"native_partition_recovery":full_split,"native_boundary_recovery":final}
         ors={k:oracle(clipped_pool(v,core,valid[cut]),truth,eligible,gsd,core_area_m2=area)[0] for k,v in pools.items()}
-        records.append({"sample":row["id"],"actual":actual,"oracle":ors,"budget_drops":skip+skip2+skip3})
+        records.append({"sample":row["id"],"actual":actual,"oracle":ors,"budget_drops":skip+skip2+skip3+split_drop})
         print(json.dumps({"sample":row["id"],"oracle75":{k:v["thresholds"]["0.75"] for k,v in ors.items()}}),flush=True)
     total={}
     for k in records[0]["actual"]:
