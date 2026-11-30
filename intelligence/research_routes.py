@@ -58,6 +58,18 @@ async def copilot_intent(project_id:str,body:CopilotRequest,request:Request,
     except httpx.HTTPError as error:raise HTTPException(status_code=502,detail="Research model provider unavailable.") from error
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
 
+@router.post("/copilot/readiness/{task}")
+def copilot_readiness(project_id:str,task:str,body:ResearchContext,request:Request,
+                      token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from storage.database import get_project
+    from .research_copilot import TASKS,readiness
+    try:
+        get_project(project_id)
+        if task not in TASKS:raise ValueError("Unknown guided workflow.")
+        return readiness(project_id,body,task)
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
 class ApproveRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)
     plan: Plan

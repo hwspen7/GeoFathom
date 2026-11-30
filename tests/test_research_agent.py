@@ -2011,3 +2011,27 @@ def test_copilot_predictive_skill_is_not_accuracy(skill,phrase):
     kind,statement,next_action=finding("terrain_optical_association",{"cv_skill":skill})
     assert kind=="predictive_comparison" and phrase in statement
     assert "causation" in next_action and "separate geographic region" in next_action
+
+
+def test_copilot_readiness_checks_alignment_and_budget_without_provider(client,tmp_path,monkeypatch):
+    pid=project(client)
+    def forbidden(*_):raise AssertionError("Readiness must not call the LLM")
+    monkeypatch.setattr("intelligence.research_routes.get_provider",forbidden)
+    before=raster(tmp_path,"preflight-before",np.ones((1,64,64),np.uint16))
+    after=raster(tmp_path,"preflight-shift",np.ones((1,64,64),np.uint16),x_offset=.5)
+    context={"area":region(),"image_id":before,"after_image_id":after,
+             "raster_config":{"mode":"categorical","bands":[1],"unit":"class code","semantics_confirmed":True}}
+    endpoint=root(pid)+"/copilot/readiness/landscape_research"
+    value=post(client,endpoint,context)
+    assert value["status"]=="incompatible_inputs" and "aligned" in value["diagnostic"]
+    context["after_image_id"]=raster(tmp_path,"preflight-aligned",np.full((1,64,64),2,np.uint16))
+    value=post(client,endpoint,context)
+    assert value["status"]=="ready_for_review"
+    assert len(value["native_grids"])==3
+    assert all(g["window_pixels"]<=g["pixel_budget"] for g in value["native_grids"])
+    context["max_pixels"]=100
+    value=post(client,endpoint,context)
+    assert value["status"]=="incompatible_inputs" and "budget" in value["diagnostic"]
+    from jobs.queue import list_jobs
+    assert list_jobs(pid)==[] and get(client,root(pid)+"/runs")["runs"]==[]
+    assert client.post(endpoint,json=context).status_code==403

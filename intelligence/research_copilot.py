@@ -72,7 +72,9 @@ def readiness(project,context,task):
         # Freeze checks actual selected asset bytes, geometry, coverage, band
         # counts and metadata; no analysis jobs are submitted.
         frozen=freeze_context(project,context,candidate)
+        from .research_preflight import check
+        grids=check(candidate,frozen)
     except (ValueError,StorageError,OSError,TypeError,KeyError) as error:
         # Diagnostics remain local to the authenticated operator.
         return {**base,"status":"incompatible_inputs","diagnostic":str(error)[:300]}
-    return {**base,"status":"ready_for_review","sources":sorted(set(frozen.get("assets",{}))|set(frozen.get("cloud_assets",{})))}
+    return {**base,"status":"ready_for_review","sources":sorted(set(frozen.get("assets",{}))|set(frozen.get("cloud_assets",{}))),"native_grids":grids}

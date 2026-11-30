@@ -1490,10 +1490,19 @@ export function uploadResearchCloud(projectId:string,token:string,file:File,epsg
  const body=new FormData();body.append('cloud',file);
  return request(researchPath(projectId)+'/clouds?'+new URLSearchParams({epsg:String(epsg),vertical_datum:datum}),{method:'POST',headers:{'X-GeoFathom-Admin-Token':token},body});
 }
+export interface CopilotReadiness {
+ task:ResearchPreset;title:string;scope:string;step_count:number;tools:string[];
+ missing:{key:string;instruction:string}[];status:'needs_inputs'|'incompatible_inputs'|'ready_for_review';
+ diagnostic?:string;sources?:string[];qualification:string;
+ native_grids?:{step:string;tool:string;roles:string[];shape:number[];crs:string;window_pixels:number;resolution_m:number[];pixel_budget:number}[];
+}
+export function checkResearchReadiness(projectId:string,token:string,task:ResearchPreset,context:ResearchContext):Promise<CopilotReadiness>{
+ return request(researchPath(projectId)+'/copilot/readiness/'+encodeURIComponent(task),{method:'POST',headers:researchHeaders(token),body:JSON.stringify(context)});
+}
 export interface CopilotIntent {
  status:'recommended'|'clarification'|'unsupported';task:ResearchPreset|null;clarification:string|null;
  planner:{mode:string;provider:string;model:string};
- readiness:null|{task:ResearchPreset;title:string;scope:string;step_count:number;tools:string[];missing:{key:string;instruction:string}[];status:'needs_inputs'|'incompatible_inputs'|'ready_for_review';diagnostic?:string;sources?:string[];qualification:string};
+ readiness:CopilotReadiness|null;
 }
 export function recommendResearchWorkflow(projectId:string,token:string,question:string,context:ResearchContext,modelId:string):Promise<CopilotIntent>{
  return request(researchPath(projectId)+'/copilot/intent',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,context,model_id:modelId||null})});

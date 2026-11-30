@@ -2,7 +2,7 @@ import {useEffect,useState,useRef} from 'react';
 import {createPortal} from 'react-dom';
 import ResearchEvidenceView from './ResearchEvidenceView';
 import CopilotAssessmentView from './CopilotAssessmentView';
-import {recommendResearchWorkflow,type CopilotIntent,listResearchClouds,uploadResearchCloud,type ResearchCloud,proposeRevision,approveRevision,type RevisionProposal,type RevisionReceipt,reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,type ResearchHoldoutResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
+import {recommendResearchWorkflow,checkResearchReadiness,type CopilotIntent,type CopilotReadiness,listResearchClouds,uploadResearchCloud,type ResearchCloud,proposeRevision,approveRevision,type RevisionProposal,type RevisionReceipt,reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,type ResearchHoldoutResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
 
 interface Props {
  projectId:string|null;modelId:string;area:GeoJSON.Geometry|null;
@@ -17,7 +17,8 @@ function saveJson(data:unknown,name:string){
 }
 export default function ResearchAgentPanel(p:Props){
  const [open,setOpen]=useState(false),[question,setQuestion]=useState(''),[token,setToken]=useState('');
- const [intent,setIntent]=useState<CopilotIntent|null>(null);
+ const [intent,setIntent]=useState<CopilotIntent|null>(null),[readiness,setReadiness]=useState<CopilotReadiness|null>(null);
+ const guidedTasks:ResearchPreset[]=['vector_review','site_assessment','terrain_research','hydrology_research','natural_uncertainty','drainage_screening','optical_ecology','landscape_research','terrain_ecology','natural_site_diagnosis','landcover_model','raster_spatial','raster_temporal','lidar_research','network_review','building_inventory'];
  const [preset,setPreset]=useState<ResearchPreset|''>(''),[models,setModels]=useState<VisionModel[]>([]),[assets,setAssets]=useState<RasterAsset[]>([]);
  const [modelIds,setModelIds]=useState<string[]>([]),[image,setImage]=useState(''),[dem,setDem]=useState(''),[after,setAfter]=useState('');
  const [reference,setReference]=useState(''),[referenceConfirmed,setReferenceConfirmed]=useState(false),[memory,setMemory]=useState('64');
@@ -49,7 +50,7 @@ export default function ResearchAgentPanel(p:Props){
  const alive=useRef(true);
  const revision=useRef(0);
  const areaKey=JSON.stringify(p.area);
- useEffect(()=>{invalidate();},[areaKey,p.modelId,p.imageId,p.demId]);
+ useEffect(()=>{invalidate();},[areaKey,p.modelId,p.imageId,p.demId,p.projectId,token]);
  useEffect(()=>{setHoldoutConfirmed(false);},[areaKey,image,reference,memory,JSON.stringify(modelIds)]);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
  useEffect(()=>{
@@ -87,7 +88,7 @@ export default function ResearchAgentPanel(p:Props){
      full_image_spectral_confirmed:spectral,reference_layer_id:reference||null,
      reference_complete_confirmed:referenceConfirmed,holdout_unused_confirmed:preset==='building_holdout'&&holdoutConfirmed,memory_mb:Number(memory),network_layer_id:network||null,network_topology_confirmed:networkConfirmed};
  }
- function invalidate(){revision.current++;setIntent(null);setProposal(null);setApprovedInput(null);}
+ function invalidate(){revision.current++;setIntent(null);setReadiness(null);setProposal(null);setApprovedInput(null);}
  const validArea=p.area&&['Polygon','MultiPolygon'].includes(p.area.type);
  const ready=Boolean(p.projectId&&token&&validArea&&question.trim().length>=2&&!busy);
  useEffect(()=>{setReview(null);setReviewQuestion('');setShowReview(false);},[run?.id,run?.status]);
@@ -205,7 +206,7 @@ export default function ResearchAgentPanel(p:Props){
       {intent?.status==='unsupported'&&<p>No guided workflow covers this request. Refine the question or use advanced planning; unsupported conclusions are not guaranteed.</p>}
       {intent?.readiness&&<><strong>{intent.readiness.title}</strong><p>{intent.readiness.scope}</p><p>{intent.readiness.step_count} analysis steps · {intent.readiness.status.replaceAll('_',' ')}</p>
        {intent.readiness.missing.map(m=><p key={m.key}>{m.instruction}</p>)}{intent.readiness.diagnostic&&<p>{intent.readiness.diagnostic}</p>}
-       {intent.readiness.status!=='ready_for_review'?<button type="button" onClick={()=>setInputTab('sources')}>Review required sources</button>:<button type="button" onClick={()=>{setPreset(intent.readiness!.task);invalidate();}}>Use recommended workflow</button>}
+       <button type="button" onClick={()=>{const selected=intent.readiness!;setPreset(selected.task);invalidate();setReadiness(selected);if(selected.status!=='ready_for_review')setInputTab('sources');}}>Use recommended workflow</button>
        <p>{intent.readiness.qualification}</p></>}
     </section>}
     <label>Planning<select aria-label="Research planning mode" value={preset} onChange={e=>{setPreset(e.target.value as ResearchPreset|'');if(e.target.value!=='building_holdout')setParentRun(null);setHoldoutConfirmed(false);invalidate();}}>
@@ -216,6 +217,12 @@ export default function ResearchAgentPanel(p:Props){
       <optgroup label="Time and three-dimensional science"><option value="raster_temporal">Multi-date raster trends</option><option value="lidar_research">Point cloud research</option></optgroup>
       <optgroup label="Building research"><option value="building_inventory">Building candidate inventory</option><option value="building_optimization">Adaptive building calibration</option>{parentRun&&preset==='building_holdout'&&<option value="building_holdout">Locked geographic holdout</option>}</optgroup>
     </select></label>
+    {preset&&guidedTasks.includes(preset)&&<section aria-label="Workflow source readiness" className="research-step">
+      <button type="button" disabled={!ready} onClick={()=>void perform(async()=>{const generation=revision.current;const value=await checkResearchReadiness(p.projectId!,token,preset,context());if(alive.current&&generation===revision.current)setReadiness(value);})}>Check selected inputs</button>
+      {readiness&&<><p>{readiness.status.replaceAll('_',' ')}</p>{readiness.missing.map(m=><p key={m.key}>{m.instruction}</p>)}{readiness.diagnostic&&<p role="alert">{readiness.diagnostic}</p>}
+       {readiness.native_grids?.map(g=><p key={g.step}>{g.step}: {g.shape[1]} × {g.shape[0]} · {g.resolution_m.join(' × ')} m · {g.window_pixels.toLocaleString()} / {g.pixel_budget.toLocaleString()} cells · {g.crs}</p>)}
+       <p>{readiness.qualification}</p></>}
+    </section>}
     <p>{validArea?'Selected polygon will be frozen at planning.':'Select a polygon study area on the map.'}</p>
     </div><div className="research-input-page" hidden={inputTab!=='sources'}>
     <label>Image<select aria-label="Research image" value={image} onChange={e=>{setImage(e.target.value);invalidate();}}>
