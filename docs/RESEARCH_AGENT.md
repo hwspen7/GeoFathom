@@ -457,3 +457,43 @@ remain separate work.
 Scientific release acceptance requires the factorial protocol tests,
 three separately named actual GeoTIFF integration cases, and the runoff
 browser approval/assessment workflow.
+
+
+## Bounded adaptive scientific campaign
+
+For the runoff and SAVI factorial protocols, a completed root can be
+reviewed using GET `/projects/{project_id}/research/runs/{run_id}/campaign`.
+No LLM is called. The axis with the largest absolute endpoint conditional
+effect is selected (ties use declared factor order), then two midpoint
+arms are proposed, with the other factor held at its original two levels.
+The midpoint residual compares the observed value to the average of the
+two endpoint values. Both residuals must be at most the fixed protocol
+tolerance (1 mm runoff depth or 0.01 SAVI selected fraction) to stop after
+six jobs. Otherwise four quarter-point arms are proposed. After ten jobs,
+the campaign stops, reporting whether all four local midpoint residuals
+meet tolerance or the budget is exhausted. No global convergence,
+calibration, uncertainty or accuracy claim follows. The unused allowance
+is not permission for arbitrary work.
+
+Every completed arm is checked using the original DAG checkpoint receipt,
+payload and output identity. All observations must share source bytes,
+native support, count and cell area; physical bounds and applicable
+monotonicity are enforced. Failed, invalid or incompatible arms prevent
+further refinement. The exact normalized graph and historical checkpoints
+are verified; retried arms are excluded. Each proposed round uses the
+existing revision seal, single-child transaction, frozen data checks and
+native preflight. POST `/runs/{run_id}/campaign/approve` (under the same
+project research prefix) takes only the proposed plan SHA-256; the
+decision is recomputed before creating the durable autonomous child.
+The root and previous rounds remain immutable. Each round needs explicit
+approval; there is no unattended campaign loop. This budget counts ten
+distinct planned jobs, excluding infrastructure-level worker recovery.
+Existing children block duplicate extensions.
+
+The Results panel exposes the next exact parameters, residuals, stopping
+reason and budget. Scientific CI requires adversarial decision tests,
+real DEM round execution with checkpoint reuse and duplicate approval
+rejection, and the extended factorial browser workflow. The tolerances
+are fixed exploratory settings, not independently calibrated accuracy
+standards. Additional families, independent replication, uncertainty
+quantification and general adaptive search remain future capabilities.
