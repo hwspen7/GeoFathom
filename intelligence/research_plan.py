@@ -109,7 +109,37 @@ class DrainageArgs(Strict):
     stream_cells: int=Field(default=100,ge=1,le=250000)
     order_scheme: Literal["strahler","shreve"]="strahler"
 
+class MultiscaleArgs(Strict):
+    radii: list[int]=Field(default_factory=lambda:[1,2,4],min_length=2,max_length=4)
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.radii!=sorted(set(self.radii)) or not all(1<=r<=4 for r in self.radii):
+            raise ValueError("Choose distinct increasing neighborhood radii from 1 to 4.")
+        return self
+
+class TerrainUncertaintyArgs(Strict):
+    sigma_m: float=Field(default=.5,gt=0,le=100)
+    samples: int=Field(default=32,ge=20,le=128)
+    seed: int=Field(default=42,ge=0,le=2147483647)
+    error_model: Literal["independent","common_offset","gaussian_spatial"]="independent"
+    correlation_length_m: float=Field(default=10.,gt=0,le=100000)
+    @model_validator(mode="after")
+    def active_length(self):
+        if self.error_model!="gaussian_spatial" and self.correlation_length_m!=10.:
+            raise ValueError("Correlation length applies only to spatial Gaussian error.")
+        return self
+
+class HydrologySensitivityArgs(DrainageArgs):
+    mfd_exponent: float=Field(default=1.1,ge=.5,le=8.)
+    @model_validator(mode="after")
+    def active_scheme(self):
+        if self.order_scheme!="strahler":raise ValueError("Channel hierarchy is not computed in routing sensitivity.")
+        return self
+
 TOOLS = {
+    "terrain_multiscale": (MultiscaleArgs, "Compare native TRI and TPI at multiple neighborhood radii using identical valid centers."),
+    "terrain_uncertainty": (TerrainUncertaintyArgs, "Seeded Gaussian DEM error propagation to AOI mean slope: independent, common-offset or spatially correlated."),
+    "hydrology_sensitivity": (HydrologySensitivityArgs, "Compare D8, D-infinity and MFD on identical conditioned support; log-accumulation difference and threshold mask IoU."),
     "terrain_morphology": (MorphologyArgs, "Native DEM slope, circular aspect, TRI, TPI and elevation Laplacian on complete 3x3 neighborhoods."),
     "hydrology_conditioning": (ConditioningArgs, "Compare unconditioned and filled or breached DEM terminal cells; never alter source elevations."),
     "hydrology_flow": (FlowArgs, "D8, D-infinity or MFD contributing area with terminal mass-conservation checks; not runoff or discharge."),
@@ -133,6 +163,9 @@ TOOLS = {
 
 # Only verified, tool-specific numerical metrics can control a branch.
 GATE_METRICS={
+    "terrain_multiscale":{"common_pixels","tri_scale_difference_m"},
+    "terrain_uncertainty":{"slope_sd_deg","slope_low_deg","slope_high_deg","mean_mc_standard_error_deg"},
+    "hydrology_sensitivity":{"maximum_log1p_difference","minimum_threshold_iou"},
     "terrain_morphology":{"mean_slope_deg","mean_tri_m","mean_tpi_m","mean_laplacian_per_m","aspect_resultant","gradient_pixels"},
     "hydrology_conditioning":{"before_terminal_cells","after_terminal_cells","conditioned_cells","fill_volume_m3","unresolved_pits","excavation_volume_m3"},
     "hydrology_flow":{"maximum_contributing_area_m2","terminal_cells","conservation_error_cells"},
@@ -164,7 +197,8 @@ class Step(Strict):
                   "spectral_index", "spectral_change", "building_extraction",
                   "building_statistics", "spatial_statistics", "building_terrain", "building_reference_validation",
                   "terrain_sensitivity","terrain_autocorrelation","network_topology","building_sensitivity",
-                  "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network"]
+                  "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
+                  "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity"]
     depends_on: list[str] = Field(default_factory=list, max_length=24)
     params: dict = Field(default_factory=dict)
     when: Condition | None = None
@@ -353,7 +387,8 @@ def freeze_context(project_id, supplied, plan):
     if used & {"building_extraction","spectral_index","spectral_change"}:
         needed["image"] = supplied.image_id
     if used & {"terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation",
-               "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network"}:
+               "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
+               "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity"}:
         if not supplied.dem_meters_confirmed:
             raise ValueError("Explicitly confirm DEM elevations in meters.")
         needed["dem"] = supplied.dem_id
@@ -506,6 +541,12 @@ def preset(name):
             {"id":"sensitivity","tool":"terrain_sensitivity"},
             {"id":"moran","tool":"terrain_autocorrelation","depends_on":["terrain"],
              "when":{"source_step":"terrain","metric":"valid_pixels","operator":"ge","threshold":3.}}]),
+        "natural_uncertainty": ("Natural terrain and drainage sensitivity", [
+            {"id":"scales","tool":"terrain_multiscale"},
+            {"id":"offset","tool":"terrain_uncertainty","params":{"error_model":"common_offset"}},
+            {"id":"independent","tool":"terrain_uncertainty"},
+            {"id":"correlated","tool":"terrain_uncertainty","params":{"error_model":"gaussian_spatial"}},
+            {"id":"routing","tool":"hydrology_sensitivity"}]),
         "hydrology_research": ("Native-grid terrain and drainage research", [
             {"id":"morphology","tool":"terrain_morphology"},
             {"id":"conditioning","tool":"hydrology_conditioning"},

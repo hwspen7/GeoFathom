@@ -251,7 +251,7 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         async def complete_json(self,system,prompt):
             data=json.loads(prompt)
             assert "geometry" not in data["available"] and context["image_id"] not in prompt
-            assert "registered tools" in system and len(data["tools"])==19
+            assert "registered tools" in system and len(data["tools"])==22
             return proposed
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
     draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context})
@@ -1492,3 +1492,49 @@ def test_nature_cancellation_propagates_through_production_kernels(operation):
             if operation=="breach":z[50,50]=-1.
             _condition(z,valid,1.,1.,operation,check)
         else:_flow(z,valid,1.,1.,operation,1.1,check)
+
+
+def test_natural_uncertainty_and_multiscale_real_workflow(client,tmp_path):
+    pid=project(client)
+    yy,xx=np.indices((64,64))
+    dem=(100.-yy+.25*xx).astype(np.float32)[None]
+    context={"area":region(),"dem_id":raster(tmp_path,"natural-uncertainty",dem),"dem_meters_confirmed":True}
+    _,run=approve(client,pid,context,"natural_uncertainty")
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    steps=done["steps"]
+    assert steps["scales"]["metrics"]["tri_scale_difference_m"]>0
+    assert steps["offset"]["metrics"]["slope_sd_deg"]<1e-10
+    assert steps["independent"]["metrics"]["slope_sd_deg"]>0
+    assert steps["correlated"]["metrics"]["slope_sd_deg"]>0
+    assert steps["routing"]["metrics"]["maximum_log1p_difference"]>=0
+
+
+def test_nature_multiscale_matches_exact_plane_and_common_support():
+    from intelligence.research_nature_experiments import multiscale
+    from threading import Event
+    yy,xx=np.indices((15,17))
+    z=2.*xx+3.*yy;valid=np.ones(z.shape,bool);valid[7,8]=False
+    with pytest.raises(ValueError,match="No common"):
+        multiscale(z,valid,2.,3.,{"radii":[1,2,4]},Event())
+    # Place the hole on the edge so a nonempty common support remains.
+    valid[:]=True;valid[0,0]=False
+    result=multiscale(z,valid,2.,3.,{"radii":[1,2,4]},Event())
+    assert result["common_pixels"]==7*9-1
+    for row in result["scales"]:
+        r=row["radius"]
+        oracle=np.sqrt(sum((2*dx+3*dy)**2 for dx in range(-r,r+1) for dy in range(-r,r+1)))
+        assert row["tri_mean_m"]==pytest.approx(oracle)
+        assert row["tpi_mean_m"]==pytest.approx(0.)
+
+
+def test_nature_uncertainty_repeatability_and_budget():
+    from intelligence.research_nature_experiments import uncertainty
+    yy,xx=np.indices((13,15));z=100.-yy+.25*xx;valid=np.ones(z.shape,bool)
+    options={"samples":20,"sigma_m":.5,"seed":42,"error_model":"gaussian_spatial","correlation_length_m":2.}
+    first=uncertainty(z,valid,1.,1.,options,lambda:None)
+    assert first==uncertainty(z,valid,1.,1.,options,lambda:None)
+    assert first["realizations"]!=uncertainty(z,valid,1.,1.,{**options,"seed":43},lambda:None)["realizations"]
+    assert first["slope_sd_deg"]>0
+    with pytest.raises(ValueError,match="FFT work budget"):
+        uncertainty(z,valid,1.,1.,{**options,"correlation_length_m":170.},lambda:None)

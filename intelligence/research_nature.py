@@ -7,7 +7,8 @@ boundary: contributing area outside the window is unknown.
 import numpy as np
 from jobs.reproducibility import canonical_hash
 
-OPERATIONS={"terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network"}
+from .research_nature_experiments import TOOLS as EXPERIMENTS
+OPERATIONS={"terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network"}|EXPERIMENTS
 MAX_CELLS=250_000
 
 
@@ -88,7 +89,12 @@ def execute(path,payload,check):
     z,valid,affine,result=_native(path,payload)
     dx,dy=abs(affine.a),abs(affine.e);n=result["valid_pixels"];cell=result["cell_area_m2"]
     check()
-    if operation=="terrain_morphology":
+    if operation in EXPERIMENTS:
+        from .research_nature_experiments import multiscale,uncertainty,sensitivity
+        if operation=="terrain_multiscale":result.update(multiscale(z,valid,dx,dy,options,_Cancellation(check)))
+        elif operation=="terrain_uncertainty":result.update(uncertainty(z,valid,dx,dy,options,check))
+        else:result.update(sensitivity(z,valid,dx,dy,options,check))
+    elif operation=="terrain_morphology":
         d=derivatives(z,valid,dx,dy,options["gradient_method"])
         slope=d["slope_map"];good=np.isfinite(slope)
         aspect=d["aspect_map"];directional=np.isfinite(aspect)

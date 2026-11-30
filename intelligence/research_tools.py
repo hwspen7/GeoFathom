@@ -94,7 +94,7 @@ def execute_internal(kind, project_id, payload, check):
                 elif payload.get("operation") in ("terrain_sensitivity","terrain_autocorrelation"):
                     from .research_science import terrain_analysis
                     result=terrain_analysis(image_file(payload["image_id"]),payload,check)
-                elif payload.get("operation") in ("terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network"):
+                elif payload.get("operation") in ("terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network","terrain_multiscale","terrain_uncertainty","hydrology_sensitivity"):
                     from .research_nature import execute
                     result=execute(image_file(payload["image_id"]),payload,check)
                 else:
@@ -233,7 +233,47 @@ def verify_result(step, context, job):
         if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
             raise ValueError("Missing native spatial support identity.")
         if abs(metrics["valid_fraction"]-n/covered)>1e-12:raise ValueError("Native support arithmetic mismatch.")
-        if tool=="terrain_morphology":
+        if tool=="terrain_multiscale":
+            common=number("common_pixels",1,n)
+            rows=result["scales"]
+            if [row["radius"] for row in rows]!=step.params["radii"]:raise ValueError("Terrain scale sequence differs.")
+            import math
+            for row in rows:
+                if any(isinstance(row[k],bool) or not isinstance(row[k],(int,float)) or not math.isfinite(row[k]) for k in ("tri_mean_m","tpi_mean_m","tpi_sd_m","radius_east_m","radius_north_m")) or min(row["tri_mean_m"],row["tpi_sd_m"])<0 or min(row["radius_east_m"],row["radius_north_m"])<=0:
+                    raise ValueError("Invalid multiscale terrain evidence.")
+                for k in ("tri_mean_m","tpi_mean_m","tpi_sd_m"):metrics[f"{k}_r{row['radius']}"]=row[k]
+            metrics.update(common_pixels=common,tri_scale_difference_m=number("tri_scale_difference_m"))
+            if abs(metrics["tri_scale_difference_m"]-(rows[-1]["tri_mean_m"]-rows[0]["tri_mean_m"]))>1e-9:raise ValueError("TRI scale difference mismatch.")
+        elif tool=="terrain_uncertainty":
+            import numpy as np
+            values=result["realizations"]
+            if not isinstance(values,list) or len(values)!=step.params["samples"] or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not 0<=v<=90 for v in values):
+                raise ValueError("Invalid uncertainty realizations.")
+            metrics["common_pixels"]=number("common_pixels",1,n)
+            metrics["baseline_slope_deg"]=number("baseline_slope_deg",0,90)
+            low,high=np.quantile(values,[.025,.975]);sd=float(np.std(values,ddof=1))
+            for key,expected in (("mean_slope_deg",np.mean(values)),("slope_sd_deg",sd),("slope_low_deg",low),("slope_high_deg",high),("mean_mc_standard_error_deg",sd/len(values)**.5)):
+                metrics[key]=number(key,0,90)
+                if abs(metrics[key]-expected)>1e-10:raise ValueError("DEM uncertainty statistic mismatch.")
+        elif tool=="hydrology_sensitivity":
+            rows=result["pairs"]
+            if [(row["a"],row["b"]) for row in rows]!=[("d8","dinf"),("d8","mfd"),("dinf","mfd")]:raise ValueError("Routing comparison pair mismatch.")
+            differences=[];ious=[]
+            for row in rows:
+                a,b=row["a"],row["b"];union=row["threshold_union_cells"];hit=row["threshold_intersection_cells"];value=row["threshold_iou"];difference=row["mean_absolute_log1p_difference"]
+                if type(union) is not int or type(hit) is not int or not 0<=hit<=union<=n or isinstance(difference,bool) or not isinstance(difference,(int,float)) or not isfinite(difference) or difference<0:
+                    raise ValueError("Invalid routing comparison counts.")
+                if (union==0 and value is not None) or (union and (isinstance(value,bool) or not isinstance(value,(int,float)) or not isfinite(value) or abs(value-hit/union)>1e-12)):
+                    raise ValueError("Routing mask IoU mismatch.")
+                differences.append(difference);metrics[f"log1p_difference_{a}_{b}"]=difference
+                if value is not None:ious.append(value);metrics[f"threshold_iou_{a}_{b}"]=value
+            metrics["maximum_log1p_difference"]=number("maximum_log1p_difference",0)
+            if metrics["maximum_log1p_difference"]!=max(differences):raise ValueError("Maximum routing difference mismatch.")
+            if ious:
+                metrics["minimum_threshold_iou"]=number("minimum_threshold_iou",0,1)
+                if metrics["minimum_threshold_iou"]!=min(ious):raise ValueError("Minimum routing IoU mismatch.")
+            elif "minimum_threshold_iou" in result:raise ValueError("Undefined routing IoU reported.")
+        elif tool=="terrain_morphology":
             for k,lo,hi in (("gradient_pixels",1,n),("directional_pixels",0,n),("mean_slope_deg",0,90),
                             ("maximum_slope_deg",0,90),("mean_tri_m",0,None),("mean_tpi_m",None,None),
                             ("mean_laplacian_per_m",None,None),("aspect_resultant",0,1)):
@@ -262,7 +302,7 @@ def verify_result(step, context, job):
                     abs(metrics["dominant_basin_area_m2"]-metrics["dominant_basin_cells"]*cell)>max(1e-8,n*cell*1e-12) or
                     abs(metrics["drainage_density_m_per_km2"]-metrics["channel_length_m"]/(n*cell/1e6))>max(1e-8,metrics["drainage_density_m_per_km2"]*1e-12)):
                     raise ValueError("Drainage network or watershed arithmetic mismatch.")
-        if tool!="terrain_morphology":
+        if tool in ("hydrology_conditioning","hydrology_flow","hydrology_network"):
             method=step.params["conditioning"]
             if result.get("conditioning_method")!=method:
                 raise ValueError("DEM conditioning method differs from the approved plan.")
