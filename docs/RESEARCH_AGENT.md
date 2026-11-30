@@ -210,3 +210,24 @@ metrics and limitations. Findings distinguish descriptive quantities,
 numerical sensitivity, predictive baseline comparisons and reference
 comparisons. Failed or skipped steps remain unresolved; a successful
 execution is never displayed as independently validated accuracy.
+
+
+## Adaptive analysis and common-support comparison
+
+Guided readiness provides geometry- and resource-derived candidate parameters
+for drainage, spatial validation and uncertainty ensembles. Candidates are
+not optimized using observed test scores. A user must explicitly select an
+option and approve the newly sealed plan. Channel cells are converted to
+physical contributing area. Spatial blocks preserve the approved buffer;
+the rectangular-window feasibility check does not certify actual masked
+support. DEM error magnitude requires an independently justified assumption.
+
+For terrain-optical workflow comparisons, complete derivative stencils
+define a common support for every candidate. The assessment checks input
+hashes, support identity, validation design, fold counts and baseline losses
+before comparing predictors. A descriptive preference requires strictly
+smaller loss than every alternative and the baseline in every held-out
+fold. Ties, unstable folds, no gain and incomparable support produce
+explicit non-selection. This is not independent model validation or
+statistical significance. Use geographically separate observations before
+deployment or generalization. No autonomous new execution is authorized.
