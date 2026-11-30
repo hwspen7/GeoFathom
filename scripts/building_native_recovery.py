@@ -1,0 +1,142 @@
+"""Cache-only diagnosis and bounded native quality recovery.
+
+Run AFTER the original training. No recapture, checkpoint overwrite or test
+split access. Historical learned weights remain byte-compatible.
+"""
+import argparse,json,sys
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+import numpy as np
+from imagery.store import file_sha256
+from vision.building_dataset import load_dataset
+from vision.building_native_experiment import read_row
+from vision.building_study_cache import read_sealed,sealed
+from vision.building_candidate_pool import oracle,validate_pool
+from vision.building_experts import independent_prediction
+from vision.building_native_recovery import evidence,labels,balanced_samples,fit,select,summarize,size_oracle
+from scripts.building_urban_upgrade import atomic_json
+from vision.building_proposal_correction import build_model,score_proposals,select_scored
+
+
+def aggregate(records):
+    result={}
+    for key in records[0]["actual"]:
+        result[key]={}
+        for t in (".5",".75",".9"):
+            t=str(float(t))
+            tp,fp,fn=(sum(r["actual"][key][t][n] for r in records) for n in ("tp","fp","fn"))
+            result[key][t]={"tp":tp,"fp":fp,"fn":fn,"precision":tp/max(1,tp+fp),
+                "recall":tp/max(1,tp+fn),"f1":2*tp/max(1,2*tp+fp+fn)}
+    return result
+
+
+def run(a):
+    ds=load_dataset(a.dataset)
+    rows=[r for r in ds["samples"] if r["split"] in ("train","validation")]
+    captures=[]
+    for p in sorted(a.work.glob("training-*")):
+        m=read_sealed(p/"identity.json");c=read_sealed(p/"completed.json")
+        if (c["workspace"]!=m["sha256"] or c["identity"]!=m["identity"] or c["samples"]!=len(rows)
+                or c["identity"]["input"]!=ds["fingerprint"]):
+            raise ValueError("Existing training capture differs: "+str(p))
+        captures.append((p,m["sha256"],m["identity"]))
+    names=[c[2]["model"] for c in captures]
+    if not captures or len(names)!=len(set(names)):raise ValueError("Require complete unique cached experts")
+    def load(i):
+        r=rows[i];rgb,truth=read_row(r);rgb=np.moveaxis(rgb,0,-1).astype(np.uint8);valid=np.ones(truth.shape,bool)
+        pool=[]
+        for p,d,ident in captures:
+            rec=read_sealed(p/("%06d.json"%i))
+            if rec["workspace"]!=d or rec["id"]!=r["id"] or rec["image"]!=r["image_sha256"]:
+                raise ValueError("Cached sample differs")
+            if any(c["family"]!=ident["model"] for c in rec["candidates"]):
+                raise ValueError("Cached family differs")
+            pool+=rec["candidates"]
+        validate_pool(pool,truth.shape)
+        return rgb,truth,valid,pool
+    # Optional old network, never refit or rewrite it.
+    net=None;receipt=None
+    if a.trained:
+        import torch
+        from safetensors.torch import load_file
+        receipt=read_sealed(a.trained/"report.json")
+        if (receipt["dataset"]!=ds["fingerprint"] or receipt["checkpoint_sha256"]!=file_sha256(a.trained/"model.safetensors")
+                or receipt["learner_sha256"]!=file_sha256(ROOT/"vision/building_proposal_correction.py")
+                or {x[1] for x in captures}!={*receipt["capture_receipts"]}):
+            raise ValueError("Original learned checkpoint/capture contract differs")
+        if a.device=="cuda" and not torch.cuda.is_available():raise RuntimeError("CUDA unavailable")
+        net=build_model();net.load_state_dict(load_file(str(a.trained/"model.safetensors")),strict=True);net.to(a.device).eval()
+    # First, evaluate candidate ceilings and original outputs before any new fit.
+    cache=[];records=[]
+    for i,r in enumerate(rows):
+        if r["split"]!="validation":continue
+        rgb,truth,valid,raw=load(i)
+        p,x,new=evidence(raw,rgb,valid,recover=True)
+        full,fx,_=evidence(p+new,rgb,valid)
+        raw_oracle,_=oracle(p,truth,valid,(1.,1.),core_area_m2=0)
+        recovered_oracle,_=oracle(full,truth,valid,(1.,1.),core_area_m2=0)
+        actual={k:summarize(independent_prediction([c for c in p if c["family"]==k],valid)[0],truth,valid) for k in names}
+        actual["raw_union"]=summarize(independent_prediction(p,valid)[0],truth,valid)
+        if net is not None:
+            proposed,scores,extra,_=score_proposals(net,p,rgb,valid,a.device)
+            for key,refine in (("learned_raw",False),("learned_corrected",True)):
+                actual[key]=summarize(select_scored(proposed,scores,valid,receipt["threshold"],allow_refined=refine)[0],truth,valid)
+            lo,_=oracle(proposed,truth,valid,(1.,1.),core_area_m2=0)
+        else:lo=None
+        rec={"id":r["id"],"region":r["region"],"actual":actual,"raw_oracle":raw_oracle["thresholds"],
+             "recovery_oracle":recovered_oracle["thresholds"],"learned_oracle":lo["thresholds"] if lo else None,
+             "raw_sizes":size_oracle(raw_oracle),"recovery_sizes":size_oracle(recovered_oracle),
+             "raw_count":len(p),"recovery_count":len(full)}
+        records.append(rec);cache.append((full,fx,truth,valid))
+        print(json.dumps({"sample":r["id"],"raw75":rec["raw_oracle"]["0.75"],"recovered75":rec["recovery_oracle"]["0.75"]}),flush=True)
+    if not records:raise ValueError("No validation rows")
+    base=aggregate(records)
+    best=max(base,key=lambda k:base[k]["0.75"]["f1"])
+    diagnostic=sealed({"schema":"native-recovery-diagnostic","dataset":ds["fingerprint"],"captures":[x[2] for x in captures],
+        "aggregate":base,"best_baseline":best,"samples":records,"pixel_area_units":"pixels, not square meters",
+        "test_evaluated":False,"qualified":False})
+    if a.output.exists():raise ValueError("Choose a fresh report directory")
+    a.output.mkdir(parents=True)
+    atomic_json(a.output/"diagnostic.json",diagnostic)
+    print(json.dumps({"baseline":base,"best_baseline":best},indent=2),flush=True)
+    if a.audit_only:return
+    # Bounded inexpensive fit on training only; use validation only for
+    # model/threshold choice. This is not an independent test result.
+    examples=[];rng=np.random.default_rng(731)
+    for i,r in enumerate(rows):
+        if r["split"]!="train":continue
+        rgb,truth,valid,raw=load(i)
+        p,x,new=evidence(raw,rgb,valid,recover=True)
+        full,fx,_=evidence(p+new,rgb,valid)
+        examples+=balanced_samples(full,fx,labels(full,truth,valid),r["group"],rng)
+        if (i+1)%48==0:print(json.dumps({"training_chips":i+1,"examples":len(examples)}),flush=True)
+    ranker=fit(examples)
+    thresholds=(.05,.10,.15,.20,.25,.30,.40,.50,.60,.70)
+    for rec,(p,x,truth,valid) in zip(records,cache):
+        scores=ranker.predict_proba(x)[:,1] if len(x) else np.empty(0)
+        for t in thresholds:
+            for key,raw_only in (("native_rank",True),("native_recovery",False)):
+                idx=[j for j,c in enumerate(p) if not raw_only or not c["metadata"].get("native_recovery",False)]
+                pred,_=select([p[j] for j in idx],scores[idx],valid,t)
+                rec["actual"][key+"@"+str(t)]=summarize(pred,truth,valid)
+    total=aggregate(records)
+    ranked=max((k for k in total if k.startswith("native_")),key=lambda k:total[k]["0.75"]["f1"])
+    improved=total[ranked]["0.75"]["f1"]>base[best]["0.75"]["f1"] and total[ranked]["0.5"]["f1"]>=base[best]["0.5"]["f1"]
+    report=sealed({"schema":"native-recovery-development","dataset":ds["fingerprint"],"diagnostic":diagnostic["sha256"],
+        "aggregate":total,"best_baseline":best,"best_candidate":ranked,"validation_improved":improved,
+        "recommended":ranked if improved else best,"samples":records,"fit_examples":len(examples),
+        "test_evaluated":False,"qualified":False,"model_promoted":False})
+    atomic_json(a.output/"report.json",report)
+    print(json.dumps({k:report[k] for k in ("best_baseline","best_candidate","recommended","validation_improved","aggregate")},indent=2))
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--dataset",type=Path,default=ROOT/"data/building-training-expanded/dataset.json")
+    p.add_argument("--work",type=Path,default=ROOT/"data/building-proposal-learning")
+    p.add_argument("--trained",type=Path)
+    p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--device",choices=("cpu","cuda"),default="cuda")
+    p.add_argument("--audit-only",action="store_true")
+    run(p.parse_args())
