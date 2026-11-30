@@ -293,3 +293,31 @@ is incomplete. The runner does not merge, publish, invent reference data
 or substitute a mocked model. GPU throughput uses synthetic input with
 installed weights; it is performance evidence, not model accuracy.
 Passing this finite protocol is not universal scientific certification.
+
+
+## Bounded public data discovery (metadata qualification)
+
+An authenticated operator can POST to
+`/projects/{project_id}/research/data/discover` with a WGS84 bbox
+(west, south, east, north), collection, start_date and end_date
+(YYYY-MM-DD, UTC), optionally min_bbox_overlap (default 0.95),
+max_cloud_percent (default 20) and limit (default 12). The request is
+bounded to 3 degrees per dimension, 366 days and 12 scenes. Only the
+existing fixed Earth Search endpoint is queried. Invalid requests fail
+before network I/O; provider errors return 502, never an invented scene.
+
+The result contains candidates ranked by bounding-box overlap, optical
+cloud metadata, acquisition day and ID; rejected entries carry explicit
+reason codes. SAR does not use the optical cloud gate. All duplicate
+identities are rejected. Missing or invalid optical cloud metadata is
+not interpreted as clear imagery. The output is explicitly metadata-only:
+it cannot approve an asset, alter a research context, start a job, or
+establish physical band roles, native resolution, licensing, valid pixels,
+true footprint coverage or scientific accuracy. No URL from the caller
+or catalog is dereferenced for asset acquisition. This is a bounded
+first-page preview, not exhaustive search or automatic downloading.
+The existing source-approval and native-grid preflight remain mandatory.
+
+The endpoint is available to API clients; guided UI, automatic role-based
+discovery and asset acquisition are not yet integrated. Dedicated unit
+and API contract cases are required by scientific acceptance CI.
