@@ -62,3 +62,18 @@ def test_acpv_explicit_ring_topology():
     ids, _ = independent_prediction(pool, np.ones((32,32), bool))
     assert ids[5,5] > 0
     assert ids[12,12] == 0
+
+
+def test_hisup_legacy_numpy_aliases_are_scoped(monkeypatch):
+    from vision.building_expert_adapters import hisup_numpy_compatibility
+    monkeypatch.delattr(np, "int", raising=False) if "int" in vars(np) else None
+    monkeypatch.delattr(np, "int0", raising=False) if "int0" in vars(np) else None
+    import pytest
+    with pytest.raises(RuntimeError, match="synthetic"):
+        with hisup_numpy_compatibility():
+            assert np.int is int
+            assert np.int0 is np.intp
+            assert np.int(np.sum([1, 2])) == 3
+            raise RuntimeError("synthetic")
+    assert "int" not in vars(np)
+    assert "int0" not in vars(np)

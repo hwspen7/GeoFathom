@@ -4,6 +4,7 @@ Upstream code and weights are not bundled, downloaded or executed by CI.
 Each adapter refuses silent CUDA fallback. Always use reviewed checkpoints.
 """
 from pathlib import Path
+from contextlib import contextmanager
 import os
 import sys
 
@@ -11,6 +12,25 @@ import numpy as np
 
 from .building_experts import PROMPTS, from_polygon, shift_roof
 from .building_candidate_pool import candidate
+
+
+@contextmanager
+def hisup_numpy_compatibility():
+    """Restore only the legacy aliases used by pinned HiSup, within its calls.
+
+    np.int was the builtin int, and np.int0 was np.intp. Avoid changing
+    upstream files or requiring an obsolete NumPy distribution.
+    """
+    added = []
+    try:
+        for name, value in (("int", int), ("int0", np.intp)):
+            if name not in vars(np):
+                setattr(np, name, value)
+                added.append(name)
+        yield
+    finally:
+        for name in added:
+            delattr(np, name)
 
 
 def hisup(checkpoint, device):
@@ -22,7 +42,8 @@ def hisup(checkpoint, device):
     cfg.merge_from_file("config-files/crowdai_hrnet48.yaml")
     cfg.MODEL.PRETRAINED = ""
     cfg.MODEL.DEVICE = device
-    model = BuildingDetector(cfg, test=True)
+    with hisup_numpy_compatibility():
+        model = BuildingDetector(cfg, test=True)
     raw = torch.load(str(checkpoint), map_location="cpu", weights_only=True)
     state = {k.removeprefix("module."): v for k, v in raw["model"].items()}
     model.load_state_dict(state, strict=True)
@@ -35,7 +56,7 @@ def hisup(checkpoint, device):
     def predict(rgb):
         if rgb.shape != (300, 300, 3):
             raise ValueError("HiSup CrowdAI expects 300px source tiles")
-        with torch.inference_mode():
+        with hisup_numpy_compatibility(), torch.inference_mode():
             tensor = transform(rgb.astype(float))[None].to(device)
             out, _ = model(tensor, [{"height": 300, "width": 300}])
         result = []

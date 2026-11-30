@@ -113,3 +113,10 @@ contract before interpreting improvement.
 Synthetic tests cover grid transforms, candidate attribution, basic
 polygon conversion, roof offsets and oracle compatibility. Real
 upstream inference and GPU acceptance remain outstanding.
+
+HiSup's pinned HRNet code uses legacy NumPy `np.int`, removed in NumPy
+1.24, and polygon code uses `np.int0`. The local adapter restores these
+aliases only during HiSup construction and inference and removes any
+aliases it added afterward. Do not downgrade NumPy further or edit the
+pinned upstream checkout to fix these aliases. Real-weight smoke tests
+remain required.
