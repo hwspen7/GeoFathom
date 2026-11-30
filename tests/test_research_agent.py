@@ -2488,3 +2488,61 @@ def test_adaptive_campaign_real_dem_reuses_jobs_and_stops(client,tmp_path,monkey
     assert get(client,root(pid)+"/runs/"+root_id+"/report")==root_report
     assert len(seen) in (6,10)
     assert result["remaining_jobs"]==10-len(seen)
+
+
+def test_adaptive_campaign_real_savi_rejects_drift_and_concurrent_approval(client,tmp_path,monkeypatch):
+    """Numerical optical campaign plus real input drift and competing approvals."""
+    from imagery.store import image_file
+    def forbidden(*_):raise AssertionError("Adaptive scientific campaign must not call the LLM")
+    monkeypatch.setattr("intelligence.research_routes.get_provider",forbidden)
+    pid=project(client);yy,xx=np.indices((64,64))
+    red=np.full(xx.shape,.1,dtype=np.float32)
+    nir=(.105+xx/150).astype(np.float32)
+    image=raster(tmp_path,"campaign-savi",np.stack([red,nir]))
+    context={"area":region(),"image_id":image,
+             "optical_config":{"bands":{"red":1,"nir":2},"reflectance_confirmed":True,"clear_attested":True}}
+    question="Explore sensitivity of SAVI selected area to soil adjustment and threshold."
+    prep=post(client,root(pid)+"/experiments/factorial/prepare",
+              {"family":"savi_factorial","question":question,"context":context,"max_jobs":4})
+    proposal=prep["proposal"]
+    run=post(client,root(pid)+"/runs",{"question":question,"context":context,
+             "plan":proposal["plan"],"plan_sha256":proposal["plan_sha256"]},201)
+    run=drive(client,pid,run["id"]);assert run["status"]=="completed",run["steps"]
+    root_id=run["id"];root_report=get(client,root(pid)+"/runs/"+root_id+"/report")
+    endpoint=root(pid)+"/runs/"+root_id+"/campaign"
+    initial=get(client,endpoint);assert initial["status"]=="next_round",initial
+    # Changing actual stored source bytes after the root must invalidate preparation.
+    path=image_file(image);original=path.read_bytes()
+    try:
+        with rasterio.open(path,"r+") as ds:ds.write(np.full((64,64),.7,np.float32),2)
+        assert path.read_bytes()!=original
+        post(client,endpoint+"/approve",{"plan_sha256":initial["proposal"]["plan_sha256"]},422)
+        assert len(get(client,root(pid)+"/runs")["runs"])==1
+    finally:path.write_bytes(original)
+    current=get(client,endpoint)
+    assert current["proposal"]["plan_sha256"]==initial["proposal"]["plan_sha256"]
+    # The durable single-child transaction must arbitrate simultaneous approvals.
+    def approve_once():
+        return client.post(endpoint+"/approve",json={"plan_sha256":current["proposal"]["plan_sha256"]},headers=TOKEN)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replies=list(pool.map(lambda _:approve_once(),range(2)))
+    assert sorted(r.status_code for r in replies)==[201,422],[r.text for r in replies]
+    child=next(r.json() for r in replies if r.status_code==201)
+    assert all(child["steps"][sid]["job_id"]==n["job_id"] for sid,n in run["steps"].items())
+    run=drive(client,pid,child["id"]);assert run["status"]=="completed",run["steps"]
+    decision=get(client,root(pid)+"/runs/"+run["id"]+"/campaign")
+    if decision["status"]=="next_round":
+        child=post(client,root(pid)+"/runs/"+run["id"]+"/campaign/approve",
+                   {"plan_sha256":decision["proposal"]["plan_sha256"]},201)
+        run=drive(client,pid,child["id"]);assert run["status"]=="completed",run["steps"]
+        decision=get(client,root(pid)+"/runs/"+run["id"]+"/campaign")
+    assert decision["status"] in ("sampled_tolerance_met","budget_exhausted"),decision
+    assert decision["proposal"] is None and 6<=decision["total_planned_jobs"]<=10
+    # Independently calculate each executed SAVI arm using the original physical
+    # reflectance and the known native AOI pixel centers.
+    r=red[4:60,4:60].astype(np.float64);n=nir[4:60,4:60].astype(np.float64)
+    for step in run["plan"]["steps"]:
+        opts=step["params"];soil=opts["soil_l"]
+        expected=float(np.mean((1+soil)*(n-r)/(n+r+soil)>=opts["threshold"]))
+        assert run["steps"][step["id"]]["metrics"]["selected_fraction"]==pytest.approx(expected)
+    assert get(client,root(pid)+"/runs/"+root_id+"/report")==root_report
