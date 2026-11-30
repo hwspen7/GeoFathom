@@ -251,7 +251,7 @@ def score(a):
     ds, rows, plan = frozen(a)
     experts = {}
     for model in a.models:
-        directory = a.workspace / model
+        directory = a.expert_workspaces.get(model, a.workspace) / model
         m = manifest(directory, model)
         complete = read_sealed(directory / "completed.json")
         if (m["dataset"] != ds["fingerprint"] or m["plan"] != plan["sha256"]
@@ -291,6 +291,18 @@ def score(a):
             # Do not mix roof and shifted footprint as independent detections.
             primary = [c for c in pools[model] if c["source"].split("@")[0] == "footprint"] if model == "loft" else pools[model]
             independent[model] = independent_prediction(primary, valid)[0]
+        refinement = None
+        derived = []
+        if a.refine_sam3:
+            from vision.building_sam3_refine import alternatives as refine, select
+            from vision.building_candidate_pool import MAX_CANDIDATES, MAX_MASK_PIXELS
+            peers = list(base) + [c for k,p in pools.items() if k != "sam3" and k != "loft" for c in p]
+            original = list(base) + [c for p in pools.values() for c in p]
+            derived, refinement = refine(pools["sam3"], peers, rgb, valid,
+                max_new=max(0,min(1200,MAX_CANDIDATES-len(original))),
+                max_pixels=max(0,min(12_000_000,MAX_MASK_PIXELS-sum(c["box"][2]*c["box"][3] for c in original))))
+            independent["sam3_selected"], _ = select(pools["sam3"],rgb,valid)
+            independent["sam3_refined"], refinement["selection"] = select(pools["sam3"]+derived,rgb,valid)
         if calibration is not None:
             independent["calibrated_fusion"], _ = fuse([c for k,pool in pools.items() for c in pool
                 if k!="loft" or c["source"].split("@")[0]=="footprint"], valid,gsd,calibration,{k:{n:v for n,v in ident.items() if n not in ("input","import_sha256")} for k,ident in identities.items()},row["region"],row["group"])
@@ -313,6 +325,10 @@ def score(a):
                 alternatives["loft_roof"] = [c for c in cp if c["source"].split("@")[0] == "roof"]
                 alternatives["loft_footprint"] = [c for c in cp if c["source"].split("@")[0] == "footprint"]
         alternatives["all_experts"] = union
+        if a.refine_sam3:
+            cd = clipped_pool(derived, core, valid[cut])
+            alternatives["sam3_refined"] = alternatives["sam3"] + cd
+            alternatives["all_experts_refined"] = union + cd
         scored = {k: oracle(v, truth, eligible, gsd, core_area_m2=area)
                   for k, v in alternatives.items()}
         report = {k:r[0] for k,r in scored.items()}
@@ -334,7 +350,7 @@ def score(a):
                    for k, v in independent.items()}
         records.append({"sample": row["id"], "pool_kind": "resolved_only" if row.get("resolved_only") else "raw_and_resolved",
                         "old_raw_receipts": old_receipts, "oracle": report, "independent": metrics,
-                        "diagnostics":diagnostic_rows})
+                        "diagnostics":diagnostic_rows,"sam3_refinement":refinement})
         print(json.dumps({"sample": row["id"], "oracle75": {k: v["thresholds"]["0.75"]
                          for k, v in report.items()}}), flush=True)
     aggregate = {}
@@ -342,15 +358,23 @@ def score(a):
         total = sum(r["oracle"][key]["thresholds"]["0.75"]["reference"] for r in records)
         hit = sum(r["oracle"][key]["thresholds"]["0.75"]["matched"] for r in records)
         aggregate[key] = {"matched": hit, "reference": total, "recall": hit/total if total else None}
+    actual = {}
+    for key in records[0]["independent"]:
+        actual[key] = {}
+        for threshold in ("0.5","0.75","0.9"):
+            tp,fp,fn=(sum(r["independent"][key][threshold]["core_"+n] for r in records) for n in ("tp","fp","fn"))
+            actual[key][threshold]={"tp":tp,"fp":fp,"fn":fn,"precision":tp/max(1,tp+fp),
+                "recall":tp/max(1,tp+fn),"f1":2*tp/max(1,2*tp+fp+fn)}
     report = sealed({"schema": "building-expert-admission", "plan": plan["sha256"],
                      "dataset": ds["fingerprint"], "models": {k: x[2] for k,x in experts.items()},
-                     "aggregate_oracle75": aggregate, "samples": records,
+                     "aggregate_oracle75": aggregate, "aggregate_actual":actual, "samples": records,
+                     "sam3_refinement_sha256": file_sha256(ROOT/"vision/building_sam3_refine.py") if a.refine_sam3 else None,
                      "historical_baseline_sha256": baseline["sha256"] if baseline else None,
                      "calibration_rows":fit_rows,"calibration_sha256":calibration["sha256"] if calibration else None,
                      "test_evaluated": False, "qualified": False, "model_promoted": False})
     dest = a.workspace / "studies" / report["sha256"] / "report.json"
     u.atomic_json(dest, report)
-    return {"report": str(dest), "aggregate_oracle75": aggregate, "qualified": False}
+    return {"report": str(dest), "aggregate_oracle75": aggregate, "aggregate_actual":actual, "qualified": False}
 
 
 def main():
@@ -364,6 +388,8 @@ def main():
     p.add_argument("--output", type=Path, default=ROOT/"data/building-urban48-upgrade")
     p.add_argument("--plan", type=Path)
     p.add_argument("--calibration", type=Path)
+    p.add_argument("--refine-sam3", action="store_true", help="Label-free offline SAM3 refinement ablation")
+    p.add_argument("--expert-workspace", action="append", default=[], metavar="MODEL=PATH", help="Read selected expert from separate sealed workspace")
     p.add_argument("--baseline-report", type=Path, help="Reuse exact old raw receipt identities from a sealed four-model study.")
     p.add_argument("--suite", action="store_true")
     p.add_argument("--halo", type=int, default=96)
@@ -381,6 +407,14 @@ def main():
     p.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     p.add_argument("--authorized", action="store_true")
     a = p.parse_args()
+    a.expert_workspaces = {}
+    for item in a.expert_workspace:
+        name,sep,path = item.partition("=")
+        if not sep or not path or name not in (a.models or []) or name in a.expert_workspaces or a.action!="score":
+            p.error("--expert-workspace requires unique selected model=path for score")
+        a.expert_workspaces[name]=Path(path).resolve()
+    if a.refine_sam3 and (a.action!="score" or "sam3" not in (a.models or [])):
+        p.error("--refine-sam3 requires SAM3 score")
     if a.action == "catalog":
         print(json.dumps(EXPERTS, indent=2))
         return
