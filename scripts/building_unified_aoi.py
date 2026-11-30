@@ -19,7 +19,7 @@ from scripts.building_expert_study import manifest
 from vision.building_study_cache import sealed,read_sealed
 from vision.building_experts import EXPERTS,layout,tile_rgb,place,deduplicate
 from vision.building_candidate_pool import from_ids,validate_pool
-from vision.building_unified_recovery import recover
+from vision.building_unified_recovery import recover,attach_learner,fixed_select
 from vision.building_geo_export import export_footprints
 from vision.building_aoi_research import load_aoi
 
@@ -192,7 +192,16 @@ def run(a):
         if a.geometry!="oblique-ground":raise ValueError("Missing native semantic probability")
         q=np.zeros(valid.shape,np.float32)
     if file_sha256(a.source)!=source_sha:raise ValueError("Source changed during inference")
+    learner_trace=None
+    if a.proposal_checkpoint:
+        if a.geometry!="observed":raise ValueError("Roof quality learner cannot score ground-footprint mode")
+        from vision.building_proposal_correction import load_reviewed
+        net,trained,admitted=load_reviewed(a.proposal_checkpoint,receipts,[],"cuda")
+        pools,learner_trace=attach_learner(pools,net,admitted,rgb,valid,"cuda")
     ids,stages,trace=recover(pools,rgb,valid,q,geometry=a.geometry,gsd=gsd,secondary=secondary,boundary=boundary)
+    if learner_trace is not None:
+        ids,selection=fixed_select(stages[next(reversed(stages))],rgb,q,valid,learned=True)
+        trace.update(selection=selection,learner=learner_trace,learner_sha256=trained["checkpoint_sha256"])
     a.output.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(prefix=".unified-aoi-",dir=a.output.parent) as temp:
         stage=Path(temp)/"result";stage.mkdir()
@@ -202,6 +211,8 @@ def run(a):
             "requested":requested,"completed":list(receipts),"blocked":blocked,"model_receipts":receipts,
             "stage_candidates":{k:len(v) for k,v in stages.items()},"geometry_definition":trace["geometry"],
             "geometry":geo,"recovery":trace,"artifacts":artifacts,"qualified":False,
+            "mode":"unified","model":{"name":" + ".join(receipts)},"valid_pixels":int(valid.sum()),
+            "unknown_pixels":int((~valid).sum()),"qualification":"operator_local_candidate_not_independent_accuracy",
             "model_promoted":False,"reference_labels_used":False,
             "implementation":hashes(("vision/building_unified_recovery.py","vision/building_dense_recovery.py","vision/building_native_recovery.py"))})
         atomic_json(stage/"manifest.json",report)
@@ -219,11 +230,16 @@ if __name__=="__main__":
     p.add_argument("--data",type=Path,default=ROOT/"data")
     p.add_argument("--models",nargs="+",choices=(*LEGACY,NATIVE,*EXPERTS),default=["unibuild","pix2poly","sampolybuild","sam3","hisup","polyworld"])
     p.add_argument("--geometry",choices=("observed","oblique-ground"),default="observed")
+    p.add_argument("--proposal-checkpoint",type=Path)
     p.add_argument("--native-checkpoint",type=Path,default=ROOT/"data/native-instance-training")
     p.add_argument("--native-backbone",type=Path,default=ROOT/"data/backbones/dinov3-vits16")
     p.add_argument("--authorized",action="store_true")
     p.add_argument("--allow-partial",action="store_true")
     a=p.parse_args()
-    for k in ("source","work","output","runtime","study","data","native_checkpoint","native_backbone"):
+    for k in ("source","work","output","runtime","study","data","native_checkpoint","native_backbone","proposal_checkpoint"):
         if getattr(a,k) is not None:setattr(a,k,getattr(a,k).resolve())
-    run(a)
+    with rasterio.open(a.source) as src: large=src.width*src.height>1_048_576
+    if large:
+        from scripts.building_unified_stream import run_stream
+        run_stream(a)
+    else:run(a)

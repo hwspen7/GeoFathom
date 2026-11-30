@@ -1,5 +1,5 @@
 /** Read only reviewed local model artifacts. Never execute upstream Python. */
-export type BuildingMode='fast'|'precision'|'sam'|'research';
+export type BuildingMode='fast'|'precision'|'sam'|'research'|'unified';
 type Footprint=GeoJSON.Feature<GeoJSON.Polygon|GeoJSON.MultiPolygon,{instance_id:number;pixel_area:number;area_m2?:number;perimeter_m?:number}>;
 export type LocalBuilding={mode:BuildingMode;sourceHash:string;receiptHash:string;model:string;
   features:Footprint[];unknownPixels:number;validPixels:number;geoHash:string;disagreement:number|null};
@@ -11,9 +11,10 @@ export function validateLocalBuilding(manifest:unknown,collection:unknown,geoHas
   if(!record(manifest)||!record(collection)||!hex(sourceHash)||manifest.source_sha256!==sourceHash||
     !hex(manifest.sha256)||!record(manifest.artifacts)||manifest.artifacts['footprints.geojson']!==geoHash||
     !hex(geoHash)||!record(manifest.geometry)||!record(manifest.model)||
-    !['fast','precision','sam','research'].includes(String(manifest.mode))||
+    !['fast','precision','sam','research','unified'].includes(String(manifest.mode))||
     manifest.qualification!=='operator_local_candidate_not_independent_accuracy'||
-    manifest.geometry.valid_geometry!==true||manifest.geometry.positive_area_overlap!==0||
+    !(manifest.geometry.valid_geometry===true&&manifest.geometry.positive_area_overlap===0||
+      manifest.mode==='unified'&&manifest.schema==='building-unified-stream'&&manifest.geometry.exact_native_pixel_support===true&&manifest.geometry.outward_expansion_guard===true)||
     !numeric(manifest.valid_pixels)||!numeric(manifest.unknown_pixels)||
     collection.type!=='FeatureCollection'||!Array.isArray(collection.features)||
     collection.features.length!==manifest.geometry.features||collection.features.length>100000)

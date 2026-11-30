@@ -60,3 +60,34 @@ def test_unified_aoi_receipts_reuse_actual_tiles_and_reject_changed_identity(tmp
     assert len(p)==1 and p[0]["box"]==[10,10,8,8] and i==ident
     assert prepare(d,"sam3",rgb,v,"source",(.2,.2),size=64,stride=48)==m
     with pytest.raises(ValueError,match="differs"):prepare(d,"sam3",rgb,v,"changed",(.2,.2),size=64,stride=48)
+
+def test_unified_stream_runs_shared_windows_and_reuses_receipts(tmp_path):
+    from types import SimpleNamespace
+    import rasterio
+    from rasterio.transform import from_origin
+    from scripts.building_unified_stream import run_stream
+    from scripts.building_urban_upgrade import atomic_json
+    from vision.building_study_cache import sealed
+    from imagery.store import file_sha256
+    source=tmp_path/"image.tif"
+    with rasterio.open(source,"w",driver="GTiff",height=100,width=120,count=3,dtype="uint8",crs="EPSG:32617",transform=from_origin(400000,4400000,.2,.2)) as dst:
+        data=np.zeros((3,100,120),np.uint8);data[:,20:48,40:85]=255;dst.write(data)
+    calls=[]
+    def runner(a):
+        calls.append(a.source)
+        a.output.mkdir()
+        with rasterio.open(a.source) as src:
+            p=src.profile;ids=(src.read(1)>0).astype(np.int32)
+            p.update(count=1,dtype="int32",nodata=-1)
+            path=a.output/"instances.tif"
+            with rasterio.open(path,"w",**p) as dst:dst.write(ids,1)
+        atomic_json(a.output/"manifest.json",sealed({"schema":"building-unified-aoi","source_sha256":file_sha256(a.source),
+            "requested":a.models,"completed":a.models,"blocked":{},"shape":list(ids.shape),"geometry_definition":"image",
+            "artifacts":{"instances.tif":file_sha256(path)}}))
+    a=SimpleNamespace(source=source,output=tmp_path/"out",work=tmp_path/"work",models=["sam3"],
+        geometry="observed",allow_partial=False,runtime=None,proposal_checkpoint=None,native_checkpoint=None)
+    m=run_stream(a,runner=runner,size=64,stride=40)
+    assert m["geometry"]["features"]==1 and len(calls)>1
+    n=len(calls);a.output=tmp_path/"repeat"
+    repeat=run_stream(a,runner=runner,size=64,stride=40)
+    assert len(calls)==n and m["artifacts"]==repeat["artifacts"]

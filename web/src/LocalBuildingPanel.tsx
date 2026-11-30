@@ -31,7 +31,7 @@ export default function LocalBuildingPanel(p:{projectId:string|null;image:Raster
         <option value="coverage">Coverage</option><option value="footprints">Footprints</option><option value="comparison">Comparison</option>
       </select></label>
       <div className="raster-details">Recommended workflow: {mode}</div>
-      <p className="project-hint">Fast uses UniBuild, Precision uses Pix2Poly, and Research compares local model outputs. Run the documented isolated local CLI; this panel imports results, not model code or weights. Recommendation is task-based, not a calibrated accuracy prediction.</p>
+      <p className="project-hint">Fast uses UniBuild, Precision uses Pix2Poly, and Research compares local model outputs. Unified local manifests support the combined native recovery workflow, including disk-streamed scenes. Run the documented isolated local CLI; this panel imports results, not model code or weights. Recommendation is task-based, not a calibrated accuracy prediction.</p>
       <label>Run manifest<EnglishFileInput aria-label="Local building manifest" accept=".json" disabled={busy}
         onChange={e=>{reset();setManifest(e.currentTarget.files?.[0]||null);}}/></label>
       <label>Footprints<EnglishFileInput aria-label="Local building footprints" accept=".geojson,.json" disabled={busy}

@@ -26,3 +26,10 @@ describe('local building artifact contracts',()=>{
     expect(()=>validateLocalBuilding(manifest,collection,geoHash,sha)).toThrow();
   });
 });
+
+it('accepts unified streaming geometry with an explicit native support contract',()=>{
+  const {manifest,collection}=fixture();
+  const unified={...manifest,mode:'unified',schema:'building-unified-stream',geometry:{features:1,exact_native_pixel_support:true,outward_expansion_guard:true}};
+  expect(validateLocalBuilding(unified,collection,geoHash,sha).mode).toBe('unified');
+  expect(()=>validateLocalBuilding({...unified,geometry:{...unified.geometry,exact_native_pixel_support:false}},collection,geoHash,sha)).toThrow();
+});
