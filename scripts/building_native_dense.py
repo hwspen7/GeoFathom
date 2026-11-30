@@ -150,7 +150,7 @@ def improve(a,ds,net,old,train,val):
             "validation_improved":accepted,"qualified":False,"model_promoted":False}
     if accepted:report["checkpoint_sha256"]=file_sha256(a.output/"model.safetensors")
     else:report.pop("checkpoint_sha256",None)
-    atomic_json(a.output/"report.json",report)
+    atomic_json(a.output/"report.json",sealed(report))
     print(json.dumps({"validation_improved":accepted,"best_f1_75":best},indent=2))
 
 

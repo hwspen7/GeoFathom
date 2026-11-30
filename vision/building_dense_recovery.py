@@ -47,8 +47,11 @@ def dense_instances(raw,valid,offset_scale,*,threshold=.5,seed_threshold=.35,min
         score=(.5*heat+.35*v+.15*d)*local
         # Native spacing scales with building width, not the scene extent.
         radius=max(1,min(5,int(np.sqrt(local.sum())/12)))
-        peaks=local&(score==ndi.maximum_filter(score,size=2*radius+1))&(
-            (heat>=seed_threshold)&(v>=.12)|(d>=.6)&(v>=.35))
+        # Uniform, uninformative offsets must not generate distance-only
+        # extra centers in an otherwise confidently detected building.
+        concentrated=(votes>=2.5*float(votes[local].mean()))&(v>=.35)&(d>=.25)
+        strong=(heat>=seed_threshold)&(v>=.12)
+        peaks=local&(score==ndi.maximum_filter(score,size=2*radius+1))&(strong|concentrated)
         marks=np.zeros(local.shape,np.int32);k=0
         pl,_=ndi.label(peaks)
         for t,box in enumerate(ndi.find_objects(pl),1):

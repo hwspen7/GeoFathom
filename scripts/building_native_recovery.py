@@ -37,7 +37,10 @@ def run(a):
     ds=load_dataset(a.dataset)
     rows=[r for r in ds["samples"] if r["split"] in ("train","validation")]
     captures=[]
+    pending=[]
     for p in sorted(a.work.glob("training-*")):
+        if not (p/"completed.json").is_file():
+            pending.append(p.name);continue
         m=read_sealed(p/"identity.json");c=read_sealed(p/"completed.json")
         if (c["workspace"]!=m["sha256"] or c["identity"]!=m["identity"] or c["samples"]!=len(rows)
                 or c["identity"]["input"]!=ds["fingerprint"]):
@@ -99,12 +102,13 @@ def run(a):
     base=aggregate(records)
     best=max(base,key=lambda k:base[k]["0.75"]["f1"])
     diagnostic=sealed({"schema":"native-recovery-diagnostic","dataset":ds["fingerprint"],"captures":[x[2] for x in captures],
-        "aggregate":base,"best_baseline":best,"samples":records,"pixel_area_units":"pixels, not square meters",
+        "aggregate":base,"best_baseline":best,"samples":records,"incomplete_captures":pending,"pixel_area_units":"pixels, not square meters",
         "test_evaluated":False,"qualified":False})
     a.output.mkdir(parents=True)
     atomic_json(a.output/"diagnostic.json",diagnostic)
     print(json.dumps({"baseline":base,"best_baseline":best},indent=2),flush=True)
     if a.audit_only:return
+    if pending:raise ValueError("Complete or explicitly move incomplete capture directories before fitting")
     # Bounded inexpensive fit on training only; use validation only for
     # model/threshold choice. This is not an independent test result.
     examples=[];rng=np.random.default_rng(731)

@@ -45,3 +45,28 @@ tests cross-family intersection/union recovery. It does not tune against
 Massachusetts labels. No inference claim is made for unobserved structures,
 off-nadir footprints, or unavailable models. A validation improvement is not a
 held-out test result. Production promotion is deliberately not automatic.
+
+## Independent dense recovery
+
+The existing native DINO checkpoint can be evaluated without fitting:
+
+```powershell
+python -u scripts/building_native_dense.py validate --output data/native-dense-validation --authorized
+```
+
+The native vote/watershed decoder adds a separately measured instance recovery
+path. An optional `improve` action warm-starts from the prior checkpoint with a
+bounded pixel-space/object-IoU objective; no new checkpoint is saved unless
+validation improves over the existing native decoders without degrading F1@50.
+This is not a claim that warm-start training is necessary or will succeed.
+
+The frozen comparison now also includes peer-supported instance partition
+recovery and native boundary graph cuts. It keeps all original hypotheses.
+Quality ranking persists numeric tree data only after a same-validation
+improvement; it is never automatically deployed. Existing proof of accuracy is
+not transferable to untested sensors or geographic regions.
+
+The independent research APIs do not imply the web production worker has
+adopted them. Medium-resolution MRPolyBuild requires its original sensor domain;
+LOFT requires real roof/offset outputs and a separate ground-footprint protocol.
+Do not infer perspective correction from image translation against reference labels.
