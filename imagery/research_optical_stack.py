@@ -21,8 +21,9 @@ QUALIFICATION=("Declared same-acquisition optical stack; native reflectance grid
 
 
 def _integer(value):
+    if not math.isfinite(value):raise ValueError("Nonfinite QA grid ratio or offset.")
     rounded=round(value)
-    if not math.isfinite(value) or abs(value-rounded)>1e-8:
+    if abs(value-rounded)>1e-8:
         raise ValueError("QA grid must be integer-nested in the native reflectance grid.")
     return rounded
 
@@ -102,7 +103,7 @@ def assemble(bindings,qa,output,*,scheme,acquisition_date,minimum_valid_fraction
         rx=_integer(ds.transform.a/affine.a);ry=_integer(ds.transform.e/affine.e)
         if rx<1 or ry<1:raise ValueError("Quality grid must be same or coarser resolution.")
         ox=_integer((affine.c-ds.transform.c)/affine.a)
-        oy=_integer((affine.f-ds.transform.f)/(-affine.e))
+        oy=_integer((ds.transform.f-affine.f)/(-affine.e))
         cols=(np.arange(w)+ox)//rx;rows=(np.arange(h)+oy)//ry
         if cols.min()<0 or rows.min()<0 or cols.max()>=ds.width or rows.max()>=ds.height:
             raise ValueError("Quality grid must cover the entire reflectance grid.")
