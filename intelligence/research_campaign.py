@@ -129,6 +129,8 @@ def preview(project,run_id):
     evidence={}
     for step in plan.steps:
         node=parent["steps"][step.id]
+        if node.get("attempt")!=1 or node.get("history"):
+            raise ValueError("Campaign excludes retried arms from its fixed distinct-job budget.")
         if node["status"]!="completed":continue
         source_run,source_plan=revision._source(parent,node)
         verified=revision._checkpoint(project,step,parent["context"],parent["steps"],source_run,source_plan)
@@ -145,6 +147,12 @@ def preview(project,run_id):
     if result["status"]=="next_round" and parent["status"]!="completed":
         result.update(status="inconclusive",reason="Current round was not successfully completed.",next_steps=[])
     if result["status"]=="next_round":
+        from storage.database import _connect
+        with _connect() as conn:
+            engine._schema(conn)
+            child=conn.execute("SELECT child_run_id FROM research_revision_links WHERE parent_run_id=?",(run_id,)).fetchone()
+        if child:
+            return {**result,"status":"already_extended","reason":"An approved child already exists.","next_steps":[],"child_run_id":child["child_run_id"]}
         ids=[s.id for s in plan.steps]
         envelope=revision.Envelope(allowed_tools=[plan.steps[0].tool],
                                    max_new_jobs=len(result["next_steps"]),max_model_passes=0)
