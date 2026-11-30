@@ -64,6 +64,12 @@ def _check_dem(src):
     # The caller explicitly asserts that the first band contains meter heights.
 
 
+def _bounded_mean(values):
+    """Float64 reduction preserving the mathematical sample range."""
+    lo=float(values.min());hi=float(values.max())
+    return min(hi,max(lo,lo+float(np.mean(values.astype(np.float64)-lo))))
+
+
 def _native_slope(array,valid,dx,dy,gradient_method="horn"):
     if gradient_method not in {"horn","zevenbergen_thorne"}:
         raise RasterError("Unsupported terrain gradient method.")
@@ -81,7 +87,7 @@ def _native_slope(array,valid,dx,dy,gradient_method="horn"):
                   mask.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
                   z.shape[1],z.shape[0],dx,dy,out)
         if status<=0:raise RasterError("DEM contains no valid 3×3 slope neighborhoods.")
-        return {"mean_slope_deg":out[0],"mean_aspect_deg":out[1] if out[1]>=0 else None,
+        return {"mean_slope_deg":min(out[3],out[0]),"mean_aspect_deg":out[1] if out[1]>=0 else None,
                 "gradient_pixels":int(out[2]),"maximum_slope_deg":out[3],
                 "engine":"cpp-horn"}
     # Matching Horn 3x3 fallback, restricted to complete valid windows.
@@ -101,7 +107,7 @@ def _native_slope(array,valid,dx,dy,gradient_method="horn"):
     downhill=downhill[gradients[good]>1e-12]
     aspect=(float(np.degrees(np.arctan2(np.sin(downhill).sum(),np.cos(downhill).sum()))%360)
             if downhill.size else None)
-    return {"mean_slope_deg":float(angle.mean()),"mean_aspect_deg":aspect,
+    return {"mean_slope_deg":_bounded_mean(angle),"mean_aspect_deg":aspect,
             "gradient_pixels":int(angle.size),"maximum_slope_deg":float(angle.max()),
             "engine":"numpy-"+gradient_method}
 
@@ -169,7 +175,7 @@ def analyze_area(path,geometry,vertical_unit="meter",gradient_method="horn",canc
                 bearing=np.arctan2(-east[good][moving],south[good][moving])
                 sine=float(np.sin(bearing).sum());cosine=float(np.cos(bearing).sum())
                 direction=math.degrees(math.atan2(sine,cosine))%360 if math.hypot(sine,cosine)>1e-8 else None
-                slope={"mean_slope_deg":float(angles.astype(np.float64).mean()),"maximum_slope_deg":float(angles.max()),
+                slope={"mean_slope_deg":_bounded_mean(angles),"maximum_slope_deg":float(angles.max()),
                        "mean_aspect_deg":direction,"gradient_pixels":int(angles.size),"engine":"cuda-"+gradient_method}
         if slope is None:
             slope=_native_slope(heights,usable,abs(src.transform.a),abs(src.transform.e),gradient_method)
@@ -180,7 +186,7 @@ def analyze_area(path,geometry,vertical_unit="meter",gradient_method="horn",canc
             "cell_resolution_m":[abs(src.transform.a),abs(src.transform.e)],
             "elevation_min_m":float(valid_values.min()),
             "elevation_max_m":float(valid_values.max()),
-            "elevation_mean_m":float(valid_values.mean()),
+            "elevation_mean_m":_bounded_mean(valid_values),
             "elevation_relief_m":float(valid_values.max()-valid_values.min()),
             "valid_pixels":int(len(valid_values)),
             **slope,

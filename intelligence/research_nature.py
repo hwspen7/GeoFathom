@@ -108,7 +108,7 @@ def execute(path,payload,check):
         a=np.deg2rad(aspect[directional])
         resultant=float(np.hypot(np.sin(a).mean(),np.cos(a).mean())) if a.size else 0.
         result.update(gradient_pixels=int(good.sum()),directional_pixels=int(directional.sum()),
-                      mean_slope_deg=float(slope[good].mean()),maximum_slope_deg=float(slope[good].max()),
+                      mean_slope_deg=min(float(slope[good].max()),float(slope[good].astype(np.float64).mean())),maximum_slope_deg=float(slope[good].max()),
                       mean_tri_m=float(d["tri"][good].mean()),mean_tpi_m=float(d["tpi"][good].mean()),
                       mean_laplacian_per_m=float(d["curvature"][good].mean()),
                       aspect_resultant=min(1.,resultant))

@@ -98,7 +98,7 @@ def analyze_area_tiled(source,polygon,window,cancel=None,gradient_method="horn",
     bearing=(float(math.degrees(math.atan2(downslope_sine,downslope_cosine))%360)
              if math.hypot(downslope_sine,downslope_cosine)>1e-8 else None)
     return {"elevation_min_m":elevation_min,"elevation_max_m":elevation_max,
-            "elevation_mean_m":elevation_sum/valid_pixels,"elevation_relief_m":elevation_max-elevation_min,
-            "valid_pixels":valid_pixels,"mean_slope_deg":slope_sum/slope_pixels,
+            "elevation_mean_m":min(elevation_max,max(elevation_min,elevation_sum/valid_pixels)),"elevation_relief_m":elevation_max-elevation_min,
+            "valid_pixels":valid_pixels,"mean_slope_deg":min(slope_max,slope_sum/slope_pixels),
             "mean_aspect_deg":bearing,"gradient_pixels":slope_pixels,"maximum_slope_deg":slope_max,
             "engine":"numpy-tiled-"+gradient_method,"tiles_processed":ordinal,"tiles_resumed":resumed}
