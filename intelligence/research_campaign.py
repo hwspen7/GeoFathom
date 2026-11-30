@@ -106,3 +106,64 @@ def decision(plan,evidence):
             "status":"sampled_tolerance_met" if max(local)<=tol else "budget_exhausted",
             "reason":"All four local midpoint residuals meet tolerance." if max(local)<=tol else
                      "Ten-job campaign limit reached without meeting all sampled tolerances."}
+
+
+def preview(project,run_id):
+    """Recompute from immutable verified child receipts; reuse existing DAG leases."""
+    from . import research_revision as revision
+    from . import research_executor as engine
+    from .research_plan import Plan
+    from .research_preflight import check
+    from jobs.reproducibility import canonical_hash
+    parent=engine.get(project,run_id)
+    if parent["status"] not in ("completed","failed","cancelled"):
+        raise ValueError("Finish the current campaign round before review.")
+    document=engine.report(project,run_id)
+    plan=Plan.model_validate(parent["plan"])
+    n=len(plan.steps)
+    receipt=parent["context"].get("revision_receipt",{})
+    if n==4 and receipt or n in (6,10) and (
+            receipt.get("round")!={6:1,10:2}[n] or receipt.get("cumulative_new_jobs")!=n-4
+            or set(receipt.get("checkpoints",{}))!={s.id for s in plan.steps[:(4 if n==6 else 6)]}):
+        raise ValueError("Campaign requires the original root and reused revision checkpoints.")
+    evidence={}
+    for step in plan.steps:
+        node=parent["steps"][step.id]
+        if node["status"]!="completed":continue
+        source_run,source_plan=revision._source(parent,node)
+        verified=revision._checkpoint(project,step,parent["context"],parent["steps"],source_run,source_plan)
+        job=engine._read_child(project,node["job_id"])
+        if not job or canonical_hash(job["result"])!=verified["output_sha256"]:
+            raise ValueError("Campaign evidence changed during review.")
+        evidence[step.id]={"status":"completed","result":job["result"],
+                           "metrics":verified["metrics"],"output_sha256":verified["output_sha256"]}
+    result=decision(parent["plan"],evidence)
+    if engine.get(project,run_id)!=parent:
+        raise ValueError("Campaign parent changed during review.")
+    result["parent_report_sha256"]=document["report_sha256"]
+    result["proposal"]=None
+    if result["status"]=="next_round" and parent["status"]!="completed":
+        result.update(status="inconclusive",reason="Current round was not successfully completed.",next_steps=[])
+    if result["status"]=="next_round":
+        ids=[s.id for s in plan.steps]
+        envelope=revision.Envelope(allowed_tools=[plan.steps[0].tool],
+                                   max_new_jobs=len(result["next_steps"]),max_model_passes=0)
+        patch=revision.Patch(title="Adaptive campaign: "+result["family"],
+            reason=result["reason"],evidence_steps=ids,reuse=ids,steps=result["next_steps"])
+        proposal,_=revision.prepare(project,run_id,envelope,patch,(parent,document))
+        # The normal prepare check re-resolves frozen inputs; preflight also
+        # checks native resource and physical constraints for the added arms.
+        check(Plan.model_validate(proposal["plan"]),proposal["context"])
+        result["proposal"]=proposal
+    return result
+
+
+def approve(project,run_id,approved_hash):
+    from . import research_revision as revision
+    result=preview(project,run_id)
+    proposal=result["proposal"]
+    if proposal is None or proposal["plan_sha256"]!=approved_hash:
+        raise ValueError("Campaign proposal or evidence changed; review the current decision.")
+    receipt=proposal["context"]["revision_receipt"]
+    return revision.create(project,run_id,revision.Envelope.model_validate(receipt["envelope"]),
+                           revision.Patch.model_validate(receipt["patch"]),approved_hash)
