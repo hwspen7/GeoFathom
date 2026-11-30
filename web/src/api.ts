@@ -81,7 +81,7 @@ async function rawRequest(path: string, init?: RequestInit): Promise<Response> {
   // Local geometry and project requests must not strand the editor indefinitely.
   const exchange=/\/(vector|package)(?:\/|$)/.test(path);
   const fast=!exchange&&/^\/(measure|edit\/|health|capabilities|projects(?:\/|$))/.test(path);
-  const timeout=/^\/terrain\/(analyze|advanced)$/.test(path)?1_800_000:/\/research\/plan$|\/research\/runs$/.test(path)&&init?.method==='POST'?180000:fast?12000:120000;
+  const timeout=/^\/terrain\/(analyze|advanced)$/.test(path)?1_800_000:/\/research\/plan$|\/research\/runs$|\/research\/runs\/[^/]+\/review$/.test(path)&&init?.method==='POST'?180000:fast?12000:120000;
   try{
     return await fetch(API_URL+path,{...init,headers:sessionHeaders(init?.headers),
       signal:init?.signal?AbortSignal.any([init.signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});
@@ -1463,13 +1463,13 @@ export interface ResearchRun {
 }
 const researchPath=(projectId:string)=>'/projects/'+encodeURIComponent(projectId)+'/research';
 const researchHeaders=(token:string)=>({'Content-Type':'application/json','X-GeoFathom-Admin-Token':token});
-export function proposeResearch(projectId:string,token:string,question:string,context:ResearchContext,modelId:string,preset:ResearchPreset|null):Promise<ResearchProposal>{
+export function proposeResearch(projectId:string,token:string,question:string,context:ResearchContext,modelId:string,preset:ResearchPreset|null,parentRunId:string|null=null):Promise<ResearchProposal>{
   return request(researchPath(projectId)+'/plan',{method:'POST',headers:researchHeaders(token),
-    body:JSON.stringify({question,context,model_id:modelId||null,preset})});
+    body:JSON.stringify({question,context,model_id:modelId||null,preset,parent_run_id:parentRunId})});
 }
 export function approveResearch(projectId:string,token:string,question:string,context:ResearchContext,proposal:ResearchProposal):Promise<ResearchRun>{
   return request(researchPath(projectId)+'/runs',{method:'POST',headers:researchHeaders(token),
-    body:JSON.stringify({question,context,plan:proposal.plan,plan_sha256:proposal.plan_sha256,autonomous:true})});
+    body:JSON.stringify({question,context,plan:proposal.plan,plan_sha256:proposal.plan_sha256,autonomous:true,parent_run_id:(proposal.context.parent_research as {run_id:string}|undefined)?.run_id??null})});
 }
 export function researchRuns(projectId:string,token:string):Promise<{runs:{id:string;status:string;created_at:string}[]}>{
   return request(researchPath(projectId)+'/runs',{headers:researchHeaders(token)});
@@ -1492,4 +1492,15 @@ export async function downloadResearchReport(projectId:string,token:string,id:st
    const link=document.createElement('a');link.href=url;link.download='research-'+id+(format==='markdown'?'.md':format==='zip'?'.zip':'.csv');
    document.body.appendChild(link);link.click();link.remove();
  }finally{window.setTimeout(()=>URL.revokeObjectURL(url),1000);}
+}
+
+
+export interface ResearchReview {
+ parent:{run_id:string;report_sha256:string;area_sha256:string};
+ facts:{step:string;tool:string;metric:string;value:number;output_sha256:string;job_id:string;limitations:string[];accuracy_validation:string}[];
+ limitations:{step:string;status:string;limitations:string[]}[];
+ suggested_questions:string[];qualification:string;review_sha256:string;
+}
+export function reviewResearch(projectId:string,token:string,runId:string,question:string,modelId:string):Promise<ResearchReview>{
+ return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/review',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,model_id:modelId||null})});
 }

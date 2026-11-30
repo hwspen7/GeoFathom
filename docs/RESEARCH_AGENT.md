@@ -91,3 +91,17 @@ without relaxing the approval and evidence contracts.
 ## Second-stage research architecture
 
 The typed plan supports up to 24 nodes with metric-gated branches. A false gate produces a recorded `not_applicable` status, not a failed or hidden test. The scheduler advances explicitly autonomous runs independently of clients; queue leases and deterministic child IDs preserve concurrency safety. New tools: terrain method sensitivity, native-cell Moran I permutation inference, pre-noded network topology, and building variant sensitivity. The desktop panel separates Plan / Sources / History from Overview / Evidence / Export in the fixed right dock.
+
+## Evidence-grounded AI review and follow-up
+
+The Research Agent Evidence tab supports an explicit AI review. Only step labels, tool names, statuses, verified numeric metrics and accuracy qualification are sent with the user's review question. The model returns metric references and research questions; the server resolves numeric facts and source hashes and rejects invented metrics. A proposed follow-up creates a new approval-bound run with the parent report SHA-256. It does not implicitly reuse old jobs or assume identical input sources. The prior report is revalidated on approval. The planner exposes missing input requirements and permits one bounded repair for invalid schema or unavailable capabilities.
+
+### Live planner benchmark
+
+Run from the repository root against a running backend using an explicitly authorized real project and a JSON ResearchContext fixture containing the approved AOI, rasters, model IDs and vector layer IDs. Set the operator token in the environment. Example:
+
+```text
+python -m scripts.research_ai_benchmark --project PROJECT_UUID --context research-context.json --model-id MODEL_ID --output build/research-ai-benchmark.json
+```
+
+The 25 bilingual and adversarial cases check tool selection, required DAG edges, exact conditional thresholds, explicit ensemble selection and refusal of impossible tasks. Missing fixture inputs and provider failures count as failures, not successful abstentions. This sends planning requests only; no jobs are approved or executed. CI tests the scoring oracle using controlled cases. A genuine online/local LLM benchmark result requires a configured provider and approved data; it is not inferred from fixture tests.

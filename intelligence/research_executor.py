@@ -48,9 +48,12 @@ def _decode(row):
 def _job_id(run, step, attempt):
     return str(uuid5(UUID(run), step+":"+str(attempt)))
 
-def create(project, plan, supplied, approved_hash, question, autonomous=False):
+def create(project, plan, supplied, approved_hash, question, autonomous=False, parent_run_id=None):
     context = freeze_context(project,supplied,plan)
     context["question"]=question
+    if parent_run_id:
+        from .research_intelligence import prior_evidence,parent_receipt
+        context["parent_research"]=parent_receipt(prior_evidence(project,parent_run_id))
     digest = seal(project,plan,context)
     if approved_hash != digest:
         raise ValueError("Plan or data changed; preview and approve the current plan again.")

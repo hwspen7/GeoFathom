@@ -1,6 +1,6 @@
 import {useEffect,useState,useRef} from 'react';
 import {createPortal} from 'react-dom';
-import {listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
+import {reviewResearch,type ResearchReview,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
 
 interface Props {
  projectId:string|null;modelId:string;area:GeoJSON.Geometry|null;
@@ -22,6 +22,8 @@ export default function ResearchAgentPanel(p:Props){
  const [inputTab,setInputTab]=useState<'question'|'sources'|'history'>('question');
  const [resultTab,setResultTab]=useState<'overview'|'evidence'|'exports'>('overview');
  const [selectedStep,setSelectedStep]=useState('');
+ const [review,setReview]=useState<ResearchReview|null>(null),[reviewQuestion,setReviewQuestion]=useState(''),[parentRun,setParentRun]=useState<string|null>(null);
+ const [showReview,setShowReview]=useState(false);
  const [meter,setMeter]=useState(false),[spectral,setSpectral]=useState(false),[index,setIndex]=useState<'ndvi'|'ndwi'>('ndvi'),[first,setFirst]=useState('4'),[second,setSecond]=useState('3');
  const [proposal,setProposal]=useState<ResearchProposal|null>(null),[approvedInput,setApprovedInput]=useState<{question:string;context:ResearchContext}|null>(null);
  const [run,setRun]=useState<ResearchRun|null>(null),[history,setHistory]=useState<{id:string;status:string;created_at:string}[]>([]);
@@ -66,6 +68,7 @@ export default function ResearchAgentPanel(p:Props){
  function invalidate(){revision.current++;setProposal(null);setApprovedInput(null);}
  const validArea=p.area&&['Polygon','MultiPolygon'].includes(p.area.type);
  const ready=Boolean(p.projectId&&token&&validArea&&question.trim().length>=2&&!busy);
+ useEffect(()=>{setReview(null);setReviewQuestion('');setShowReview(false);},[run?.id,run?.status]);
  const execution=run&&<section aria-label="Research execution" className="research-results unified-result-summary">
     <div className="section-heading">Research results</div><h3>{run.plan.title}</h3>
     <p role="status" className="research-status">Research status: {run.status}</p>
@@ -81,6 +84,17 @@ export default function ResearchAgentPanel(p:Props){
     </div>;})}</div>}
     {resultTab==='evidence'&&<><label>Scientific step<select aria-label="Research evidence step" value={selectedStep} onChange={e=>setSelectedStep(e.target.value)}><option value="">Select completed step</option>{run.plan.steps.filter(s=>run.steps[s.id].status==='completed').map(s=><option value={s.id} key={s.id}>{s.id}</option>)}</select></label>
       {selectedStep&&run.steps[selectedStep]?.status==='completed'&&<div className="research-step"><dl>{Object.entries(run.steps[selectedStep].metrics??{}).map(([k,v])=><div key={k}><dt>{k.replaceAll('_',' ')}</dt><dd>{Number(v).toLocaleString(undefined,{maximumFractionDigits:4})}</dd></div>)}</dl>{run.steps[selectedStep].limitations?.map((x,i)=><p key={i}>{x}</p>)}<button type="button" disabled={busy} onClick={()=>void perform(async()=>{const evidence=await getGISJob(p.projectId!,run.steps[selectedStep].job_id);if(alive.current)saveJson(evidence,'research-step-'+selectedStep+'.json');})}>Download {selectedStep} evidence</button>{run.steps[selectedStep].artifacts?.map(a=><button type="button" key={a} disabled={busy} onClick={()=>void perform(()=>downloadBuildingArtifact(p.projectId!,run.steps[selectedStep].job_id,a))}>Download {a}</button>)}</div>}</>}
+    {resultTab==='evidence'&&terminal(run.status)&&<div className="research-step">
+       <button type="button" aria-expanded={showReview} onClick={()=>setShowReview(v=>!v)}>AI evidence review</button>
+       {showReview&&<><label>Review question<textarea aria-label="Research review question" value={reviewQuestion} maxLength={2000} onChange={e=>{setReviewQuestion(e.target.value);setReview(null);}}/></label>
+       <p>The selected language model receives verified metric values and step labels, not coordinates or source files. The server supplies all displayed numbers.</p>
+       <button type="button" disabled={busy||reviewQuestion.trim().length<2||!token} onClick={()=>void perform(async()=>{const v=await reviewResearch(p.projectId!,token,run.id,reviewQuestion.trim(),p.modelId);if(alive.current)setReview(v);})}>Analyze evidence</button>
+       {review&&<><p>{review.qualification}</p>{review.facts.map(f=><div key={f.step+':'+f.metric}><strong>{f.metric.replaceAll('_',' ')}: {f.value.toLocaleString(undefined,{maximumFractionDigits:6})}</strong><p>{f.step} · {f.accuracy_validation}</p><button type="button" onClick={()=>setSelectedStep(f.step)}>Inspect {f.step}</button>{f.limitations.map((l,i)=><p key={i}>{l}</p>)}</div>)}
+       {review.limitations.filter(l=>l.status!=='completed').map(l=><p key={l.step}>{l.step}: {l.status}</p>)}
+       {review.suggested_questions.map((q,i)=><button key={i} type="button" onClick={()=>{setParentRun(run.id);setQuestion(q);setPreset('');setInputTab('question');setOpen(true);invalidate();}}>Investigate: {q}</button>)}
+       <button type="button" onClick={()=>saveJson(review,'research-review-'+run.id+'.json')}>Download AI evidence review</button></>}
+       </>}
+    </div>}
     {resultTab==='exports'&&<div className="research-export"><p>Verified results and source identities, with explicit scientific limitations.</p><button type="button" disabled={busy} onClick={()=>void perform(async()=>{const report=await researchReport(p.projectId!,token,run.id);if(alive.current)saveJson(report,'research-'+run.id+'.json');})}>Download research report</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'markdown'))}>Download Markdown report</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'csv'))}>Download scientific metrics CSV</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'zip'))}>Download reproducibility bundle</button></div>}
     {!terminal(run.status)&&<><button type="button" disabled={busy} onClick={()=>void perform(async()=>{const value=await researchAction(p.projectId!,token,run.id,'cancel');if(alive.current){setRun(value);setPaused(false);}})}>Cancel research</button>{paused&&<button type="button" disabled={busy} onClick={()=>{setError('');setPaused(false);}}>Resume monitoring</button>}</>}
     {run.status==='failed'&&<button type="button" disabled={busy} onClick={()=>void perform(async()=>{const value=await researchAction(p.projectId!,token,run.id,'retry');if(alive.current){setRun(value);setPaused(false);}})}>Retry failed steps</button>}
@@ -94,8 +108,9 @@ export default function ResearchAgentPanel(p:Props){
     <label>Operator token<input aria-label="Research operator token" type="password" autoComplete="off" value={token} onChange={e=>{setToken(e.target.value);setPaused(true);}}/></label>
     <div className="research-tabs" role="group" aria-label="Research input view">{(['question','sources','history'] as const).map(t=><button type="button" key={t} aria-pressed={inputTab===t} onClick={()=>setInputTab(t)}>{t==='question'?'Plan':t==='sources'?'Sources':'History'}</button>)}</div>
     <div className="research-input-page" hidden={inputTab!=='question'}>
+    {parentRun&&<div className="research-step"><strong>Follow-up research</strong><p>Uses verified metrics from the selected historical run. Current input sources still require confirmation.</p><button type="button" onClick={()=>{setParentRun(null);invalidate();}}>Start independent research</button></div>}
     <label>Research question<textarea aria-label="Research question" rows={3} maxLength={2000} value={question} onChange={e=>{setQuestion(e.target.value);invalidate();}}/></label>
-    <label>Planning<select aria-label="Research planning mode" value={preset} onChange={e=>{setPreset(e.target.value as ResearchPreset|'');invalidate();}}>
+    <label>Planning<select aria-label="Research planning mode" value={preset} onChange={e=>{setPreset(e.target.value as ResearchPreset|'');if(e.target.value)setParentRun(null);invalidate();}}>
       <option value="">Selected language model</option><option value="vector_review">Project vector review</option>
       <option value="site_assessment">Site assessment (DEM)</option><option value="building_inventory">Building candidate inventory</option>
       <option value="change_detection">Spectral change study</option><option value="terrain_research">Terrain sensitivity and Moran I</option><option value="network_review">Network topology review</option>
@@ -126,7 +141,7 @@ export default function ResearchAgentPanel(p:Props){
     <button type="button" disabled={!ready} onClick={()=>void perform(async()=>{
       const input={question:question.trim(),context:context()};
       const generation=revision.current;
-      const value=await proposeResearch(p.projectId!,token,input.question,input.context,p.modelId,preset||null);
+      const value=await proposeResearch(p.projectId!,token,input.question,input.context,p.modelId,preset||null,parentRun);
       if(alive.current&&revision.current===generation){setApprovedInput(input);setProposal(value);}
     })}>Propose research plan</button>
     {proposal&&approvedInput&&<section aria-label="Proposed research plan">
@@ -136,7 +151,7 @@ export default function ResearchAgentPanel(p:Props){
       <details><summary>Frozen input manifest</summary><pre style={{maxHeight:220,overflow:'auto',whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(proposal.context,null,2)}</pre></details>
       <button type="button" disabled={busy||Boolean(run&&!terminal(run.status))} onClick={()=>void perform(async()=>{
         const value=await approveResearch(p.projectId!,token,approvedInput.question,approvedInput.context,proposal);
-        if(alive.current){setRun(value);setPaused(false);setResultTab('overview');setSelectedStep('');invalidate();}
+        if(alive.current){setRun(value);setPaused(false);setResultTab('overview');setSelectedStep('');setParentRun(null);invalidate();}
       })}>Approve and execute research</button>
     </section>}
     </div><div className="research-input-page" hidden={inputTab!=='history'}>

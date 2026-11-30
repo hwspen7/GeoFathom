@@ -178,7 +178,8 @@ class Plan(Strict):
         return self
 
 def catalog():
-    return [{"name":name, "description":desc, "parameters":schema.model_json_schema()}
+    return [{"name":name, "description":desc, "parameters":schema.model_json_schema(),
+             "conditional_metrics":sorted(GATE_METRICS.get(name,set()))}
             for name,(schema,desc) in TOOLS.items()]
 
 def vector_fingerprint(project_id):

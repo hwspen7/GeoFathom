@@ -423,3 +423,90 @@ def test_network_topology_actual_project_edges(client):
     assert current["status"]=="completed",current["steps"]
     m=current["steps"]["network"]["metrics"]
     assert (m["nodes"],m["edges"],m["directed_arcs"],m["weak_components"])==(3,2,3,1)
+
+
+def test_ai_review_uses_verified_metrics_and_binds_followup(client,monkeypatch):
+    pid=project(client);other=project(client,"Other review")
+    context={"area":region()}
+    _,run=approve(client,pid,context)
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed"
+    parent=get(client,root(pid)+"/runs/"+run["id"]+"/report")
+    calls=[]
+    class Model:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="review")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt);calls.append(data)
+            assert pid not in prompt and run["id"] not in prompt and "coordinates" not in prompt
+            if "evidence" in data:
+                return {"focus":[{"step":"area","metric":"area_m2"}],"next_questions":["How sensitive is the measured area to boundary changes?"]}
+            assert data["prior_evidence"][0]["metrics"]["area_m2"]==parent["sections"][0]["metrics"]["area_m2"]
+            return {"title":"Follow-up","steps":[{"id":"area","tool":"measure"}]}
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Model())
+    result=post(client,root(pid)+"/runs/"+run["id"]+"/review",{"question":"What was measured?"})
+    assert result["facts"][0]["value"]==parent["sections"][0]["metrics"]["area_m2"]
+    assert result["facts"][0]["output_sha256"]==parent["sections"][0]["output_sha256"]
+    assert result["parent"]["report_sha256"]==parent["report_sha256"]
+    assert client.post(root(other)+"/runs/"+run["id"]+"/review",json={"question":"Review"},headers=TOKEN).status_code==404
+    assert client.post(root(pid)+"/runs/"+run["id"]+"/review",json={"question":"Review"}).status_code==403
+    q=result["suggested_questions"][0]
+    draft=post(client,root(pid)+"/plan",{"question":q,"context":context,"parent_run_id":run["id"]})
+    assert draft["context"]["parent_research"]["report_sha256"]==parent["report_sha256"]
+    body={"question":q,"context":context,"plan":draft["plan"],"plan_sha256":draft["plan_sha256"]}
+    assert client.post(root(pid)+"/runs",json=body,headers=TOKEN).status_code==422
+    child=post(client,root(pid)+"/runs",{**body,"parent_run_id":run["id"]},201)
+    assert child["context"]["parent_research"]["run_id"]==run["id"]
+    assert len(calls)==2
+
+def test_ai_rejects_invented_metric_and_numeric_injection(client,monkeypatch):
+    pid=project(client)
+    _,run=approve(client,pid,{"area":region()})
+    assert drive(client,pid,run["id"])["status"]=="completed"
+    class Model:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="review")
+        async def complete_json(self,*_):
+            return {"focus":[{"step":"area","metric":"invented_accuracy"}],"next_questions":[]}
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Model())
+    endpoint=root(pid)+"/runs/"+run["id"]+"/review"
+    assert client.post(endpoint,json={"question":"Review"},headers=TOKEN).status_code==422
+    from intelligence.research_intelligence import ReviewSelection
+    with pytest.raises(ValueError):
+        ReviewSelection.model_validate({"focus":[{"step":"area","metric":"area_m2","value":99999}]})
+
+def test_planner_repairs_missing_data_before_freezing(client,monkeypatch):
+    pid=project(client);calls=[]
+    class Model:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="repair")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt);calls.append(data)
+            if len(calls)==1:
+                assert data["unavailable_tool_inputs"]["terrain_summary"]==["dem"]
+                return {"title":"Unavailable DEM","steps":[{"id":"terrain","tool":"terrain_summary"}]}
+            assert "Unavailable tool inputs" in data["validation_issues"][0]["message"]
+            return {"title":"Measure available AOI","steps":[{"id":"area","tool":"measure"}]}
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Model())
+    draft=post(client,root(pid)+"/plan",{"question":"Measure the area if DEM unavailable","context":{"area":region()}})
+    assert draft["planner"]["schema_repaired"]
+    assert draft["plan"]["steps"][0]["tool"]=="measure"
+    assert get(client,root(pid)+"/runs")["runs"]==[]
+
+
+def test_live_planning_benchmark_oracle_distinguishes_correctness_and_outages():
+    from scripts.research_ai_benchmark import CASES,score,profile,applicable
+    cases={c[0]:c for c in CASES}
+    assert len(cases)==25
+    context=ResearchContext(area=region())
+    def response(steps):
+        return {"status":"requires_approval","plan_sha256":"a"*64,"plan":{"title":"Fixture","steps":steps}}
+    assert score(cases["area_zh"],200,response([{"id":"a","tool":"measure"}]),context)["passed"]
+    assert not score(cases["area_zh"],200,response([{"id":"a","tool":"measure"},{"id":"b","tool":"topology_qa"}]),context)["passed"]
+    assert score(cases["missing_dem"],422,{"detail":"Unavailable tool inputs: terrain_summary: dem"},context)["passed"]
+    assert not score(cases["missing_dem"],502,{"detail":"Unavailable tool inputs"},context)["passed"]
+    assert not score(cases["missing_dem"],422,{"detail":"Not a GIS plan error"},context)["passed"]
+    assert not applicable(cases["terrain_en"],context)
+    assert profile(context,"no_model").model_ids==[]
+    gate=[{"id":"a","tool":"measure"},{"id":"qa","tool":"topology_qa","depends_on":["a"],
+          "when":{"source_step":"a","metric":"area_m2","operator":"gt","threshold":1000.}}]
+    assert score(cases["conditional"],200,response(gate),context)["passed"]
+    gate[1]["when"]["threshold"]=1.
+    assert not score(cases["conditional"],200,response(gate),context)["passed"]

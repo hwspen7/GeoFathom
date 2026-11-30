@@ -39,6 +39,9 @@ test('Research Agent approves a real DAG and downloads verified project evidence
  await execution.getByRole('button',{name:'Preview features on map'}).click();
  await execution.getByRole('button',{name:'Review statistics',exact:true}).click();
  await expect(execution.getByText('matching features',{exact:true})).toBeVisible();
+ await execution.getByRole('button',{name:'AI evidence review',exact:true}).click();
+ await expect(execution.getByLabel('Research review question')).toBeVisible();
+ await expect(execution.getByRole('button',{name:'Analyze evidence',exact:true})).toBeDisabled();
  await execution.getByRole('button',{name:'Export',exact:true}).click();
  const downloadEvent=page.waitForEvent('download');
  await execution.getByRole('button',{name:'Download research report'}).click();
