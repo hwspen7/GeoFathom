@@ -101,3 +101,15 @@ def test_domain_augmentation_and_region_balance():
     rows=[{"region":"a","group":"a1"}]*100+[{"region":"b","group":"b1"}]*2
     ix=region_order(rows,np.ones(len(rows)),rng,40)
     assert sum(i>=100 for i in ix)==20
+
+def test_measured_relief_uses_affine_and_correct_view_direction():
+    from affine import Affine
+    from vision.building_relief_recovery import relief_ground
+    v=np.ones((40,40),bool);rgb=np.zeros((*v.shape,3),np.uint8)
+    h=np.full(v.shape,4.,np.float32)
+    roof=candidate(np.ones((8,8),bool),offset=(10,10),family="loft",source="roof",representation="mask",score=.95)
+    ids,pool,trace=relief_ground([roof],rgb,v,h,v,Affine(1,0,0,0,-1,0),1.,90.,45.)
+    assert pool["ground"][0]["box"]==[10,14,8,8] and ids.max()==1
+    assert "positional accuracy not established" in trace["geometry"]
+    with pytest.raises(ValueError,match="sufficient"):
+        relief_ground([roof],rgb,v,h,np.zeros_like(v),Affine(1,0,0,0,-1,0),1.,90.,45.)

@@ -107,3 +107,33 @@ common recovery pipeline against the previous models on the frozen ROIs. The
 trained proposal network participates in a separate joint ablation, never as
 a silent replacement. Optional `-UseNativeCache` reuses matching historical
 DINO native fields and fails explicitly if those fields are missing.
+
+## Current unified routes
+
+The unified AOI CLI accepts an optional `--proposal-checkpoint` with the
+original learned correction directory, verifies matching model identities and
+scores only admitted families. For observed scenes above 1M pixels it now
+uses bounded overlapping local inference windows, immutable window results,
+disk-backed global instance stitching and exact-support vector export.
+The existing Web local-building panel accepts unified receipts for preview
+and saving reviewed features. This is not server-managed arbitrary upstream
+execution. Browser import retains its file and feature limits.
+
+For an operator-confirmed ground-registered projected image with measured
+height above ground in apparent roof pixel coordinates, `--geometry
+relief-ground --height-raster PATH --view-azimuth DEGREES --view-zenith
+DEGREES` enables local parallel-ray relief projection. Azimuth is grid north
+clockwise toward the sensor. No invented height/pose and no generic roof/ground
+claim. RPC/bundle adjustment and verified footprint accuracy need actual
+sensor calibration data.
+
+The optional native dense warm-start action supports `--adapt-rank 4` or 8
+to adapt attention projections of the existing merged DINO checkpoint and
+uses region-balanced sampling plus bounded radiometric augmentation. This is
+not joint fine-tuning of the independent upstream expert networks. No extra
+training is initiated by the cache-only acceptance entrypoint.
+
+A fitted portable quality ranker can now be loaded into a frozen evaluation
+using `--quality-ranker PATH` only if its exact source-family identities and
+feature implementation match and training/model-selection geography is
+disjoint. It is evaluated as an independent ablation. No automatic promotion.

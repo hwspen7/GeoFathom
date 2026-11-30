@@ -161,7 +161,7 @@ def run(a):
     runtime=json.loads(a.runtime.read_text(encoding="utf-8-sig")) if a.runtime else {}
     requested=a.models
     if len(set(requested))!=len(requested):raise ValueError("Duplicate model")
-    if a.geometry=="oblique-ground" and "loft" not in requested:raise ValueError("Ground footprint mode requires LOFT")
+    if a.geometry in ("oblique-ground","relief-ground") and "loft" not in requested:raise ValueError("Ground footprint mode requires LOFT")
     if a.geometry=="observed" and "unibuild" not in requested:raise ValueError("Observed fusion requires real semantic evidence")
     # Dependent detector chain is always executed in dependency order.
     if "roipoly" in requested and "polyrcnn" not in requested:raise ValueError("RoIPoly requires PolyR-CNN")
@@ -189,7 +189,7 @@ def run(a):
         if not a.allow_partial:raise ValueError("Requested expert set incomplete; completed caches retained: "+str(blocked))
     if not receipts:raise ValueError("No real inference outputs available")
     if q is None:
-        if a.geometry!="oblique-ground":raise ValueError("Missing native semantic probability")
+        if a.geometry=="observed":raise ValueError("Missing native semantic probability")
         q=np.zeros(valid.shape,np.float32)
     if file_sha256(a.source)!=source_sha:raise ValueError("Source changed during inference")
     learner_trace=None
@@ -198,7 +198,21 @@ def run(a):
         from vision.building_proposal_correction import load_reviewed
         net,trained,admitted=load_reviewed(a.proposal_checkpoint,receipts,[],"cuda")
         pools,learner_trace=attach_learner(pools,net,admitted,rgb,valid,"cuda")
-    ids,stages,trace=recover(pools,rgb,valid,q,geometry=a.geometry,gsd=gsd,secondary=secondary,boundary=boundary)
+    if a.geometry=="relief-ground":
+        from vision.building_relief_recovery import relief_ground
+        if a.height_raster is None or a.view_azimuth is None or a.view_zenith is None:
+            raise ValueError("Measured aligned height and local sensor view geometry required")
+        height_sha=file_sha256(a.height_raster)
+        with rasterio.open(a.source) as src,rasterio.open(a.height_raster) as hs:
+            if not src.crs.is_projected or hs.count!=1 or (hs.shape,hs.transform,hs.crs)!=(src.shape,src.transform,src.crs):
+                raise ValueError("Height raster must match projected ground image grid")
+            heights=hs.read(1,masked=True)
+            ids,stages,trace=relief_ground(pools,rgb,valid,heights.data,~np.ma.getmaskarray(heights),
+                src.transform,src.crs.linear_units_factor[1],a.view_azimuth,a.view_zenith)
+        if file_sha256(a.height_raster)!=height_sha:raise ValueError("Measured height raster changed")
+        trace.update(height_sha256=height_sha,view_azimuth_grid_deg=a.view_azimuth,view_zenith_deg=a.view_zenith)
+    else:
+        ids,stages,trace=recover(pools,rgb,valid,q,geometry=a.geometry,gsd=gsd,secondary=secondary,boundary=boundary)
     if learner_trace is not None:
         ids,selection=fixed_select(stages[next(reversed(stages))],rgb,q,valid,learned=True)
         trace.update(selection=selection,learner=learner_trace,learner_sha256=trained["checkpoint_sha256"])
@@ -229,14 +243,17 @@ if __name__=="__main__":
     p.add_argument("--study",type=Path,default=ROOT/"data/building-qualification-20261128-144423")
     p.add_argument("--data",type=Path,default=ROOT/"data")
     p.add_argument("--models",nargs="+",choices=(*LEGACY,NATIVE,*EXPERTS),default=["unibuild","pix2poly","sampolybuild","sam3","hisup","polyworld"])
-    p.add_argument("--geometry",choices=("observed","oblique-ground"),default="observed")
+    p.add_argument("--geometry",choices=("observed","oblique-ground","relief-ground"),default="observed")
+    p.add_argument("--height-raster",type=Path,help="Measured height above ground in metres on apparent roof grid")
+    p.add_argument("--view-azimuth",type=float,help="Grid north clockwise toward sensor")
+    p.add_argument("--view-zenith",type=float,help="Measured view angle from vertical")
     p.add_argument("--proposal-checkpoint",type=Path)
     p.add_argument("--native-checkpoint",type=Path,default=ROOT/"data/native-instance-training")
     p.add_argument("--native-backbone",type=Path,default=ROOT/"data/backbones/dinov3-vits16")
     p.add_argument("--authorized",action="store_true")
     p.add_argument("--allow-partial",action="store_true")
     a=p.parse_args()
-    for k in ("source","work","output","runtime","study","data","native_checkpoint","native_backbone","proposal_checkpoint"):
+    for k in ("source","work","output","runtime","study","data","native_checkpoint","native_backbone","proposal_checkpoint","height_raster"):
         if getattr(a,k) is not None:setattr(a,k,getattr(a,k).resolve())
     with rasterio.open(a.source) as src: large=src.width*src.height>1_048_576
     if large:

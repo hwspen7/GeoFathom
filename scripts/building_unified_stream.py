@@ -24,9 +24,12 @@ def run_stream(a,*,runner=None,size=1024,stride=768):
     source_sha=file_sha256(a.source)
     def digest(p):
         return file_sha256(p) if p and Path(p).is_file() else None
+    height_path=getattr(a,"height_raster",None)
+    if a.geometry=="relief-ground" and not height_path:raise ValueError("Measured height raster required")
+    height_sha=digest(height_path)
     identity={"schema":"unified-stream-work","source":source_sha,"models":a.models,
         "geometry":a.geometry,"size":size,"stride":stride,"allow_partial":a.allow_partial,
-        "runtime":digest(a.runtime),"proposal":digest(a.proposal_checkpoint/"report.json") if a.proposal_checkpoint else None,
+        "runtime":digest(a.runtime),"height_sha256":height_sha,"view_azimuth":getattr(a,"view_azimuth",None),"view_zenith":getattr(a,"view_zenith",None),"proposal":digest(a.proposal_checkpoint/"report.json") if a.proposal_checkpoint else None,
         "native":digest(a.native_checkpoint/"report.json") if a.native_checkpoint else None,
         "implementation":hashes(("scripts/building_unified_aoi.py","scripts/building_unified_stream.py",
           "vision/building_unified_recovery.py","vision/building_dense_recovery.py","vision/building_native_recovery.py"))}
@@ -36,6 +39,9 @@ def run_stream(a,*,runner=None,size=1024,stride=768):
     with rasterio.Env(GDAL_CACHEMAX=64*1024**2,GDAL_TIFF_INTERNAL_MASK=True), rasterio.open(a.source) as src, TemporaryDirectory(prefix=".unified-stream-",dir=a.output.parent) as tmp:
         if not src.crs or src.transform.is_identity or src.count<3 or any(d!="uint8" for d in src.dtypes[:3]):
             raise ValueError("Require aligned georeferenced uint8 RGB")
+        if height_path:
+            with rasterio.open(height_path) as hs:
+                if hs.count!=1 or (hs.shape,hs.crs,hs.transform)!=(src.shape,src.crs,src.transform):raise ValueError("Height grid differs")
         stage=Path(tmp)/"result";stage.mkdir()
         def read(y,x,h,w):
             win=Window(x,y,w,h)
@@ -54,8 +60,23 @@ def run_stream(a,*,runner=None,size=1024,stride=768):
             with rasterio.open(image) as saved:
                 if saved.shape!=(h,w) or saved.crs!=src.crs or saved.transform!=src.window_transform(win) or not np.array_equal(saved.read(),np.where(valid[None],raw.data,0)) or not np.array_equal((saved.read_masks()>0).all(0),valid):
                     raise ValueError("Cached stream source differs")
-            out=tile/"result"
-            if not out.exists():runner(SimpleNamespace(**{**vars(a),"source":image,"work":tile/"cache","output":out}))
+            out=tile/"result";height_tile=None
+            if height_path:
+                height_tile=tile/"height.tif"
+                with rasterio.open(height_path) as hs:
+                    values=hs.read(1,window=win,masked=True)
+                    known=~np.ma.getmaskarray(values)
+                    if not height_tile.exists():
+                        with TemporaryDirectory(dir=tile) as td:
+                            p=Path(td)/"height.tif"
+                            with rasterio.open(p,"w",driver="GTiff",height=h,width=w,count=1,dtype="float32",
+                                crs=src.crs,transform=src.window_transform(win)) as ds:
+                                ds.write(np.where(known,values.data,0).astype(np.float32),1);ds.write_mask(known.astype(np.uint8)*255)
+                            p.replace(height_tile)
+                    with rasterio.open(height_tile) as saved:
+                        if saved.shape!=(h,w) or saved.crs!=src.crs or saved.transform!=src.window_transform(win) or not np.array_equal(saved.read(1),np.where(known,values.data,0).astype(np.float32)) or not np.array_equal(saved.read_masks(1)>0,known):
+                            raise ValueError("Cached height tile differs")
+            if not out.exists():runner(SimpleNamespace(**{**vars(a),"source":image,"work":tile/"cache","output":out,"height_raster":height_tile}))
             m=read_sealed(out/"manifest.json")
             if m["source_sha256"]!=file_sha256(image) or m["requested"]!=a.models or m["shape"]!=[h,w] or m["schema"]!="building-unified-aoi":
                 raise ValueError("Stream window receipt differs")
@@ -75,6 +96,7 @@ def run_stream(a,*,runner=None,size=1024,stride=768):
                 msk.write(np.where(valid,ids>0,255).astype(np.uint8),1,window=w)
             diag=stream_instances(src.shape,lambda x:x,read,write,tmp,size=size,stride=stride,maximum_windows=16384,scratch_budget_bytes=8*1024**3)
         geo=export_stream_vectors(stage/"instances.tif",stage,diag["instances"])
+        if height_path and file_sha256(height_path)!=height_sha:raise ValueError("Height raster changed during stream")
         if file_sha256(a.source)!=source_sha:raise ValueError("Source changed during stream")
         common=sorted(set(a.models).intersection(*(set(t["completed"]) for t in completed))) if completed else []
         blocked={k:sum(k in t["blocked"] for t in completed) for k in a.models if any(k in t["blocked"] for t in completed)}
