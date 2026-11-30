@@ -1502,6 +1502,10 @@ export interface ResearchAlignmentResult {
 export function alignResearchRaster(projectId:string,token:string,body:ResearchAlignmentRequest):Promise<ResearchAlignmentResult>{
  return request(researchPath(projectId)+'/data/align',{method:'POST',headers:researchHeaders(token),body:JSON.stringify(body)});
 }
+export type ResearchExperimentFamily='routing'|'connectivity'|'vegetation_threshold'|'spatial_neighborhood';
+export function prepareResearchExperiment(projectId:string,token:string,question:string,context:ResearchContext,family:ResearchExperimentFamily):Promise<ResearchDesign>{
+ return request(researchPath(projectId)+'/experiments/prepare',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,context,family})});
+}
 export interface ResearchDesign {
  status:'designed'|'clarification'|'unsupported';clarification:string|null;plan:ResearchPlan|null;
  assessment:{status:'needs_inputs'|'incompatible_design'|'incompatible_inputs'|'ready_for_review';
@@ -1547,6 +1551,7 @@ export interface CopilotAssessment {
  unresolved:{step:string;tool:string;status:string}[];
  criteria:{id:string;statement:string;status:string}[];
  adaptive_comparison?:{status:string;preferred_step:string|null;reason:string;qualification:string;candidates:{step:string;predictor:string;cv_skill:number;cv_rmse:number;output_sha256:string}[]};
+ controlled_experiment?:{family:ResearchExperimentFamily;tool:string;factor:string;metric:string;unit:string;reference_level:string|number;status:'inconclusive'|'descriptive_comparison';reason:string;qualification:string;valid_pixels?:number;support_sha256?:string;candidates:{step:string;level:string|number;value:number;difference_from_reference:number;output_sha256:string}[]};
  qualification:string;report_sha256:string;assessment_sha256:string;
 }
 export function researchAssessment(projectId:string,token:string,runId:string):Promise<CopilotAssessment>{
