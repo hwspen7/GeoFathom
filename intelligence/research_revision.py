@@ -12,7 +12,7 @@ from pydantic import Field,model_validator
 from storage.database import _connect,_now,StorageError
 from jobs.reproducibility import canonical_hash
 from .research_plan import Strict,Step,Plan,ResearchContext,TOOLS,freeze_context,seal,route_models
-from .research_intelligence import capabilities,validate_capability,input_requirements
+from .research_intelligence import capabilities,validate_capability,input_requirements,safe_decisions,safe_optimization
 from .research_tools import payload_for,verify_result
 from . import research_executor as engine
 
@@ -210,6 +210,7 @@ def prompt_data(project,parent_id,envelope):
         rows.append(row)
     from .research_plan import catalog
     data={"original_question":parent["context"]["question"],"previous_steps":rows,
+          "previous_decisions":safe_decisions(document),"previous_optimization":safe_optimization(document),
           "available":available,"tools":[t for t in catalog() if t["name"] in envelope.allowed_tools],
           "envelope":envelope.model_dump(mode="json"),"remaining_lineage_jobs":remaining_jobs,
           "remaining_lineage_model_passes":remaining_passes,

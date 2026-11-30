@@ -1300,3 +1300,55 @@ def test_spatial_metric_grid_deterministic_and_multiscale():
     assert a==list(reversed(memberships(aoi,list(reversed(geometries)))))
     assert a[0]==a[1]
     assert all(a[0][str(scale)]!=a[2][str(scale)] for scale in SCALES)
+
+
+def test_dynamic_revision_executes_real_terrain_spectral_and_vector_variants(client,monkeypatch,tmp_path):
+    from jobs.queue import list_jobs
+    pid=project(client)
+    add_feature(client,pid,region(10,10,20,20),"Sample parcel")
+    yy,xx=np.indices((64,64))
+    dem=(100+.25*xx+.1*yy).astype(np.float32)[None]
+    image=np.full((3,64,64),20,np.uint8)
+    image[0,:,:32]=60
+    image[0,:,32:]=180
+    context={"area":region(),"image_id":raster(tmp_path,"revision-ndvi",image),
+             "dem_id":raster(tmp_path,"revision-dem",dem),"dem_meters_confirmed":True,
+             "spectral_bands":{"index":"ndvi","first_band":1,"second_band":2},
+             "full_image_spectral_confirmed":True}
+    parent=_revision_root(client,pid,context,[
+        {"id":"slope","tool":"terrain_summary"},
+        {"id":"index","tool":"spectral_index","params":{"threshold":.2}},
+        {"id":"select","tool":"spatial_select"}])
+    done=drive(client,pid,parent["id"])
+    assert done["status"]=="completed",done["steps"]
+    endpoint=root(pid)+"/runs/"+parent["id"]
+    original=get(client,endpoint+"/report")
+    original_jobs=len(list_jobs(pid))
+    patch={"title":"Cross-domain sensitivity extension","reason":"Compare alternative slope method and classification threshold, and summarize existing vector selection.",
+           "evidence_steps":["slope","index","select"],"reuse":["select"],
+           "steps":[{"id":"zt","tool":"terrain_summary","params":{"gradient_method":"zevenbergen_thorne"}},
+                    {"id":"strict_index","tool":"spectral_index","params":{"threshold":.7}},
+                    {"id":"stats","tool":"spatial_statistics","depends_on":["select"],"params":{"source_step":"select"}}]}
+    class Model:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="cross-domain")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt)
+            assert data["available"]["dem"] and data["available"]["spectral_full_image_confirmed"]
+            assert "sensitivity is not accuracy" in system
+            assert {s["step"]["id"] for s in data["previous_steps"]}=={"slope","index","select"}
+            assert all("metrics" in s for s in data["previous_steps"])
+            return patch
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Model())
+    child=post(client,endpoint+"/replan",{"envelope":{"allowed_tools":["terrain_summary","spectral_index","spatial_statistics"],
+               "max_new_jobs":3,"max_model_passes":0},"execute":True})["run"]
+    revised=drive(client,pid,child["id"])
+    assert revised["status"]=="completed",revised["steps"]
+    assert revised["steps"]["select"]["job_id"]==done["steps"]["select"]["job_id"]
+    assert len(list_jobs(pid))==original_jobs+3
+    assert revised["steps"]["zt"]["metrics"]["mean_slope_deg"]==pytest.approx(done["steps"]["slope"]["metrics"]["mean_slope_deg"],abs=.08)
+    assert revised["steps"]["strict_index"]["metrics"]["classified_pixels"]<done["steps"]["index"]["metrics"]["classified_pixels"]
+    assert revised["steps"]["stats"]["metrics"]["matching_features"]==1
+    assert get(client,endpoint+"/report")["report_sha256"]==original["report_sha256"]
+    report=get(client,root(pid)+"/runs/"+child["id"]+"/report")
+    assert report["revision"]["new_jobs"]==3 and report["revision"]["model_passes"]==0
+    assert set(report["revision"]["executed_new_steps"])=={"zt","strict_index","stats"}
