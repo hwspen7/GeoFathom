@@ -13,7 +13,8 @@ from scripts import building_urban_upgrade as u
 from scripts.building_expert_study import frozen,manifest
 from scripts.building_four_model_study import original_pool,clipped_pool
 from vision.building_experts import EXPERTS,layout,place,deduplicate,independent_prediction
-from vision.building_candidate_pool import validate_pool,oracle,MAX_MASK_PIXELS,MAX_CANDIDATES,mask
+from vision.building_candidate_pool import validate_pool,oracle,MAX_MASK_PIXELS,MAX_CANDIDATES,mask,features,select_candidates
+from vision.building_complete_metrics import object_score
 from vision.building_external import vector_consensus,corroborated_additions
 from vision.building_instances import separate_components
 from vision.building_native_recovery import evidence,semantic_partitions,select
@@ -48,6 +49,53 @@ def fixed_semantic_select(pool,rgb,q,valid):
         if c["metadata"].get("tile_edge",False):s-=.05
         score.append(np.clip(s,0.,1.))
     return select(p,score,valid,.35)[0]
+
+
+def metric_counts(tp,fp,fn):
+    return {"tp":int(tp),"fp":int(fp),"fn":int(fn),
+            "precision":tp/(tp+fp) if tp+fp else None,
+            "recall":tp/(tp+fn) if tp+fn else None,
+            "f1":2*tp/(2*tp+fp+fn) if tp+fp+fn else None}
+
+
+def aggregate_actual(records,field="actual",prefix="core_"):
+    if not records:raise ValueError("No completed evaluation scenes")
+    names=set(records[0][field])
+    if any(set(r[field])!=names for r in records):raise ValueError("Inconsistent evaluated recipes")
+    result={}
+    for k in sorted(names):
+        result[k]={}
+        for t in ("0.5","0.75","0.9"):
+            metrics=[r[field][k][t] for r in records]
+            result[k][t]=metric_counts(*(sum(m[prefix+n] for m in metrics) for n in ("tp","fp","fn")))
+            if prefix=="core_":
+                sizes=sorted({s for m in metrics for s in m["sizes"]})
+                result[k][t]["sizes"]={}
+                for s in sizes:
+                    ref,hit=(sum(m["sizes"].get(s,{}).get(n,0) for m in metrics) for n in ("reference","matched"))
+                    result[k][t]["sizes"][s]={"reference":ref,"matched":hit,"recall":hit/ref if ref else None}
+                for n in ("courtyard_reference","courtyard_preserved","topology_reference","topology_matched_preserved","one_to_many","many_to_one","many_to_many"):
+                    result[k][t][n]=sum(m[n] for m in metrics)
+    return result
+
+
+def historical_metrics(records,baseline):
+    """Retain original measured scores, never substitute oracle ceilings."""
+    by_id={r["sample"]:r for r in baseline["samples"]}
+    if len(by_id)!=len(records) or set(by_id)!={r["sample"] for r in records}:
+        raise ValueError("Historical comparison scene coverage differs")
+    names=set(next(iter(by_id.values()))["scores"])
+    if "old_selector" not in names:raise ValueError("Historical baseline lacks original selector")
+    result={}
+    for name in sorted(names):
+        result[name]={}
+        for t,key in (("0.5","core50"),("0.75","core75")):
+            prior=[by_id[r["sample"]]["scores"][name][key] for r in records]
+            current=[r["actual"]["old_selector"][t] for r in records]
+            if name=="old_selector" and any(any(p[n]!=c[n] for n in ("core_tp","core_fp","core_fn","core_reference")) for p,c in zip(prior,current)):
+                raise ValueError("Replayed original selector does not reproduce historical counts")
+            result[name][t]=metric_counts(*(sum(p["core_"+n] for p in prior) for n in ("tp","fp","fn")))
+    return result
 
 
 def run(a):
@@ -94,7 +142,8 @@ def run(a):
               "sam_consensus":vector_consensus(old["sampolybuild"],old["pix2poly"],fields)[0],
               "pix_consensus":vector_consensus(old["pix2poly"],old["sampolybuild"],fields)[0],
               "corroborated":corroborated_additions(old["pix2poly"],semantic,old["sampolybuild"],fields)[0],
-              "old_fixed_fusion":fixed_semantic_select(base,rgb,q,valid)}
+              "old_fixed_fusion":fixed_semantic_select(base,rgb,q,valid),
+              "old_selector":select_candidates(base,features(base,q,valid,rgb,gsd),valid,trace=False)[0]}
         allpool=list(base)
         for name,(directory,m,ident) in experts.items():
             ts=[t for t in m["tiles"] if t["sample"]==row["id"]]
@@ -151,10 +200,15 @@ def run(a):
             pred['portable_ranker']=apply_ranker(ranker,subset,rgb,valid)[0]
         learner_trace=None;learned_pool=None
         if learner is not None:
+            from vision.building_proposal_correction import score_proposals,select_scored
             net,receipt,admitted=learner
+            admitted_pool=[c for c in allpool if c["family"] in admitted and not c["metadata"].get("native_recovery",False)]
+            proposals,scores,_,_=score_proposals(net,admitted_pool,rgb,valid,a.native_device)
+            pred["learned_raw"]=select_scored(proposals,scores,valid,receipt["threshold"],allow_refined=False)[0]
+            pred["learned_experts"]=select_scored(proposals,scores,valid,receipt["threshold"])[0]
             # Score original expert masks only. Run joint recovery on a copy,
             # so the original three-model network remains a separate ablation.
-            tagged,learner_trace=attach_learner(allpool,net,admitted,rgb,valid,a.native_device)
+            tagged,learner_trace=attach_learner(allpool,net,admitted,rgb,valid,a.native_device,scored=(proposals,scores))
             _,learned_stages,_=recover(tagged,rgb,valid,q,gsd=gsd,secondary=secondary,boundary=native_boundary)
             learned_pool=learned_stages[next(reversed(learned_stages))]
             pred["unified_learned"]=fixed_select(learned_pool,rgb,q,valid,learned=True)[0]
@@ -165,6 +219,8 @@ def run(a):
             truth=src.read(1,window=u.raster_window(row))
         actual={k:{str(t):urban_score(v[cut],truth,eligible,gsd,threshold=t,core_area_m2=area)
                    for t in (.5,.75,.9)} for k,v in pred.items()}
+        complete={k:{str(t):object_score(v[cut],truth,eligible,gsd,threshold=t,complete_only=True,minimum_pixels=9)
+                     for t in (.5,.75,.9)} for k,v in pred.items()}
         pools={"old":base,"all":allpool,**{"unified_"+k:v for k,v in recovery.items()}}
         if learned_pool is not None:pools["unified_learned"]=learned_pool
         ors={k:oracle(clipped_pool(v,core,valid[cut]),truth,eligible,gsd,core_area_m2=area)[0] for k,v in pools.items()}
@@ -172,19 +228,27 @@ def run(a):
         for t,v in historical["thresholds"].items():
             if any(ors["old"]["thresholds"][t][k]!=v[k] for k in ("matched","reference")):
                 raise ValueError("Historical baseline oracle changed")
-        records.append({"sample":row["id"],"actual":actual,"oracle":ors,"recovery_trace":trace,"learner_trace":learner_trace})
+        records.append({"sample":row["id"],"region":row["region"],"group":row["group"],"actual":actual,"complete":complete,"oracle":ors,"recovery_trace":trace,"learner_trace":learner_trace})
         print(json.dumps({"sample":row["id"],"oracle75":{k:v["thresholds"]["0.75"] for k,v in ors.items()}}),flush=True)
-    total={}
-    for k in records[0]["actual"]:
-        total[k]={}
-        for t in ("0.5","0.75","0.9"):
-            tp,fp,fn=(sum(r["actual"][k][t]["core_"+n] for r in records) for n in ("tp","fp","fn"))
-            total[k][t]={"tp":tp,"fp":fp,"fn":fn,"f1":2*tp/max(1,2*tp+fp+fn)}
+    total=aggregate_actual(records)
+    historical=historical_metrics(records,baseline)
+    all_complete=aggregate_actual(records,field="complete",prefix="")
+    regions={region:aggregate_actual([r for r in records if r["region"]==region]) for region in sorted({r["region"] for r in records})}
+    def f1(m):return m["0.75"]["f1"] if m["0.75"]["f1"] is not None else -1
+    # Compare against all previously measured recipes, not the weakest one.
+    comparators={**{"historical:"+k:v for k,v in historical.items()},**{k:v for k,v in total.items() if not k.startswith("unified_")}}
+    best=max(comparators,key=lambda k:f1(comparators[k]))
+    candidates=[k for k in total if k.startswith("unified_")]
+    best_new=max(candidates,key=lambda k:f1(total[k]))
+    baseline50=comparators[best]["0.5"]["f1"]
+    improved=(f1(total[best_new])>f1(comparators[best]) and baseline50 is not None
+              and total[best_new]["0.5"]["f1"] is not None and total[best_new]["0.5"]["f1"]>=baseline50)
     result=sealed({"schema":"frozen-native-recovery-comparison","dataset":ds["fingerprint"],"plan":plan["sha256"],
         "historical":baseline["sha256"],"experts":{k:v[2] for k,v in experts.items()},"native_identity":getattr(a,"native_identity",None),"proposal_checkpoint":learner[1]["sha256"] if learner else None,"quality_ranker":ranker["sha256"] if ranker else None,"aggregate":total,
-        "samples":records,"fixed_policy":True,"test_evaluated":False,"model_promoted":False,"qualified":False})
+        "samples":records,"complete_aggregate":all_complete,"region_aggregate":regions,"historical_actual":historical,
+        "best_comparator":best,"best_new":best_new,"development_improved":improved,"fixed_policy":True,"test_evaluated":False,"model_promoted":False,"qualified":False})
     u.atomic_json(a.report,result)
-    print(json.dumps(total,indent=2))
+    print(json.dumps({"aggregate":total,"best_comparator":best,"best_new":best_new,"development_improved":improved},indent=2))
 
 
 if __name__=="__main__":

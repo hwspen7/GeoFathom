@@ -250,7 +250,7 @@ def recover(pool,rgb,valid,q,*,geometry="observed",stages=True,gsd=None,secondar
     return ids,pools if stages else {"final":pool},{"selection":trace,"budget_drops":drops,"geometry":"image-space building outline"}
 
 
-def attach_learner(pool,net,admitted,rgb,valid,device):
+def attach_learner(pool,net,admitted,rgb,valid,device,*,scored=None):
     """Retain all original model evidence and attach scores to matching families.
 
     Caller must independently verify checkpoint provenance and capture identity.
@@ -260,7 +260,12 @@ def attach_learner(pool,net,admitted,rgb,valid,device):
     allowed=[c for c in pool if c["family"] in admitted and not c["metadata"].get("native_recovery",False)
              and (c["family"]!="loft" or c["source"].split("@")[0]=="footprint")]
     if not allowed:return list(pool),{"scored":0,"extra":0,"budget_drops":0}
-    proposals,scores,extra,n=score_proposals(net,allowed,rgb,valid,device)
+    if scored is None:
+        proposals,scores,extra,n=score_proposals(net,allowed,rgb,valid,device)
+    else:
+        proposals,scores=scored
+        extra=[c for c in proposals if c["metadata"].get("learned_correction",False)]
+        n=len(unique_pool(allowed))
     def key(c):return c["family"],tuple(c["box"]),tuple(c["runs"])
     score_map={}
     for c,s in zip(proposals,scores):

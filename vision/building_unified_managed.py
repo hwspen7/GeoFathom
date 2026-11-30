@@ -92,11 +92,13 @@ def execute(source,payload,output,progress,cancelled):
     with TemporaryDirectory(prefix="."+output.name+"-",dir=output.parent) as temporary:
         temp=Path(temporary);runtime=temp/"runtime.json"
         if copy_verified(paths["runtime"],runtime)!=cfg["runtime_sha256"]:raise ValueError("Runtime changed during snapshot")
-        command=["conda","run","--no-capture-output","-n",cfg.get("environment","geofathom-dino"),"python","-u",
+        from scripts.building_multiregion import conda_command
+        arguments=["-u",
                  str(ROOT/"scripts/building_unified_aoi.py"),"--source",str(source),"--work",str(temp/"cache"),
                  "--output",str(temp/"result"),"--runtime",str(runtime),"--models",*cfg["models"],"--authorized"]
         for key in ("study","data","native_checkpoint","native_backbone","proposal_checkpoint"):
-            if key in paths:command.extend(["--"+key.replace("_","-"),str(paths[key])])
+            if key in paths:arguments.extend(["--"+key.replace("_","-"),str(paths[key])])
+        command=conda_command(cfg.get("environment","geofathom-dino"),arguments)
         cancelled()
         known={};start=time.monotonic()
         with (temp/"execution.log").open("wb") as log:

@@ -96,13 +96,22 @@ def run(a):
              "recovery_oracle":recovered_oracle["thresholds"],"learned_oracle":lo["thresholds"] if lo else None,
              "raw_sizes":size_oracle(raw_oracle),"recovery_sizes":size_oracle(recovered_oracle),
              "raw_count":len(p),"recovery_count":len(full)}
-        records.append(rec);cache.append((full,fx,truth,valid))
+        records.append(rec)
+        if not a.audit_only:cache.append((full,fx,truth,valid))
         print(json.dumps({"sample":r["id"],"raw75":rec["raw_oracle"]["0.75"],"recovered75":rec["recovery_oracle"]["0.75"]}),flush=True)
     if not records:raise ValueError("No validation rows")
     base=aggregate(records)
+    ceilings={}
+    for key in ("raw_oracle","recovery_oracle","learned_oracle"):
+        if any(r[key] is None for r in records):continue
+        ceilings[key]={}
+        for t in ("0.25","0.5","0.75","0.9"):
+            hit,n=(sum(r[key][t][k] for r in records) for k in ("matched","reference"))
+            ceilings[key][t]={"matched":hit,"reference":n,"recall_ceiling":hit/n if n else None,
+                "optimistic_f1_ceiling":2*hit/(hit+n) if n else None}
     best=max(base,key=lambda k:base[k]["0.75"]["f1"])
     diagnostic=sealed({"schema":"native-recovery-diagnostic","dataset":ds["fingerprint"],"captures":[x[2] for x in captures],
-        "aggregate":base,"best_baseline":best,"samples":records,"incomplete_captures":pending,"pixel_area_units":"pixels, not square meters",
+        "aggregate":base,"oracle_aggregate":ceilings,"best_baseline":best,"samples":records,"incomplete_captures":pending,"pixel_area_units":"pixels, not square meters",
         "test_evaluated":False,"qualified":False})
     a.output.mkdir(parents=True)
     atomic_json(a.output/"diagnostic.json",diagnostic)

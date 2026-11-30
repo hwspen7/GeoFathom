@@ -132,3 +132,15 @@ def test_managed_unified_requires_operator_profile_and_no_client_paths(tmp_path,
     with pytest.raises(ValueError):validate({"image_id":"img","runtime":"untrusted"})
     runtime.write_text('{"changed":true}')
     with pytest.raises(ValueError,match="checksum"):validate({"image_id":"img"})
+
+
+def test_acceptance_uses_measured_historical_counts_not_oracle():
+    from scripts.building_frozen_recovery import historical_metrics,aggregate_actual
+    metric={"core_tp":2,"core_fp":1,"core_fn":3,"core_reference":5,"sizes":{"small":{"reference":5,"matched":2}},
+            **{k:0 for k in ("courtyard_reference","courtyard_preserved","topology_reference","topology_matched_preserved","one_to_many","many_to_one","many_to_many")}}
+    record={"sample":"a","actual":{"old_selector":{t:dict(metric) for t in ("0.5","0.75","0.9")}}}
+    prior={"samples":[{"sample":"a","scores":{"old_selector":{"core50":dict(metric),"core75":dict(metric)}}}]}
+    assert historical_metrics([record],prior)["old_selector"]["0.75"]["f1"]==.5
+    assert aggregate_actual([record])["old_selector"]["0.75"]["sizes"]["small"]["recall"]==.4
+    prior["samples"][0]["scores"]["old_selector"]["core75"]["core_tp"]=1
+    with pytest.raises(ValueError,match="reproduce"):historical_metrics([record],prior)
