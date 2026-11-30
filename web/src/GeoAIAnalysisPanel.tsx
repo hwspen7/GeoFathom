@@ -1,8 +1,10 @@
 import {SectionIcon} from './SectionIcon';
+import EnglishFileInput from './EnglishFileInput';
 import {useEffect,useRef,useState} from 'react';
 import {Database} from 'lucide-react';
 import ScientificFigureStudio from './ScientificFigureStudio';
 import BuildingResearchPanel from './BuildingResearchPanel';
+import LocalBuildingPanel from './LocalBuildingPanel';
 import {
   getGISJob,getVisionModels,listImagery,queueGISJob,saveFeatureBatch,
   cancelGISJob,downloadBuildingArtifact,
@@ -35,15 +37,20 @@ export default function GeoAIAnalysisPanel(p:Props){
   const [images,setImages]=useState<RasterAsset[]>([]);
   const [models,setModels]=useState<VisionModels|null>(null);
   const [modelId,setModelId]=useState('');
+  const [secondaryModelId,setSecondaryModelId]=useState('');
+  const [secondaryWeight,setSecondaryWeight]=useState(.5);
+  const [fusionMode,setFusionMode]=useState<'fixed'|'confidence'|'spatial'>('fixed');
+  const [buildingProfile,setBuildingProfile]=useState<Record<string,unknown>|null>(null);
   const [index,setIndex]=useState<'ndvi'|'ndwi'>('ndvi');
   const [firstBand,setFirstBand]=useState(4);
   const [secondBand,setSecondBand]=useState(1);
   const [threshold,setThreshold]=useState(.2);
   const [confidence,setConfidence]=useState(.55);
   const [buildingThreshold,setBuildingThreshold]=useState(.5);
+  const [buildingAugmentation,setBuildingAugmentation]=useState<'none'|'flips'|'multiscale'|'hybrid'>('none');
   const [minimumArea,setMinimumArea]=useState(4);
   const [useStudyArea,setUseStudyArea]=useState(false);
-  const [instanceMode,setInstanceMode]=useState<'connected'|'watershed'>('connected');
+  const [instanceMode,setInstanceMode]=useState<'connected'|'watershed'|'adaptive'|'graph'>('connected');
   const [seedDistance,setSeedDistance]=useState(6);
   const [researchOpen,setResearchOpen]=useState(false);
   const [afterImageId,setAfterImageId]=useState('');
@@ -113,8 +120,11 @@ export default function GeoAIAnalysisPanel(p:Props){
       throw new Error('Select a georeferenced image.');
     const payload:Record<string,unknown>=buildingMode?{
       image_id:p.image!.id,model_id:modelId,probability_threshold:buildingThreshold,
+      ...(secondaryModelId&&secondaryModelId!==modelId?{secondary_model_id:secondaryModelId,secondary_weight:secondaryWeight,...(fusionMode!=='fixed'?{fusion_mode:fusionMode}:{})}:{}),
+      ...(buildingProfile?{profile:buildingProfile}:{}),
       minimum_area_m2:minimumArea,full_resolution:true,memory_mb:memoryBudget,
       instance_mode:instanceMode,seed_distance:seedDistance,
+      ...(buildingAugmentation!=='none'?{augmentation:buildingAugmentation}:{}),
       max_pixels:maxPixels,...(useStudyArea&&polygonArea?{aoi:polygonArea}:{}),
     }:operation==='stac_ndvi'?
       {collection:stacCollection,item_id:stacItemId,
@@ -123,6 +133,9 @@ export default function GeoAIAnalysisPanel(p:Props){
       {image_id:p.image!.id,max_side:maxSide};
     if(buildingMode){
       if(selectedModel?.task!=='building_extraction')throw new Error('Choose an installed building extraction model.');
+      if(secondaryModelId&&(secondaryModelId===modelId||!visibleModels.some(m=>m.id===secondaryModelId)
+          ||!Number.isFinite(secondaryWeight)||secondaryWeight<.05||secondaryWeight>.95))
+        throw new Error('Choose a distinct secondary building model and weight from 0.05 to 0.95.');
       if(!(buildingThreshold>0&&buildingThreshold<1)||!Number.isFinite(minimumArea)||minimumArea<0)
         throw new Error('Check the building probability threshold and minimum area.');
       if(useStudyArea&&!polygonArea)throw new Error('Select a polygon study area on the map.');
@@ -198,6 +211,23 @@ export default function GeoAIAnalysisPanel(p:Props){
     p.onSaved();
     setMessage('Saved '+saved.created+' candidates to project for review. You can edit their boundaries.');
   }
+  async function loadProfile(file:File){
+    if(file.size>65536)throw new Error('Building profile exceeds 64 KiB.');
+    const profile=JSON.parse(await file.text());
+    const q=profile?.parameters;
+    if(profile?.schema!=='geofathom-building-profile-1'||!q||
+      !visibleModels.some(m=>m.id===q.model_id)||!visibleModels.some(m=>m.id===q.secondary_model_id)||
+      q.model_id===q.secondary_model_id||!Number.isFinite(q.secondary_weight)||q.secondary_weight<.05||q.secondary_weight>.95||
+      !Number.isFinite(q.probability_threshold)||q.probability_threshold<=0||q.probability_threshold>=1||
+      !['fixed','confidence','spatial'].includes(q.fusion_mode)||!['connected','watershed','adaptive','graph'].includes(q.instance_mode)||
+      !['none','flips','multiscale','hybrid'].includes(q.augmentation)||!Number.isInteger(q.seed_distance)||q.seed_distance<1||q.seed_distance>64)
+      throw new Error('Invalid profile or missing installed building model.');
+    setModelId(q.model_id);setSecondaryModelId(q.secondary_model_id);setSecondaryWeight(q.secondary_weight);
+    setBuildingThreshold(q.probability_threshold);setFusionMode(q.fusion_mode);setInstanceMode(q.instance_mode);
+    setSeedDistance(q.seed_distance);setBuildingAugmentation(q.augmentation);
+    setBuildingProfile(profile);setMessage('Profile loaded. Model byte identity is checked on execution; reported qualification is not independently authenticated.');
+  }
+
   async function run(fn:()=>Promise<void>){
     setBusy(true);setError('');
     try{await fn();}
@@ -302,6 +332,24 @@ export default function GeoAIAnalysisPanel(p:Props){
               </option>)}
           </select>
           {buildingMode?<>
+            <label>Ensemble profile<EnglishFileInput aria-label="Import building profile" accept=".json,application/json"
+              disabled={processing} onChange={e=>{const file=e.target.files?.[0];if(file)void run(()=>loadProfile(file));e.target.value='';}}/></label>
+            {buildingProfile&&<div className="raster-details">
+              Profile loaded · {String(buildingProfile.reported_qualification||'unverified')}
+              <button onClick={()=>setBuildingProfile(null)}>Clear profile</button>
+              <p className="project-hint">Clear the profile before changing model parameters. The server rejects mismatches.</p>
+            </div>}
+            {visibleModels.length>1&&<><label>Secondary model<select aria-label="Secondary building model" value={secondaryModelId}
+              onChange={e=>setSecondaryModelId(e.target.value)}>
+              <option value="">None (single model)</option>
+              {visibleModels.filter(m=>m.id!==modelId).map(m=><option key={m.id} value={m.id}>{m.id}</option>)}
+            </select></label>
+            {secondaryModelId&&<><label>Secondary probability weight<input aria-label="Secondary building weight" type="number"
+              min={.05} max={.95} step={.05} value={secondaryWeight} onChange={e=>setSecondaryWeight(Number(e.target.value))}/></label>
+              <label>Fusion mode<select aria-label="Building fusion mode" value={fusionMode} onChange={e=>setFusionMode(e.target.value as typeof fusionMode)}>
+                <option value="fixed">Fixed weight</option><option value="confidence">Confidence-adaptive (experimental)</option><option value="spatial" disabled={buildingAugmentation!=='hybrid'}>Spatial reliability (hybrid views)</option>
+              </select></label></>}
+            </>}
             <label>Building probability threshold
               <input aria-label="Building probability threshold" type="number" min={.01} max={.99}
                 step={.05} value={buildingThreshold} onChange={e=>setBuildingThreshold(Number(e.target.value))}/>
@@ -310,12 +358,21 @@ export default function GeoAIAnalysisPanel(p:Props){
               <input aria-label="Minimum building footprint area" type="number" min={0} max={100000}
                 value={minimumArea} onChange={e=>setMinimumArea(Number(e.target.value))}/>
             </label>
+            <label>Inference mode<select aria-label="Building inference augmentation" value={buildingAugmentation}
+              onChange={e=>{const mode=e.target.value as typeof buildingAugmentation;setBuildingAugmentation(mode);if(mode!=='hybrid'&&fusionMode==='spatial')setFusionMode('fixed');}}>
+              <option value="none">Standard</option>
+              <option value="flips">Four-view fusion (experimental)</option>
+              <option value="multiscale">Multi-scale fusion (experimental)</option>
+              <option value="hybrid">Hybrid views (experimental)</option>
+            </select></label>
             <label>Building separation<select aria-label="Building instance separation" value={instanceMode}
               onChange={e=>setInstanceMode(e.target.value as typeof instanceMode)}>
               <option value="watershed">Experimental instances · boundary / distance watershed</option>
+              <option value="adaptive">Adaptive instances (experimental)</option>
+              <option value="graph">Graph instances (experimental)</option>
               <option value="connected">Connected foreground regions</option>
             </select></label>
-            {instanceMode==='watershed'&&<label>Minimum seed spacing (pixels)
+            {instanceMode!=='connected'&&<label>{(instanceMode==='adaptive'||instanceMode==='graph')?'Maximum adaptive seed spacing (pixels)':'Minimum seed spacing (pixels)'}
               <input aria-label="Building instance seed spacing" type="number" min={1} max={64} value={seedDistance}
                 onChange={e=>setSeedDistance(Number(e.target.value))}/></label>}
             <label><input aria-label="Limit buildings to selected study area" type="checkbox"
@@ -406,6 +463,13 @@ export default function GeoAIAnalysisPanel(p:Props){
               onClick={()=>void run(save)}><Database size={14}/> Save candidates</button>
             <button onClick={()=>p.onPreview([])}>Clear preview</button>
           </div>
+          {result.ensemble&&<p className="raster-details" aria-label="Building ensemble summary">
+            {result.ensemble.primary} · {((1-result.ensemble.secondary_weight)*100).toFixed(0)}% / {result.ensemble.secondary} · {(result.ensemble.secondary_weight*100).toFixed(0)}%
+          </p>}
+          {result.ensemble?.uncertainty&&<p className="raster-details" aria-label="Building uncertainty summary">
+            Mean disagreement {result.ensemble.uncertainty.mean_disagreement.toFixed(3)} · entropy {result.ensemble.uncertainty.mean_binary_entropy.toFixed(3)} ·
+            high disagreement {(result.ensemble.uncertainty.high_disagreement_fraction*100).toFixed(1)}%. Review diagnostic rasters; not calibrated error probabilities.
+          </p>}
           {result.summary&&<p className="raster-details" aria-label="Building extraction summary">
             {result.summary.candidate_count} building candidates · {result.summary.total_area_m2.toFixed(1)} m² retained area
           </p>}
@@ -419,6 +483,8 @@ export default function GeoAIAnalysisPanel(p:Props){
         </>}
         {message&&<p className="project-info">{message}</p>}
         {error&&<p className="discovery-error">{error}</p>}
+        {buildingMode&&<LocalBuildingPanel key={String(p.projectId)+':'+String(p.image?.id)}
+          projectId={p.projectId} image={p.image} onPreview={p.onPreview} onSaved={p.onSaved}/>}
         {buildingMode&&<><button aria-expanded={researchOpen} onClick={()=>setResearchOpen(old=>!old)}>Model training and validation</button>
           {researchOpen&&<BuildingResearchPanel projectId={p.projectId} token={token} models={visibleModels}
             onInstalled={()=>{void getVisionModels().then(setModels).catch(cause=>setError(String(cause.message??cause)));}}/>}</>}

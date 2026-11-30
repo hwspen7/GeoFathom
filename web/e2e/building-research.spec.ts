@@ -1,5 +1,5 @@
 import {test,expect} from './coverage-fixture';
-import {activateWorkspaceModule} from './workspace-ui';
+import {activateProjectRaster} from './workspace-ui';
 import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
 
@@ -43,10 +43,16 @@ with tempfile.TemporaryDirectory(dir=root) as temporary:
   await page.route('**/tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/ZecAAAAASUVORK5CYII=','base64')}));
   const response=await page.request.post('http://127.0.0.1:8000/projects',{data:{name:'Building research browser '+Date.now()}});
   const project=(await response.json()).id;expect(response.status()).toBe(201);
-  await page.goto('/');await page.getByLabel('Active project').selectOption(project);
-  await activateWorkspaceModule(page,'Raster');
-  await page.getByText('GeoAI raster analysis & change detection').click();
-  await page.getByLabel('GeoAI analysis operation').selectOption('building_extraction');
+  await page.goto('/');
+  await activateProjectRaster(page,project);
+  const geoai=page.locator('#tools-raster details').filter({has:page.locator('summary').filter({hasText:'GeoAI raster analysis & change detection'})}).first();
+  await expect(geoai).toBeVisible();
+  await geoai.locator(':scope > summary').click();
+  await expect(geoai).toHaveAttribute('open','');
+  const operation=geoai.getByLabel('GeoAI analysis operation');
+  await expect(operation).toBeVisible();
+  await operation.selectOption('building_extraction');
+  await expect(operation).toHaveValue('building_extraction');
   await page.getByLabel('GeoAI administration token').fill(process.env.GEOFATHOM_MODEL_ADMIN_TOKEN||'building-browser-admin');
   await page.getByRole('button',{name:'Model training and validation',exact:true}).click();
   const panel=page.getByRole('region',{name:'Building model research'});

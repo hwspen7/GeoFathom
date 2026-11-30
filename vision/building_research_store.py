@@ -174,12 +174,17 @@ def run_managed(kind, payload, job_id, progress=None, cancelled=None):
     elif kind == "building_compare":
         from .building_study import compare_models
         report = compare_models(dataset, payload["model_ids"], destination, evaluate_test=payload.get("evaluate_test", True),
-                                progress=progress, cancelled=cancelled)
+                                progress=progress, cancelled=cancelled, augmentation=payload.get("augmentation", "none"))
         filename = "comparison.json"
         result = {"dataset_fingerprint": report["dataset_fingerprint"], "selection": report["selection"],
             "test_evaluated": report["test_evaluated"],
             "validation": {key: value["selected"]["aggregate"] for key, value in report["validation"].items()},
-            "test": {key: value["aggregate"] for key, value in report["test"].items()}, "seconds": report["seconds"]}
+            "test": {key: value["aggregate"] for key, value in report["test"].items()},
+            "probability_diagnostics": {
+                split: {key: value["probability_diagnostics"] for key, value in report[split].items()}
+                for split in ("validation", "test")},
+            "paired_qualification": {key: value["paired_qualification"] for key, value in report["test"].items()},
+            "seconds": report["seconds"]}
     else:
         raise RasterError("Unsupported building research task.")
     package = destination / "research.zip"

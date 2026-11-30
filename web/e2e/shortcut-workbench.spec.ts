@@ -76,9 +76,13 @@ test('global survey toolbar persists across all research modules',async({page})=
 });
 
 test('GIS tools and object browser stay open without collapsible sections',async({page})=>{
+ const created=await page.request.post('http://127.0.0.1:8000/projects',{data:{name:'Isolated GIS objects '+Date.now()+' '+Math.random()}});
+ expect(created.status()).toBe(201);
+ const project=(await created.json()).id;
  await page.setViewportSize({width:1680,height:900});
  await page.route('**/tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:tile}));
  await page.goto('/');
+ await page.getByLabel('Active project').selectOption(project);
  const nav=page.getByRole('navigation',{name:'Workspace tools'});
  await nav.getByRole('button',{name:'GIS',exact:true}).click();
  const tools=page.getByRole('complementary',{name:'Operations'});
@@ -267,9 +271,15 @@ test('functional section icons are distinct and static choice labels have no ell
 });
 
 test('map furniture is transparent and empty legends are absent',async({page})=>{
+ const created=await page.request.post('http://127.0.0.1:8000/projects',{data:{name:'Isolated empty legend '+Date.now()+' '+Math.random()}});
+ expect(created.status()).toBe(201);
+ const project=(await created.json()).id;
  await page.setViewportSize({width:1680,height:900});
  await page.route('**/tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:tile}));
  await page.goto('/');
+ await page.getByLabel('Active project').selectOption(project);
+ await expect(page.getByLabel('Object count',{exact:true})).toHaveText('0');
+ await expect(page.getByRole('region',{name:'Project feature tree'}).getByText('No objects',{exact:true})).toBeVisible();
  const map=page.getByLabel('Interactive geospatial map');
  await expect(map).toHaveAttribute('data-label-layer-ready','true',{timeout:25000});
  await expect(page.getByLabel('Toggle map legend')).toHaveCount(0);

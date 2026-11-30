@@ -4,7 +4,7 @@ Copies are bounded and job-local; no mutable catalog path is read after
 capture. A snapshot represents the files available at execution start,
 not a database-wide historical revision at queue-submission time.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import hashlib
 import os
@@ -63,9 +63,12 @@ def analysis_snapshot(kind,payload):
     originals={uid:image_file(uid) for uid in identifiers}
     models={}
     if kind in {"semantic_segmentation","building_extraction"}:
-        config=_manifest(payload["model_id"])
-        model=config["model_path"]
-        models={model.name:model,model.with_suffix(".json").name:model.with_suffix(".json")}
+        model_ids=[payload["model_id"]]
+        if kind=="building_extraction" and payload.get("secondary_model_id"):
+            model_ids.append(payload["secondary_model_id"])
+        for identifier in model_ids:
+            model=_manifest(identifier)["model_path"]
+            models.update({model.name:model,model.with_suffix(".json").name:model.with_suffix(".json")})
     root=Path(os.getenv("GEOFATHOM_SNAPSHOT_DIR") or
               os.getenv("GEOFATHOM_RASTER_TEMP_DIR") or __import__("tempfile").gettempdir())
     root.mkdir(parents=True,exist_ok=True)
@@ -76,7 +79,9 @@ def analysis_snapshot(kind,payload):
     if size>budget*1024*1024 or shutil.disk_usage(root).free<size+32*1024*1024:
         raise StorageError("Not enough snapshot disk budget or free disk space.")
     with TemporaryDirectory(prefix="geofathom-snapshot-",dir=root) as directory:
-        base=Path(directory)
+        # Canonicalize the private root as well as its children: Windows temp
+        # paths can contain short-name aliases, and operators may use relative paths.
+        base=Path(directory).resolve()
         paths={}
         hashes={}
         expected={source:_identity(source) for source in [*originals.values(),*models.values()]}
@@ -93,9 +98,18 @@ def analysis_snapshot(kind,payload):
         image_token=_image_paths.set(paths)
         model_token=_model_root.set(base if models else None)
         try:
-            yield {"source_sha256":hashes,"model_files_sha256":model_hashes,
-                   "snapshot":"private-execution-copy",
-                   "task_kind":kind}
+            # Windows cannot remove model copies while native inference sessions
+            # retain file handles. Evict only this job's private sessions, before
+            # TemporaryDirectory cleanup, including on cancellation or failure.
+            if models:
+                from vision.runtime import snapshot_session_scope
+                scope = snapshot_session_scope(base)
+            else:
+                scope = nullcontext()
+            with scope:
+                yield {"source_sha256":hashes,"model_files_sha256":model_hashes,
+                       "snapshot":"private-execution-copy",
+                       "task_kind":kind}
         finally:
             _model_root.reset(model_token)
             _image_paths.reset(image_token)

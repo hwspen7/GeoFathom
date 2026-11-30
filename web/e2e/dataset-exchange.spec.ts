@@ -89,7 +89,31 @@ test('portable project ZIP is restored through Data into an empty project',async
  await page.getByLabel('Active project',{exact:true}).selectOption(empty.id);
  await activateWorkspaceModule(page,'Data');await page.getByRole('button',{name:'Import',exact:true}).click();
  await page.getByRole('button',{name:'Advanced import',exact:true}).click();await page.getByRole('button',{name:'Restore project',exact:true}).click();
- await page.getByLabel('Restore project package').setInputFiles({name:'project.zip',mimeType:'application/zip',buffer:pkg});
+ // The complete CI suite also configures model administration; package
+ // restoration shares raster-import authorization. Never bypass that policy.
+ const operatorToken=process.env.GEOFATHOM_MODEL_ADMIN_TOKEN||'';
+ const upload=page.getByLabel('Restore project package');
+ const packageFile={name:'project.zip',mimeType:'application/zip',buffer:pkg};
+ const endpoint='/projects/'+empty.id+'/package/import';
+ const responseForUpload=()=>page.waitForResponse(r=>r.url().endsWith(endpoint)&&r.request().method()==='POST');
+ const capabilities=await request.get('/api/capabilities');
+ expect(capabilities.ok()).toBeTruthy();
+ if((await capabilities.json()).local_raster_import===false&&operatorToken){
+  const denied=responseForUpload();
+  await upload.setInputFiles(packageFile);
+  const rejection=await denied;
+  expect(rejection.status(),await rejection.text()).toBe(403);
+  await expect(page.locator('.dataset-exchange').getByRole('alert')).toBeVisible();
+  const untouched=await request.get('/api/projects/'+empty.id+'/workspace');
+  expect(untouched.ok()).toBeTruthy();
+  expect((await untouched.json()).total).toBe(0);
+ }
+ if(operatorToken)await page.getByLabel('Package import token').fill(operatorToken);
+ const restoredResponse=responseForUpload();
+ await upload.setInputFiles(packageFile);
+ const response=await restoredResponse;
+ expect(response.status(),await response.text()).toBe(201);
+ expect(await response.json()).toMatchObject({created:3});
  await expect(page.getByText(/Restored 3 features/)).toBeVisible({timeout:30000});
  const restored=await (await request.get('/api/projects/'+empty.id+'/vector/export/geojson')).json();
  expect(restored.features).toHaveLength(3);expect(restored.features[2].properties.nested).toBeTruthy();

@@ -6,11 +6,18 @@ Limits are per API process, not a cluster-wide GPU quota.
 """
 from collections import OrderedDict
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from threading import BoundedSemaphore, Condition, RLock
 import os
 import time
+
+
+# Track only pools used by the current immutable input snapshot. Ordinary
+# catalog sessions remain cached and other concurrent jobs keep their leases.
+_snapshot_pools = ContextVar("vision_snapshot_pools", default=None)
 
 
 @dataclass
@@ -106,6 +113,19 @@ class ModelSessionPool:
         finally:
             self._permits.release()
 
+    def discard_directory(self, root):
+        """Release idle sessions referring to one private model directory."""
+        root = Path(root).resolve()
+        with self._condition:
+            keys = [key for key in self._sessions
+                    if isinstance(key, tuple) and key and isinstance(key[0], str)
+                    and Path(key[0]).parent == root]
+            if any(self._sessions[key].users for key in keys):
+                raise RuntimeError("Cannot remove a model snapshot with active inference leases.")
+            for key in keys:
+                del self._sessions[key]
+            self._condition.notify_all()
+
     def reservations(self):
         with self._condition:
             return {"cached_bytes":sum(v.reserved_bytes for v in self._sessions.values()),
@@ -134,7 +154,26 @@ def pool_for(device):
         1 if device == "cuda" else 2, 1, 8)
     budget=_limit('GEOFATHOM_VISION_'+('GPU' if device=='cuda' else 'CPU')+'_TOTAL_MB',
                   8192 if device=='cuda' else 4096,256,65536)*1024**2
-    return _pooled(device,max_cached,max_parallel,budget)
+    pool = _pooled(device,max_cached,max_parallel,budget)
+    pools = _snapshot_pools.get()
+    if pools is not None:
+        pools.add(pool)
+    return pool
+
+
+@contextmanager
+def snapshot_session_scope(root):
+    """Keep tile-level reuse but release native handles before removing copies."""
+    pools = set()
+    token = _snapshot_pools.set(pools)
+    try:
+        yield
+    finally:
+        try:
+            for pool in pools:
+                pool.discard_directory(root)
+        finally:
+            _snapshot_pools.reset(token)
 
 
 def tensor_budget_mb():

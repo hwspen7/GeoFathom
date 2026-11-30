@@ -1848,7 +1848,7 @@ export default function App() {
             <div ref={setObjectTreeTarget}/>
           </section>
           <div className="workspace-module-content">
-            {geometry&&(activeTool!=='tools-terrain'||editing)&&<section className="geometry-edit-controls">
+            {geometry&&<section className="geometry-edit-controls">
               <BoundaryEditor compact geometry={geometry} sourcePlace={selectedPlace} selectedParcel={selectedParcel}
                 onChooseParcel={value=>void chooseSelectedParcel(value)}
                 editing={editing&&!moving&&!edgeMoving} busy={busy} selectedNode={selectedBoundaryNode}
@@ -2051,7 +2051,7 @@ export default function App() {
          </section>
 
 
-          <section id="tools-raster" hidden={activeTool!=='tools-raster'} className="panel-section unified-tool-panel">
+          <section id="tools-raster" data-project-id={activeProjectId??''} hidden={activeTool!=='tools-raster'} className="panel-section unified-tool-panel">
             <div className="section-heading"><SectionIcon role="imagery" size={16}/><span>Raster</span></div>
             <RasterPanel resultsTarget={activeTool==='tools-raster'?resultsTarget:null}
               asset={imageLayer} localImport={capabilities?.local_raster_import===true} refreshToken={connectionRetry+refreshToken}

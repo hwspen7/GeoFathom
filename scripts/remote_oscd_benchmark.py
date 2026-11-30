@@ -9,6 +9,8 @@ from pathlib import Path
 import struct
 import sys
 import urllib.request
+import urllib.error
+from tempfile import TemporaryDirectory
 import zipfile
 import zlib
 
@@ -44,20 +46,58 @@ def member_bytes(url,item):
     return raw
 
 
+def mirror_members(root,archive,items):
+    """Use a pinned HTTPS mirror only when the original transport is unavailable."""
+    mirror=archive['mirror']
+    require(0<mirror['size']<=600*1024**2,'OSCD mirror exceeds the download budget.')
+    with TemporaryDirectory(prefix='.oscd-mirror-',dir=root) as tmp:
+        path=Path(tmp)/'images.zip'
+        h=hashlib.sha256();size=0
+        with urllib.request.urlopen(mirror['url'],timeout=90) as response,path.open('wb') as out:
+            while block:=response.read(1024**2):
+                size+=len(block)
+                require(size<=mirror['size'],'OSCD mirror exceeds its pinned length.')
+                h.update(block);out.write(block)
+        require(size==mirror['size'] and h.hexdigest()==mirror['sha256'],'OSCD mirror archive checksum mismatch.')
+        with zipfile.ZipFile(path) as z:
+            for item,dest in items:
+                if dest.exists():
+                    require(digest(dest)==item['sha256'],'Cached OSCD member checksum mismatch.')
+                    continue
+                member=z.getinfo(item['name'])
+                require(member.file_size==item['size'] and member.CRC==item['crc'],'OSCD mirror member metadata differs.')
+                with z.open(member) as src:raw=src.read(item['size']+1)
+                require(len(raw)==item['size'] and hashlib.sha256(raw).hexdigest()==item['sha256'],'OSCD mirror member checksum mismatch.')
+                dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
+
+
 def obtain(root,manifest):
     root=Path(root);root.mkdir(parents=True,exist_ok=True)
-    require(len(manifest['imagery_archive']['members'])<=32,'OSCD member count exceeds the download budget.')
-    def image(item):
+    archive=manifest['imagery_archive']
+    require(len(archive['members'])<=32,'OSCD member count exceeds the download budget.')
+    items=[]
+    for item in archive['members']:
         relative=Path(item['destination'])
         require(not relative.is_absolute() and '..' not in relative.parts and relative.as_posix()==item['destination'] and 0<item['size']<=16*1024**2 and 0<item['compressed']<=16*1024**2,'Invalid OSCD destination or member size.')
-        dest=root/'members'/item['destination']
+        items.append((item,root/'members'/relative))
+    def image(entry):
+        item,dest=entry
         if dest.exists():require(digest(dest)==item['sha256'],'Cached OSCD member checksum mismatch.');return
-        raw=member_bytes(manifest['imagery_archive']['url'],item);dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
-    with ThreadPoolExecutor(max_workers=4) as pool:list(pool.map(image,manifest['imagery_archive']['members']))
+        raw=member_bytes(archive['url'],item);dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:list(pool.map(image,items))
+    except (urllib.error.URLError,TimeoutError):
+        if 'mirror' not in archive:raise
+        print('Primary OSCD transport unavailable; verifying pinned mirror archive and original member checksums.',flush=True)
+        mirror_members(root,archive,items)
     for a in manifest['label_archives']:
         dest=root/a['filename']
         if not dest.exists():
-            with urllib.request.urlopen(a['url'],timeout=60) as response:raw=response.read(2*1024*1024+1)
+            try:
+                with urllib.request.urlopen(a['url'],timeout=60) as response:raw=response.read(2*1024*1024+1)
+            except (urllib.error.URLError,TimeoutError):
+                if 'mirror_url' not in a:raise
+                with urllib.request.urlopen(a['mirror_url'],timeout=60) as response:raw=response.read(2*1024*1024+1)
             require(len(raw)<=2*1024*1024 and hashlib.sha256(raw).hexdigest()==a['sha256'],'OSCD label archive checksum mismatch.');dest.write_bytes(raw)
         require(digest(dest)==a['sha256'],'Cached OSCD label archive checksum mismatch.')
 
