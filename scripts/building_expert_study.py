@@ -228,7 +228,11 @@ def score(a):
         experts[model] = (directory, m, complete["identity"])
     baseline = read_sealed(a.baseline_report) if a.baseline_report is not None else None
     historical = {r["sample"]:r for r in baseline["samples"]} if baseline else {}
+    from vision.building_expert_quality import diagnostic, calibration_rows, scene_features, fuse
+    identities = {k:x[2] for k,x in experts.items()}
+    calibration = read_sealed(a.calibration) if a.calibration else None
     records = []
+    fit_rows = []
     for row, rgb, valid, gsd, extent, core, q, base, old_receipts in original_pool(a, ds, rows, plan, baseline=baseline):
         pools, independent = {}, {}
         for model, (directory, m, ident) in experts.items():
@@ -249,6 +253,9 @@ def score(a):
             # Do not mix roof and shifted footprint as independent detections.
             primary = [c for c in pools[model] if c["source"] == "footprint"] if model == "loft" else pools[model]
             independent[model] = independent_prediction(primary, valid)[0]
+        if calibration is not None:
+            independent["calibrated_fusion"], _ = fuse([c for k,pool in pools.items() for c in pool
+                if k!="loft" or c["source"]=="footprint"], valid,gsd,calibration,{k:{n:v for n,v in ident.items() if n not in ("input","import_sha256")} for k,ident in identities.items()},row["region"],row["group"])
         # Ground truth is opened only after all candidates and predictions are fixed.
         cut = u.roi_slice(core)
         with rasterio.open(row["paths"]["labels"]) as src:
@@ -268,8 +275,15 @@ def score(a):
                 alternatives["loft_roof"] = [c for c in cp if c["source"] == "roof"]
                 alternatives["loft_footprint"] = [c for c in cp if c["source"] == "footprint"]
         alternatives["all_experts"] = union
-        report = {k: oracle(v, truth, eligible, gsd, core_area_m2=area)[0]
+        scored = {k: oracle(v, truth, eligible, gsd, core_area_m2=area)
                   for k, v in alternatives.items()}
+        report = {k:r[0] for k,r in scored.items()}
+        diagnostic_rows = {k:diagnostic(v,truth,eligible,gsd,{**report[k],"core_area_m2":area})
+                           for k,v in alternatives.items()}
+        scene = scene_features(rgb,valid,gsd)
+        for model in pools:
+            fit_rows.extend(calibration_rows(alternatives[model],truth,eligible,gsd,scored[model][1],
+                          row["region"],row["group"],row["id"],scene))
         if baseline is not None:
             old = historical[row["id"]]["oracles"]["old"]
             for threshold, value in old["thresholds"].items():
@@ -280,7 +294,8 @@ def score(a):
                            threshold=t, core_area_m2=area) for t in (.5, .75, .9)}
                    for k, v in independent.items()}
         records.append({"sample": row["id"], "pool_kind": "resolved_only" if row.get("resolved_only") else "raw_and_resolved",
-                        "old_raw_receipts": old_receipts, "oracle": report, "independent": metrics})
+                        "old_raw_receipts": old_receipts, "oracle": report, "independent": metrics,
+                        "diagnostics":diagnostic_rows})
         print(json.dumps({"sample": row["id"], "oracle75": {k: v["thresholds"]["0.75"]
                          for k, v in report.items()}}), flush=True)
     aggregate = {}
@@ -292,6 +307,7 @@ def score(a):
                      "dataset": ds["fingerprint"], "models": {k: x[2] for k,x in experts.items()},
                      "aggregate_oracle75": aggregate, "samples": records,
                      "historical_baseline_sha256": baseline["sha256"] if baseline else None,
+                     "calibration_rows":fit_rows,"calibration_sha256":calibration["sha256"] if calibration else None,
                      "test_evaluated": False, "qualified": False, "model_promoted": False})
     dest = a.workspace / "studies" / report["sha256"] / "report.json"
     u.atomic_json(dest, report)
@@ -308,6 +324,7 @@ def main():
     p.add_argument("--results", type=Path, default=ROOT/"data/building-urban48-results")
     p.add_argument("--output", type=Path, default=ROOT/"data/building-urban48-upgrade")
     p.add_argument("--plan", type=Path)
+    p.add_argument("--calibration", type=Path)
     p.add_argument("--baseline-report", type=Path, help="Reuse exact old raw receipt identities from a sealed four-model study.")
     p.add_argument("--suite", action="store_true")
     p.add_argument("--halo", type=int, default=96)
