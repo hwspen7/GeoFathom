@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as directory:
  await page.getByLabel('Choose terrain analysis').selectOption('cutfill_map');
  await page.getByLabel('Reference elevation').fill('90');
  await page.getByRole('button',{name:'Run terrain operation'}).click();
- await expect(page.getByLabel('Choose terrain result')).not.toHaveValue('');
+ await expect(page.getByRole('region',{name:'Terrain results',exact:true}).getByRole('heading',{name:'Cut / fill map',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Research analysis',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'Terrain research analysis'});
  await expect(dialog).toBeVisible();

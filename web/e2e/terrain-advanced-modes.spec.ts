@@ -1,4 +1,4 @@
-import {activateWorkspaceModule} from './workspace-ui';
+import {activateWorkspaceModule,revealTerrainControl,terrainReview,closeTerrainReview} from './workspace-ui';
 /** Real-browser acceptance for previously unexercised Terrain analysis modes.
  *
  * Uses a small georeferenced DEM in the same file store as the API. No result,
@@ -80,29 +80,29 @@ test('advanced surface families retain distinct real results and scientific expo
  const tools=page.getByLabel('Terrain tools',{exact:true});
  const run=page.getByRole('button',{name:'Run terrain operation'});
  const select=async(group:string,title:string,expectEnabled=true)=>{
+  await closeTerrainReview(page);
   await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
-  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
- await page.getByLabel('Terrain tool group').selectOption(group);
+  await page.getByLabel('Terrain tool group').selectOption(group);
+  await revealTerrainControl(page,tools.getByRole('button',{name:title,exact:true}));
   await tools.getByRole('button',{name:title,exact:true}).click();
   // Tools needing additional inputs must stay disabled until their prerequisites are valid.
   if(expectEnabled) await expect(run).toBeEnabled();
   else await expect(run).toBeDisabled();
  };
+ let completedRuns=0;
  const execute=async(title:string)=>{
-  const choices=page.locator('select[aria-label="Choose terrain result"] option[value]:not([value=""])');
-  const oldCount=await choices.count();
+  const response=page.waitForResponse(r=>r.url().endsWith('/terrain/advanced')&&r.request().method()==='POST');
   await run.click();
-  await expect(choices).toHaveCount(oldCount+1,{timeout:15000});
-  await expect(page.getByLabel('Terrain results')).toBeVisible();
-  // Match literal operation titles without treating punctuation as regex.
-  // The title button carries source provenance. The separate "Remove
-  // result ..." button also has the operation name in its accessible label,
-  // and must not make the selection ambiguous.
-  await page.getByRole('tab',{name:'Data',exact:true}).click();
-  const manager=page.getByLabel('Terrain output layers').locator('.terrain-layer-manager');
+  expect((await response).status()).toBe(200);
+  const summary=page.getByLabel('Results monitor').getByRole('region',{name:'Terrain results'});
+  await expect(summary.getByRole('heading',{name:title,exact:true})).toBeVisible();
+  completedRuns++;
+  const review=await terrainReview(page,'Data');
+  const manager=review.getByLabel('Terrain output layers').locator('.terrain-layer-manager');
+  await expect(manager.locator('summary')).toHaveText('Layers · '+completedRuns);
   if(await manager.getAttribute('open')===null)await manager.locator('summary').click();
-  await expect(manager.locator('.scratch-row > button[title]').filter({hasText:title})).toBeVisible();
-  await expect(page.getByLabel('Choose terrain result',{exact:true}).locator('option:checked')).toContainText(title);
+  await expect(manager.locator('.scratch-row.active > button[title]').filter({hasText:title})).toBeVisible();
+  await closeTerrainReview(page);
  };
  for(const name of [
   'Elevation map','Aspect map','Ruggedness (TRI)','Position (TPI)',
@@ -110,57 +110,72 @@ test('advanced surface families retain distinct real results and scientific expo
  ]){
   await select('Surface',name);
   await execute(name);
-  await page.getByRole('tab',{name:'Figures',exact:true}).click();
+  await terrainReview(page,'Figures');
   await expect(page.getByAltText('Derived terrain raster')).toBeVisible();
  }
  await select('Surface','DEM difference',false);
  await expect(run).toBeDisabled();
+ await revealTerrainControl(page,page.getByLabel('Reference comparison DEM'));
  await page.getByLabel('Reference comparison DEM').selectOption(fixture.ids[1]);
  await expect(run).toBeEnabled();
  await execute('DEM difference');
- await page.getByRole('tab',{name:'Data',exact:true}).click();
+ await terrainReview(page,'Data');
  await page.getByLabel('Terrain run provenance').locator('summary').click();
  await expect(page.getByLabel('Terrain run provenance')).toContainText('Reference DEM:');
- await page.getByRole('tab',{name:'Overview',exact:true}).click();
- await expect(page.getByLabel('Terrain results')).toContainText('Mean elevation difference');
+ await terrainReview(page,'Overview');
+ await expect(page.getByRole('dialog',{name:'Terrain result review'})).toContainText('Mean elevation difference');
  for(const name of ['Flow direction','Flow accumulation']){
   await select('Hydrology',name);
   await execute(name);
  }
  await select('Hydrology','Drainage network');
+ await revealTerrainControl(page,page.getByLabel('Condition drainage DEM'));
  await page.getByLabel('Condition drainage DEM').uncheck();
  const threshold=page.getByLabel('Minimum upstream cells');
+ await revealTerrainControl(page,threshold);
  await threshold.fill('0');
  await expect(run).toBeDisabled();
+ await revealTerrainControl(page,threshold);
  await threshold.fill('2');
  await expect(run).toBeEnabled();
  await execute('Drainage network');
  await select('Engineering','Cut / fill map');
+ await revealTerrainControl(page,page.getByLabel('Reference elevation'));
  await page.getByLabel('Reference elevation').fill('110');
  await execute('Cut / fill map');
  await select('Engineering','Site suitability');
+ await revealTerrainControl(page,page.getByLabel('Maximum slope (°)'));
  await page.getByLabel('Maximum slope (°)').fill('-1');
  await expect(run).toBeDisabled();
+ await revealTerrainControl(page,page.getByLabel('Maximum slope (°)'));
  await page.getByLabel('Maximum slope (°)').fill('45');
+ await revealTerrainControl(page,page.getByLabel('Min elevation (m)'));
  await page.getByLabel('Min elevation (m)').fill('150');
+ await revealTerrainControl(page,page.getByLabel('Max elevation (m)'));
  await page.getByLabel('Max elevation (m)').fill('100');
  await expect(run).toBeDisabled();
+ await revealTerrainControl(page,page.getByLabel('Min elevation (m)'));
  await page.getByLabel('Min elevation (m)').fill('90');
+ await revealTerrainControl(page,page.getByLabel('Max elevation (m)'));
  await page.getByLabel('Max elevation (m)').fill('200');
  await expect(run).toBeEnabled();
  await execute('Site suitability');
  await select('Engineering','Least-cost route',false);
  await expect(run).toBeDisabled();
+ await revealTerrainControl(page,page.getByLabel('Terrain origin longitude'));
  await page.getByLabel('Terrain origin longitude').fill(String(fixture.start[0]));
+ await revealTerrainControl(page,page.getByLabel('Terrain origin latitude'));
  await page.getByLabel('Terrain origin latitude').fill(String(fixture.start[1]));
+ await revealTerrainControl(page,page.getByLabel('Route end longitude'));
  await page.getByLabel('Route end longitude').fill(String(fixture.end[0]));
+ await revealTerrainControl(page,page.getByLabel('Route end latitude'));
  await page.getByLabel('Route end latitude').fill(String(fixture.end[1]));
  await expect(run).toBeEnabled();
  await execute('Least-cost route');
- await page.getByRole('tab',{name:'Overview',exact:true}).click();
- await expect(page.getByLabel('Terrain results')).toContainText(/route length/i);
+ await terrainReview(page,'Overview');
+ await expect(page.getByRole('dialog',{name:'Terrain result review'})).toContainText(/route length/i);
+ await closeTerrainReview(page);
  const exportEvent=page.waitForEvent('download');
- await activateWorkspaceModule(page,'Export');
  await page.getByRole('button',{name:'Terrain result JSON'}).click();
  const exported=await exportEvent;
  expect(exported.suggestedFilename()).toMatch(/terrain-least_cost.*geojson/);
@@ -180,30 +195,41 @@ test('invalid terrain inputs are blocked and DEM resampling uses real configured
  const tool=page.getByLabel('Terrain tools',{exact:true});
  const run=page.getByRole('button',{name:'Run terrain operation'});
  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
+ await revealTerrainControl(page,tool.getByRole('button',{name:'Contours',exact:true}));
  await tool.getByRole('button',{name:'Contours',exact:true}).click();
+ await revealTerrainControl(page,page.getByLabel('Contour interval'));
  await page.getByLabel('Contour interval').fill('-1');
  await expect(run).toBeDisabled();
+ await revealTerrainControl(page,page.getByLabel('Contour interval'));
  await page.getByLabel('Contour interval').fill('5');
  await expect(run).toBeEnabled();
  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
  await page.getByLabel('Terrain tool group').selectOption('Surface');
  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
+ await revealTerrainControl(page,tool.getByRole('button',{name:'Hillshade',exact:true}));
  await tool.getByRole('button',{name:'Hillshade',exact:true}).click();
  const azimuth=page.getByLabel('Sun azimuth (°)');
+ await revealTerrainControl(page,azimuth);
  await azimuth.fill('361');
  await expect(run).toBeDisabled();
+ await revealTerrainControl(page,azimuth);
  await azimuth.fill('315');
  await expect(run).toBeEnabled();
  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
  await page.getByLabel('Terrain tool group').selectOption('Quick');
  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
+ await revealTerrainControl(page,tool.getByRole('button',{name:'Viewshed',exact:true}));
  await tool.getByRole('button',{name:'Viewshed',exact:true}).click();
+ await revealTerrainControl(page,page.getByRole('button',{name:'Area center',exact:true}));
  await page.getByRole('button',{name:'Area center',exact:true}).click();
  const refraction=page.getByLabel('Terrain refraction coefficient');
+ await revealTerrainControl(page,refraction);
  await refraction.fill('0.8');
  await expect(run).toBeDisabled();
+ await revealTerrainControl(page,refraction);
  await refraction.fill('0.13');
  await expect(run).toBeEnabled();
+ await revealTerrainControl(page,page.getByLabel('Consider Earth curvature'));
  await page.getByLabel('Consider Earth curvature').uncheck();
  await expect(page.getByLabel('Terrain refraction coefficient')).toHaveCount(0);
  await expect(run).toBeEnabled();
@@ -211,21 +237,29 @@ test('invalid terrain inputs are blocked and DEM resampling uses real configured
  await page.getByRole('button',{name:'Process DEM',exact:true}).click();
  await page.getByLabel('DEM processing operation').selectOption('mosaic');
  await expect(page.getByRole('button',{name:'Create processed DEM'})).toBeDisabled();
+ await revealTerrainControl(page,page.getByLabel('DEM mosaic second source'));
  await page.getByLabel('DEM mosaic second source').selectOption(fixture.ids[1]);
  await page.getByLabel('DEM processing operation').selectOption('resample');
+ await revealTerrainControl(page,page.getByLabel('DEM processing sampling'));
  await page.getByLabel('DEM processing sampling').selectOption('average');
  const spacing=page.getByLabel('DEM processing resolution');
+ await revealTerrainControl(page,spacing);
  await spacing.fill('50000');
  await page.getByRole('button',{name:'Create processed DEM'}).click();
  await expect(page.getByRole('alert')).toContainText('1–1,000 m');
+ await revealTerrainControl(page,spacing);
  await spacing.fill('20');
  await page.getByRole('button',{name:'Create processed DEM'}).click();
  // The output raster is the durable outcome. Status messages can be
  // replaced by the parent selection notification during this transition.
  await page.getByRole('button',{name:'Get DEM',exact:true}).click();
  await expect(page.getByLabel('DEM elevation layer')).not.toHaveValue(fixture.ids[0],{timeout:25000});
- await page.getByText('Source info',{exact:true}).click();
- await expect(page.locator('.terrain-source-metadata .compact-notice[title]')).toContainText('12 × 12');
+ const processedId=await page.getByLabel('DEM elevation layer').inputValue();
+ expect(processedId).not.toBe('');
+ const catalog=await page.request.get(API+'/imagery');
+ expect(catalog.ok()).toBeTruthy();
+ const processed=(await catalog.json()).images.find((asset:{id:string})=>asset.id===processedId);
+ expect(processed).toMatchObject({width:12,height:12});
 });
 
 
@@ -248,7 +282,7 @@ test('3D DEM remains inspectable using the CPU preview if WebGL2 is unavailable'
  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
  await page.getByLabel('Terrain tools',{exact:true}).getByRole('button',{name:'3D terrain',exact:true}).click();
  await page.getByRole('button',{name:'Run terrain operation'}).click();
- await page.getByRole('tab',{name:'Figures',exact:true}).click();
+ await terrainReview(page,'Figures');
  await expect(page.getByText('WebGL2 unavailable · CPU preview')).toBeVisible();
  const canvas=page.getByLabel('Interactive 3D terrain preview');
  await expect(canvas).toBeVisible();
@@ -280,7 +314,7 @@ test('3D DEM remains inspectable using the CPU preview if WebGL2 is unavailable'
 test('shared Onshape-style command search and newly exposed Terrain tools',async({page})=>{
  test.setTimeout(120000);
  const fixture=await setup(page);
- await page.locator('.workspace-objects > summary').click();
+ await expect(page.getByRole('region',{name:'Project feature tree'})).toBeVisible();
  const filter=page.getByRole('searchbox',{name:'Filter project features'});
  await filter.fill('not-the-fixture');
  await expect(page.getByLabel('Project feature tree')
@@ -295,12 +329,12 @@ test('shared Onshape-style command search and newly exposed Terrain tools',async
  await expect(dialog.getByRole('button',{name:/Fit selected area/})).toBeVisible();
  await page.keyboard.press('Escape');
  await expect(dialog).toHaveCount(0);
- await page.getByRole('button',{name:'Back to terrain tools',exact:true}).click();
  const shelf=page.getByLabel('Terrain tools',{exact:true});
  const run=page.getByRole('button',{name:'Run terrain operation'});
  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
  await page.getByLabel('Find terrain tool').fill('MFD');
  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
+ await revealTerrainControl(page,shelf.getByRole('button',{name:'MFD accumulation',exact:true}));
  await shelf.getByRole('button',{name:'MFD accumulation',exact:true}).click();
  await expect(run).toBeEnabled();
  await run.click();
@@ -308,7 +342,9 @@ test('shared Onshape-style command search and newly exposed Terrain tools',async
  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
  await page.getByLabel('Find terrain tool').fill('Strahler');
  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
+ await revealTerrainControl(page,shelf.getByRole('button',{name:'Stream order (Strahler)',exact:true}));
  await shelf.getByRole('button',{name:'Stream order (Strahler)',exact:true}).click();
+ await revealTerrainControl(page,page.getByLabel('Minimum upstream cells'));
  await page.getByLabel('Minimum upstream cells').fill('2');
  await expect(run).toBeEnabled();
  await run.click();
@@ -316,11 +352,16 @@ test('shared Onshape-style command search and newly exposed Terrain tools',async
  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
  await page.getByLabel('Find terrain tool').fill('Multi-observer');
  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
+ await revealTerrainControl(page,shelf.getByRole('button',{name:'Multi-observer viewshed',exact:true}));
  await shelf.getByRole('button',{name:'Multi-observer viewshed',exact:true}).click();
  await expect(run).toBeDisabled();
+ await revealTerrainControl(page,page.getByLabel('Observer 1 longitude'));
  await page.getByLabel('Observer 1 longitude').fill(String(fixture.start[0]));
+ await revealTerrainControl(page,page.getByLabel('Observer 1 latitude'));
  await page.getByLabel('Observer 1 latitude').fill(String(fixture.start[1]));
+ await revealTerrainControl(page,page.getByLabel('Observer 2 longitude'));
  await page.getByLabel('Observer 2 longitude').fill(String(fixture.end[0]));
+ await revealTerrainControl(page,page.getByLabel('Observer 2 latitude'));
  await page.getByLabel('Observer 2 latitude').fill(String(fixture.end[1]));
  await expect(run).toBeEnabled();
  await run.click();

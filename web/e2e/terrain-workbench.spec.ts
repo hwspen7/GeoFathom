@@ -334,6 +334,7 @@ with tempfile.TemporaryDirectory() as directory:
  await page.getByRole('button',{name:'Browse terrain tools',exact:true}).click();
  await revealTerrainControl(page,tools.getByRole('button',{name:'Watershed (D8)',exact:true}));
  await tools.getByRole('button',{name:'Watershed (D8)',exact:true}).click();
+ await revealTerrainControl(page,page.getByRole('button',{name:'Area center',exact:true}));
  await page.getByRole('button',{name:'Area center',exact:true}).click();
  await page.getByRole('button',{name:'Run terrain operation'}).click();
  await visual();
