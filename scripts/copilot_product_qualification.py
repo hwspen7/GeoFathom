@@ -23,6 +23,7 @@ REQUIRED={
  "data_discovery":["test_rejects_invalid_metadata","test_request_bounds","test_ranking_determinism_and_boundary","test_duplicate_and_malformed_items","test_sar_does_not_use_optical_cloud_gate","test_empty_page_is_not_successful_data_acquisition","test_research_discovery_api_metadata_only","test_research_discovery_api_provider_failure"],
  "raster_harmonization":["test_nearest_class_codes_and_grid","test_bilinear_plane_and_same_grid","test_nodata_is_not_interpolated","test_invalid_policy","test_invalid_input_and_no_overwrite","test_cross_crs_constant","test_research_alignment_api_creates_unapproved_asset"],
  "scientific_design":["test_scientific_design_missing_data_then_prepare_same_graph","test_scientific_design_abstention_and_clarification","test_scientific_design_rejects_invalid_provider_after_one_repair","test_scientific_design_parameter_requirements_and_conflicts"],
+ "controlled_experiment":["test_controlled_protocol_and_deltas","test_controlled_experiment_fails_closed","test_controlled_experiment_invariants","test_controlled_protocol_rejects_changed_design","test_controlled_experiment_real_raster_workflow[routing]","test_controlled_experiment_real_raster_workflow[connectivity]","test_controlled_experiment_real_raster_workflow[vegetation_threshold]","test_controlled_experiment_real_raster_workflow[spatial_neighborhood]"],
  "verified_delivery":["test_native_preview_support_and_verified_evidence_endpoint","test_copilot_assessment_distinguishes_execution_from_accuracy"],
 }
 BROWSER=[
@@ -30,6 +31,7 @@ BROWSER=[
  "Point cloud research uploads real XYZ data, executes local geometry and exports verified evidence",
  "Adaptive drainage workflow checks native scale, seals selected parameters and maps verified HAND evidence",
  "Research raster alignment creates a derived asset without approving a run",
+ "Controlled landscape experiment compares verified common support without model promotion",
 ]
 
 def read_cases(path):
@@ -52,7 +54,7 @@ def evaluate(python,browser):
     def group(rows,names,parameterized=False):
         results=[]
         for name in names:
-            found=[r for r in rows if (r["name"].split("[",1)[0] if parameterized else r["name"])==name]
+            found=[r for r in rows if (r["name"].split("[",1)[0] if parameterized and "[" not in name else r["name"])==name]
             results.append({"required":name,"status":"passed" if found and all(r["status"]=="passed" for r in found) else "failed" if found else "missing",
                             "cases":len(found),"seconds":sum(r["seconds"] for r in found)})
         return {"passed":all(r["status"]=="passed" for r in results),"requirements":results}
