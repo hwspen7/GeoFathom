@@ -231,3 +231,21 @@ fold. Ties, unstable folds, no gain and incomparable support produce
 explicit non-selection. This is not independent model validation or
 statistical significance. Use geographically separate observations before
 deployment or generalization. No autonomous new execution is authorized.
+
+## Production qualification
+
+Approval requests may carry a UUID request_id. Replaying the exact normalized
+request in the same project returns the original run, including terminal
+state, even if sources have subsequently changed. Conflicting reuse fails.
+The browser retains the UUID while retrying the same proposal. Successful
+checkpoints are verified before retry and before dependent work starts.
+
+The scientific CI now preserves Python and browser JUnit output and produces
+research-product-qualification.json. Required named cases cover the natural
+science domains, building regression, guided intent contracts, fault recovery,
+and evidence delivery. Missing or skipped required cases and any failed case
+fail the gate. Observed case durations are reported separately from scientific
+quality; they do not claim interactive latency or target GPU performance.
+The live intent benchmark and independent real-region manifest remain separate
+release qualifications and must be run with actual model credentials and
+reference data. No simulated provider score is a live accuracy measurement.

@@ -1,0 +1,77 @@
+"""Audit required product acceptance cases from actual JUnit reports.
+
+Reports describe controlled engineering fixtures, not live LLM quality or
+independent geospatial accuracy. Times are observed testcase wall times,
+not interactive latency or GPU benchmarks.
+"""
+import argparse
+import json
+import math
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+REQUIRED={
+ "terrain_and_hydrology":["test_natural_research_real_dem_hydrology_and_geomorphology","test_drainage_height_and_runoff_real_research","test_diffusive_wave_closed_domain_mass_and_flat_oracle"],
+ "uncertainty":["test_natural_uncertainty_and_multiscale_real_workflow"],
+ "optical_and_landscape":["test_optical_ecology_real_calibrated_native_grid_and_common_change","test_native_landscape_and_transition_actual_geotiffs"],
+ "spatial_and_temporal":["test_native_spatial_and_temporal_actual_geotiffs","test_advanced_raster_sar_fusion_and_forecast"],
+ "point_cloud":["test_lidar_research_project_clouds_and_surface_change","test_research_lidar_streaming_las_uses_native_aoi_and_exact_pairs"],
+ "cross_domain":["test_cross_domain_optical_terrain_and_spatial_classification","test_adaptive_natural_diagnosis_common_support_and_verified_comparison"],
+ "building_regression":["test_real_multidomain_dag_with_reference_and_model_ensemble"],
+ "guided_intent_contract":["test_guided_copilot_missing_inputs_and_real_execution","test_guided_copilot_abstains_without_running_jobs"],
+ "recovery_and_security":["test_production_approval_idempotent_concurrent_replay_and_project_isolation","test_production_recovery_after_enqueue_before_publication","test_production_retry_refuses_corrupted_successful_checkpoint","test_vector_input_drift_fails_and_retries_keep_successful_checkpoint"],
+ "verified_delivery":["test_native_preview_support_and_verified_evidence_endpoint","test_copilot_assessment_distinguishes_execution_from_accuracy"],
+}
+BROWSER=[
+ "Research Agent approves a real DAG and downloads verified project evidence",
+ "Point cloud research uploads real XYZ data, executes local geometry and exports verified evidence",
+ "Adaptive drainage workflow checks native scale, seals selected parameters and maps verified HAND evidence",
+]
+
+def read_cases(path):
+    if not path.is_file():return [],"Missing report: "+path.name
+    try:
+        root=ET.parse(path).getroot();rows=[]
+        for case in root.iter("testcase"):
+            state="failed" if case.find("failure") is not None or case.find("error") is not None else "skipped" if case.find("skipped") is not None else "passed"
+            duration=float(case.get("time","0"))
+            if not math.isfinite(duration) or duration<0:raise ValueError("Invalid case time.")
+            rows.append({"name":case.get("name",""),"class":case.get("classname",""),"status":state,"seconds":duration})
+        if not rows:raise ValueError("No testcase records.")
+        if len({(x["class"],x["name"]) for x in rows})!=len(rows):raise ValueError("Duplicate testcase identity.")
+        return rows,None
+    except (ET.ParseError,ValueError,OSError) as error:return [],str(error)
+
+def evaluate(python,browser):
+    domains={}
+    errors=[]
+    def group(rows,names,parameterized=False):
+        results=[]
+        for name in names:
+            found=[r for r in rows if (r["name"].split("[",1)[0] if parameterized else r["name"])==name]
+            results.append({"required":name,"status":"passed" if found and all(r["status"]=="passed" for r in found) else "failed" if found else "missing",
+                            "cases":len(found),"seconds":sum(r["seconds"] for r in found)})
+        return {"passed":all(r["status"]=="passed" for r in results),"requirements":results}
+    for domain,names in REQUIRED.items():domains[domain]=group(python,names,True)
+    domains["browser_workflows"]=group(browser,BROWSER)
+    totals={}
+    for name,rows in (("python",python),("browser",browser)):
+        totals[name]={k:sum(r["status"]==k for r in rows) for k in ("passed","failed","skipped")}
+        totals[name]["case_seconds"]=sum(r["seconds"] for r in rows)
+        if not rows or totals[name]["failed"]:errors.append(name+" report missing or contains failures")
+    return {"scope":"Controlled engineering acceptance. Live LLM and independent regional accuracy not established.","passed":not errors and all(d["passed"] for d in domains.values()),"errors":errors,"domains":domains,"totals":totals}
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--python",required=True,type=Path);p.add_argument("--browser",required=True,type=Path)
+    p.add_argument("--output",required=True,type=Path);args=p.parse_args()
+    py,pe=read_cases(args.python);br,be=read_cases(args.browser)
+    result=evaluate(py,br)
+    result["errors"].extend(e for e in (pe,be) if e)
+    if pe or be:result["passed"]=False
+    args.output.parent.mkdir(parents=True,exist_ok=True)
+    args.output.write_text(json.dumps(result,indent=2,allow_nan=False),encoding="utf-8")
+    print(json.dumps({"passed":result["passed"],"totals":result["totals"],"errors":result["errors"],"failed_domains":[k for k,v in result["domains"].items() if not v["passed"]]},indent=2))
+    return int(not result["passed"])
+
+if __name__=="__main__":raise SystemExit(main())
