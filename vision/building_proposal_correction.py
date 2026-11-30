@@ -104,7 +104,7 @@ def build_model():
             self.a=block(5,32); self.b=block(32,64); self.c=block(64,96)
             self.d=block(160,64); self.e=block(96,32)
             self.delta=nn.Conv2d(32,1,1)
-            self.quality=nn.Sequential(nn.Linear(96+32+1,64),nn.GELU(),nn.Linear(64,3))
+            self.quality=nn.Sequential(nn.Linear(96+32+1,64),nn.GELU(),nn.Linear(64,5))
             nn.init.zeros_(self.delta.weight);nn.init.zeros_(self.delta.bias)
         def forward(self,x):
             a=self.a(x);b=self.b(F.avg_pool2d(a,2));c=self.c(F.avg_pool2d(b,2))
@@ -138,13 +138,20 @@ def objective(raw,q,x,target,iou,refine):
         corrected=torch.where(refine>0,corrected,iou)
     obj=(iou>=.25).float()
     quality=F.binary_cross_entropy_with_logits(q[:,0],obj)+F.smooth_l1_loss(q[:,1].sigmoid(),iou)+F.smooth_l1_loss(q[:,2].sigmoid(),corrected)
-    return shape+2*quality
+    # Direct supervision at the scientific admission threshold, not merely
+    # the underlying detector's semantic confidence. Pairwise ranking teaches
+    # quality ordering between genuinely better and worse proposals.
+    high=F.binary_cross_entropy_with_logits(q[:,3],(iou>=.75).float())+F.binary_cross_entropy_with_logits(q[:,4],(corrected>=.75).float())
+    diff=iou[:,None]-iou[None,:]
+    rank=F.softplus(-(q[:,1,None]-q[None,:,1]))
+    ranking=(rank*(diff>.15)).sum()/(diff>.15).sum().clamp_min(1)
+    return shape+2*quality+high+.25*ranking
 
 
-def infer(net,pool,rgb,valid,device,*,threshold=.55,batch=16):
+def score_proposals(net,pool,rgb,valid,device,*,batch=16):
     """Learned ranking and bounded residual geometry; raw masks retained."""
     import torch
-    if not 0<threshold<1 or not 1<=batch<=64:
+    if not 1<=batch<=64:
         raise ValueError("Invalid inference budget")
     validate_pool(pool,valid.shape)
     pool=unique_pool(pool)
@@ -159,7 +166,7 @@ def infer(net,pool,rgb,valid,device,*,threshold=.55,batch=16):
             x=torch.from_numpy(np.stack([r[0] for r in records])).to(device)
             raw,q=net(x);q=q.sigmoid().cpu().numpy();raw=raw[:,0].float().cpu().numpy()
             for c,(_,sl,m,_),r,p in zip(cs,records,raw,q):
-                confidence=float(p[0]*p[1])
+                confidence=float(p[0]*(.5*p[1]+.5*p[3]))
                 proposals.append(c);scores.append(confidence)
                 if p[0]<.5 or p[2]<p[1]-.03 or c["metadata"].get("tile_edge",False):
                     continue
@@ -176,13 +183,21 @@ def infer(net,pool,rgb,valid,device,*,threshold=.55,batch=16):
                 if refined is not None:
                     n=refined["box"][2]*refined["box"][3]
                     if len(pool)+len(extra)<MAX_CANDIDATES and n<=budget:
-                        proposals.append(refined);scores.append(float(p[0]*p[2]));extra.append(refined);budget-=n
+                        proposals.append(refined);scores.append(float(p[0]*(.5*p[2]+.5*p[4])));extra.append(refined);budget-=n
+    return proposals,np.asarray(scores),extra,len(pool)
+
+
+def select_scored(proposals,scores,valid,threshold,*,allow_refined=True):
+    if not 0<threshold<1 or len(proposals)!=len(scores):
+        raise ValueError("Invalid quality selection")
+    validate_pool(proposals,valid.shape)
     # Whole-object assignment, exact geometry duplicate suppression across
     # families. No independent vote from the same mask or augmented view.
     best={}
     for i,c in enumerate(proposals):
         m=mask(c)
-        if scores[i]<threshold or m.sum()<4 or ndi.label(m)[1]!=1:
+        if (scores[i]<threshold or m.sum()<4 or ndi.label(m)[1]!=1 or (m&~valid[window(c)]).any()
+                or (not allow_refined and c["metadata"].get("learned_correction",False))):
             continue
         key=(tuple(c["box"]),tuple(c["runs"]))
         if key not in best or scores[i]>scores[best[key]]:
@@ -191,8 +206,13 @@ def infer(net,pool,rgb,valid,device,*,threshold=.55,batch=16):
     out=np.zeros(valid.shape,np.int32)
     for i,j in enumerate(chosen,1):
         c=proposals[j];out[window(c)][mask(c)]=i
-    return out,extra,{"selected":len(chosen),"original":len(pool),"refined":len(extra),
-                      "threshold":threshold,"optimization":trace}
+    return out,{"selected":len(chosen),"threshold":threshold,"optimization":trace}
+
+
+def infer(net,pool,rgb,valid,device,*,threshold=.55,batch=16):
+    proposals,scores,extra,n=score_proposals(net,pool,rgb,valid,device,batch=batch)
+    ids,trace=select_scored(proposals,scores,valid,threshold)
+    return ids,extra,{**trace,"original":n,"refined":len(extra)}
 
 
 def load_reviewed(directory, identities, rows, device):

@@ -10,7 +10,7 @@ from vision.building_native_experiment import read_row
 from vision.building_study_cache import sealed,read_sealed,open_workspace
 from vision.building_experts import EXPERTS,layout,tile_rgb,place,scaled_candidates,deduplicate
 from vision.building_candidate_pool import validate_pool
-from vision.building_proposal_correction import SCHEMA,SIZE,FEATURES,supervised,build_model,objective,infer
+from vision.building_proposal_correction import SCHEMA,SIZE,FEATURES,supervised,build_model,objective,score_proposals,select_scored
 from scripts.building_urban_upgrade import atomic_json,hashes
 from scripts.building_expert_study import identity
 
@@ -122,8 +122,9 @@ def train(a,ds):
         # Validation only, not the Massachusetts evaluation or held-out test.
         for i in val_ids:
             rgb,truth,valid,pool=load(i)
+            proposals,scores,_,_=score_proposals(net,pool,rgb,valid,a.device,batch=a.batch)
             for t in thresholds:
-                pred,_,_=infer(net,pool,rgb,valid,a.device,threshold=t,batch=a.batch)
+                pred,_=select_scored(proposals,scores,valid,t)
                 m=object_score(pred,truth,valid,threshold=.75,complete_only=True,minimum_pixels=4)
                 for k in metrics[str(t)]:metrics[str(t)][k]+=m[k]
         for v in metrics.values():v["f1"]=2*v["tp"]/max(1,2*v["tp"]+v["fp"]+v["fn"])

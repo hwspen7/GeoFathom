@@ -310,11 +310,14 @@ def score(a):
         independent["all_experts_evidence"], _ = select_candidates(primary_pool,features(primary_pool,q,valid,rgb,gsd),valid)
         learned_extra=[];learned_trace=None
         if learner is not None:
-            from vision.building_proposal_correction import infer
+            from vision.building_proposal_correction import score_proposals, select_scored
             net,receipt,admitted=learner
             admitted_pool=unique_pool([c for k,p in pools.items() if k in admitted for c in p
                 if k!="loft" or c["source"].split("@")[0]=="footprint"])
-            independent["learned_experts"], learned_extra, learned_trace = infer(net,admitted_pool,rgb,valid,a.device,threshold=receipt["threshold"])
+            proposed,scores,learned_extra,n = score_proposals(net,admitted_pool,rgb,valid,a.device)
+            independent["learned_raw"], _ = select_scored(proposed,scores,valid,receipt["threshold"],allow_refined=False)
+            independent["learned_experts"], learned_trace = select_scored(proposed,scores,valid,receipt["threshold"])
+            learned_trace.update(original=n,refined=len(learned_extra))
         refinement = None
         derived = []
         if a.refine_sam3:

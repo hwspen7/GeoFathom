@@ -18,10 +18,11 @@ def test_proposal_supervision_and_crop():
 def test_proposal_training_and_inference():
     import pytest
     torch=pytest.importorskip("torch")
+    torch.set_num_threads(min(2,torch.get_num_threads()))
     net=build_model()
     x=torch.zeros(2,5,96,96);x[:,4]=1;x[:,3,30:60,30:60]=1
     raw,q=net(x)
-    assert raw.shape==(2,1,96,96) and q.shape==(2,3)
+    assert raw.shape==(2,1,96,96) and q.shape==(2,5)
     loss=objective(raw,q,x,x[:,3:4],torch.ones(2),torch.ones(2))
     assert torch.isfinite(loss)
     loss.backward()
