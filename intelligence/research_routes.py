@@ -322,6 +322,33 @@ def prepare_experiment(project_id:str,body:ExperimentRequest,request:Request,
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
 
 
+class FactorialRequest(Strict):
+    family: Literal["runoff_factorial","routing_factorial","savi_factorial"]
+    max_jobs: int = Field(default=4,ge=4,le=24,strict=True)
+    question: str = Field(min_length=2,max_length=2000)
+    context: ResearchContext
+
+
+@router.post("/experiments/factorial/prepare")
+def prepare_factorial(project_id:str,body:FactorialRequest,request:Request,
+                      token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    """Prepare every arm or none; budget never selects an incomplete design."""
+    _operator(request,token)
+    from storage.database import get_project
+    from .research_design import Design,preview
+    from .research_factorial import specification,recognize
+    try:
+        get_project(project_id)
+        candidate=Plan.model_validate(specification(body.family,body.max_jobs))
+        if recognize(candidate.model_dump(mode="json"))!=body.family:
+            raise ValueError("Factorial protocol differs from registered tool defaults.")
+        result=preview(Design(status="designed",plan=candidate),body.context,
+                       project_id,body.question,prepare=True)
+        return {**result,"budget":{"authorized_max_jobs":body.max_jobs,"planned_jobs":4,
+                                  "unused_jobs":body.max_jobs-4}}
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
 @router.post("/design/assess")
 def assess_design(project_id:str,body:DesignAssessmentRequest,request:Request,
                   token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
