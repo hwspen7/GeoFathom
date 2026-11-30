@@ -313,3 +313,66 @@ with tempfile.TemporaryDirectory() as directory:
  await expect(comparison).toContainText('2.00000');
  await expect(comparison).toContainText('not significance');
 });
+
+
+test('Full factorial runoff experiment displays all arms and verified interaction',async({page})=>{
+ test.setTimeout(120000);
+ const fixture=JSON.parse(execFileSync('python',['-c',`
+import json,tempfile
+from pathlib import Path
+import numpy as np,rasterio
+from rasterio.transform import from_origin
+from rasterio.warp import transform_geom
+from shapely.geometry import box,mapping
+from imagery.store import store_upload
+with tempfile.TemporaryDirectory() as directory:
+ p=Path(directory)/'factorial-dem.tif'
+ yy,xx=np.indices((64,64))
+ with rasterio.open(p,'w',driver='GTiff',width=64,height=64,count=1,dtype='float32',
+   crs='EPSG:32617',transform=from_origin(500000,4500000,1,1)) as ds:
+  ds.write((100.-yy).astype(np.float32),1)
+  ds.update_tags(VERTICAL_UNIT='meter',VERTICAL_DATUM='NAVD88')
+ meta=store_upload(p,'Factorial runoff DEM.tif')
+ geometry=transform_geom('EPSG:32617','EPSG:4326',mapping(box(500004,4499940,500060,4499996)))
+ print(json.dumps({'id':meta['id'],'geometry':geometry}))
+`],{cwd:resolve('..'),env:{...process.env,GEOFATHOM_IMAGERY_DIR:resolve('..',process.env.GEOFATHOM_E2E_DATABASE_PATH||'data/e2e-geofathom.sqlite')+'.imagery'},encoding:'utf8'}));
+ const api='http://127.0.0.1:8000',token=process.env.GEOFATHOM_MODEL_ADMIN_TOKEN||'building-browser-admin';
+ const created=await page.request.post(api+'/projects',{data:{name:'Factorial runoff '+Date.now()}});
+ expect(created.status(),await created.text()).toBe(201);
+ const project=(await created.json()).id as string;
+ const feature=await page.request.post(api+'/projects/'+project+'/features',{data:{name:'Experiment AOI',geometry:fixture.geometry}});
+ expect(feature.status(),await feature.text()).toBe(201);
+ await page.route('**/tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:Buffer.from(
+   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/ZecAAAAASUVORK5CYII=','base64')}));
+ await page.setViewportSize({width:1600,height:900});await page.goto('/');
+ await page.getByLabel('Active project').selectOption(project);
+ await expect(page.locator('#tools-raster')).toHaveAttribute('data-project-id',project);
+ await activateWorkspaceModule(page,'Survey');
+ await page.getByRole('complementary',{name:'Operations'}).getByRole('region',{name:'Project feature tree'}).getByRole('button',{name:'Experiment AOI',exact:true}).click();
+ await activateWorkspaceModule(page,'Assistant');await page.getByText('Research Agent',{exact:true}).click();
+ const panel=page.getByRole('region',{name:'Research agent',exact:true});
+ await panel.getByLabel('Research operator token').fill(token);
+ await panel.getByLabel('Research question').fill('Compare rainfall and curve number in controlled runoff scenarios.');
+ await panel.getByLabel('Factorial protocol').selectOption('runoff_factorial');
+ await panel.getByRole('button',{name:'Prepare factorial experiment'}).click();
+ await expect(panel.getByRole('region',{name:'Scientific design preview'})).toContainText('needs inputs');
+ await panel.getByRole('button',{name:'Configure required inputs'}).click();
+ await panel.getByLabel('Research DEM').selectOption(fixture.id);
+ await panel.getByLabel('Confirm DEM elevations in meters').check();
+ await panel.getByRole('button',{name:'Plan',exact:true}).click();
+ await panel.getByRole('button',{name:'Recheck and prepare this design'}).click();
+ const plan=panel.getByRole('region',{name:'Proposed research plan'});
+ await expect(plan.getByRole('heading',{name:'Factorial experiment: runoff factorial'})).toBeVisible();
+ const runs=await page.request.get(api+'/projects/'+project+'/research/runs',{headers:{'X-GeoFathom-Admin-Token':token}});
+ expect((await runs.json()).runs).toHaveLength(0);
+ await plan.getByRole('button',{name:'Approve and execute research'}).click();
+ const execution=page.getByRole('region',{name:'Research execution'});
+ await expect(execution.getByRole('status')).toHaveText('Research status: completed',{timeout:45000});
+ const comparison=execution.getByRole('region',{name:'Factorial experiment comparison'});
+ await expect(comparison).toContainText('descriptive comparison');
+ await expect(comparison.getByRole('button')).toHaveCount(4);
+ await expect(comparison).toContainText('Interaction · difference of differences');
+ await expect(comparison).toContainText('No replication-based standard errors');
+ await expect(comparison).toContainText('Main effect · rainfall mm');
+ await expect(comparison).toContainText('Main effect · curve number');
+});
