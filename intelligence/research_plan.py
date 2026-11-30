@@ -847,6 +847,15 @@ def preset(name):
             {"id":"sensitivity","tool":"terrain_sensitivity"},
             {"id":"moran","tool":"terrain_autocorrelation","depends_on":["terrain"],
              "when":{"source_step":"terrain","metric":"valid_pixels","operator":"ge","threshold":3.}}]),
+        "natural_site_diagnosis": ("Natural landscape and vegetation diagnostic", [
+            {"id":"area","tool":"measure"},
+            {"id":"terrain","tool":"terrain_summary"},
+            {"id":"slope_methods","tool":"terrain_sensitivity","depends_on":["terrain"]},
+            {"id":"drainage","tool":"hydrology_flow","params":{"routing":"d8"}},
+            {"id":"routing_review","tool":"hydrology_sensitivity","depends_on":["drainage"]},
+            {"id":"vegetation","tool":"optical_profile","params":{"index":"ndvi"}},
+            {"id":"elevation_association","tool":"terrain_optical_association","depends_on":["terrain","vegetation"]},
+            {"id":"drainage_association","tool":"terrain_optical_association","depends_on":["drainage","vegetation"],"params":{"predictor":"log_flow"}}]),
         "terrain_ecology": ("Terrain–optical ecology association", [
             {"id":"elevation","tool":"terrain_optical_association"},{"id":"slope","tool":"terrain_optical_association","params":{"predictor":"slope"}},
             {"id":"drainage","tool":"terrain_optical_association","params":{"predictor":"log_flow"}}]),
@@ -892,6 +901,10 @@ def preset(name):
     }
     title, steps = plans[name]
     data={"title":title,"steps":steps}
+    if name=="natural_site_diagnosis":
+        data["hypotheses"]=[
+            {"id":"elevation_predictive_skill","statement":"Elevation improves within-scene NDVI prediction relative to the spatially held-out training-mean baseline.","criteria":[{"step":"elevation_association","metric":"cv_skill","operator":"gt","threshold":0.}]},
+            {"id":"drainage_predictive_skill","statement":"Log contributing area improves within-scene NDVI prediction relative to the spatially held-out training-mean baseline.","criteria":[{"step":"drainage_association","metric":"cv_skill","operator":"gt","threshold":0.}]}]
     if name=="vector_review":
         data["hypotheses"]=[{"id":"topology_quality","statement":"The bounded topology review checks at least one feature and finds no issues.","criteria":[
             {"step":"qa","metric":"checked_features","operator":"gt","threshold":0.},

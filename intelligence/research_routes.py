@@ -21,7 +21,7 @@ class PlanRequest(Strict):
     context: ResearchContext
     model_id: str | None = Field(default=None,max_length=63)
     parent_run_id: str | None = Field(default=None,max_length=36)
-    preset: Literal["site_assessment","building_inventory","change_detection","vector_review","terrain_research","hydrology_research","natural_uncertainty","optical_ecology","landscape_research","drainage_screening","lidar_research","terrain_ecology","landcover_model","raster_spatial","raster_temporal","network_review","building_optimization","building_holdout"] | None = None
+    preset: Literal["site_assessment","building_inventory","change_detection","vector_review","terrain_research","hydrology_research","natural_uncertainty","optical_ecology","landscape_research","drainage_screening","lidar_research","terrain_ecology","natural_site_diagnosis","landcover_model","raster_spatial","raster_temporal","network_review","building_optimization","building_holdout"] | None = None
 
 class ApproveRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)
@@ -302,6 +302,8 @@ def step_evidence(project_id:str,run_id:str,step_id:str,request:Request,
         if step is None or not node or node["status"]!="completed":raise ValueError("Completed evidence not found.")
         if record["context"].get("revision_receipt"):revision.verify_run(project_id,record,Plan.model_validate(record["plan"]))
         job=get_job(project_id,node["job_id"])
+        if canonical_hash(job.get("result"))!=node["output_sha256"]:
+            raise ValueError("Scientific evidence changed after verification.")
         verified=verify_result(Step.model_validate(step),record["context"],job)
         if verified["output_sha256"]!=node["output_sha256"] or verified["metrics"]!=node["metrics"]:
             raise ValueError("Scientific evidence changed after verification.")

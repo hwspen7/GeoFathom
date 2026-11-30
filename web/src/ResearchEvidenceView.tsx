@@ -4,7 +4,7 @@ type Preview={protocol:string;quantity:string;unit:string;grid:{shape:number[];a
 const fmt=(v:number)=>v.toLocaleString(undefined,{maximumFractionDigits:5});
 export function NativeRasterPreview({data}:{data:Preview}){
  const [h,w]=data.grid.shape;const [dx,,x0,,dy,y0]=data.grid.affine;
- const width=300,height=Math.max(80,Math.min(240,300*h*Math.abs(dy)/(w*Math.abs(dx))));
+ const height=Math.max(80,Math.min(240,300*h*Math.abs(dy)/(w*Math.abs(dx))));
  const color=(v:number)=>{const k=data.maximum===data.minimum ? .5 : (v-data.minimum)/(data.maximum-data.minimum);return 'hsl('+String(220-200*k)+' 68% '+String(35+20*k)+'%)';};
  return <figure className="research-step" style={{margin:0}} aria-label="Native raster scientific preview">
  <figcaption><strong>{data.quantity}</strong> · {data.unit}</figcaption>

@@ -175,3 +175,17 @@ Run from the repo root (configured live service required):
 
 The harness does not fabricate real datasets, credentials, reference values
 or pass results. Synthetic fixture CI is separate from real-region qualification.
+
+
+## Integrated scientific question workflow
+
+The Natural landscape and vegetation diagnostic preset illustrates the intended
+product: a complete question-oriented workflow, not isolated tool invocation.
+It measures the AOI, checks terrain-method sensitivity, computes drainage
+and routing-method sensitivity, evaluates NDVI and then tests elevation and
+log contributing area against a spatially held-out baseline. Two preregistered
+decisions require positive out-of-fold predictive skill; failure is a legitimate
+scientific finding, not a software error. The preset is explicit, not evidence
+of live LLM reasoning. It tests within-scene associations, not long-term
+vegetation degradation or causal effects. Those require approved time series,
+independent regions and an appropriate causal study design.

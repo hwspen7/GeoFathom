@@ -1435,7 +1435,7 @@ export function queueRemoteExperiment(projectId:string,payload:Record<string,unk
 }
 
 
-export type ResearchPreset='site_assessment'|'building_inventory'|'change_detection'|'vector_review'|'terrain_research'|'hydrology_research'|'natural_uncertainty'|'optical_ecology'|'landscape_research'|'drainage_screening'|'lidar_research'|'terrain_ecology'|'landcover_model'|'raster_spatial'|'raster_temporal'|'network_review'|'building_optimization'|'building_holdout';
+export type ResearchPreset='site_assessment'|'building_inventory'|'change_detection'|'vector_review'|'terrain_research'|'hydrology_research'|'natural_uncertainty'|'optical_ecology'|'landscape_research'|'drainage_screening'|'lidar_research'|'terrain_ecology'|'natural_site_diagnosis'|'landcover_model'|'raster_spatial'|'raster_temporal'|'network_review'|'building_optimization'|'building_holdout';
 export interface ResearchContext {
   area:GeoJSON.Geometry;
   image_id:string|null;dem_id:string|null;after_image_id:string|null;

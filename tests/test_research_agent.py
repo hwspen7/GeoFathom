@@ -1891,7 +1891,9 @@ def test_native_preview_support_and_verified_evidence_endpoint(client,tmp_path):
     assert value["result"]["preview"]["minimum"]==pytest.approx(.5)
     assert client.get(endpoint).status_code==403
     from storage.database import _connect
-    with _connect() as conn:conn.execute("UPDATE gis_jobs SET result=? WHERE id=?",(json.dumps({"preview":p}),done["steps"]["index"]["job_id"]))
+    with _connect() as conn:
+        changed=conn.execute("UPDATE gis_job_results SET content=? WHERE job_id=?",(json.dumps({"preview":p}),done["steps"]["index"]["job_id"]))
+        assert changed.rowcount==1
     assert client.get(endpoint,headers=TOKEN).status_code==422
 
 
@@ -1905,3 +1907,21 @@ def test_live_acceptance_rejects_shared_source_between_independent_cohorts():
         validate_manifest([base,{**base,"name":"second","cohort":"B"}])
     with pytest.raises(ValueError,match="metric interval"):
         validate_manifest([{**base,"expected_steps":[{"tool":"optical_profile","params":{},"metrics":{"index_mean":[.6,.4]}}]}])
+
+
+def test_integrated_natural_diagnosis_with_preregistered_predictive_decisions(client,tmp_path):
+    pid=project(client);yy,xx=np.indices((64,64))
+    dem=raster(tmp_path,"diagnostic-dem",(100.+xx+2*yy).astype(np.float32)[None])
+    signal=(xx+2*yy)/300.
+    optical=raster(tmp_path,"diagnostic-optical",np.stack([np.full(xx.shape,.2),.2+signal]).astype(np.float32))
+    ctx={"area":region(),"dem_id":dem,"image_id":optical,"dem_meters_confirmed":True,
+         "optical_config":{"bands":{"red":1,"nir":2},"reflectance_confirmed":True,"clear_attested":True}}
+    _,run=approve(client,pid,ctx,"natural_site_diagnosis",question="Assess terrain, drainage and their predictive association with vegetation.")
+    done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    report=get(client,root(pid)+"/runs/"+run["id"]+"/report")
+    assert report["complete"] and len(report["sections"])==8
+    hypotheses={h["id"]:h for h in report["decisions"]["hypotheses"]}
+    assert hypotheses["elevation_predictive_skill"]["status"]=="satisfied"
+    assert hypotheses["elevation_predictive_skill"]["criteria"][0]["observed"]>0
+    assert hypotheses["drainage_predictive_skill"]["status"] in ("satisfied","not_satisfied")
+    assert all(h["criteria"][0]["output_sha256"] for h in hypotheses.values())
