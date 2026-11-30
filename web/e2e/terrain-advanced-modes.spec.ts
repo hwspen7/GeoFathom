@@ -68,8 +68,8 @@ with tempfile.TemporaryDirectory() as directory:
  await activateWorkspaceModule(page,'Terrain');
  await page.getByLabel('DEM elevation layer').selectOption(fixture.ids[0]);
  await page.getByLabel('Confirm DEM meter elevations').check();
- await page.locator('.workspace-objects > summary').click();
- await page.getByRole('button',{name:/Advanced terrain study area/}).click();
+ await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects')).toBeVisible();
+ await page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'Advanced terrain study area',exact:true}).click();
  await expect(page.getByLabel('DEM fetch area')).toHaveValue('selection');
  return fixture;
 }

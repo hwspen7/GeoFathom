@@ -80,7 +80,8 @@ test('Draw profile line keeps CMH selected before and after Finish, until explic
  await page.mouse.click(x+Math.min(100,rect.width*.12),y);
  await toolbar.getByRole('button',{name:'Finish',exact:true}).click();
  await expect(page.getByText('Profile line ready. Your selected study area remains unchanged.')).toBeVisible();
- await expect(page.getByText('✓ Independent profile line')).toBeVisible();
+ await expect(page.getByText('Profile line selected',{exact:true})).toBeVisible();
+ await expect(page.getByLabel('Map legend',{exact:true}).getByRole('button',{name:'Profile measurement line',exact:true})).toBeVisible();
  await expect(page.locator('.results .result.active')).toHaveCount(1);
  await expect(page.getByRole('button',{name:'Remove profile line'})).toBeVisible();
  await page.reload();
@@ -171,8 +172,7 @@ test('OSU disconnected mapped properties default to campus, with inspectable edi
  await activateWorkspaceModule(page,'Terrain');
  await expect(page.getByLabel('DEM fetch area')).toHaveValue('selection');
  await expect(page.getByLabel('DEM download target')).toContainText('N 40.01240°');
- await page.locator('.workspace-objects > summary').click();
- await page.getByText('Geometry / vertices',{exact:true}).click();
+ await expect(page.getByRole('region',{name:'Boundary vertices'})).toBeVisible();
  await page.getByLabel('Study area parcel').selectOption('all');
  await expect(page.getByLabel('DEM download target')).toContainText('N 40.07640°');
  await page.getByLabel('Study area parcel').selectOption('0');

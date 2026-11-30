@@ -188,7 +188,7 @@ def test_job_api_preserves_snapshots_project_isolation_and_checked_downloads(set
         if job["status"] not in ("queued", "running"):
             break
         time.sleep(.03)
-    assert job["status"] == "completed", job
+    assert job["status"] == "completed", f"Building job error: {job.get('error')}; status: {job['status']}"
     assert job["result"]["provenance"]["task_kind"] == "building_extraction"
     assert "numerical.onnx" in job["result"]["provenance"]["model_files_sha256"]
     download = endpoint + "/" + uid + "/download"

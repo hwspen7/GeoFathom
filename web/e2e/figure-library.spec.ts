@@ -33,12 +33,12 @@ with tempfile.TemporaryDirectory() as directory:
  await page.route('**/tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:tile}));
  await page.goto('/');await page.getByLabel('Active project').selectOption(projectId);await activateWorkspaceModule(page,'Terrain');
  await page.getByLabel('DEM elevation layer').selectOption(fixture.id);await page.getByLabel('Confirm DEM meter elevations').check();
- await page.locator('.workspace-objects > summary').click();await page.getByRole('button',{name:/Figure study area/}).click();
+ await page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'Figure study area',exact:true}).click();
  await page.getByLabel('Choose terrain analysis').selectOption('slope_map');
  const analysisResponse=page.waitForResponse(r=>r.url().endsWith('/terrain/advanced')&&r.request().method()==='POST');
  await page.getByRole('button',{name:'Run terrain operation'}).click();
  const response=await analysisResponse;expect(response.status()).toBe(200);const result=await response.json();
- await expect(page.getByLabel('Choose terrain result')).not.toHaveValue('');
+ await expect(page.getByRole('region',{name:'Terrain results',exact:true}).getByRole('heading',{name:/slope/i})).toBeVisible();
  await page.getByRole('tab',{name:'Figures',exact:true}).click();
  await page.getByRole('button',{name:'Expand',exact:true}).click();
  const expanded=page.getByRole('dialog',{name:'Expanded terrain result'});

@@ -33,6 +33,46 @@ def test_model_cache_reuses_idle_sessions_and_evicts_lru():
         "max_cached":2,"max_parallel":2}
 
 
+@pytest.mark.parametrize('fail', [False, True])
+def test_snapshot_session_scope_releases_only_private_sessions(tmp_path, monkeypatch, fail):
+    from vision.runtime import snapshot_session_scope
+    monkeypatch.setenv('GEOFATHOM_VISION_MAX_CACHED_MODELS', '4')
+    monkeypatch.setenv('GEOFATHOM_VISION_PARALLEL_INFERENCE', '2')
+    pool = pool_for('cpu')
+    catalog = tmp_path / 'catalog'
+    private = tmp_path / 'snapshot'
+    catalog.mkdir()
+    private.mkdir()
+    live_key = (str(catalog / 'model.onnx'), 'catalog')
+    private_key = (str(private / 'model.onnx'), 'snapshot')
+    with pool.lease(live_key, object) as live:
+        pass
+    def run():
+        with snapshot_session_scope(private):
+            with pool_for('cpu').lease(private_key, object) as first:
+                pass
+            with pool_for('cpu').lease(private_key, object) as second:
+                assert first is second
+            if fail:
+                raise RuntimeError('cancelled')
+    if fail:
+        with pytest.raises(RuntimeError, match='cancelled'):
+            run()
+    else:
+        run()
+    with pool.lease(live_key, object) as reused:
+        assert reused is live
+    created = []
+    def reload_private():
+        created.append(True)
+        return object()
+    with pool.lease(private_key, reload_private):
+        pass
+    assert created == [True]
+    pool.discard_directory(private)
+    pool.discard_directory(catalog)
+
+
 def test_pool_never_evicts_an_active_session():
     pool=ModelSessionPool(max_cached=1,max_parallel=2)
     entered=Event()

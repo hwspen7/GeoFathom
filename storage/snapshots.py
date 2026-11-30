@@ -4,7 +4,7 @@ Copies are bounded and job-local; no mutable catalog path is read after
 capture. A snapshot represents the files available at execution start,
 not a database-wide historical revision at queue-submission time.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import hashlib
 import os
@@ -96,9 +96,18 @@ def analysis_snapshot(kind,payload):
         image_token=_image_paths.set(paths)
         model_token=_model_root.set(base if models else None)
         try:
-            yield {"source_sha256":hashes,"model_files_sha256":model_hashes,
-                   "snapshot":"private-execution-copy",
-                   "task_kind":kind}
+            # Windows cannot remove model copies while native inference sessions
+            # retain file handles. Evict only this job's private sessions, before
+            # TemporaryDirectory cleanup, including on cancellation or failure.
+            if models:
+                from vision.runtime import snapshot_session_scope
+                scope = snapshot_session_scope(base)
+            else:
+                scope = nullcontext()
+            with scope:
+                yield {"source_sha256":hashes,"model_files_sha256":model_hashes,
+                       "snapshot":"private-execution-copy",
+                       "task_kind":kind}
         finally:
             _model_root.reset(model_token)
             _image_paths.reset(image_token)
