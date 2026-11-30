@@ -80,11 +80,11 @@ def requirements(plan, context):
             "qualification":"Declared input availability is not byte, grid, physical-semantic or accuracy verification. Catalog hints are metadata only. Dependency layers are not a resource schedule."}
 
 
-def preview(design, context, project, question):
+def preview(design, context, project, question, *, prepare=False):
     """Compute a non-executable design receipt; never approve or enqueue."""
     if design.plan is None:
         return {"status":design.status,"clarification":design.clarification,
-                "plan":None,"assessment":None,"execution_authorized":False}
+                "plan":None,"assessment":None,"execution_authorized":False,"proposal":proposal}
     plan=design.plan
     assessment=requirements(plan,context)
     if assessment["conflicts"]:
@@ -105,6 +105,13 @@ def preview(design, context, project, question):
             assessment["diagnostic"]=str(error)[:300]
             state="incompatible_inputs"
     assessment["status"]=state
+    proposal=None
+    if prepare and state=="ready_for_review":
+        from .research_plan import seal
+        frozen["question"]=question
+        proposal={"plan":plan.model_dump(mode="json"),"context":frozen,
+                  "plan_sha256":seal(project,plan,frozen),
+                  "planner":{"mode":"reviewed_scientific_design"},"status":"requires_approval"}
     normalized=plan.model_dump(mode="json")
     return {"status":"designed","clarification":None,"plan":normalized,"assessment":assessment,
             "design_sha256":canonical_hash({"schema":"geofathom-design-preview-1","project":project,
