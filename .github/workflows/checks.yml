@@ -156,6 +156,7 @@ jobs:
         working-directory: web
         env:
           GEOFATHOM_E2E_WORKERS: '2'
+          GEOFATHOM_MODEL_ADMIN_TOKEN: building-browser-admin
           GEOFATHOM_E2E_DATABASE_PATH: data/e2e-geofathom-acceptance.sqlite
         run: npm run test:e2e:coverage
       - uses: actions/upload-artifact@v4

@@ -1848,7 +1848,7 @@ export default function App() {
             <div ref={setObjectTreeTarget}/>
           </section>
           <div className="workspace-module-content">
-            {geometry&&(activeTool!=='tools-terrain'||editing)&&<section className="geometry-edit-controls">
+            {geometry&&<section className="geometry-edit-controls">
               <BoundaryEditor compact geometry={geometry} sourcePlace={selectedPlace} selectedParcel={selectedParcel}
                 onChooseParcel={value=>void chooseSelectedParcel(value)}
                 editing={editing&&!moving&&!edgeMoving} busy={busy} selectedNode={selectedBoundaryNode}

@@ -76,12 +76,9 @@ test('survey editor draws, repositions vertices, supports undo and saves project
 test('professional GIS panel exposes attributes, vector formats and DEM analysis',async({page})=>{
   await page.goto('/');
   await activateWorkspaceModule(page,'GIS');
-  await expect(page.getByText('Professional GIS tools')).toBeVisible();
-  await page.getByText(/Attribute table/).click();
+  await expect(page.getByRole('complementary',{name:'Operations'}).getByRole('heading',{name:/Attribute table/})).toBeVisible();
   await expect(page.getByLabel('Attribute search field')).toBeVisible();
-  await page.getByText('GIS file import / export').click();
   await expect(page.getByLabel('GIS export format')).toBeVisible();
-  await page.getByText('Terrain slope & elevation profile').click();
   await expect(page.getByRole('button',{name:/Analyze selected/})).toBeDisabled();
 });
 
@@ -91,7 +88,6 @@ test('import KML, query the attribute table and persist a bulk property update',
   await openProjectDrawer(page);  await page.getByLabel('New project name').fill('Vector browser test');
   await page.getByRole('button',{name:'Create project'}).click();
   await activateWorkspaceModule(page,'GIS');
-  await page.getByText('GIS file import / export').click();
   const xml='<?xml version="1.0" encoding="UTF-8"?>'+
     '<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark>'+
     '<name>Facility A</name><Point><coordinates>0,22</coordinates></Point>'+
@@ -101,7 +97,6 @@ test('import KML, query the attribute table and persist a bulk property update',
     buffer:Buffer.from(xml),
   });
   await expect(page.getByText(/Imported 1 georeferenced GIS features/)).toBeVisible();
-  await page.getByText(/Attribute table/).click();
   await page.getByLabel('Attribute search field').selectOption('name');
   await page.getByLabel('Attribute search value').fill('Facility');
   await page.getByRole('button',{name:'Filter rows'}).click();

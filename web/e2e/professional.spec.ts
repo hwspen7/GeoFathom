@@ -1,5 +1,5 @@
 import {expect,test} from './coverage-fixture';
-import {openProjectDrawer,activateWorkspaceModule} from './workspace-ui';
+import {openProjectDrawer,closeProjectDrawer,activateWorkspaceModule} from './workspace-ui';
 import {type Page} from '@playwright/test';
 
 const tile='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/ZecAAAAASUVORK5CYII=';
@@ -177,6 +177,10 @@ test('Cartographic drag a saved point label and commit revisioned offset fields'
     const r=await page.request.get(API+'/projects/'+id+'/workspace');
     return (await r.json()).layers[0].style.labels.rule_value;
   }).toBe('field');
+  // Focus the actual saved point instead of assuming a restored camera is the target.
+  await closeProjectDrawer(page);
+  await page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'Important POI',exact:true}).click();
+  await expect.poll(async()=>{const center=JSON.parse((await map.getAttribute('data-map-center'))||'[]');return center.length===2?Math.hypot(center[0],center[1]-22):Infinity;}).toBeLessThan(0.00001);
   await page.getByLabel('Move map labels').click();
   await expect(page.getByLabel('Move map labels')).toContainText('Stop moving labels');
   const bbox=await map.boundingBox();

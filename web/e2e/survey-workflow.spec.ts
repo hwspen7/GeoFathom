@@ -18,7 +18,7 @@ async function setup(page:Page){
  await page.goto('/');
  await expect(page.getByLabel('Active project').locator(`option[value="${project}"]`)).toHaveCount(1);
  await page.getByLabel('Active project').selectOption(project);
- await page.getByRole('button',{name:'厦门岛',exact:true}).click();
+ await page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'厦门岛',exact:true}).click();
  const map=page.getByLabel('Interactive geospatial map');
  await expect(map).toHaveAttribute('data-label-layer-ready','true',{timeout:25000});
  const toolbar=page.getByLabel('Survey toolbar');
@@ -123,15 +123,15 @@ for(const width of [1100,1280,1600])test(`drawing exits and error recovery stay 
  await expect(toolbar.getByRole('button',{name:'Cancel drawing'})).toBeInViewport();
  await toolbar.getByRole('button',{name:'Cancel drawing'}).click();
  await expect(toolbar.getByRole('alert')).toHaveCount(0);
- await expect(page.getByRole('button',{name:'厦门岛',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'厦门岛',exact:true})).toHaveAttribute('aria-pressed','true');
  const metric=page.locator('.results-summary .metric:not(.secondary) strong');
  const original=await metric.textContent();
  await toolbar.getByRole('button',{name:'Cut hole',exact:true}).click();
  // Use exact WGS84 vertices outside the selected Xiamen polygon rather
  // than pixels near the viewport edge: screen positions are not geography.
  // This validates the server's actual hole containment check at all widths.
- const numeric=page.locator('details.survey-options').filter({hasText:'Exact coordinates and construction'});
- if(!(await numeric.getAttribute('open')))await numeric.locator('summary').click();
+ const numeric=page.getByRole('region',{name:'Exact coordinates and construction'});
+ await expect(numeric.getByLabel('Numeric construction mode')).toBeVisible();
  for(const [longitude,latitude] of [[120,25],[120.01,25],[120.01,25.01],[120,25.01]]){
   await numeric.getByLabel('Longitude',{exact:true}).fill(String(longitude));
   await numeric.getByLabel('Latitude',{exact:true}).fill(String(latitude));
@@ -154,10 +154,10 @@ test('splitting a polygon produces independent selectable objects and exits the 
  await page.mouse.click(bounds.x+bounds.width-30,bounds.y+bounds.height/2);
  await page.keyboard.press('Enter');
  await expect(toolbar.getByRole('button',{name:'Split line',exact:true})).toHaveAttribute('aria-pressed','false');
- await expect(page.getByRole('button',{name:'Split part 1',exact:true})).toBeVisible();
- await expect(page.getByRole('button',{name:'Split part 2',exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Split part 2',exact:true}).click();
- await expect(page.getByRole('button',{name:'Split part 2',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'Split part 1',exact:true})).toBeVisible();
+ await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'Split part 2',exact:true})).toBeVisible();
+ await page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'Split part 2',exact:true}).click();
+ await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'Split part 2',exact:true})).toHaveAttribute('aria-pressed','true');
 });
 
 test('Enter commits a real hole and editing can return to pan with Enter',async({page})=>{
@@ -192,19 +192,19 @@ test('Object row actions address the neighbour, persist names and respect locked
  await row.getByRole('textbox',{name:'Object name'}).press('Enter');
  const renamed=page.getByRole('group',{name:'Object 厦门岛缓冲区',exact:true});
  await expect(renamed.getByRole('button',{name:'Rename object'})).toBeVisible();
- await expect(page.getByRole('button',{name:'厦门岛',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'厦门岛',exact:true})).toHaveAttribute('aria-pressed','true');
  await page.reload();await expect(renamed).toBeVisible();
- await page.getByRole('button',{name:'厦门岛',exact:true}).click();
+ await page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'厦门岛',exact:true}).click();
  await renamed.getByRole('button',{name:'Delete object'}).click();
  await expect(renamed).toHaveCount(0);
- await expect(page.getByRole('button',{name:'厦门岛',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'厦门岛',exact:true})).toHaveAttribute('aria-pressed','true');
  const body=await (await page.request.get(`${API}/projects/${project}/workspace`)).json();
  expect(body.features.map((f:{id:string})=>f.id)).toEqual([ids[0]]);
  const trash=await (await page.request.get(`${API}/projects/${project}/trash`)).json();
  expect(trash.items.some((f:{feature_id:string})=>f.feature_id===ids[1])).toBe(true);
  await page.getByRole('button',{name:'Undo delete',exact:true}).click();
  await expect(renamed).toBeVisible();
- await expect(page.getByRole('button',{name:'厦门岛',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'厦门岛',exact:true})).toHaveAttribute('aria-pressed','true');
  await renamed.getByRole('button',{name:'Delete object'}).click();
  await expect(renamed).toHaveCount(0);
  const lock=await page.request.patch(`${API}/projects/${project}/layers/${body.features[0].layer_id}`,{data:{locked:true}});
