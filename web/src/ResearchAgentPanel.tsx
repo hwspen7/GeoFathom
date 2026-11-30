@@ -4,6 +4,7 @@ import ResearchEvidenceView from './ResearchEvidenceView';
 import GuidedParameters,{numericOptions,validOptions} from './GuidedParameters';
 import CopilotAssessmentView from './CopilotAssessmentView';
 import ResearchAlignment from './ResearchAlignment';
+import ResearchDataAcquisition from './ResearchDataAcquisition';
 import ResearchNativeOpticalStack from './ResearchNativeOpticalStack';
 import ResearchCampaignView from './ResearchCampaignView';
 import {designResearch,assessResearchDesign,prepareResearchExperiment,prepareResearchFactorial,type ResearchFactorialFamily,type ResearchExperimentFamily,type ResearchDesign} from './api';
@@ -303,6 +304,7 @@ export default function ResearchAgentPanel(p:Props){
     </section>}
     <p>{validArea?'Selected polygon will be frozen at planning.':'Select a polygon study area on the map.'}</p>
     </div><div className="research-input-page" hidden={inputTab!=='sources'}>
+    <ResearchDataAcquisition key={String(p.projectId)+':'+token} projectId={p.projectId} token={token} assets={assets} disabled={busy} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>
     <ResearchNativeOpticalStack key={String(p.projectId)+':'+token} projectId={p.projectId} token={token} assets={assets} disabled={busy} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>
     <ResearchAlignment key={String(p.projectId)+':'+token} projectId={p.projectId} token={token} assets={assets} disabled={busy} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>
     <label>Image<select aria-label="Research image" value={image} onChange={e=>{setImage(e.target.value);invalidate();}}>
