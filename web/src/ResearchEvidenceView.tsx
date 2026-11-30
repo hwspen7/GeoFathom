@@ -1,5 +1,5 @@
-import {useEffect,useState} from 'react';
-import {researchStepEvidence} from './api';
+import {useEffect,useState,useRef} from 'react';
+import {researchStepEvidence,researchMapPreview,type ResearchMapPreview} from './api';
 type Preview={protocol:string;quantity:string;unit:string;grid:{shape:number[];affine:number[];crs:string};rows:number;cols:number;row_edges:number[];column_edges:number[];means:(number|null)[];counts:number[];minimum:number;maximum:number;valid_pixels:number;qualification:string};
 const fmt=(v:number)=>v.toLocaleString(undefined,{maximumFractionDigits:5});
 export function NativeRasterPreview({data}:{data:Preview}){
@@ -19,9 +19,12 @@ export function NativeRasterPreview({data}:{data:Preview}){
 function Table({caption,headers,rows}:{caption:string;headers:string[];rows:unknown[][]}){
  return <div className="research-step" style={{overflowX:'auto'}}><table><caption>{caption}</caption><thead><tr>{headers.map(h=><th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{rows.slice(0,128).map((row,j)=><tr key={j}>{row.map((v,k)=><td key={k}>{typeof v==='number'?fmt(v):String(v??'—')}</td>)}</tr>)}</tbody></table>{rows.length>128&&<p>First 128 rows shown; download the full verified evidence.</p>}</div>;
 }
-export default function ResearchEvidenceView({projectId,token,runId,stepId}:{projectId:string;token:string;runId:string;stepId:string}){
+export default function ResearchEvidenceView({projectId,token,runId,stepId,onMap}:{projectId:string;token:string;runId:string;stepId:string;onMap:(value:ResearchMapPreview|null)=>void}){
  const [state,setState]=useState<{key:string;result:Record<string,unknown>}|null>(null),[error,setError]=useState<{key:string;message:string}|null>(null);
  const key=projectId+':'+runId+':'+stepId;
+ const [mapBusy,setMapBusy]=useState(false),[mapError,setMapError]=useState('');
+ const generation=useRef(0);
+ useEffect(()=>{generation.current++;setMapBusy(false);setMapError('');return()=>{generation.current++;};},[projectId,token,runId,stepId]);
  useEffect(()=>{let disposed=false;setState(null);setError(null);researchStepEvidence(projectId,token,runId,stepId).then(v=>{if(!disposed)setState({key,result:v.result});}).catch(e=>{if(!disposed)setError({key,message:e instanceof Error?e.message:String(e)});});return()=>{disposed=true;};},[projectId,token,runId,stepId,key]);
  if(error?.key===key)return <p role="alert">{error.message}</p>;
  if(state?.key!==key)return <p>Loading verified evidence…</p>;
@@ -29,7 +32,7 @@ export default function ResearchEvidenceView({projectId,token,runId,stepId}:{pro
  const matrix=(d.confusion_matrix??d.confusion_matrix_reference_rows) as number[][]|undefined;
  const classes=d.classes as number[]|undefined;
  const transitions=d.transitions as unknown[][]|undefined,hindcast=d.hindcast_rows as unknown[][]|undefined;
- return <>{preview?.protocol==='native_block_mean_v1'&&<NativeRasterPreview data={preview}/>}
+ return <>{preview?.protocol==='native_block_mean_v1'&&<><NativeRasterPreview data={preview}/><button type="button" disabled={mapBusy} onClick={async()=>{const stamp=generation.current;setMapBusy(true);setMapError('');try{const layer=await researchMapPreview(projectId,token,runId,stepId);if(stamp===generation.current)onMap(layer);}catch(e){if(stamp===generation.current)setMapError(e instanceof Error?e.message:String(e));}finally{if(stamp===generation.current)setMapBusy(false);}}}>Show verified result on map</button><button type="button" onClick={()=>{generation.current++;setMapBusy(false);onMap(null);}}>Clear research map</button>{mapError&&<p role="alert">{mapError}</p>}</>}
  {matrix&&classes&&<Table caption="Reference × predicted confusion matrix" headers={['Reference / prediction',...classes.map(String)]} rows={matrix.map((row,j)=>[classes[j],...row])}/>}
  {transitions&&<Table caption="Observed class transitions" headers={['Before','After','Cells','Area (m²)','Fraction']} rows={transitions}/>}
  {hindcast&&<Table caption="Strictly future hindcast" headers={['Acquisition day','Pairs','Trend RMSE','Persistence RMSE']} rows={hindcast}/>}</>;

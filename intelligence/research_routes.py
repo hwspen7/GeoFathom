@@ -365,6 +365,19 @@ def step_evidence(project_id:str,run_id:str,step_id:str,request:Request,
         return {"step":step_id,"tool":step["tool"],"output_sha256":verified["output_sha256"],"result":job["result"]}
     except (StorageError,ValueError,KeyError,TypeError,OverflowError) as error:raise _fail(error) from error
 
+@router.get("/runs/{run_id}/map/{step_id}")
+def research_map(project_id:str,run_id:str,step_id:str,request:Request,
+                 token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    from .research_preview import map_preview
+    try:
+        evidence=step_evidence(project_id,run_id,step_id,request,token)
+        preview=evidence["result"].get("preview")
+        if not preview:raise ValueError("This result has no native raster preview.")
+        record=executor.get(project_id,run_id)
+        return {**map_preview(preview,record["context"]["area"]),"step":step_id,"run_id":run_id,
+                "output_sha256":evidence["output_sha256"]}
+    except (StorageError,ValueError,KeyError,TypeError,OverflowError) as error:raise _fail(error) from error
+
 @router.get("/runs/{run_id}/report")
 def report(project_id:str,run_id:str,request:Request,format:Literal["json","markdown","csv","zip"]="json",
            token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):

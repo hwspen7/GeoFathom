@@ -17,7 +17,7 @@ def distributed_depth(rain,cn):
     return np.divide(excess**2,excess+storage,out=np.zeros_like(rain,dtype=float),where=excess>0)
 
 
-def simulate(z,valid,dx,dy,opts,check):
+def simulate(z,valid,dx,dy,opts,check,*,grid=None):
     from .research_hazards import curve_number_depth
     duration=opts["duration_s"];steps=opts["steps"];dt=duration/steps
     if z.size*steps*3>12_000_000:raise ValueError("Diffusive-wave native cell-step work budget exceeded.")
@@ -60,9 +60,13 @@ def simulate(z,valid,dx,dy,opts,check):
     error=float(np.mean(np.abs(fine[valid]-coarse[valid])))
     wet=int((valid&(fine>=opts["wet_threshold_m"])).sum())
     expected=depth*n*cell
-    return {"generated_volume_m3":expected,"stored_volume_m3":volume,"mass_residual_m3":abs(expected-volume),
+    result={"generated_volume_m3":expected,"stored_volume_m3":volume,"mass_residual_m3":abs(expected-volume),
             "maximum_final_depth_m":float(fine.max()),"peak_depth_m":peak,"mean_final_depth_m":float(fine[valid].mean()),
             "wet_pixels":wet,"wet_area_m2":wet*cell,"refinement_mean_absolute_depth_m":error,
             "fine_steps":2*steps,"limited_cell_steps":limited,
             "refinement_target_met":int(error<=opts["refinement_tolerance_m"]),
             "warning":"Closed-domain 2-D diffusive-wave screening with uniform effective event runoff spread over the duration, Manning flux and positivity limiter. Coarse/fine agreement is numerical sensitivity, not proof of convergence or flood accuracy; no inertia, external inflow, outlet stage, sewer or observed event calibration."}
+    if grid is not None:
+        from .research_preview import make_preview
+        result["preview"]=make_preview(np.where(valid,fine,np.nan),grid,"Scenario final water depth","m")
+    return result

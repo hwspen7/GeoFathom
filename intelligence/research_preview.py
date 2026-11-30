@@ -36,3 +36,44 @@ def validate_preview(p,maximum_count):
         if type(n) is not int or not 0<=n<=capacity or (not n and z is not None) or (n and (isinstance(z,bool) or not isinstance(z,(int,float)) or not math.isfinite(z) or not low<=z<=high)):
             raise ValueError("Invalid preview block mean or count.")
     if not 0<sum(counts)==p["valid_pixels"]<=maximum_count:raise ValueError("Preview support count mismatch.")
+
+
+def map_preview(p,area):
+    """Display-only block footprints, clipped to the approved AOI."""
+    from affine import Affine
+    from pyproj import Transformer
+    from shapely.geometry import shape,Polygon,mapping
+    from shapely.ops import transform
+    validate_preview(p,p["valid_pixels"])
+    grid=p["grid"];affine=Affine(*grid["affine"][:6])
+    forward=Transformer.from_crs("EPSG:4326",grid["crs"],always_xy=True)
+    inverse=Transformer.from_crs(grid["crs"],"EPSG:4326",always_xy=True)
+    region=transform(forward.transform,shape(area))
+    if region.is_empty or not region.is_valid:raise ValueError("Invalid projected preview AOI.")
+    features=[];bounds=[]
+    lo,hi=p["minimum"],p["maximum"]
+    for j,(count,value) in enumerate(zip(p["counts"],p["means"])):
+        if not count:continue
+        y,x=divmod(j,p["cols"])
+        a,b=p["column_edges"][x:x+2];c,d=p["row_edges"][y:y+2]
+        block=Polygon([affine*(a,c),affine*(b,c),affine*(b,d),affine*(a,d)])
+        clipped=block.intersection(region)
+        if clipped.is_empty or clipped.area<=0:raise ValueError("Preview block has no AOI footprint.")
+        if clipped.geom_type=="GeometryCollection":
+            from shapely.ops import unary_union
+            clipped=unary_union([g for g in clipped.geoms if g.geom_type in ("Polygon","MultiPolygon")])
+        geo=transform(inverse.transform,clipped)
+        west,south,east,north=geo.bounds
+        if not geo.is_valid or not all(math.isfinite(v) for v in geo.bounds) or not -180<=west<=east<=180 or not -85.051129<=south<=north<=85.051129 or east-west>180:
+            raise ValueError("Preview cannot be displayed safely in the current Web Mercator map.")
+        bounds.append(geo.bounds)
+        fraction=.5 if hi==lo else (value-lo)/(hi-lo)
+        features.append({"type":"Feature","id":j,"geometry":mapping(geo),
+                         "properties":{"mean":value,"native_count":count,"block_cells":(b-a)*(d-c),
+                                       "normalized":min(1.,max(0.,fraction))}})
+    if not features or sum(f["properties"]["native_count"] for f in features)!=p["valid_pixels"]:
+        raise ValueError("Preview map support differs from scientific evidence.")
+    return {"features":{"type":"FeatureCollection","features":features},
+            "bounds":[min(b[0] for b in bounds),min(b[1] for b in bounds),max(b[2] for b in bounds),max(b[3] for b in bounds)],
+            "quantity":p["quantity"],"unit":p["unit"],"minimum":lo,"maximum":hi,"valid_pixels":p["valid_pixels"],
+            "qualification":"Native block means over clipped block footprints, not per-pixel values. Within-block NoData and variation are unresolved. Display-only; not an analysis layer."}

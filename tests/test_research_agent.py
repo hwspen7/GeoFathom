@@ -1889,12 +1889,19 @@ def test_native_preview_support_and_verified_evidence_endpoint(client,tmp_path):
     assert value["output_sha256"]==done["steps"]["index"]["output_sha256"]
     assert value["result"]["preview"]["valid_pixels"]==3136
     assert value["result"]["preview"]["minimum"]==pytest.approx(.5)
+    map_endpoint=root(pid)+"/runs/"+run["id"]+"/map/index"
+    layer=get(client,map_endpoint)
+    assert layer["output_sha256"]==value["output_sha256"]
+    assert sum(f["properties"]["native_count"] for f in layer["features"]["features"])==3136
+    assert client.get(map_endpoint).status_code==403
+
     assert client.get(endpoint).status_code==403
     from storage.database import _connect
     with _connect() as conn:
         changed=conn.execute("UPDATE gis_job_results SET content=? WHERE job_id=?",(json.dumps({"preview":p}),done["steps"]["index"]["job_id"]))
         assert changed.rowcount==1
     assert client.get(endpoint,headers=TOKEN).status_code==422
+    assert client.get(map_endpoint,headers=TOKEN).status_code==422
 
 
 def test_live_acceptance_rejects_shared_source_between_independent_cohorts():

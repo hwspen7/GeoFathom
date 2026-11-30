@@ -11,7 +11,7 @@ def curve_number_depth(rainfall_mm,curve_number):
     return excess**2/(excess+storage) if excess>0 else 0.
 
 
-def execute(operation,z,valid,dx,dy,options,check):
+def execute(operation,z,valid,dx,dy,options,check,*,grid=None):
     from .research_nature import _condition,_flow
     working,_=_condition(z,valid,dx,dy,options["conditioning"],check)
     dst,acc,terminal,mass=_flow(working,valid,dx,dy,"d8",1.1,check)
@@ -44,8 +44,13 @@ def execute(operation,z,valid,dx,dy,options,check):
     if not np.isfinite(hand).all() or np.any(hand<0):raise ValueError("Invalid drainage-relative height.")
     low=int((hand<=options["height_threshold_m"]).sum())
     supported=int(good.sum())
-    return {"channel_cells":int(channel.sum()),"supported_pixels":supported,"unsupported_pixels":n-supported,
+    result={"channel_cells":int(channel.sum()),"supported_pixels":supported,"unsupported_pixels":n-supported,
             "height_mean_m":float(hand.mean()),"height_p95_m":float(np.quantile(hand,.95)),
             "low_relative_height_pixels":low,"low_relative_height_area_m2":low*cell,
             "low_relative_height_fraction":low/supported,
             "warning":"Height above first downstream thresholded channel on the same conditioned DEM (HAND-style screening); unsupported routes excluded. Low relative height is not inundation depth, flood probability or an emergency warning."}
+    if grid is not None:
+        from .research_preview import make_preview
+        surface=np.full(z.size,np.nan);surface[good]=hand
+        result["preview"]=make_preview(surface.reshape(z.shape),grid,"Height above drainage","m")
+    return result

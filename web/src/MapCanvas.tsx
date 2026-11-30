@@ -66,6 +66,7 @@ interface Props {
   onProfileCursor?:(index:number|null)=>void;
   terrainResults:GeoJSON.Feature[];
   spatialResults?:GeoJSON.Feature[];
+  researchResults?:GeoJSON.Feature[];
   networkResults?:GeoJSON.Feature[];
   terrainRasters?:TerrainRasterLayer[];
   terrainFetchTarget?:[number,number,number,number]|null;
@@ -299,7 +300,7 @@ type Drag = {
 
 export default function MapCanvas({
   selected,drawingMode,vertices,networkFaces=[],onSelectNetworkFace,focus,basemap,customBasemap,onBasemapStatus,measurement,showMeasurements,display,selectedFeatureId,rasterLayers,demClipGeometry,onRasterError,onMapClick,onFinishDrawing,
-  terrainPicking,terrainMarker,profileSamples=[],onProfileCursor,terrainResults,spatialResults,networkResults,terrainRasters,terrainFetchTarget,onTerrainPick,onContextMenu,onEditingError,
+  terrainPicking,terrainMarker,profileSamples=[],onProfileCursor,terrainResults,spatialResults,researchResults,networkResults,terrainRasters,terrainFetchTarget,onTerrainPick,onContextMenu,onEditingError,
   onViewportChange, discovered, traceMode, onTraceClick,
   editing, moving,edgeMoving, snapping, selectedLocked, layerFeatures,
   promptPositive,promptNegative,promptBox,annotationMode,onAnnotationClick,
@@ -959,6 +960,9 @@ export default function MapCanvas({
       map.addSource('terrain-fetch-target',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
       map.addLayer({id:'terrain-fetch-target-fill',source:'terrain-fetch-target',type:'fill',paint:{'fill-color':'#d47b19','fill-opacity':.055}});
       map.addLayer({id:'terrain-fetch-target-outline',source:'terrain-fetch-target',type:'line',paint:{'line-color':'#d47b19','line-width':2,'line-dasharray':[3,2]}});
+      map.addSource('research-science-result',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+      map.addLayer({id:'research-science-fill',source:'research-science-result',type:'fill',
+        paint:{'fill-color':['interpolate',['linear'],['get','normalized'],0,'#2456a6',.333333,'#2ba6a0',.666667,'#f6cf54',1,'#bb452d'],'fill-opacity':.72}});
       map.addSource('spatial-science-result',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
       map.addLayer({id:'spatial-science-fill',source:'spatial-science-result',type:'fill',filter:['==',['geometry-type'],'Polygon'],paint:{'fill-color':'#8a4bb2','fill-opacity':.32}});
       map.addLayer({id:'spatial-science-line',source:'spatial-science-result',type:'line',filter:['!=',['geometry-type'],'Point'],paint:{'line-color':'#914db6','line-width':2}});
@@ -1174,6 +1178,7 @@ export default function MapCanvas({
     source?.setData({type:'FeatureCollection',features:terrainResults});
     container.current?.setAttribute('data-terrain-feature-count',String(terrainResults.length));
   },[terrainResults,ready]);
+  useEffect(()=>{const map=mapRef.current;if(!ready||!map)return;(map.getSource('research-science-result') as GeoJSONSource|undefined)?.setData({type:'FeatureCollection',features:researchResults??[]});container.current?.setAttribute('data-research-feature-count',String(researchResults?.length??0));},[researchResults,ready]);
   useEffect(()=>{const map=mapRef.current;if(!ready||!map)return;(map.getSource('spatial-science-result') as GeoJSONSource|undefined)?.setData({type:'FeatureCollection',features:spatialResults??[]});container.current?.setAttribute('data-spatial-feature-count',String(spatialResults?.length??0));},[spatialResults,ready]);
   useEffect(()=>{const map=mapRef.current;if(!ready||!map)return;(map.getSource('network-science-result') as GeoJSONSource|undefined)?.setData({type:'FeatureCollection',features:networkResults??[]});container.current?.setAttribute('data-network-science-feature-count',String(networkResults?.length??0));},[networkResults,ready]);
   useEffect(()=>{

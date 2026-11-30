@@ -52,6 +52,7 @@ import type { DiscoveryResponse, GeoWorkspace, WorkspaceFeature, QualityIssue } 
 import ProjectsPanel from './ProjectsPanel';
 import ModelControls from './ModelControls';
 import ResearchAgentPanel from './ResearchAgentPanel';
+import type {ResearchMapPreview} from './api';
 import RasterPanel, { type TraceSettings } from './RasterPanel';
 import GeoAIAnalysisPanel from './GeoAIAnalysisPanel';
 import {
@@ -243,7 +244,7 @@ export default function App() {
   const [snapping, setSnapping] = useState(true);
   const [projectWorkspace, setProjectWorkspace] = useState<GeoWorkspace | null>(null);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
-  useEffect(()=>{setSpatialResults([]);setSpatialRaster(null);setRemoteRaster(null);setNetworkResults([]);setSpacetimeRaster(null);},[activeProjectId]);
+  useEffect(()=>{setSpatialResults([]);setSpatialRaster(null);setRemoteRaster(null);setNetworkResults([]);setSpacetimeRaster(null);setResearchMap(null);},[activeProjectId]);
   const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
   const [splitParts, setSplitParts] = useState<GeoJSON.Geometry[]>([]);
   const [refreshToken,setRefreshToken] = useState(0);
@@ -262,6 +263,7 @@ export default function App() {
   const [labelMoveMode,setLabelMoveMode]=useState(false);
   const [externalTiles,setExternalTiles]=useState<ExternalTile[]>([]);
   const [externalFeatures,setExternalFeatures]=useState<GeoJSON.Geometry[]>([]);
+  const [researchMap,setResearchMap]=useState<ResearchMapPreview|null>(null);
   const [networkAreas,setNetworkAreas]=useState<NetworkPolygonization|null>(null);
   const [networkNotice,setNetworkNotice]=useState('');
   const [networkPage,setNetworkPage]=useState(0);
@@ -1020,7 +1022,7 @@ export default function App() {
     setSelectionBoxMode(false);setSelectionBox(null);
     setSpatialSelected([]);setQualityIssues([]);setProjectGrid(null);
     setLabelMoveMode(false);
-    setExternalFeatures([]);setTerrainFeatures([]);setTerrainRasters([]);setTerrainFetchTarget(null);setPagedFeatures([]);
+    setExternalFeatures([]);setResearchMap(null);setTerrainFeatures([]);setTerrainRasters([]);setTerrainFetchTarget(null);setPagedFeatures([]);
     setPromptMode(null);setPositivePoints([]);setNegativePoints([]);setBoxPoints([]);
     setPendingShared(null);
     lastValid.current = null;
@@ -1463,7 +1465,7 @@ export default function App() {
                     setHistoryPulse(value=>value+1);
                   }
                   setPendingAnnotation(null);setPendingShared(null);setLinked(false);
-                  setPagedFeatures([]);setExternalFeatures([]);setTerrainFeatures([]);setTerrainRasters([]);setTerrainFetchTarget(null);setExternalTiles([]);
+                  setPagedFeatures([]);setExternalFeatures([]);setResearchMap(null);setTerrainFeatures([]);setTerrainRasters([]);setTerrainFetchTarget(null);setExternalTiles([]);
                   setSpatialSelected([]);setQualityIssues([]);setProjectGrid(null);
                   setSelectionBox(null);setSelectionBoxMode(false);setLabelMoveMode(false);
                 }
@@ -1614,7 +1616,7 @@ export default function App() {
             preservePlaceSelection={!!selectedPlace}
             pinnedPlaces={pinnedPlaces.map(place=>({id:place.id,geometry:visibleGeometry(place)}))}
             onSelectPinnedPlace={id=>{const place=pinnedPlaces.find(p=>p.id===id);if(place)void selectPlace(place);}}
-            spatialResults={spatialVisible?spatialResults:[]} networkResults={networkVisible?networkResults:[]} terrainResults={[...(terrainVisible?terrainFeatures:[]),...(terrainProfileLine?[{type:'Feature' as const,geometry:terrainProfileLine,properties:{name:'Profile measurement line',color:'#d26b2f'}}]:[])]} terrainRasters={[...(terrainVisible?terrainRasters:[]),...(spatialVisible&&spatialRaster?[spatialRaster]:[]),...(remoteVisible&&remoteRaster?[remoteRaster]:[]),...(spacetimeVisible&&spacetimeRaster?[spacetimeRaster]:[])]}
+            researchResults={researchMap?.features.features??[]} spatialResults={spatialVisible?spatialResults:[]} networkResults={networkVisible?networkResults:[]} terrainResults={[...(terrainVisible?terrainFeatures:[]),...(terrainProfileLine?[{type:'Feature' as const,geometry:terrainProfileLine,properties:{name:'Profile measurement line',color:'#d26b2f'}}]:[])]} terrainRasters={[...(terrainVisible?terrainRasters:[]),...(spatialVisible&&spatialRaster?[spatialRaster]:[]),...(remoteVisible&&remoteRaster?[remoteRaster]:[]),...(spacetimeVisible&&spacetimeRaster?[spacetimeRaster]:[])]}
             terrainFetchTarget={showTools&&activeTool==='tools-terrain'?terrainFetchTarget:null}
             onTerrainPick={position=>{setTerrainOrigin(position);setTerrainPicking(false);setMessage('Terrain point selected.');}}
             onContextMenu={(x,y)=>setContextMenu({x,y})} onDeselect={deselect}
@@ -1813,7 +1815,7 @@ export default function App() {
               if(complete<4000&&next.length===complete)void finishDrawing(next);
             }}
           />
-          {(namedLegend.length>0||visibleScienceRasters.length>0)&&<div className="map-legend">
+          {(namedLegend.length>0||visibleScienceRasters.length>0||researchMap)&&<div className="map-legend">
             <button className="map-legend-toggle" aria-label="Toggle map legend"
               aria-expanded={showLegend&&!editing} disabled={editing}
               title={editing?'Finish geometry editing to open the map legend':'Toggle map legend'}
@@ -1825,6 +1827,13 @@ export default function App() {
                 <span className="legend-swatch" style={{borderColor:item.color,backgroundColor:item.color}}/>
                 <span className="map-legend-name">{item.name}{item.detail&&<small> · {item.detail}</small>}</span>
               </button>)}
+              {researchMap&&<section className="named-raster-legend" aria-label="Research map legend">
+                <button type="button" className="map-legend-raster-title map-legend-select" onClick={()=>focusBounds(researchMap.bounds)}>{researchMap.quantity} · block mean</button>
+                <div style={{height:8,background:'linear-gradient(90deg,#2456a6,#2ba6a0,#f6cf54,#bb452d)'}}/>
+                <div style={{display:'flex',justifyContent:'space-between'}}><small>{researchMap.minimum.toPrecision(5)}</small><small>{researchMap.maximum.toPrecision(5)} {researchMap.unit}</small></div>
+                <small>{researchMap.valid_pixels.toLocaleString()} native cells · display only</small>
+                <button type="button" onClick={()=>setResearchMap(null)}>Clear research overlay</button>
+              </section>}
               {visibleScienceRasters.map(item=><section key={item.id} className="named-raster-legend">
                 <button type="button" className="map-legend-raster-title map-legend-select" disabled={busy||Boolean(drawingMode)} onClick={()=>{const xs=item.raster.corners.map(p=>p[0]),ys=item.raster.corners.map(p=>p[1]);focusBounds([Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]);revealPanel(terrainRasters.includes(item)?'tools-terrain':item===spatialRaster?'tools-spatial-science':item===remoteRaster?'tools-remote-sensing':'tools-spacetime');}}>{item.title}</button>
                 {item.raster.scale?<TemporalScale scale={item.raster.scale} unit={item.raster.unit??''}/>:item.raster.legend.length>0?item.raster.legend.map((bin,i)=><div key={i} className="map-legend-item"><span className="legend-swatch" style={{borderColor:bin.color,backgroundColor:bin.color}}/><span>{bin.label}</span></div>):<small>{item.raster.unit||'Raster'}</small>}
@@ -2343,7 +2352,8 @@ export default function App() {
             <ResearchAgentPanel key={activeProjectId??'local'} projectId={activeProjectId} modelId={modelId}
               area={preview||drawingMode?null:geometry} imageId={imageLayer?.id??null} demId={demLayer?.id??null}
               active={activeTool==='tools-ai'} resultsTarget={resultsTarget} layers={projectWorkspace?.layers??[]}
-              onPreview={value=>{if(projectCurrent())setExternalFeatures(value);}}/>
+              onPreview={value=>{if(projectCurrent())setExternalFeatures(value);}}
+              onResearchMap={value=>{if(projectCurrent()){setResearchMap(value);if(value){focusBounds(value.bounds);setShowLegend(true);}}}}/>
             <form onSubmit={runAssistant} className="prompt-form">
               <textarea aria-label="Ask the geospatial assistant" placeholder="Measure Shanghai Hongqiao Airport's mapped boundary" value={prompt}
                 onChange={event => setPrompt(event.target.value)} maxLength={500} rows={3} />

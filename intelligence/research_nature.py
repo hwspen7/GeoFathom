@@ -89,13 +89,17 @@ def execute(path,payload,check):
     operation=payload["operation"];options=payload["options"]
     z,valid,affine,result=_native(path,payload)
     dx,dy=abs(affine.a),abs(affine.e);n=result["valid_pixels"];cell=result["cell_area_m2"]
+    import rasterio
+    from .research_preview import make_preview
+    with rasterio.open(path) as src:
+        grid={"shape":list(z.shape),"affine":list(affine),"crs":str(src.crs)}
     check()
     if operation=="hydrology_diffusive_wave":
         from .research_hydrodynamics import simulate
-        result.update(simulate(z,valid,dx,dy,options,check))
+        result.update(simulate(z,valid,dx,dy,options,check,grid=grid))
     elif operation in HAZARDS:
         from .research_hazards import execute as hazard
-        result.update(hazard(operation,z,valid,dx,dy,options,check))
+        result.update(hazard(operation,z,valid,dx,dy,options,check,grid=grid))
     elif operation in EXPERIMENTS:
         from .research_nature_experiments import multiscale,uncertainty,sensitivity
         if operation=="terrain_multiscale":result.update(multiscale(z,valid,dx,dy,options,_Cancellation(check)))
@@ -104,6 +108,7 @@ def execute(path,payload,check):
     elif operation=="terrain_morphology":
         d=derivatives(z,valid,dx,dy,options["gradient_method"])
         slope=d["slope_map"];good=np.isfinite(slope)
+        result["preview"]=make_preview(slope,grid,"Slope","degrees")
         aspect=d["aspect_map"];directional=np.isfinite(aspect)
         a=np.deg2rad(aspect[directional])
         resultant=float(np.hypot(np.sin(a).mean(),np.cos(a).mean())) if a.size else 0.
@@ -129,6 +134,7 @@ def execute(path,payload,check):
         working,meta=_condition(z,valid,dx,dy,options["conditioning"],check)
         method=options.get("routing","d8")
         dst,acc,terminal,mass=_flow(working,valid,dx,dy,method,options.get("mfd_exponent",1.1),check)
+        result["preview"]=make_preview(np.where(valid,acc*cell,np.nan),grid,"Contributing area","m²")
         maximum=float(acc[valid].max())
         result.update(routing=method,terminal_cells=int(terminal.sum()),
                       terminal_contribution_cells=mass,conservation_error_cells=abs(mass-n),
@@ -153,6 +159,7 @@ def execute(path,payload,check):
             outlet=int(terminals[np.argmax(acc.ravel()[terminals])])
             from terrain.advanced import _watershed
             basin=_watershed(working,valid,divmod(outlet,widths),affine,_Cancellation(check))
+            result["preview"]=make_preview(np.where(valid,basin.astype(float),np.nan),grid,"Dominant basin membership fraction","fraction")
             basin_cells=int(basin.sum())
             if basin_cells!=int(acc.ravel()[outlet]):
                 raise ValueError("Reverse watershed traversal differs from D8 accumulation.")

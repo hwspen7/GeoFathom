@@ -1525,6 +1525,13 @@ export interface CopilotAssessment {
 export function researchAssessment(projectId:string,token:string,runId:string):Promise<CopilotAssessment>{
  return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/assessment',{headers:researchHeaders(token)});
 }
+export interface ResearchMapPreview {
+ features:GeoJSON.FeatureCollection;bounds:[number,number,number,number];quantity:string;unit:string;
+ minimum:number;maximum:number;valid_pixels:number;qualification:string;step:string;run_id:string;output_sha256:string;
+}
+export function researchMapPreview(projectId:string,token:string,runId:string,stepId:string):Promise<ResearchMapPreview>{
+ return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/map/'+encodeURIComponent(stepId),{headers:researchHeaders(token)});
+}
 export function researchStepEvidence(projectId:string,token:string,runId:string,stepId:string):Promise<{step:string;tool:string;output_sha256:string;result:Record<string,unknown>}>{
  return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/evidence/'+encodeURIComponent(stepId),{headers:researchHeaders(token)});
 }
