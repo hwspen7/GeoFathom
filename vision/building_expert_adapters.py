@@ -113,7 +113,76 @@ def loft(checkpoint, device):
     return predict
 
 
-def load(name, upstream, checkpoint, device):
+def acpv(checkpoint, device, auxiliary):
+    """Published WHU binary model: DDIM, KL decoder, vertices and PSLG."""
+    import json
+    from tempfile import TemporaryDirectory
+    import torch
+    from omegaconf import OmegaConf
+    import yaml
+    from topomapper.config import cfg
+    from topomapper.upernet_detector_vh_m_ldm import BuildingUPerNetDetector
+    from latent_decoder_accelerated import LatentDecoder
+    from tools.extract_vertices_from_heatmap import extract_vertices
+    from tools.polygonize_pslg_one_image import process_one_image_categories
+    from .building_experts import coco_candidates
+    cfg = cfg.clone()
+    cfg.merge_from_file("config-files/whu_building_vmamba-small_512_vh_m_ldm_kl4_b8.yaml")
+    cfg.MODEL.DEVICE = device
+    cfg.MODEL.BACKBONE.PRETRAINED = str(auxiliary["vmamba"])
+    cfg.SAMPLER = "ddim"
+    cfg.DDIM_STEPS = 200
+    model = BuildingUPerNetDetector(cfg, test=True)
+    raw = torch.load(str(checkpoint), map_location="cpu", weights_only=True)
+    state = {k.removeprefix("module."): v for k, v in raw["model"].items()}
+    if "model_ema" in raw:
+        state.update({"model_ema."+k: v for k, v in raw["model_ema"].items()})
+    model.load_state_dict(state, strict=True)
+    model.to(device).eval()
+    with open("config-files/autoencoder_kl_f4.yaml", encoding="utf-8") as f:
+        ae_cfg = OmegaConf.create(yaml.safe_load(f)).model.params.first_stage_config
+    # Do not let upstream silently accept missing decoder tensors.
+    ae_cfg.params.ckpt_path = None
+    decoder = LatentDecoder(ae_cfg, scale_factor=.086164)
+    vae_raw = torch.load(str(auxiliary["vae"]), map_location="cpu", weights_only=True)
+    vae_state = vae_raw.get("state_dict", vae_raw)
+    required = decoder.model.state_dict()
+    decoder.model.load_state_dict({k: vae_state[k] for k in required}, strict=True)
+    decoder.to(device)
+    mean = np.array(cfg.DATASETS.IMAGE.PIXEL_MEAN, np.float32)
+    std = np.array(cfg.DATASETS.IMAGE.PIXEL_STD, np.float32)
+
+    def predict(rgb):
+        # Stable per-image seed permits cache continuation.
+        import hashlib
+        seed = int.from_bytes(hashlib.sha256(rgb.tobytes()).digest()[:4], "little")
+        torch.manual_seed(seed)
+        x = np.ascontiguousarray(((rgb.astype(np.float32)-mean)/std).transpose(2,0,1))
+        with torch.inference_mode():
+            output, _ = model(torch.from_numpy(x[None]).to(device))
+            seg = output["seg_mask"][0].detach().cpu().numpy()
+            prob = output["mask_prob"][0,1].detach().cpu().numpy()
+            heat = decoder.decode(output["vertex_heatmap_latent_recon"])[0].float().cpu().numpy()
+        if seg.shape != (512,512) or prob.shape != seg.shape or heat.shape != (3,512,512):
+            raise ValueError("ACPV native field layout differs")
+        if not np.isfinite(heat).all() or not np.isfinite(prob).all():
+            raise ValueError("ACPV nonfinite fields")
+        vertices = extract_vertices(heat, .5, 1000, 3)
+        with TemporaryDirectory(prefix="geofathom-acpv-") as tmp:
+            segfile = Path(tmp)/"mask.npy"
+            verticesfile = Path(tmp)/"vertices.json"
+            np.save(segfile, seg, allow_pickle=False)
+            verticesfile.write_text(json.dumps(vertices), encoding="utf-8")
+            # WHU binary configuration explicitly sets background=0, building=1.
+            instances = process_one_image_categories(str(segfile), str(verticesfile), [1],
+                         dist_thresh=5., corner_eps=2., vss=True, dp_fix=True).get(1, [])
+        records = [{"segmentation": rings, "ring_semantics": "exterior_then_holes"}
+                   for rings in instances if rings]
+        return coco_candidates(records, seg.shape, family="acpv")
+    return predict
+
+
+def load(name, upstream, checkpoint, device, auxiliary=None):
     import torch
     if device == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA unavailable; refusing silent CPU fallback")
@@ -124,4 +193,6 @@ def load(name, upstream, checkpoint, device):
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     sys.path.insert(0, str(upstream))
     os.chdir(upstream)
+    if name == "acpv":
+        return acpv(checkpoint, device, auxiliary or {})
     return {"hisup": hisup, "sam3": sam3, "loft": loft}[name](checkpoint, device)

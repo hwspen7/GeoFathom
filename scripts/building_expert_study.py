@@ -41,6 +41,10 @@ def prepare(a):
     directory = a.workspace / a.model
     if directory.exists():
         raise ValueError("Expert workspace already exists")
+    # Reject over-budget work before writing the first image.
+    total = sum(len(layout(context(r, a.halo)[1].shape, spec["tile"], spec["stride"])) for r in rows)
+    if total > a.max_tiles:
+        raise ValueError("Expert tile budget exceeded")
     directory.mkdir(parents=True)
     (directory / "images").mkdir()
     records = []
@@ -97,6 +101,9 @@ def identity(a, m):
                 "implementation": u.hashes(("vision/building_experts.py",
                                              "vision/building_expert_adapters.py",
                                              "scripts/building_expert_study.py"))}
+    material["auxiliary"] = {key: file_sha256(path) for key, path in a.auxiliary.items()}
+    if a.model == "acpv" and set(a.auxiliary) != {"vae", "vmamba"}:
+        raise ValueError("ACPV requires explicit local VAE and VMamba auxiliary weights")
     if a.upstream is not None:
         head = subprocess.check_output(["git", "-C", str(a.upstream), "rev-parse", "HEAD"], text=True).strip()
         changed = subprocess.check_output(["git", "-C", str(a.upstream), "status", "--porcelain",
@@ -117,12 +124,14 @@ def capture(a):
     m = manifest(directory, a.model)
     ident = identity(a, m)
     mode = EXPERTS[a.model]["mode"]
+    if a.predictions is not None and mode == "direct":
+        raise ValueError("Direct expert does not accept external predictions")
     size = m["tile_size"]
     if mode == "direct":
         if a.upstream is None:
             raise ValueError("Provide the reviewed upstream repository")
         from vision.building_expert_adapters import load
-        predict = load(a.model, a.upstream, a.checkpoint, a.device)
+        predict = load(a.model, a.upstream, a.checkpoint, a.device, a.auxiliary)
     elif mode == "coco":
         # Require an explicit output manifest with one entry for EVERY tile,
         # including explicit empty predictions. Do not infer missing as empty.
@@ -167,6 +176,8 @@ def capture(a):
         print(json.dumps({"model": a.model, "tile": row["tile_id"], "candidates": len(candidates)}), flush=True)
     if file_sha256(a.checkpoint) != ident["checkpoint_sha256"]:
         raise ValueError("Checkpoint changed during inference")
+    if any(file_sha256(path) != ident["auxiliary"][key] for key,path in a.auxiliary.items()):
+        raise ValueError("Auxiliary weights changed during inference")
     receipt = sealed({"identity": ident, "input": m["sha256"],
                       "tiles": len(m["tiles"]), "qualified": False})
     u.atomic_json(directory / "completed.json", receipt)
@@ -267,6 +278,7 @@ def main():
     p.add_argument("--checkpoint", type=Path)
     p.add_argument("--checkpoint-sha256")
     p.add_argument("--predictions", type=Path)
+    p.add_argument("--auxiliary", nargs="*", default=[], metavar="NAME=PATH")
     p.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     p.add_argument("--authorized", action="store_true")
     a = p.parse_args()
@@ -278,6 +290,15 @@ def main():
     for key in ("workspace", "dataset", "results", "output", "plan", "upstream", "checkpoint", "predictions"):
         if getattr(a, key) is not None:
             setattr(a, key, getattr(a, key).resolve())
+    aux = {}
+    for entry in a.auxiliary:
+        key, sep, value = entry.partition("=")
+        if not sep or key not in ("vae", "vmamba") or key in aux or not value:
+            p.error("Use unique --auxiliary vae=PATH vmamba=PATH")
+        aux[key] = Path(value).resolve()
+        if not aux[key].is_file():
+            p.error("Auxiliary weights not found")
+    a.auxiliary = aux
     if a.action in ("prepare", "capture") and a.model is None:
         p.error("--model required")
     if a.action in ("prepare", "score") and a.plan is None:

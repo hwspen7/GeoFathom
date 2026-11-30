@@ -52,3 +52,13 @@ def test_coco_polygon_and_hot_probability_contract():
     p = np.zeros((32,32), np.float32)
     p[5:15,5:15] = .9
     assert probability_candidates(p, p.shape)
+
+
+def test_acpv_explicit_ring_topology():
+    records = [{"segmentation": [[3,3,22,3,22,22,3,22], [8,8,17,8,17,17,8,17]],
+                "ring_semantics": "exterior_then_holes"}]
+    pool = coco_candidates(records, (32,32))
+    assert len(pool) == 1
+    ids, _ = independent_prediction(pool, np.ones((32,32), bool))
+    assert ids[5,5] > 0
+    assert ids[12,12] == 0

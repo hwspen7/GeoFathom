@@ -8,7 +8,7 @@ model promotion, and no changes to old raw prediction caches.
 | --- | --- | --- |
 | HiSup | CrowdAI HRNet48 official checkpoint | Direct adapter, pinned code |
 | SAM 3 | Meta official gated checkpoint | Direct text-prompt adapter, explicitly pinned local checkout |
-| ACPV-Net | Official WHU checkpoint and upstream VAE/VMamba | Import actual native COCO outputs from upstream topology pipeline |
+| ACPV-Net | Official WHU checkpoint and upstream VAE/VMamba | Direct WHU adapter (DDIM + VAE + vertex extraction + PSLG) |
 | LOFT | Official BONAI research checkpoint | Direct adapter, roof and predicted footprint offset separate |
 | HOT DINOv3-L | Official decoder-only checkpoint | Import native probability outputs from complete upstream encoder/decoder |
 
@@ -20,8 +20,8 @@ HiSup uses the published CrowdAI configuration (300px source, internal
 512px input); SAM 3 internally resizes its 512px source tile. Neither
 resizing operation adds observed detail. LOFT can predict a displaced
 roof or ground footprint; compare both, do not treat them as independent
-votes. ACPV COCO polygon components cannot represent holes unless the
-upstream output provides a true RLE mask. HOT large is a dense semantic
+votes. ACPV's published exterior-then-hole ring convention is handled explicitly;
+standard COCO polygon unions are not interpreted as holes. HOT large is a dense semantic
 expert, not a native instance detector.
 
 ## Common commands
@@ -53,7 +53,7 @@ $hash = (Get-FileHash $checkpoint -Algorithm SHA256).Hash.ToLower()
 python scripts/building_expert_study.py capture --model hisup --upstream data/upstream/HiSup --checkpoint $checkpoint --checkpoint-sha256 $hash --device cuda --authorized
 ```
 
-Repeat with the actual SAM3 and LOFT paths and their own isolated Python
+Repeat with the actual SAM3, LOFT and ACPV paths and their own isolated Python
 environments. For SAM3 also specify --upstream-revision with the reviewed
 commit. The locally computed hash identifies the file; it is not proof
 that the source is authentic. Review licensing and checkpoint origin
@@ -64,11 +64,14 @@ interruption without redoing identical prediction work.
 ## External expert outputs
 
 ACPV: see https://github.com/HeinzJiao/ACPV-Net#inference-and-topological-reconstruction.
-The upstream release demonstrates Deventer; use WHU config, its
-building checkpoint and matching VAE/VMamba. The full upstream inference
-plus latent decoding, vertex extraction and PSLG reconstruction must
-actually run on the image-only tiles. The compiled selective-scan
-environment may require WSL2. No direct ACPV runner is asserted here.
+Use the published WHU checkpoint and both VAE/VMamba files in an isolated
+upstream-compatible environment. The direct adapter executes binary
+WHU inference, DDIM-200, latent decoding, vertex extraction, then PSLG
+for building class 1. Add `--auxiliary vae=PATH vmamba=PATH` to capture.
+It uses strict weight matching, which may reject an incompatible published
+artifact instead of proceeding with randomly initialized layers.
+The compiled selective-scan environment may require WSL2. Upstream
+GPU compatibility, runtime and real-weight inference are unverified.
 
 HOT: https://huggingface.co/kshitijrajsharma/dinov3-hot-buildings.
 The large checkpoint contains only the decoder. Run the actual complete
@@ -76,11 +79,9 @@ ViT-L/16 + UperNet upstream with the published normalization. Export the
 native 256x256 probabilities, not logits, not a small-model ONNX. No
 direct large-model loader is asserted here.
 
-The external outputs require an explicit JSON manifest with input_sha256
+The external HOT outputs require an explicit JSON manifest with input_sha256
 from inputs.json, checkpoint_sha256, and tiles keyed by the numeric
-tile_id as strings. ACPV values are lists of COCO prediction records
-for the building class only (including explicit [] for empty tiles).
-HOT values are objects with file (relative .npy path) and sha256, for a
+tile_id as strings. HOT values are objects with file (relative .npy path) and sha256, for a
 finite floating probability array of shape (256,256). The producer must
 provide actual outputs for every tile. The importer verifies identity
 and bytes but cannot independently attest how externally supplied

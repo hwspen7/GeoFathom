@@ -3,18 +3,13 @@
 No evaluation references enter inference. Never count alternative views of
 one expert as independent corroboration. This module does not promote models.
 """
-from collections import Counter
-from pathlib import Path
-
 import numpy as np
 from scipy import ndimage as ndi
 from rasterio.features import rasterize
 from shapely.geometry import Polygon, mapping
-from shapely.affinity import translate
 
 from .building_candidate_pool import (candidate, mask, window, validate_pool,
                                       pair_iou, optimize_conflicts, MAX_CANDIDATES)
-from .building_study_cache import read_sealed
 
 EXPERTS = {
     "hisup": {"tile": 300, "stride": 200, "role": "geometry",
@@ -28,7 +23,7 @@ EXPERTS = {
     "acpv": {"tile": 512, "stride": 384, "role": "topology",
              "repository": "https://github.com/HeinzJiao/ACPV-Net",
              "checkpoint": "https://huggingface.co/HeinzJiao/whu_building_vmamba-small_512_vh_m_ldm_kl4_b8",
-             "revision": "4e3cef9c53705b0717d5776cc0cbc1310bc335f3", "mode": "coco"},
+             "revision": "4e3cef9c53705b0717d5776cc0cbc1310bc335f3", "mode": "direct"},
     "loft": {"tile": 512, "stride": 384, "role": "perspective",
              "repository": "https://github.com/jwwangchn/BONAI",
              "checkpoint": "https://huggingface.co/jwwangchn/BONAI",
@@ -175,6 +170,12 @@ def coco_candidates(records, shape, family="acpv"):
         elif isinstance(seg, list):
             if not seg:
                 raise ValueError("Empty COCO segmentation")
+            if record.get("ring_semantics") == "exterior_then_holes":
+                c = from_polygon(seg[0], shape, family, "upstream-rings", score,
+                                 holes=[np.asarray(r, float).reshape(-1, 2) for r in seg[1:]])
+                if c is not None:
+                    result.append(c)
+                continue
             polygons = []
             for ring in seg:
                 pts = np.asarray(ring, float).reshape(-1, 2)
