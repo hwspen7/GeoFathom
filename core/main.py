@@ -1,6 +1,7 @@
 """Compose independent geospatial, discovery and AI services."""
 
 from fastapi import FastAPI
+from contextlib import asynccontextmanager
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
@@ -43,7 +44,19 @@ from intelligence.research_routes import router as research_agent_router
 from intelligence.llm import get_provider
 
 settings = get_settings()
-app = FastAPI(title="GeoFathom", description="Local-first geospatial intelligence")
+@asynccontextmanager
+async def lifespan(app):
+    from intelligence.research_scheduler import start_scheduler
+    stop,thread=start_scheduler()
+    try:
+        yield
+    finally:
+        stop.set()
+        if thread is not None:
+            import asyncio
+            await asyncio.to_thread(thread.join)
+
+app = FastAPI(title="GeoFathom", description="Local-first geospatial intelligence",lifespan=lifespan)
 # Add auth before CORS so CORS remains the outer middleware and browser
 # clients can receive correctly labeled access-denied responses.
 app.add_middleware(APIBoundaryMiddleware)

@@ -11,6 +11,12 @@ def payload_for(step, context, state):
     if tool in ("spatial_select","topology_qa"):
         return "research_vector", {"operation":tool,"geometry":area,"options":args,
                                   "vector_sha256":context["vector_sha256"]}
+    if tool in ("terrain_sensitivity","terrain_autocorrelation"):
+        return "research_terrain",{"operation":tool,"image_id":assets["dem"]["id"],"geometry":area,
+            "source_sha256":assets["dem"]["sha256"],"full_resolution":True,"options":args}
+    if tool=="network_topology":
+        return "research_vector",{"operation":tool,"geometry":area,"layer_id":context["network_layer"]["id"],
+                                  "vector_sha256":context["vector_sha256"]}
     if tool == "terrain_summary":
         return "research_terrain", {"image_id":assets["dem"]["id"],"geometry":area,
                                    "gradient_method":args["gradient_method"],
@@ -29,13 +35,16 @@ def payload_for(step, context, state):
         return tool, {**p,"image_id":assets["image"]["id"],"aoi":area,
                       "model_id":primary["id"],"secondary_model_id":secondary["id"] if secondary else None,
                       "full_resolution":True,"max_pixels":context["max_pixels"],"memory_mb":context["memory_mb"]}
-    if tool in ("building_statistics","spatial_statistics","building_terrain","building_reference_validation"):
+    if tool in ("building_statistics","spatial_statistics","building_terrain","building_reference_validation","building_sensitivity"):
         source = state[args["source_step"]]
         p = {"operation":tool,"source_job_id":source["job_id"],
              "source_output_sha256":source["output_sha256"],"geometry":area,"area_m2":context["area_m2"]}
         if tool=="building_terrain":
             return "research_terrain",{**p,"image_id":assets["dem"]["id"],"source_sha256":assets["dem"]["sha256"],
                                        "full_resolution":True,"buffer_m":args["buffer_m"],"limit":args["limit"]}
+        if tool=="building_sensitivity":
+            other=state[args["comparison_step"]]
+            p.update(comparison_job_id=other["job_id"],comparison_output_sha256=other["output_sha256"])
         if tool=="building_reference_validation":
             p.update(reference_layer_id=context["reference_layer"]["id"],vector_sha256=context["vector_sha256"],
                      iou_threshold=args["iou_threshold"])
@@ -57,6 +66,9 @@ def execute_internal(kind, project_id, payload, check):
         elif payload["operation"] == "topology_qa":
             from analysis.topology_qa import review_topology
             result = review_topology(project_id,study_area=payload["geometry"],**payload["options"])
+        elif payload["operation"]=="network_topology":
+            from .research_science import network_topology
+            result=network_topology(project_id,payload,check)
         else:
             raise ValueError("Invalid research vector operation.")
         if vector_fingerprint(project_id) != expected:
@@ -74,6 +86,9 @@ def execute_internal(kind, project_id, payload, check):
             try:
                 if payload.get("operation")=="building_terrain":
                     result=building_zones(project_id,payload,image_file(payload["image_id"]),check)
+                elif payload.get("operation") in ("terrain_sensitivity","terrain_autocorrelation"):
+                    from .research_science import terrain_analysis
+                    result=terrain_analysis(image_file(payload["image_id"]),payload,check)
                 else:
                     result = analyze_area(image_file(payload["image_id"]),payload["geometry"],
                                           "meter",payload["gradient_method"])
@@ -126,6 +141,9 @@ def execute_internal(kind, project_id, payload, check):
                                 "Coverage and density use the entire AOI and may be incomplete, especially with partial imagery or truncated candidates."}
         elif payload["operation"]=="building_reference_validation" and job["kind"]=="building_extraction":
             result=reference_comparison(project_id,payload,source,check)
+        elif payload["operation"]=="building_sensitivity" and job["kind"]=="building_extraction":
+            from .research_science import building_sensitivity
+            result=building_sensitivity(project_id,payload,source,check)
         else:
             raise ValueError("Statistics input does not match its scientific operation.")
         result["source_job_id"] = job["id"]
@@ -148,9 +166,11 @@ def verify_result(step, context, job):
     if (not isinstance(submitted,dict) or receipt!={**submitted,"payload_sha256":canonical_hash(clean)} or
             receipt.get("software")!=context["software"] or receipt.get("step_id")!=step.id):
         raise ValueError("Execution software, parameters or step identity differs from the approved plan.")
-    if tool in ("building_statistics","spatial_statistics","building_terrain","building_reference_validation"):
+    if tool in ("building_statistics","spatial_statistics","building_terrain","building_reference_validation","building_sensitivity"):
         if any(result.get(key)!=clean.get(key) for key in ("source_job_id","source_output_sha256")):
             raise ValueError("Upstream scientific result identity differs from the submitted dependency.")
+    if tool=="building_sensitivity" and any(result.get(k)!=clean.get(k) for k in ("comparison_job_id","comparison_output_sha256")):
+        raise ValueError("Sensitivity comparison result identity differs from the submitted dependency.")
     warnings = []
     def number(name, minimum=None, maximum=None):
         v = result.get(name)
@@ -159,9 +179,9 @@ def verify_result(step, context, job):
         if (minimum is not None and v<minimum) or (maximum is not None and v>maximum):
             raise ValueError("Scientific metric outside its valid range: "+name)
         return v
-    if tool in ("terrain_summary","building_terrain","spectral_index","spectral_change","building_extraction"):
+    if tool in ("terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation","spectral_index","spectral_change","building_extraction"):
         provenance = result.get("provenance",{})
-        expected_roles = ["dem"] if tool in ("terrain_summary","building_terrain") else ["image","after_image"] if tool=="spectral_change" else ["image"]
+        expected_roles = ["dem"] if tool in ("terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation") else ["image","after_image"] if tool=="spectral_change" else ["image"]
         expected = {context["assets"][role]["id"]:context["assets"][role]["sha256"] for role in expected_roles}
         if provenance.get("source_sha256") != expected:
             raise ValueError("Scientific result source bytes do not match approved inputs.")
@@ -192,6 +212,21 @@ def verify_result(step, context, job):
                  "valid_pixels":number("valid_pixels",1)}
         if metrics["mean_slope_deg"]>metrics["maximum_slope_deg"]:
             raise ValueError("Mean slope exceeds maximum slope.")
+    elif tool=="terrain_sensitivity":
+        metrics={k:number(k,0,90) for k in ("horn_mean_slope_deg","zt_mean_slope_deg","absolute_mean_slope_difference_deg")}
+        metrics["valid_pixels"]=number("valid_pixels",1)
+        if abs(abs(metrics["horn_mean_slope_deg"]-metrics["zt_mean_slope_deg"])-metrics["absolute_mean_slope_difference_deg"])>1e-9:
+            raise ValueError("Slope sensitivity arithmetic mismatch.")
+    elif tool=="terrain_autocorrelation":
+        metrics={"moran_i":number("moran_i"),"p_two_sided":number("p_two_sided",0,1),
+                 "valid_pixels":number("valid_pixels",3),"undirected_edges":number("undirected_edges",1)}
+    elif tool=="network_topology":
+        metrics={k:number(k,0) for k in ("nodes","edges","directed_arcs","weak_components","isolated_nodes","total_edge_length_m")}
+        if result.get("vector_sha256")!=context["vector_sha256"] or metrics["weak_components"]>metrics["nodes"] or metrics["directed_arcs"]>2*metrics["edges"]:
+            raise ValueError("Network evidence inconsistent.")
+    elif tool=="building_sensitivity":
+        metrics={k:number(k,0) for k in ("first_candidates","second_candidates","candidate_count_difference","union_area_difference_m2")}
+        if result.get("union_iou") is not None:metrics["union_iou"]=number("union_iou",0,1)
     elif tool=="building_terrain":
         metrics={"sampled_candidates":number("sampled_candidates",0),
                  "valid_zones":number("valid_zones",0),"unavailable_zones":number("unavailable_zones",0)}

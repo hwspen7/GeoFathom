@@ -18,13 +18,14 @@ class PlanRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)
     context: ResearchContext
     model_id: str | None = Field(default=None,max_length=63)
-    preset: Literal["site_assessment","building_inventory","change_detection","vector_review"] | None = None
+    preset: Literal["site_assessment","building_inventory","change_detection","vector_review","terrain_research","network_review"] | None = None
 
 class ApproveRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)
     plan: Plan
     context: ResearchContext
     plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    autonomous: bool = False
 
 def _operator(request,token):
     # Existing global imagery/model catalog is operator-only, not project tenant data.
@@ -45,7 +46,7 @@ def tools(project_id:str,request:Request,token:str|None=Header(default=None,alia
     from storage.database import get_project
     try:
         get_project(project_id)
-        return {"tools":catalog(),"max_steps":12,"max_parallel_jobs":executor.MAX_PARALLEL,
+        return {"tools":catalog(),"max_steps":24,"max_parallel_jobs":executor.MAX_PARALLEL,
                 "planning_requires_approval":True}
     except (StorageError,ValueError) as error:
         raise _fail(error) from error
@@ -70,11 +71,12 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
             available={"aoi":True,"image":bool(body.context.image_id),"dem":bool(body.context.dem_id and body.context.dem_meters_confirmed),
                        "after_image":bool(body.context.after_image_id),"building_models":len(body.context.model_ids),
                        "reference_layer":bool(body.context.reference_layer_id and body.context.reference_complete_confirmed),
+                       "network_layer":bool(body.context.network_layer_id and body.context.network_topology_confirmed),
                        "spectral_full_image_confirmed":bool(body.context.spectral_bands and body.context.full_image_spectral_confirmed)}
             system=("You are a geospatial research planner. Return ONLY JSON with title and steps, "
                     "using the supplied plan schema and registered tools. Do not invent IDs, geometry, "
                     "data availability, band semantics, model accuracy, results, or tools. "
-                    "Declare explicit dependencies for downstream statistics. Keep tasks within "
+                    "Declare explicit dependencies for downstream statistics. Use optional when gates only with registered upstream metrics, not guessed outcomes. Keep tasks within "
                     "available inputs. The plan is only a proposal requiring user approval. "
                     "If the requested research cannot be supported, return an empty steps array, "
                     "which the server will reject rather than execute unrelated research.")
@@ -106,7 +108,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
 def start(project_id:str,body:ApproveRequest,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
     _operator(request,token)
     try:
-        return executor.create(project_id,body.plan,body.context,body.plan_sha256,body.question)
+        return executor.create(project_id,body.plan,body.context,body.plan_sha256,body.question,body.autonomous)
     except (StorageError,ValueError,TypeError,OSError) as error:
         raise _fail(error) from error
 
@@ -136,13 +138,16 @@ def action(project_id:str,run_id:str,action:Literal["advance","cancel","retry"],
         raise _fail(error) from error
 
 @router.get("/runs/{run_id}/report")
-def report(project_id:str,run_id:str,request:Request,format:Literal["json","markdown","csv"]="json",
+def report(project_id:str,run_id:str,request:Request,format:Literal["json","markdown","csv","zip"]="json",
            token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
     _operator(request,token)
     try:
         document=executor.report(project_id,run_id)
         if format=="json":return document
-        from .research_reporting import markdown_report, csv_report
+        from .research_reporting import markdown_report, csv_report, evidence_bundle
+        if format=="zip":
+            evidence=executor.bundle_evidence(project_id,document)
+            return Response(evidence_bundle(document,evidence),media_type="application/zip",headers={"Content-Disposition":f'attachment; filename="research-{run_id}.zip"',"Cache-Control":"no-store"})
         content=markdown_report(document) if format=="markdown" else csv_report(document)
         suffix="md" if format=="markdown" else "csv"
         media="text/markdown" if format=="markdown" else "text/csv"

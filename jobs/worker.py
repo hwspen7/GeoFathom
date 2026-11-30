@@ -6,6 +6,7 @@ SQLite claim/lease/slot transactions coordinate all processes that share
 the SAME local database file and filesystem; no networked SQLite over NFS.
 """
 import argparse
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 import os
 import logging
@@ -29,6 +30,10 @@ def run_worker(poll=1.,stop=None,max_workers=2):
     with ThreadPoolExecutor(max_workers=max_workers,
                             thread_name_prefix="geofathom-external") as pool:
         while not stop.is_set():
+            from intelligence.research_executor import advance_autonomous
+            try:advance_autonomous()
+            except (ValueError,RuntimeError,OSError,sqlite3.Error):
+                logging.getLogger(__name__).exception("Research orchestration tick failed")
             for uid,future in list(running.items()):
                 if future.done():
                     try:

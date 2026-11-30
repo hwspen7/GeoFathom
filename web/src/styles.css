@@ -2806,3 +2806,37 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 @media(max-width:1280px){
   .desktop-gis .gis-header .gis-workspace-menu{margin-right:0}
 }
+
+
+/* Research workbench: inputs stay in the left operations dock; evidence is
+   rendered in the existing equal-width right results dock. Never use the
+   globally hidden project-hint class for result content. */
+.desktop-gis .research-agent .research-description{font-size:11px;line-height:1.4;color:#526270;margin:0}
+.desktop-gis .research-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.desktop-gis .research-tabs button{min-height:32px;border:1px solid #d2e0e9;border-radius:4px;background:#f7fafc;color:#31546a;font-size:11px}
+.desktop-gis .research-tabs button[aria-pressed=true]{background:#dcecf5;border-color:#91b7cd;font-weight:650;color:#174f72}
+.desktop-gis .research-input-page:not([hidden]){display:flex;flex-direction:column;gap:7px;min-width:0}
+.desktop-gis .research-input-page[hidden]{display:none!important}
+.desktop-gis .research-agent .research-input-page ol{margin:4px 0;padding-inline-start:20px}
+.desktop-gis .research-agent .research-input-page li{padding:5px 0;border-bottom:1px solid #dce6ed}
+.desktop-gis .research-agent pre{font-size:10px;overflow-wrap:anywhere;max-width:100%}
+.desktop-gis .research-results{color:#294b60;gap:8px;min-width:0}
+.desktop-gis .research-results h3{font-size:13px;margin:0;overflow-wrap:anywhere}
+.desktop-gis .research-status{font-size:12px;margin:0;font-weight:650}
+.desktop-gis .research-results progress{width:100%;height:7px;accent-color:#28799f}
+.desktop-gis .research-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.desktop-gis .research-metrics>div{display:flex;flex-direction:column;gap:3px;padding:7px 5px;border:1px solid #dce6ed;border-radius:4px;background:#f7fafc}
+.desktop-gis .research-metrics small{font-size:10px;line-height:1.25}
+.desktop-gis .research-metrics strong{font-size:16px;font-variant-numeric:tabular-nums}
+.desktop-gis .research-step-list,.desktop-gis .research-export{display:flex;flex-direction:column;gap:6px;min-width:0}
+.desktop-gis .research-step{display:flex;flex-direction:column;gap:5px;padding:7px;border:1px solid #dce6ed;border-left:3px solid #91a7b7;border-radius:4px;min-width:0;overflow-wrap:anywhere;background:#fff}
+.desktop-gis .research-step[data-step-status=completed]{border-left-color:#36846c}
+.desktop-gis .research-step[data-step-status=failed],.desktop-gis .research-step[data-step-status=blocked]{border-left-color:#ad574d}
+.desktop-gis .research-step[data-step-status=running],.desktop-gis .research-step[data-step-status=queued]{border-left-color:#397fa8}
+.desktop-gis .research-step strong{font-size:12px}
+.desktop-gis .research-step small,.desktop-gis .research-step p,.desktop-gis .research-export p{font-size:11px;line-height:1.4;margin:0;color:#526270}
+.desktop-gis .research-results dl{margin:0;display:flex;flex-direction:column;gap:4px}
+.desktop-gis .research-results dl>div{display:flex;justify-content:space-between;gap:6px;font-size:11px;border-bottom:1px solid #e0e9ee;padding:4px 0}
+.desktop-gis .research-results dd{margin:0;text-align:right;font-weight:650;font-variant-numeric:tabular-nums}
+.desktop-gis .research-results button{min-height:30px;white-space:normal;font-size:11px;border:1px solid #c3d8e5;border-radius:4px;background:#f1f7fa;color:#245b7d}
+.desktop-gis .research-results button:disabled{opacity:.5}

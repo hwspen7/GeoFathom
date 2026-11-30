@@ -240,13 +240,15 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         {"id":"qa","tool":"topology_qa"},
         {"id":"index","tool":"spectral_index"},
         {"id":"change","tool":"spectral_change","depends_on":["index"]},
+        {"id":"variant","tool":"building_extraction","params":{"strategy":"single","instance_mode":"connected","minimum_area_m2":0.,"probability_threshold":.6}},
+        {"id":"robustness","tool":"building_sensitivity","depends_on":["buildings","variant"],"params":{"source_step":"buildings","comparison_step":"variant"}},
     ]}
     class Planner:
         settings=SimpleNamespace(llm_provider="test-transport",llm_model="structured-fixture")
         async def complete_json(self,system,prompt):
             data=json.loads(prompt)
             assert "geometry" not in data["available"] and context["image_id"] not in prompt
-            assert "registered tools" in system and len(data["tools"])==11
+            assert "registered tools" in system and len(data["tools"])==15
             return proposed
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
     draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context})
@@ -272,7 +274,9 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
     report=get(client,root(pid)+"/runs/"+run["id"]+"/report")
     signature=report.pop("report_sha256")
     assert canonical_hash(report)==signature and report["complete"]
-    assert len(report["sections"])==11 and all(s["output_sha256"] for s in report["sections"])
+    assert steps["robustness"]["metrics"]["union_iou"]==pytest.approx(1.,abs=.001)
+    assert steps["robustness"]["metrics"]["candidate_count_difference"]==0
+    assert len(report["sections"])==13 and all(s["output_sha256"] for s in report["sections"])
     csv=client.get(root(pid)+"/runs/"+run["id"]+"/report?format=csv",headers=TOKEN)
     md=client.get(root(pid)+"/runs/"+run["id"]+"/report?format=markdown",headers=TOKEN)
     assert csv.status_code==md.status_code==200
@@ -342,3 +346,80 @@ def test_bounded_planner_schema_repair_without_execution(client,monkeypatch):
     assert r["status"]=="requires_approval"
     assert get(client,root(pid)+"/runs")["runs"]==[]
     assert client.get("/projects/"+pid+"/jobs").json()["jobs"]==[]
+
+
+def test_autonomous_conditional_execution_without_client_advance(client):
+    pid=project(client)
+    context={"area":region()}
+    question="Review the AOI and branch only on measured evidence."
+    from intelligence.research_plan import freeze_context,seal
+    parsed=Plan.model_validate({"title":"Autonomous conditional study","steps":[
+        {"id":"area","tool":"measure"},
+        {"id":"large","tool":"measure","depends_on":["area"],"when":{"source_step":"area","metric":"area_m2","operator":"gt","threshold":100.}},
+        {"id":"tiny","tool":"measure","depends_on":["area"],"when":{"source_step":"area","metric":"area_m2","operator":"lt","threshold":1.}},
+        {"id":"downstream","tool":"measure","depends_on":["tiny"]}]})
+    frozen=freeze_context(pid,ResearchContext.model_validate(context),parsed);frozen["question"]=question
+    run=post(client,root(pid)+"/runs",{"question":question,"context":context,"plan":parsed.model_dump(mode="json"),
+        "plan_sha256":seal(pid,parsed,frozen),"autonomous":True},201)
+    end=time.monotonic()+45
+    while time.monotonic()<end:
+        current=get(client,root(pid)+"/runs/"+run["id"])
+        if current["status"] in engine.TERMINAL:break
+        time.sleep(.1)
+    assert current["status"]=="completed",current
+    assert current["steps"]["large"]["condition"]["decision"] is True
+    assert current["steps"]["tiny"]["condition"]["decision"] is False
+    assert current["steps"]["tiny"]["status"]=="not_applicable"
+    assert current["steps"]["downstream"]["status"]=="not_applicable"
+    from jobs.queue import list_jobs
+    assert len(list_jobs(pid))==2
+    report=get(client,root(pid)+"/runs/"+run["id"]+"/report")
+    assert report["complete"] is True
+    assert report["sections"][2]["condition"]["observed"]>100
+    from io import BytesIO
+    from zipfile import ZipFile
+    import hashlib
+    response=client.get(root(pid)+"/runs/"+run["id"]+"/report?format=zip",headers=TOKEN)
+    assert response.status_code==200,response.text
+    with ZipFile(BytesIO(response.content)) as archive:
+        manifest=json.loads(archive.read("manifest.json"))
+        assert set(manifest)=={"report.json","report.md","metrics.csv","evidence/area.json","evidence/large.json"}
+        for name,digest in manifest.items():assert hashlib.sha256(archive.read(name)).hexdigest()==digest
+        assert json.loads(archive.read("report.json"))["report_sha256"]==report["report_sha256"]
+
+@pytest.mark.parametrize("source,metric", [("missing","area_m2"),("area","invented_metric")])
+def test_gate_rejects_invalid_source_and_metric(source,metric):
+    with pytest.raises(ValueError):
+        Plan.model_validate({"title":"Invalid conditional","steps":[
+            {"id":"area","tool":"measure"},{"id":"next","tool":"measure","depends_on":["area"],
+             "when":{"source_step":source,"metric":metric,"operator":"gt","threshold":1.}}]})
+
+def test_terrain_sensitivity_and_moran_real_dem(client,tmp_path):
+    pid=project(client)
+    yy,xx=np.indices((64,64))
+    dem=raster(tmp_path,"sensitivity-dem",(100+.25*xx+.1*yy).astype(np.float32)[None])
+    _,run=approve(client,pid,{"area":region(),"dem_id":dem,"dem_meters_confirmed":True},"terrain_research")
+    current=drive(client,pid,run["id"])
+    assert current["status"]=="completed",current["steps"]
+    steps=current["steps"]
+    assert steps["sensitivity"]["metrics"]["absolute_mean_slope_difference_deg"]<.01
+    assert steps["moran"]["metrics"]["moran_i"]>.8
+    assert steps["moran"]["metrics"]["p_two_sided"]<=.05
+    assert steps["moran"]["condition"]["decision"] is True
+
+def test_network_topology_actual_project_edges(client):
+    pid=project(client)
+    from storage.workspace import layers
+    layer=layers(pid)[0]["id"]
+    a=[-81.0002,40.6500];b=[-81.0001,40.6501];c=[-81.,40.6502]
+    from shapely.geometry import mapping,box
+    from storage.workspace import add_in_layer
+    add_in_layer(pid,[
+        {"name":"Edge one","geometry":{"type":"LineString","coordinates":[a,b]},"properties":{"direction":"forward"}},
+        {"name":"Edge two","geometry":{"type":"LineString","coordinates":[b,c]},"properties":{"direction":"both"}}],layer)
+    context={"area":mapping(box(-81.001,40.649,-80.999,40.651)),"network_layer_id":layer,"network_topology_confirmed":True}
+    _,run=approve(client,pid,context,"network_review")
+    current=drive(client,pid,run["id"])
+    assert current["status"]=="completed",current["steps"]
+    m=current["steps"]["network"]["metrics"]
+    assert (m["nodes"],m["edges"],m["directed_arcs"],m["weak_components"])==(3,2,3,1)

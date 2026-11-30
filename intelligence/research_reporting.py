@@ -28,6 +28,11 @@ def markdown_report(document):
                              ", ".join(_text(name) for name in section["artifacts"]))
         elif section.get("error"):
             lines.append(_text(section["error"]))
+        elif section.get("reason"):
+            lines.append(_text(section["reason"]))
+        if section.get("condition"):
+            gate=section["condition"]
+            lines.append("Condition: "+_text(gate["metric"])+" = "+str(gate["observed"])+"; decision: "+str(gate["decision"]).lower())
         lines.append("")
     return "\n".join(lines)+"\n"
 
@@ -42,4 +47,27 @@ def csv_report(document):
         for key,value in sorted(section["metrics"].items()):
             writer.writerow((document["run_id"],section["step"],section["tool"],section["status"],
                              key,value,section["evidence"]["job_id"],section["output_sha256"]))
+    return out.getvalue()
+
+
+def evidence_bundle(document, evidence):
+    """Portable, deterministic archive; no mutable filesystem paths or secrets."""
+    import json
+    import zipfile
+    import hashlib
+    out=io.BytesIO()
+    files={"report.json":json.dumps(document,ensure_ascii=False,sort_keys=True,indent=2,allow_nan=False).encode("utf-8"),
+           "report.md":markdown_report(document).encode("utf-8"),
+           "metrics.csv":csv_report(document).encode("utf-8")}
+    for step,result in evidence.items():
+        files["evidence/"+step+".json"]=json.dumps(result,ensure_ascii=False,sort_keys=True,allow_nan=False).encode("utf-8")
+    if sum(map(len,files.values()))>32_000_000:
+        raise ValueError("Research evidence bundle exceeds 32 MB; download individual evidence.")
+    manifest={path:hashlib.sha256(data).hexdigest() for path,data in sorted(files.items())}
+    files["manifest.json"]=json.dumps(manifest,sort_keys=True,indent=2).encode("utf-8")
+    with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED) as archive:
+        for path,data in sorted(files.items()):
+            info=zipfile.ZipInfo(path,date_time=(1980,1,1,0,0,0))
+            info.compress_type=zipfile.ZIP_DEFLATED
+            archive.writestr(info,data)
     return out.getvalue()

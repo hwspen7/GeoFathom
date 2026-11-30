@@ -48,8 +48,10 @@ def run(root,side=4096,tiles=(128,512),maximum_rss_mb=1024):
                 red,nir,valid=fixture(w);expected=np.where(valid,(nir-red)/(nir+red),np.nan);actual=ds.read(1,window=w)
                 mismatch+=int(np.count_nonzero(np.isfinite(actual)!=valid));paired+=int(valid.sum())
                 maximum=max(maximum,float(np.max(np.abs(actual[valid]-expected[valid]))))
+        rss.append(psutil.Process().memory_info().rss)
         peak=max(rss)/1024**2
-        require(mismatch==0 and maximum<=1e-14 and peak<=maximum_rss_mb,'Scene-scale arithmetic, mask or RSS bound failed.')
+        require(mismatch==0 and maximum<=1e-14 and peak<=maximum_rss_mb,
+                f'Scene-scale arithmetic/mask/RSS bound failed: mask_disagreement={mismatch}, maximum_absolute_error={maximum:.17g}, peak_rss_mb={peak:.2f}, maximum_rss_mb={maximum_rss_mb}.')
         checks.append({'tile':tile,'elapsed_seconds':elapsed,'pixels_per_second':side*side/elapsed,'peak_rss_mb':peak,
             'maximum_rss_mb':maximum_rss_mb,'paired_cells':paired,'mask_disagreement':mismatch,'maximum_absolute_error':maximum,'output_sha256':digest(output)})
     from jobs.reproducibility import software_record
@@ -58,8 +60,8 @@ def run(root,side=4096,tiles=(128,512),maximum_rss_mb=1024):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--work',type=Path,required=True);p.add_argument('--side',type=int,default=4096);p.add_argument('--maximum-rss-mb',type=float,default=1024);p.add_argument('--output',type=Path,required=True);args=p.parse_args()
-    try:result=run(args.work,args.side,maximum_rss_mb=args.maximum_rss_mb)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--work',type=Path,required=True);p.add_argument('--side',type=int,default=4096);p.add_argument('--tiles',nargs='+',type=int,default=[128,512]);p.add_argument('--maximum-rss-mb',type=float,default=1024);p.add_argument('--output',type=Path,required=True);args=p.parse_args()
+    try:result=run(args.work,args.side,tiles=tuple(args.tiles),maximum_rss_mb=args.maximum_rss_mb)
     except Exception as e:result={'passed':False,'error_type':type(e).__name__,'error':str(e)}
     args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_text(json.dumps(result,indent=2,allow_nan=False));print(json.dumps(result,indent=2));return 0 if result['passed'] else 1
 if __name__=='__main__':raise SystemExit(main())

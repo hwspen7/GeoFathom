@@ -13,7 +13,7 @@ DAG and frozen input manifest before approving execution.
 | Capability | Implementation |
 |---|---|
 | Semantic understanding | Structured JSON from the existing local or OpenAI-compatible provider; one bounded schema repair before approval, no silent fallback for invalid model plans. Explicit presets are not represented as LLM reasoning. |
-| Tool registry | Eleven strict tool parameter schemas; no arbitrary paths, commands, geometry invented by a model, or unregistered tools. |
+| Tool registry | Fifteen strict tool parameter schemas; no arbitrary paths, commands, geometry invented by a model, or unregistered tools. |
 | Planning | Typed bounded DAG, dependency/type validation, duplicate/cycle rejection, operator approval bound to plan, question, AOI and source identities. |
 | Execution | Persistent run and step states in SQLite; idempotent child identities, transactional submission guard and expiring orchestrator lease; two ready child jobs per run, existing GIS resource slots and subprocess isolation for raster work. |
 | Routing | Operator-approved installed ONNX models, task/band compatibility, explicit single/ensemble or conservative automatic choice under the chosen memory budget. Routing is not an accuracy ranking. |
@@ -43,9 +43,7 @@ Prefix: /projects/{project_id}/research.
   Partial or failed runs are clearly labelled incomplete. Download report JSON
   through the browser and existing GIS job artifact endpoints; optional format=markdown or format=csv exports verified metrics.
 
-The agent does not keep scheduling DAG steps while no client is advancing the
-run; already-queued jobs can finish independently. Reopen a previous run and
-resume it. This design does not consume a GIS worker waiting on other workers.
+Runs explicitly approved with autonomous=true are advanced by the service scheduler, including after browser disconnect; manually approved runs retain explicit advance semantics. Reopen a previous run to monitor its persisted state. This design does not consume a GIS worker waiting on other workers.
 A crash between queue submission and run checkpoint is reconciled by the stable
 child identity on the next advance. Existing jobs' retention policy applies;
 missing or altered evidence causes report verification to fail, not silently
@@ -86,8 +84,10 @@ held-out real-world building accuracy certification.
 ## Remaining boundaries
 
 This release does not yet register every existing LiDAR, hydrology, network,
-geostatistics or remote catalog tool. It does not implement autonomous
-replanning, persistent server-side orchestration when no client advances it,
-LLM-produced interpretive prose, or standalone peer-review-grade PDF reports.
+geostatistics or remote catalog tool. Conditional research branches use approved, verified upstream metrics. Fully open-ended LLM replanning, benchmark-calibrated model selection, LLM interpretive prose, and standalone publication-grade PDF reports are not yet implemented.
 Existing specialized engines can be integrated through the typed registry
 without relaxing the approval and evidence contracts.
+
+## Second-stage research architecture
+
+The typed plan supports up to 24 nodes with metric-gated branches. A false gate produces a recorded `not_applicable` status, not a failed or hidden test. The scheduler advances explicitly autonomous runs independently of clients; queue leases and deterministic child IDs preserve concurrency safety. New tools: terrain method sensitivity, native-cell Moran I permutation inference, pre-noded network topology, and building variant sensitivity. The desktop panel separates Plan / Sources / History from Overview / Evidence / Export in the fixed right dock.

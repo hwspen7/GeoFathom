@@ -67,8 +67,16 @@ def test_oscd_grid_recovery_requires_exact_original_anchor_and_label_legend(tmp_
 
 
 def test_scene_scale_benchmark_verifies_all_pixels_and_masks(tmp_path):
-    from scripts.remote_scene_scale import run
-    result=run(tmp_path/'scale',128,tiles=(64,128),maximum_rss_mb=2048)
+    # Measure the actual benchmark process, not unrelated retained allocations
+    # from earlier Torch/ONNX tests in the long-lived pytest process. The
+    # absolute RSS limit and every numerical/mask oracle remain unchanged.
+    import subprocess,sys
+    output=tmp_path/'scale-result.json'
+    completed=subprocess.run([sys.executable,'-m','scripts.remote_scene_scale','--work',str(tmp_path/'scale'),
+        '--side','128','--tiles','64','128','--maximum-rss-mb','2048','--output',str(output)],
+        capture_output=True,text=True,timeout=90)
+    assert completed.returncode==0,completed.stdout+completed.stderr
+    result=json.loads(output.read_text(encoding='utf-8'))
     assert result['passed'] and result['cells']==128**2
     assert all(c['mask_disagreement']==0 and c['maximum_absolute_error']==0 for c in result['checks'])
     assert result['checks'][0]['paired_cells']==result['checks'][1]['paired_cells']<128**2

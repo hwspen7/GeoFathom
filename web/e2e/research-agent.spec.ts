@@ -31,10 +31,15 @@ test('Research Agent approves a real DAG and downloads verified project evidence
  await expect(plan.getByText('area · measure',{exact:true})).toBeVisible();
  await expect(plan.getByText('statistics · spatial_statistics',{exact:true})).toBeVisible();
  await plan.getByRole('button',{name:'Approve and execute research'}).click();
- const execution=panel.getByRole('region',{name:'Research execution'});
+ const execution=page.getByRole('complementary',{name:'Results monitor'}).getByRole('region',{name:'Research execution'});
+ await expect(execution).toBeVisible();
+ expect(await page.getByRole('complementary',{name:'Operations'}).getByRole('region',{name:'Research execution'}).count()).toBe(0);
  await expect(execution.getByRole('status')).toHaveText('Research status: completed',{timeout:45000});
  await expect(execution.getByText('statistics · completed',{exact:true})).toBeVisible();
  await execution.getByRole('button',{name:'Preview features on map'}).click();
+ await execution.getByRole('button',{name:'Review statistics',exact:true}).click();
+ await expect(execution.getByText('matching features',{exact:true})).toBeVisible();
+ await execution.getByRole('button',{name:'Export',exact:true}).click();
  const downloadEvent=page.waitForEvent('download');
  await execution.getByRole('button',{name:'Download research report'}).click();
  const download=await downloadEvent;

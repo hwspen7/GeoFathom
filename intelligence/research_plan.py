@@ -31,6 +31,8 @@ class ResearchContext(Strict):
     model_ids: list[str] = Field(default_factory=list, max_length=4)
     reference_layer_id: str | None = Field(default=None,max_length=100)
     reference_complete_confirmed: bool = False
+    network_layer_id: str | None = Field(default=None,max_length=100)
+    network_topology_confirmed: bool = False
     max_pixels: int = Field(default=16_777_216, ge=1, le=100_000_000)
     memory_mb: int = Field(default=64, ge=16, le=512)
     @model_validator(mode="after")
@@ -76,6 +78,14 @@ class BuildingTerrainArgs(StatsArgs):
 class ReferenceArgs(StatsArgs):
     iou_threshold: float = Field(default=.5,ge=.1,le=.95)
 
+class AutocorrelationArgs(Strict):
+    permutations: int = Field(default=99,ge=19,le=999)
+    seed: int = Field(default=42,ge=0,le=2147483647)
+    neighborhood: Literal["rook","queen"] = "rook"
+
+class ComparisonArgs(StatsArgs):
+    comparison_step: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+
 TOOLS = {
     "measure": (Empty, "Measure the trusted AOI in geodesic square meters."),
     "spatial_select": (SpatialArgs, "Select saved project features by exact spatial relation to AOI."),
@@ -88,15 +98,44 @@ TOOLS = {
     "spatial_statistics": (StatsArgs, "Summarize selected project features from a spatial_select dependency."),
     "building_terrain": (BuildingTerrainArgs, "Measure surrounding DEM slope in bounded metric buffers of extracted candidates; requires building dependency and confirmed DEM."),
     "building_reference_validation": (ReferenceArgs, "Compare extracted footprints with an explicitly approved complete reference polygon layer using one-to-one IoU matching."),
+    "terrain_sensitivity": (Empty, "Compare Horn and Zevenbergen-Thorne slopes on the same approved DEM and AOI."),
+    "terrain_autocorrelation": (AutocorrelationArgs, "Global Moran I with seeded permutation inference on native AOI DEM cells; no resampling."),
+    "network_topology": (Empty, "Analyze the approved pre-noded network layer, using whole edges intersecting the AOI."),
+    "building_sensitivity": (ComparisonArgs, "Compare two verified building extractions on the same source and AOI; quantify footprint agreement, not independent accuracy."),
 }
+
+# Only verified, tool-specific numerical metrics can control a branch.
+GATE_METRICS={
+    "measure":{"area_m2","perimeter_m"},
+    "spatial_select":{"matching_features","returned_features"},
+    "topology_qa":{"issue_count","checked_features"},
+    "terrain_summary":{"mean_slope_deg","maximum_slope_deg","valid_pixels"},
+    "building_extraction":{"candidate_count","mean_disagreement","high_disagreement_fraction"},
+    "building_reference_validation":{"f1","precision","recall","matched"},
+    "building_statistics":{"retained_candidates","retained_candidate_coverage_fraction"},
+    "spectral_index":{"classified_pixels","valid_pixels"},
+    "spectral_change":{"gain_pixels","loss_pixels","valid_pixels"},
+    "terrain_sensitivity":{"absolute_mean_slope_difference_deg"},
+    "terrain_autocorrelation":{"moran_i","p_two_sided"},
+    "network_topology":{"weak_components","edges","nodes"},
+    "building_sensitivity":{"union_iou","candidate_count_difference"},
+}
+
+class Condition(Strict):
+    source_step: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    metric: str = Field(min_length=1,max_length=80)
+    operator: Literal["lt","le","gt","ge","eq","ne"]
+    threshold: float = Field(ge=-1e15,le=1e15)
 
 class Step(Strict):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
     tool: Literal["measure", "spatial_select", "topology_qa", "terrain_summary",
                   "spectral_index", "spectral_change", "building_extraction",
-                  "building_statistics", "spatial_statistics", "building_terrain", "building_reference_validation"]
-    depends_on: list[str] = Field(default_factory=list, max_length=12)
+                  "building_statistics", "spatial_statistics", "building_terrain", "building_reference_validation",
+                  "terrain_sensitivity","terrain_autocorrelation","network_topology","building_sensitivity"]
+    depends_on: list[str] = Field(default_factory=list, max_length=24)
     params: dict = Field(default_factory=dict)
+    when: Condition | None = None
     @model_validator(mode="after")
     def validate_params(self):
         self.params = TOOLS[self.tool][0].model_validate(self.params).model_dump(mode="json")
@@ -106,7 +145,7 @@ class Step(Strict):
 
 class Plan(Strict):
     title: str = Field(min_length=1, max_length=180)
-    steps: list[Step] = Field(min_length=1, max_length=12)
+    steps: list[Step] = Field(min_length=1, max_length=24)
     @model_validator(mode="after")
     def graph(self):
         by_id = {s.id:s for s in self.steps}
@@ -115,11 +154,21 @@ class Plan(Strict):
         for step in self.steps:
             if any(d not in by_id or d == step.id for d in step.depends_on):
                 raise ValueError("Unknown or self dependency.")
-            if step.tool in ("building_statistics", "spatial_statistics","building_terrain","building_reference_validation"):
+            if step.when:
+                source=step.when.source_step
+                if source not in step.depends_on or step.when.metric not in GATE_METRICS.get(by_id[source].tool,set()):
+                    raise ValueError("Conditional gate must reference a verified metric of a direct dependency.")
+            if step.tool in ("building_statistics", "spatial_statistics","building_terrain","building_reference_validation","building_sensitivity"):
                 source = step.params["source_step"]
                 kind = "spatial_select" if step.tool == "spatial_statistics" else "building_extraction"
                 if source not in step.depends_on or by_id[source].tool != kind:
                     raise ValueError("Statistics requires the matching upstream result.")
+                if step.tool=="building_sensitivity":
+                    other=step.params["comparison_step"]
+                    if other==source or other not in step.depends_on or by_id[other].tool!="building_extraction":
+                        raise ValueError("Sensitivity requires two distinct building extraction dependencies.")
+                    if by_id[source].params==by_id[other].params:
+                        raise ValueError("Sensitivity requires a changed extraction parameter or route.")
         done = set()
         while len(done) < len(by_id):
             ready = {s.id for s in self.steps if s.id not in done and set(s.depends_on) <= done}
@@ -190,7 +239,7 @@ def freeze_context(project_id, supplied, plan):
     needed = {}
     if used & {"building_extraction","spectral_index","spectral_change"}:
         needed["image"] = supplied.image_id
-    if used & {"terrain_summary","building_terrain"}:
+    if used & {"terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation"}:
         if not supplied.dem_meters_confirmed:
             raise ValueError("Explicitly confirm DEM elevations in meters.")
         needed["dem"] = supplied.dem_id
@@ -219,6 +268,16 @@ def freeze_context(project_id, supplied, plan):
             if role in assets and max(supplied.spectral_bands.first_band,
                                      supplied.spectral_bands.second_band)>assets[role]["bands"]:
                 raise ValueError("Spectral bands exceed the selected image.")
+    network_layer=None
+    if "network_topology" in used:
+        if not supplied.network_layer_id or not supplied.network_topology_confirmed:
+            raise ValueError("Choose a pre-noded line network and confirm its endpoint and direction semantics.")
+        from storage.workspace import layers
+        layers(project_id)
+        with _connect() as conn:
+            row=conn.execute("SELECT id,name FROM geo_layers WHERE project_id=? AND id=?",(project_id,supplied.network_layer_id)).fetchone()
+            if row is None:raise StorageError("Network layer not found in this project.")
+            network_layer=dict(row)
     reference_layer = None
     if "building_reference_validation" in used:
         if not supplied.reference_layer_id or not supplied.reference_complete_confirmed:
@@ -257,8 +316,8 @@ def freeze_context(project_id, supplied, plan):
             "area_m2":measured["area_m2"], "assets":assets,"models":models,
             "spectral_bands":supplied.spectral_bands.model_dump() if supplied.spectral_bands else None,
             "max_pixels":supplied.max_pixels,"memory_mb":supplied.memory_mb,
-            "reference_layer":reference_layer,
-            "vector_sha256":vector_fingerprint(project_id) if used & {"spatial_select","topology_qa","building_reference_validation"} else None}
+            "reference_layer":reference_layer,"network_layer":network_layer,
+            "vector_sha256":vector_fingerprint(project_id) if used & {"spatial_select","topology_qa","building_reference_validation","network_topology"} else None}
 
 def route_models(models, strategy, memory_mb=64):
     """Use approved order and exact band compatibility; automatic policy is
@@ -290,6 +349,13 @@ def preset(name):
         "change_detection": ("Spectral change study", [
             {"id":"before","tool":"spectral_index"},
             {"id":"change","tool":"spectral_change"}]),
+        "terrain_research": ("Terrain method sensitivity and spatial structure", [
+            {"id":"area","tool":"measure"},{"id":"terrain","tool":"terrain_summary"},
+            {"id":"sensitivity","tool":"terrain_sensitivity"},
+            {"id":"moran","tool":"terrain_autocorrelation","depends_on":["terrain"],
+             "when":{"source_step":"terrain","metric":"valid_pixels","operator":"ge","threshold":3.}}]),
+        "network_review": ("Pre-noded network review", [
+            {"id":"area","tool":"measure"},{"id":"network","tool":"network_topology"}]),
         "vector_review": ("Project vector review", [
             {"id":"area","tool":"measure"},
             {"id":"features","tool":"spatial_select"},

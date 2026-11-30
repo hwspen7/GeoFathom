@@ -81,7 +81,7 @@ async function rawRequest(path: string, init?: RequestInit): Promise<Response> {
   // Local geometry and project requests must not strand the editor indefinitely.
   const exchange=/\/(vector|package)(?:\/|$)/.test(path);
   const fast=!exchange&&/^\/(measure|edit\/|health|capabilities|projects(?:\/|$))/.test(path);
-  const timeout=/^\/terrain\/(analyze|advanced)$/.test(path)?1_800_000:fast?12000:120000;
+  const timeout=/^\/terrain\/(analyze|advanced)$/.test(path)?1_800_000:/\/research\/plan$|\/research\/runs$/.test(path)&&init?.method==='POST'?180000:fast?12000:120000;
   try{
     return await fetch(API_URL+path,{...init,headers:sessionHeaders(init?.headers),
       signal:init?.signal?AbortSignal.any([init.signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});
@@ -1435,7 +1435,7 @@ export function queueRemoteExperiment(projectId:string,payload:Record<string,unk
 }
 
 
-export type ResearchPreset='site_assessment'|'building_inventory'|'change_detection'|'vector_review';
+export type ResearchPreset='site_assessment'|'building_inventory'|'change_detection'|'vector_review'|'terrain_research'|'network_review';
 export interface ResearchContext {
   area:GeoJSON.Geometry;
   image_id:string|null;dem_id:string|null;after_image_id:string|null;
@@ -1444,20 +1444,22 @@ export interface ResearchContext {
   full_image_spectral_confirmed:boolean;
   reference_layer_id?:string|null;reference_complete_confirmed?:boolean;
   memory_mb?:number;
+  network_layer_id?:string|null;network_topology_confirmed?:boolean;
 }
 export interface ResearchPlan {
-  title:string;steps:{id:string;tool:string;depends_on:string[];params:Record<string,unknown>}[];
+  title:string;steps:{id:string;tool:string;depends_on:string[];params:Record<string,unknown>;when?:{source_step:string;metric:string;operator:string;threshold:number}|null}[];
 }
 export interface ResearchProposal {
   plan:ResearchPlan;plan_sha256:string;context:Record<string,unknown>;planner:Record<string,unknown>;
 }
 export interface ResearchStep {
   status:string;job_id:string;attempt:number;progress?:number;error?:string;
-  metrics?:Record<string,number>;limitations?:string[];artifacts?:string[];
+  metrics?:Record<string,number>;limitations?:string[];artifacts?:string[];reason?:string;
+  condition?:{metric:string;observed:number;operator:string;threshold:number;decision:boolean};
 }
 export interface ResearchRun {
   id:string;project_id:string;status:string;plan:ResearchPlan;context:Record<string,unknown>;
-  steps:Record<string,ResearchStep>;progress:number;plan_sha256:string;cancel_requested:boolean;
+  steps:Record<string,ResearchStep>;progress:number;plan_sha256:string;cancel_requested:boolean;autonomous?:boolean;
 }
 const researchPath=(projectId:string)=>'/projects/'+encodeURIComponent(projectId)+'/research';
 const researchHeaders=(token:string)=>({'Content-Type':'application/json','X-GeoFathom-Admin-Token':token});
@@ -1467,7 +1469,7 @@ export function proposeResearch(projectId:string,token:string,question:string,co
 }
 export function approveResearch(projectId:string,token:string,question:string,context:ResearchContext,proposal:ResearchProposal):Promise<ResearchRun>{
   return request(researchPath(projectId)+'/runs',{method:'POST',headers:researchHeaders(token),
-    body:JSON.stringify({question,context,plan:proposal.plan,plan_sha256:proposal.plan_sha256})});
+    body:JSON.stringify({question,context,plan:proposal.plan,plan_sha256:proposal.plan_sha256,autonomous:true})});
 }
 export function researchRuns(projectId:string,token:string):Promise<{runs:{id:string;status:string;created_at:string}[]}>{
   return request(researchPath(projectId)+'/runs',{headers:researchHeaders(token)});
@@ -1482,12 +1484,12 @@ export function researchReport(projectId:string,token:string,id:string):Promise<
   return request(researchPath(projectId)+'/runs/'+encodeURIComponent(id)+'/report',{headers:researchHeaders(token)});
 }
 
-export async function downloadResearchReport(projectId:string,token:string,id:string,format:'markdown'|'csv'):Promise<void>{
+export async function downloadResearchReport(projectId:string,token:string,id:string,format:'markdown'|'csv'|'zip'):Promise<void>{
  const response=await rawRequest(researchPath(projectId)+'/runs/'+encodeURIComponent(id)+'/report?format='+format,{headers:researchHeaders(token)});
  if(!response.ok)throw await responseError(response);
  const url=URL.createObjectURL(await response.blob());
  try{
-   const link=document.createElement('a');link.href=url;link.download='research-'+id+(format==='markdown'?'.md':'.csv');
+   const link=document.createElement('a');link.href=url;link.download='research-'+id+(format==='markdown'?'.md':format==='zip'?'.zip':'.csv');
    document.body.appendChild(link);link.click();link.remove();
  }finally{window.setTimeout(()=>URL.revokeObjectURL(url),1000);}
 }

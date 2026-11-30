@@ -1,5 +1,5 @@
 """Durable, project-scoped DAG orchestration over the existing GIS job queue.
-Advance is explicit and idempotent. Workers execute real scientific jobs;
+Advance is idempotent and may be driven by the service or an explicit client. Workers execute real scientific jobs;
 the orchestrator never occupies a worker waiting for another worker.
 """
 import json
@@ -26,11 +26,13 @@ def _schema(c):
         owner TEXT, expires REAL NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
     c.execute("CREATE INDEX IF NOT EXISTS research_runs_project ON research_runs(project_id,created_at)")
+    c.execute("""CREATE TABLE IF NOT EXISTS research_autonomous(
+        run_id TEXT PRIMARY KEY REFERENCES research_runs(id) ON DELETE CASCADE)""")
 
 def _row(c, project, run):
     _required_project(c,project)
     _schema(c)
-    row = c.execute("SELECT * FROM research_runs WHERE project_id=? AND id=?",(project,run)).fetchone()
+    row = c.execute("SELECT r.*,EXISTS(SELECT 1 FROM research_autonomous a WHERE a.run_id=r.id) AS autonomous FROM research_runs r WHERE project_id=? AND id=?",(project,run)).fetchone()
     if row is None:
         raise StorageError("Research run not found.")
     return row
@@ -38,15 +40,15 @@ def _row(c, project, run):
 def _decode(row):
     result = {k:row[k] for k in ("id","project_id","plan_sha256","status","created_at","updated_at")}
     result.update(plan=json.loads(row["plan"]),context=json.loads(row["context"]),
-                  steps=json.loads(row["state"]),cancel_requested=bool(row["cancel_requested"]))
-    result["progress"] = sum(s["status"] in ("completed","failed","blocked","cancelled")
+                  steps=json.loads(row["state"]),cancel_requested=bool(row["cancel_requested"]),autonomous=bool(row["autonomous"]))
+    result["progress"] = sum(s["status"] in ("completed","failed","blocked","cancelled","not_applicable")
                              for s in result["steps"].values())/len(result["steps"])
     return result
 
 def _job_id(run, step, attempt):
     return str(uuid5(UUID(run), step+":"+str(attempt)))
 
-def create(project, plan, supplied, approved_hash, question):
+def create(project, plan, supplied, approved_hash, question, autonomous=False):
     context = freeze_context(project,supplied,plan)
     context["question"]=question
     digest = seal(project,plan,context)
@@ -67,6 +69,8 @@ def create(project, plan, supplied, approved_hash, question):
                   VALUES(?,?,?,?,?,?,'ready',?,?)""",
                   (uid,project,plan.model_dump_json(),json.dumps(context,allow_nan=False),
                    digest,json.dumps(state),now,now))
+        if autonomous:
+            c.execute("INSERT INTO research_autonomous(run_id) VALUES(?)",(uid,))
     return get(project,uid)
 
 def get(project,run):
@@ -148,6 +152,22 @@ def _finish(step,context,node,job):
         node["status"]=job["status"]
         node["progress"]=job.get("progress",0)
 
+def condition_receipt(project,step,state):
+    """Evaluate only a verified and still intact direct dependency."""
+    import operator
+    from math import isfinite
+    gate=step.when
+    upstream=state[gate.source_step]
+    job=_read_child(project,upstream["job_id"])
+    if not job or job["status"]!="completed" or canonical_hash(job["result"])!=upstream["output_sha256"]:
+        raise ValueError("Conditional evidence missing or changed.")
+    value=upstream["metrics"].get(gate.metric)
+    if isinstance(value,bool) or not isinstance(value,(int,float)) or not isfinite(value):
+        raise ValueError("Conditional metric is unavailable; cannot infer a branch.")
+    decision={"lt":operator.lt,"le":operator.le,"gt":operator.gt,"ge":operator.ge,"eq":operator.eq,"ne":operator.ne}[gate.operator](value,gate.threshold)
+    return {**gate.model_dump(),"observed":value,"decision":decision,"source_output_sha256":upstream["output_sha256"]}
+
+
 def advance(project,run):
     from jobs.queue import queue_job, cancel_job, _ensure
     from jobs.leases import recover_expired
@@ -192,6 +212,9 @@ def advance(project,run):
                     if node["status"]=="pending" and any(state[d]["status"] in ("failed","blocked","cancelled") for d in step.depends_on):
                         node.update(status="blocked",error="A prerequisite did not pass verification.")
                         changed=True
+                    elif node["status"]=="pending" and any(state[d]["status"]=="not_applicable" for d in step.depends_on):
+                        node.update(status="not_applicable",reason="An approved prerequisite branch was not applicable.")
+                        changed=True
             capacity=MAX_PARALLEL-sum(n["status"] in ACTIVE for n in state.values())
             for step in plan.steps:
                 node=state[step.id]
@@ -202,6 +225,12 @@ def advance(project,run):
                 if _renew(project,run,owner):
                     break
                 try:
+                    if step.when:
+                        decision=condition_receipt(project,step,state)
+                        node["condition"]=decision
+                        if not decision["decision"]:
+                            node.update(status="not_applicable",reason="Approved condition evaluated false.")
+                            continue
                     kind,payload=payload_for(step,context,state)
                     job=queue_job(project,kind,payload,job_id=node["job_id"],
                                   guard=lambda c:_guard(c,project,run,owner),
@@ -216,7 +245,7 @@ def advance(project,run):
                         break
                     node.update(status="failed",error=str(error)[:300])
         status="running"
-        if all(n["status"]=="completed" for n in state.values()):
+        if all(n["status"] in ("completed","not_applicable") for n in state.values()):
             status="completed"
         elif all(n["status"] not in ("pending","queued","running") for n in state.values()):
             status="cancelled" if cancelling else "failed"
@@ -261,6 +290,8 @@ def report(project,run):
     for step in record["plan"]["steps"]:
         node=record["steps"][step["id"]]
         section={"step":step["id"],"tool":step["tool"],"status":node["status"]}
+        if node.get("condition"):section["condition"]=node["condition"]
+        if node.get("reason"):section["reason"]=node["reason"]
         if node["status"]=="completed":
             job=_read_child(project,node["job_id"])
             if not job or job["status"]!="completed" or canonical_hash(job["result"])!=node["output_sha256"]:
@@ -282,3 +313,39 @@ def report(project,run):
               "complete":record["status"]=="completed"}
     document["report_sha256"]=canonical_hash(document)
     return document
+
+
+def advance_autonomous(limit=8):
+    """Fair, bounded scheduler tick; existing run leases arbitrate multiple services."""
+    import logging
+    with _connect() as c:
+        # Do not acquire a write lock on every idle scheduler tick.
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_autonomous'").fetchone():
+            return 0
+        rows=c.execute("""SELECT r.project_id,r.id FROM research_runs r
+            JOIN research_autonomous a ON a.run_id=r.id
+            WHERE r.status NOT IN ('completed','failed','cancelled')
+            AND (r.owner IS NULL OR r.expires<=?)
+            ORDER BY r.updated_at,r.id LIMIT ?""",(time.time(),limit)).fetchall()
+    for row in rows:
+        try:
+            advance(row["project_id"],row["id"])
+        except (StorageError,RuntimeError,ValueError,OSError):
+            logging.getLogger(__name__).exception("Research scheduler could not advance %s",row["id"])
+    return len(rows)
+
+
+def bundle_evidence(project,document):
+    """Revalidate every exported child against the report and bound memory."""
+    evidence={}
+    total=0
+    for section in document["sections"]:
+        if section["status"]!="completed":continue
+        job=_read_child(project,section["evidence"]["job_id"])
+        if not job or job["status"]!="completed" or canonical_hash(job["result"])!=section["output_sha256"]:
+            raise StorageError("Evidence changed during export.")
+        result=job["result"]
+        total+=len(json.dumps(result,ensure_ascii=False,allow_nan=False).encode("utf-8"))
+        if total>30_000_000:raise ValueError("Research evidence bundle exceeds 30 MB; download individual evidence.")
+        evidence[section["step"]]=result
+    return evidence

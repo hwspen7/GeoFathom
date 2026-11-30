@@ -2342,6 +2342,7 @@ export default function App() {
             <ModelControls modelId={modelId} onChange={setModelId} />
             <ResearchAgentPanel key={activeProjectId??'local'} projectId={activeProjectId} modelId={modelId}
               area={preview||drawingMode?null:geometry} imageId={imageLayer?.id??null} demId={demLayer?.id??null}
+              active={activeTool==='tools-ai'} resultsTarget={resultsTarget} layers={projectWorkspace?.layers??[]}
               onPreview={value=>{if(projectCurrent())setExternalFeatures(value);}}/>
             <form onSubmit={runAssistant} className="prompt-form">
               <textarea aria-label="Ask the geospatial assistant" placeholder="Measure Shanghai Hongqiao Airport's mapped boundary" value={prompt}
