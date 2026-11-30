@@ -28,11 +28,19 @@ REQUIRED={
  "adaptive_campaign":["test_campaign_linear_sampled_stop","test_campaign_refines_nonlinear_axis_and_stops_at_budget","test_campaign_savi_threshold_axis_and_tie_break","test_campaign_rejects_incomplete_or_invalid_midpoint","test_campaign_rejects_changed_graph","test_campaign_rejects_unnecessary_quarter_round","test_campaign_root_without_complete_evidence_is_inconclusive","test_adaptive_campaign_real_dem_reuses_jobs_and_stops","test_adaptive_campaign_real_savi_rejects_drift_and_concurrent_approval"],
  "native_optical_stack":["test_optical_stack_calibration_and_nested_qa","test_optical_stack_same_asset_and_common_nodata","test_optical_stack_rejects_invalid_inputs","test_optical_stack_quality_scheme_parity","test_research_native_optical_stack_api_and_ndvi"],
  "public_acquisition_and_assembly":["test_acquisition_rejects_unapproved_asset_url","test_acquisition_stream_fails_closed","test_acquisition_rejects_invalid_item","test_acquisition_rejects_bad_metadata","test_acquisition_invalid_file_cleanup","test_acquisition_real_tiff_bytes_and_manifest","test_acquisition_rejects_manifest_drift_without_output","test_assembly_rejects_invalid_policy_or_input","test_assembly_invalid_scl_code","test_assembly_multiresolution_calibration_common_mask","test_assembly_never_overwrites_input_or_output"],
+ "public_acquisition_and_assembly":["test_acquisition_real_tiff_bytes_and_manifest","test_acquisition_rejects_unapproved_asset_url","test_acquisition_rejects_invalid_item","test_acquisition_rejects_bad_metadata","test_acquisition_stream_fails_closed","test_acquisition_rejects_manifest_drift_without_output","test_acquisition_invalid_file_cleanup","test_assembly_multiresolution_calibration_common_mask","test_assembly_rejects_invalid_policy_or_input","test_assembly_never_overwrites_input_or_output","test_assembly_invalid_scl_code","test_research_public_acquisition_assembly_and_ndvi"],
  "verified_delivery":["test_native_preview_support_and_verified_evidence_endpoint","test_copilot_assessment_distinguishes_execution_from_accuracy"],
 }
 # Exact collected cardinalities for bounded adversarial protocol suites.
 # A single passing parameterization must not satisfy an entire required family.
 REQUIRED_CASE_COUNTS={
+    "test_acquisition_rejects_unapproved_asset_url":11,
+    "test_acquisition_rejects_invalid_item":6,
+    "test_acquisition_rejects_bad_metadata":4,
+    "test_acquisition_stream_fails_closed":7,
+    "test_acquisition_invalid_file_cleanup":2,
+    "test_assembly_rejects_invalid_policy_or_input":9,
+    "test_assembly_invalid_scl_code":4,
     "test_acquisition_rejects_unapproved_asset_url":11,
     "test_acquisition_stream_fails_closed":7,
     "test_acquisition_rejects_invalid_item":6,
