@@ -6,6 +6,8 @@ from jobs.reproducibility import canonical_hash
 MODES={"landscape_metrics":"categorical","landcover_transition":"categorical",
        "landcover_agreement":"categorical","raster_spatial_stat":"continuous",
        "raster_association":"continuous","raster_trend":"timeseries","raster_seasonal_break":"timeseries"}
+from .research_raster_advanced import MODES as ADVANCED
+MODES.update(ADVANCED)
 PAIRED={"landcover_transition","landcover_agreement"}
 
 
@@ -88,7 +90,7 @@ def execute(path,after,payload,check):
     op=payload["operation"];cfg=payload["raster_config"];options=payload["options"]
     bands=len(cfg["bands"]);cap=min(250000,payload["max_pixels"],payload["memory_mb"]*1024**2//max(256,bands*64))
     stack,covered,grid,dx,dy=read(path,payload["geometry"],cfg,cap,check)
-    common=np.isfinite(stack).all(axis=0);cell=dx*dy
+    common=np.isfinite(stack[0]) if op=="raster_kriging" else np.isfinite(stack).all(axis=0);cell=dx*dy
     if after is not None:
         other,c2,g2,dx2,dy2=read(after,payload["geometry"],cfg,cap,check)
         if grid!=g2 or not np.array_equal(covered,c2):raise ValueError("Paired raster science requires exactly aligned native grids.")
@@ -96,7 +98,10 @@ def execute(path,after,payload,check):
     if not common.any():raise ValueError("No common valid raster support.")
     n=int(common.sum());result={"valid_pixels":n,"covered_pixels":int(covered.sum()),"window_pixels":int(covered.size),
         "cell_area_m2":cell,"valid_fraction":n/int(covered.sum()),"support_sha256":canonical_hash({**grid,"mask":np.packbits(common).tobytes().hex()})}
-    if op=="landscape_metrics":result.update(landscape(stack[0],common,dx,dy,options["connectivity"],check))
+    if op in ADVANCED:
+        from .research_raster_advanced import execute as advanced
+        result.update(advanced(op,stack,common,grid,cfg,options,check))
+    elif op=="landscape_metrics":result.update(landscape(stack[0],common,dx,dy,options["connectivity"],check))
     elif op in PAIRED:
         aa=stack[0,common];bb=other[0,common]
         if len(np.union1d(aa,bb))>64:raise ValueError("Categorical comparison supports up to 64 classes.")

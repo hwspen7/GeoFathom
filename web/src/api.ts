@@ -1443,7 +1443,7 @@ export interface ResearchContext {
   spectral_bands:{index:'ndvi'|'ndwi';first_band:number;second_band:number}|null;
   full_image_spectral_confirmed:boolean;
   cloud_id?:string|null;reference_cloud_id?:string|null;
-  raster_config?:{mode:"categorical"|"continuous"|"timeseries";bands:number[];unit:string;semantics_confirmed:boolean;times_days:number[]}|null;
+  raster_config?:{mode:"categorical"|"continuous"|"timeseries"|"multiband";bands:number[];unit:string;semantics_confirmed:boolean;times_days:number[];wavelengths_nm?:number[]}|null;
   optical_config?:{bands:Record<string,number>;reflectance_confirmed:boolean;qa_band:number|null;qa_scheme:"sentinel_clear"|"landsat_clear"|"binary"|null;clear_attested:boolean}|null;
   reference_layer_id?:string|null;reference_complete_confirmed?:boolean;holdout_unused_confirmed?:boolean;
   memory_mb?:number;

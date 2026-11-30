@@ -251,7 +251,7 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         async def complete_json(self,system,prompt):
             data=json.loads(prompt)
             assert "geometry" not in data["available"] and context["image_id"] not in prompt
-            assert "registered tools" in system and len(data["tools"])==39
+            assert "registered tools" in system and len(data["tools"])==47
             return proposed
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
     draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context})
@@ -1770,3 +1770,43 @@ def test_seasonal_break_on_native_dated_raster(client,tmp_path):
     assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
     m=done["steps"]["breaks"]["metrics"]
     assert m["eligible_pixels"]==64 and m["break_pixels"]==64 and m["break_fraction"]==1.
+
+
+def test_advanced_raster_sar_fusion_and_forecast(client,tmp_path):
+    pid=project(client);yy,xx=np.indices((64,64))
+    stack=np.stack([np.ones_like(xx),np.zeros_like(xx),np.zeros_like(xx),np.ones_like(xx)]).astype(np.float32)
+    context={"area":region(),"image_id":raster(tmp_path,"sar-complex",stack),
+             "raster_config":{"mode":"multiband","bands":[1,2,3,4],"unit":"complex amplitude","semantics_confirmed":True}}
+    run=_revision_root(client,pid,context,[{"id":"coherence","tool":"sar_coherence"}])
+    done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    assert done["steps"]["coherence"]["metrics"]["coherence_mean"]==pytest.approx(1.)
+    stack=np.stack([np.full(xx.shape,10.),np.full(xx.shape,14.),np.full(xx.shape,2.),np.full(xx.shape,2.)]).astype(np.float32)
+    context["image_id"]=raster(tmp_path,"fusion",stack);context["raster_config"]["unit"]="metres"
+    run=_revision_root(client,pid,context,[{"id":"fusion","tool":"sensor_fusion"}])
+    done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    assert done["steps"]["fusion"]["metrics"]["fused_mean"]==pytest.approx(12.)
+    assert done["steps"]["fusion"]["metrics"]["uncertainty_mean"]==pytest.approx(np.sqrt(2))
+    days=[0.,3.,7.,11.,17.,20.]
+    stack=np.stack([xx+2*d for d in days]).astype(np.float32)
+    context={"area":region(4,4,12,12),"image_id":raster(tmp_path,"forecast",stack),
+             "raster_config":{"mode":"timeseries","bands":list(range(1,7)),"times_days":days,"unit":"m","semantics_confirmed":True}}
+    run=_revision_root(client,pid,context,[{"id":"forecast","tool":"raster_forecast","params":{"horizon":5.}}])
+    done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    m=done["steps"]["forecast"]["metrics"]
+    assert m["hindcast_rmse"]==pytest.approx(0.,abs=1e-10)
+    assert m["hindcast_skill"]==pytest.approx(1.)
+    assert m["forecast_day"]==25.
+
+
+def test_advanced_hyperspectral_and_kriging_exact_oracles():
+    from intelligence.research_raster_advanced import execute
+    grid={"affine":[1.,0.,500000.,0.,-1.,4500000.,0.,0.,1.],"crs":"EPSG:32617","shape":[5,5]}
+    stack=np.stack([np.full((5,5),x) for x in (.8,.8,.4,.8,.8,.8)])
+    result=execute("hyperspectral_absorption",stack,np.ones((5,5),bool),grid,{"wavelengths_nm":[400.,450.,500.,550.,600.,650.]},{},lambda:None)
+    assert result["absorption_mean"]==pytest.approx(.5)
+    obs=np.full((5,5),np.nan);obs[0,0]=obs[0,4]=obs[4,0]=obs[4,4]=7.
+    stack=np.stack([np.ones((5,5)),obs])
+    result=execute("raster_kriging",stack,np.ones((5,5),bool),grid,{"unit":"m"},{"range_m":3.,"sill":1.,"nugget_ratio":.05},lambda:None)
+    assert result["prediction_mean"]==pytest.approx(7.)
+    assert result["prediction_output_pixels"]==25 and result["observations"]==4
+    assert result["loo_rmse"]==pytest.approx(0.)

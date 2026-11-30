@@ -35,11 +35,12 @@ class OpticalConfig(Strict):
         return self
 
 class RasterScienceConfig(Strict):
-    mode: Literal["categorical","continuous","timeseries"]
+    mode: Literal["categorical","continuous","timeseries","multiband"]
     bands: list[int]=Field(min_length=1,max_length=24)
     unit: str=Field(min_length=1,max_length=40)
     semantics_confirmed: bool
     times_days: list[float]=Field(default_factory=list,max_length=24)
+    wavelengths_nm: list[float]=Field(default_factory=list,max_length=24)
     @model_validator(mode="after")
     def approved(self):
         if not self.semantics_confirmed or not self.unit.strip() or len(set(self.bands))!=len(self.bands) or not all(1<=x<=64 for x in self.bands):
@@ -50,6 +51,8 @@ class RasterScienceConfig(Strict):
             if len(self.bands)<4 or len(self.times_days)!=len(self.bands) or any(b<=a for a,b in zip(self.times_days,self.times_days[1:])) or any(abs(t)>1e7 for t in self.times_days):
                 raise ValueError("Timeseries requires 4–24 ordered bands with strictly increasing acquisition days.")
         elif self.times_days:raise ValueError("Acquisition days apply only to timeseries mode.")
+        if self.wavelengths_nm and (self.mode!="multiband" or len(self.wavelengths_nm)!=len(self.bands) or any(x<=0 or x>1e6 for x in self.wavelengths_nm) or any(b<=a for a,b in zip(self.wavelengths_nm,self.wavelengths_nm[1:]))):
+            raise ValueError("Wavelengths require ordered positive nanometres for each multiband input.")
         return self
 
 class ResearchContext(Strict):
@@ -246,7 +249,50 @@ class TerrainOpticalArgs(SpatialFoldArgs):
         if self.index!="savi" and self.soil_l!=.5:raise ValueError("Soil L applies only to SAVI.")
         return self
 
+class CoherenceArgs(Strict):
+    radius: int=Field(default=2,ge=1,le=8)
+    min_samples: int=Field(default=9,ge=3,le=289)
+    @model_validator(mode="after")
+    def support(self):
+        if self.min_samples>(2*self.radius+1)**2:raise ValueError("Coherence minimum exceeds neighborhood size.")
+        return self
+
+class FusionArgs(Strict):
+    correlation: float=Field(default=0.,gt=-1,lt=1)
+
+class KrigingArgs(Strict):
+    range_m: float=Field(gt=0,le=1e7)
+    sill: float=Field(gt=0,le=1e12)
+    nugget_ratio: float=Field(default=.05,ge=0,le=100.)
+
+class SpatialErrorArgs(Strict):
+    lambda_bound: float=Field(default=.9,gt=0,le=.99)
+
+class HotspotArgs(Strict):
+    statistic: Literal["local_moran","getis_gi_star"]="getis_gi_star"
+    permutations: int=Field(default=99,ge=19,le=999)
+    seed: int=Field(default=42,ge=0,le=2147483647)
+    alpha: float=Field(default=.05,gt=0,lt=1)
+
+class ForecastArgs(Strict):
+    horizon: float=Field(default=30.,gt=0,le=3650)
+    minimum_observations: int=Field(default=4,ge=3,le=22)
+
+class TemporalInferenceArgs(Strict):
+    permutations: int=Field(default=99,ge=19,le=999)
+    block_length: int=Field(default=3,ge=2,le=8)
+    seed: int=Field(default=42,ge=0,le=2147483647)
+    alpha: float=Field(default=.05,gt=0,lt=1)
+
 TOOLS = {
+    "sar_coherence": (CoherenceArgs,"Sample complex SAR coherence; ordered bands master real, master imaginary, slave real, slave imaginary, operator-confirmed co-registration."),
+    "hyperspectral_absorption": (Empty,"Continuum absorption depth for calibrated reflectance with operator-supplied wavelength metadata."),
+    "sensor_fusion": (FusionArgs,"GLS same-quantity fusion: ordered bands estimate A, estimate B, standard deviation A, standard deviation B; supplied correlation."),
+    "raster_kriging": (KrigingArgs,"Ordinary exponential-covariance kriging, band 1 finite target template and band 2 sparse observations; conditional uncertainty and leave-one-out."),
+    "spatial_error_model": (SpatialErrorArgs,"Gaussian spatial-error regression, first band response, remaining bands predictors, rook adjacency; fitted not held-out."),
+    "raster_local_hotspots": (HotspotArgs,"Local Moran or Gi-star permutation inference with BY multiple-testing adjustment."),
+    "raster_forecast": (ForecastArgs,"Linear trend forecast and expanding-window strictly future hindcast against persistence."),
+    "raster_temporal_inference": (TemporalInferenceArgs,"Circular moving-block residual bootstrap trend inference with BY correction, regular dates."),
     "terrain_optical_association": (TerrainOpticalArgs,"Native aligned DEM and optical index association, with spatially blocked buffered predictive validation."),
     "landcover_classification": (SpatialFoldArgs,"Spatially blocked optical nearest-centroid classification on separate positive label raster; out-of-fold assessment, not deployed model."),
     "lidar_quality": (Empty,"Project-scoped point-cloud AOI quality, duplicate counts and elevation distribution."),
@@ -290,6 +336,14 @@ TOOLS = {
 
 # Only verified, tool-specific numerical metrics can control a branch.
 GATE_METRICS={
+    "sar_coherence":{"coherence_mean","coherence_output_pixels"},
+    "hyperspectral_absorption":{"absorption_mean","absorption_output_pixels"},
+    "sensor_fusion":{"fused_mean","uncertainty_mean"},
+    "raster_kriging":{"prediction_mean","uncertainty_mean","loo_rmse"},
+    "spatial_error_model":{"lambda","rmse","aic"},
+    "raster_local_hotspots":{"significant_pixels","significant_fraction"},
+    "raster_forecast":{"forecast_mean","hindcast_rmse","hindcast_skill"},
+    "raster_temporal_inference":{"significant_pixels","significant_fraction"},
     "terrain_optical_association":{"pearson_r","r_squared","cv_rmse","baseline_rmse","cv_skill"},
     "landcover_classification":{"overall_accuracy","macro_recall","majority_baseline_accuracy"},
     "lidar_quality":{"input_points","unique_points","median_z_m"},
@@ -344,7 +398,7 @@ class Step(Strict):
                   "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
                   "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","optical_profile","optical_change",
                   "landscape_metrics","landcover_transition","landcover_agreement","raster_spatial_stat","raster_association","raster_trend","raster_seasonal_break",
-                  "hydrology_runoff_scenario","hydrology_hand","lidar_quality","lidar_geometry","lidar_canopy","lidar_surface_change","terrain_optical_association","landcover_classification"]
+                  "hydrology_runoff_scenario","hydrology_hand","lidar_quality","lidar_geometry","lidar_canopy","lidar_surface_change","terrain_optical_association","landcover_classification","sar_coherence","hyperspectral_absorption","sensor_fusion","raster_kriging","spatial_error_model","raster_local_hotspots","raster_forecast","raster_temporal_inference"]
     depends_on: list[str] = Field(default_factory=list, max_length=24)
     params: dict = Field(default_factory=dict)
     when: Condition | None = None
@@ -597,6 +651,13 @@ def freeze_context(project_id, supplied, plan):
         for step in plan.steps:
             if step.tool not in MODES:continue
             if cfg.mode!=MODES[step.tool]:raise ValueError("Raster input mode differs from requested tool.")
+            if step.tool in ("sar_coherence","sensor_fusion") and len(cfg.bands)!=4:raise ValueError("Four ordered physical input bands required.")
+            if step.tool=="raster_kriging" and len(cfg.bands)!=2:raise ValueError("Kriging needs target and sparse observations.")
+            if step.tool=="spatial_error_model" and not 2<=len(cfg.bands)<=5:raise ValueError("Spatial model needs response and 1–4 predictors.")
+            if step.tool=="hyperspectral_absorption" and (not 6<=len(cfg.bands)<=24 or len(cfg.wavelengths_nm)!=len(cfg.bands)):raise ValueError("Hyperspectral research needs approved wavelength metadata.")
+            if step.tool=="raster_local_hotspots" and len(cfg.bands)!=1:raise ValueError("Local statistics need one continuous band.")
+            if step.tool=="raster_forecast" and len(cfg.bands)<step.params["minimum_observations"]+2:raise ValueError("Forecast validation needs at least two future holdout dates.")
+            if step.tool=="raster_temporal_inference" and (len(cfg.bands)<12 or step.params["block_length"]>len(cfg.bands)//3):raise ValueError("Block inference needs 12+ dates and valid block length.")
             if step.tool=="raster_association" and len(cfg.bands)!=2:raise ValueError("Association requires exactly two continuous bands.")
             if step.tool=="raster_spatial_stat" and len(cfg.bands)!=1:raise ValueError("Spatial statistic requires exactly one continuous band.")
             if step.tool=="raster_seasonal_break" and (len(cfg.bands)<2*step.params["min_segment"] or cfg.times_days[-1]-cfg.times_days[0]<2*step.params["period"]):
