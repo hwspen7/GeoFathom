@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import ResearchEvidenceView from './ResearchEvidenceView';
 import GuidedParameters,{numericOptions,validOptions} from './GuidedParameters';
 import CopilotAssessmentView from './CopilotAssessmentView';
+import ResearchAlignment from './ResearchAlignment';
 import {recommendResearchWorkflow,checkResearchReadiness,type CopilotIntent,type CopilotReadiness,type ResearchMapPreview,listResearchClouds,uploadResearchCloud,type ResearchCloud,proposeRevision,approveRevision,type RevisionProposal,type RevisionReceipt,reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,type ResearchHoldoutResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
 
 interface Props {
@@ -231,6 +232,7 @@ export default function ResearchAgentPanel(p:Props){
     </section>}
     <p>{validArea?'Selected polygon will be frozen at planning.':'Select a polygon study area on the map.'}</p>
     </div><div className="research-input-page" hidden={inputTab!=='sources'}>
+    <ResearchAlignment key={String(p.projectId)+':'+token} projectId={p.projectId} token={token} assets={assets} disabled={busy} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>
     <label>Image<select aria-label="Research image" value={image} onChange={e=>{setImage(e.target.value);invalidate();}}>
       <option value="">None</option>{assets.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
     </select></label>
