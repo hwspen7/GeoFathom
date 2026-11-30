@@ -72,6 +72,9 @@ def input_requirements(available):
       "building_extraction":["image","building_models"],"building_terrain":["dem","image","building_models"],
       "building_statistics":["image","building_models"],"building_sensitivity":["image","building_models"],
       "building_reference_validation":["image","building_models","reference_layer"],
+      "landscape_metrics":["image","raster_categorical"],"landcover_transition":["image","after_image","raster_categorical"],
+      "landcover_agreement":["image","after_image","raster_categorical"],"raster_spatial_stat":["image","raster_continuous"],
+      "raster_association":["image","raster_continuous"],"raster_trend":["image","raster_timeseries"],"raster_seasonal_break":["image","raster_timeseries"],
       "optical_profile":["image","optical_config"],"optical_change":["image","after_image","optical_config"],
       "spectral_index":["image","spectral_full_image_confirmed"],
       "spectral_change":["image","after_image","spectral_full_image_confirmed","ndvi"],
@@ -85,6 +88,8 @@ def capabilities(context):
             "network_layer":bool(context.network_layer_id and context.network_topology_confirmed),
             "spectral_full_image_confirmed":bool(context.spectral_bands and context.full_image_spectral_confirmed),
             "ndvi":bool(context.spectral_bands and context.spectral_bands.index=="ndvi"),
+            **{"raster_"+mode:bool(context.raster_config and context.raster_config.mode==mode) for mode in ("categorical","continuous","timeseries")},
+            "raster_band_count":len(context.raster_config.bands) if context.raster_config else 0,
             "optical_config":bool(context.optical_config),"optical_roles":sorted(context.optical_config.bands) if context.optical_config else [],
             "memory_mb":context.memory_mb}
 

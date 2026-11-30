@@ -1435,13 +1435,14 @@ export function queueRemoteExperiment(projectId:string,payload:Record<string,unk
 }
 
 
-export type ResearchPreset='site_assessment'|'building_inventory'|'change_detection'|'vector_review'|'terrain_research'|'hydrology_research'|'natural_uncertainty'|'optical_ecology'|'network_review'|'building_optimization'|'building_holdout';
+export type ResearchPreset='site_assessment'|'building_inventory'|'change_detection'|'vector_review'|'terrain_research'|'hydrology_research'|'natural_uncertainty'|'optical_ecology'|'landscape_research'|'raster_spatial'|'raster_temporal'|'network_review'|'building_optimization'|'building_holdout';
 export interface ResearchContext {
   area:GeoJSON.Geometry;
   image_id:string|null;dem_id:string|null;after_image_id:string|null;
   dem_meters_confirmed:boolean;model_ids:string[];
   spectral_bands:{index:'ndvi'|'ndwi';first_band:number;second_band:number}|null;
   full_image_spectral_confirmed:boolean;
+  raster_config?:{mode:"categorical"|"continuous"|"timeseries";bands:number[];unit:string;semantics_confirmed:boolean;times_days:number[]}|null;
   optical_config?:{bands:Record<string,number>;reflectance_confirmed:boolean;qa_band:number|null;qa_scheme:"sentinel_clear"|"landsat_clear"|"binary"|null;clear_attested:boolean}|null;
   reference_layer_id?:string|null;reference_complete_confirmed?:boolean;holdout_unused_confirmed?:boolean;
   memory_mb?:number;

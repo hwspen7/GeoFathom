@@ -11,6 +11,16 @@ def payload_for(step, context, state):
     if tool in ("spatial_select","topology_qa"):
         return "research_vector", {"operation":tool,"geometry":area,"options":args,
                                   "vector_sha256":context["vector_sha256"]}
+    from .research_raster import MODES,PAIRED
+    if tool in MODES:
+        payload={"operation":tool,"geometry":area,"image_id":assets["image"]["id"],
+                 "source_sha256":{assets["image"]["id"]:assets["image"]["sha256"]},
+                 "raster_config":context["raster_config"],"options":args,"full_resolution":True,
+                 "max_pixels":context["max_pixels"],"memory_mb":context["memory_mb"]}
+        if tool in PAIRED:
+            payload["after_image_id"]=assets["after_image"]["id"]
+            payload["source_sha256"][assets["after_image"]["id"]]=assets["after_image"]["sha256"]
+        return "research_raster",payload
     if tool in ("optical_profile","optical_change"):
         payload={"operation":tool,"geometry":area,"image_id":assets["image"]["id"],
                  "source_sha256":{assets["image"]["id"]:assets["image"]["sha256"]},
@@ -88,6 +98,14 @@ def execute_internal(kind, project_id, payload, check):
         if vector_fingerprint(project_id) != expected:
             raise ValueError("Project vector inputs changed during execution.")
         result["vector_sha256"] = expected
+    elif kind=="research_raster":
+        from storage.snapshots import analysis_snapshot
+        from imagery.store import image_file
+        from .research_raster import execute
+        with analysis_snapshot(kind,payload) as provenance:
+            if provenance["source_sha256"]!=payload["source_sha256"]:raise ValueError("Native raster source changed after approval.")
+            result=execute(image_file(payload["image_id"]),image_file(payload["after_image_id"]) if payload.get("after_image_id") else None,payload,check)
+            result["provenance"]=provenance
     elif kind=="research_optical":
         from storage.snapshots import analysis_snapshot
         from imagery.store import image_file
@@ -226,7 +244,13 @@ def verify_result(step, context, job):
             if not context["assets"][role]["covers_aoi"]:
                 warnings.append(role+" footprint does not cover the entire AOI.")
         if tool!="building_terrain":number("valid_pixels",1)
-    if tool in ("optical_profile","optical_change"):
+    from .research_raster import MODES,PAIRED
+    if tool in MODES:
+        from .research_raster_verify import verify
+        expected={context["assets"][role]["id"]:context["assets"][role]["sha256"] for role in (("image","after_image") if tool in PAIRED else ("image",))}
+        if result.get("provenance",{}).get("source_sha256")!=expected:raise ValueError("Native raster source identity mismatch.")
+        metrics=verify(tool,step.params,context,result,number)
+    elif tool in ("optical_profile","optical_change"):
         expected_roles=("image","after_image") if tool=="optical_change" else ("image",)
         expected={context["assets"][role]["id"]:context["assets"][role]["sha256"] for role in expected_roles}
         if result.get("provenance",{}).get("source_sha256")!=expected or result.get("index")!=step.params["index"]:

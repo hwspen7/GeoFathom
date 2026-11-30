@@ -58,7 +58,7 @@ def analysis_snapshot(kind,payload):
     from vision.semantic import model_directory,_manifest
     from storage.database import StorageError
     identifiers=[payload["image_id"]]
-    if kind=="spectral_change" or (kind=="research_optical" and payload.get("after_image_id")):
+    if kind=="spectral_change" or (kind in ("research_optical","research_raster") and payload.get("after_image_id")):
         identifiers.append(payload["after_image_id"])
     originals={uid:image_file(uid) for uid in identifiers}
     models={}

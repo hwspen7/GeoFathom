@@ -25,7 +25,7 @@ from .leases import (PROCESS_ID,LEASE_SECONDS,ensure_lease_schema,
 KINDS={"vector_import","vector_export","topology_qa","spatial_select","export_geojson","postgis_sync",
        "rebuild_index","spectral_index","spectral_change","semantic_segmentation","building_extraction","building_train","building_compare",
        "stac_ndvi","remote_windowed","remote_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment",
-       "research_measure","research_vector","research_terrain","research_statistics","research_optical"}
+       "research_measure","research_vector","research_terrain","research_statistics","research_optical","research_raster"}
 _POOL=ThreadPoolExecutor(max_workers=2,thread_name_prefix="geofathom-gis")
 _LOCK=Lock()
 _INITIALIZED=set()
@@ -345,7 +345,7 @@ def check_cancelled():
             raise RuntimeError("GIS operation cancelled before commit.")
 
 def _execute_impl(kind,project_id,payload):
-    if kind in {"research_measure","research_vector","research_terrain","research_statistics","research_optical"}:
+    if kind in {"research_measure","research_vector","research_terrain","research_statistics","research_optical","research_raster"}:
         from intelligence.research_tools import execute_internal
         return execute_internal(kind,project_id,payload,check_cancelled)
     if kind=="vector_import":
@@ -526,7 +526,7 @@ def _worker(uid,path):
                 from .gpu_watchdog import config as gpu_watchdog_config
                 gpu_guard=gpu_watchdog_config(kind,payload)
                 if gpu_guard is not None or (kind in {"spectral_index","spectral_change",
-                             "semantic_segmentation","building_extraction","building_train","building_compare","stac_ndvi","remote_windowed","remote_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment","research_terrain","research_optical"}
+                             "semantic_segmentation","building_extraction","building_train","building_compare","stac_ndvi","remote_windowed","remote_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment","research_terrain","research_optical","research_raster"}
                         and (((payload.get("full_resolution") is True or kind in {"remote_windowed","remote_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment"})
                              and os.getenv("GEOFATHOM_RASTER_ISOLATE","1")=="1")
                              or os.getenv("GEOFATHOM_WORKER_MEMORY_MB","0")!="0")):

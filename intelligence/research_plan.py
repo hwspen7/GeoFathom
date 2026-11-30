@@ -34,6 +34,24 @@ class OpticalConfig(Strict):
             raise ValueError("Choose a separate QA band and scheme, or explicitly attest pre-screened clear imagery.")
         return self
 
+class RasterScienceConfig(Strict):
+    mode: Literal["categorical","continuous","timeseries"]
+    bands: list[int]=Field(min_length=1,max_length=24)
+    unit: str=Field(min_length=1,max_length=40)
+    semantics_confirmed: bool
+    times_days: list[float]=Field(default_factory=list,max_length=24)
+    @model_validator(mode="after")
+    def approved(self):
+        if not self.semantics_confirmed or not self.unit.strip() or len(set(self.bands))!=len(self.bands) or not all(1<=x<=64 for x in self.bands):
+            raise ValueError("Confirm raster meaning, units and distinct band identities.")
+        if self.mode=="categorical" and len(self.bands)!=1:raise ValueError("Categorical map requires one class band.")
+        if self.mode=="continuous" and len(self.bands)>2:raise ValueError("Continuous science accepts one or two bands.")
+        if self.mode=="timeseries":
+            if len(self.bands)<4 or len(self.times_days)!=len(self.bands) or any(b<=a for a,b in zip(self.times_days,self.times_days[1:])) or any(abs(t)>1e7 for t in self.times_days):
+                raise ValueError("Timeseries requires 4–24 ordered bands with strictly increasing acquisition days.")
+        elif self.times_days:raise ValueError("Acquisition days apply only to timeseries mode.")
+        return self
+
 class ResearchContext(Strict):
     area: dict | None = None
     feature_id: str | None = Field(default=None, max_length=100)
@@ -43,6 +61,7 @@ class ResearchContext(Strict):
     dem_meters_confirmed: bool = False
     spectral_bands: SpectralBands | None = None
     optical_config: OpticalConfig | None = None
+    raster_config: RasterScienceConfig | None = None
     full_image_spectral_confirmed: bool = False
     model_ids: list[str] = Field(default_factory=list, max_length=4)
     reference_layer_id: str | None = Field(default=None,max_length=100)
@@ -171,7 +190,31 @@ class OpticalChangeArgs(Strict):
         if self.index!="savi" and self.soil_l!=.5:raise ValueError("Soil L applies only to SAVI.")
         return self
 
+class LandscapeArgs(Strict):
+    connectivity: Literal[4,8]=4
+
+class RasterSpatialArgs(Strict):
+    statistic: Literal["global_moran","global_geary"]="global_moran"
+    permutations: int=Field(default=99,ge=19,le=999)
+    seed: int=Field(default=42,ge=0,le=2147483647)
+    neighborhood: Literal["rook","queen"]="rook"
+
+class RasterTrendArgs(Strict):
+    slope_threshold: float=Field(default=0.,ge=0,le=1e9)
+
+class SeasonalBreakArgs(Strict):
+    min_segment: int=Field(default=6,ge=6,le=12)
+    period: float=Field(default=365.25,gt=0,le=1e6)
+    bic_threshold: float=Field(default=6.,ge=0,le=100)
+
 TOOLS = {
+    "landscape_metrics": (LandscapeArgs,"Class composition, patch connectivity, density, largest patch, internal edge and Shannon diversity on native labels."),
+    "landcover_transition": (Empty,"Exact categorical before/after transition matrix on aligned native class maps."),
+    "landcover_agreement": (Empty,"Confusion matrix and kappa against operator-designated comparison map; not independently certified accuracy."),
+    "raster_spatial_stat": (RasterSpatialArgs,"Global Moran I or Geary C with seeded random-label permutation inference."),
+    "raster_association": (Empty,"Descriptive Pearson association on two continuous bands with common native support."),
+    "raster_trend": (RasterTrendArgs,"OLS and Theil-Sen per-day trends on 4–24 dated native bands, with descriptive change thresholds."),
+    "raster_seasonal_break": (SeasonalBreakArgs,"Seasonal harmonic structural break screening with explicit period and BIC penalty."),
     "optical_profile": (OpticalProfileArgs,"Native AOI calibrated optical index distribution and above-threshold area for vegetation, water, moisture, snow, bare soil and burn screening."),
     "optical_change": (OpticalChangeArgs,"Paired calibrated optical index change on exactly aligned native grids with common quality support."),
     "terrain_multiscale": (MultiscaleArgs, "Compare native TRI and TPI at multiple neighborhood radii using identical valid centers."),
@@ -200,6 +243,13 @@ TOOLS = {
 
 # Only verified, tool-specific numerical metrics can control a branch.
 GATE_METRICS={
+    "landscape_metrics":{"class_count","patch_count","largest_patch_fraction","shannon_diversity","patch_density_per_km2"},
+    "landcover_transition":{"changed_fraction","changed_pixels"},
+    "landcover_agreement":{"overall_accuracy","kappa"},
+    "raster_spatial_stat":{"observed","p_two_sided"},
+    "raster_association":{"pearson_r","r_squared"},
+    "raster_trend":{"ols_mean_per_day","sen_mean_per_day","increasing_pixels","decreasing_pixels"},
+    "raster_seasonal_break":{"break_fraction","break_pixels","eligible_pixels"},
     "optical_profile":{"index_mean","index_sd","selected_fraction","selected_area_m2","valid_fraction"},
     "optical_change":{"mean_change","mean_absolute_change","gain_pixels","loss_pixels","valid_fraction"},
     "terrain_multiscale":{"common_pixels","tri_scale_difference_m"},
@@ -237,7 +287,8 @@ class Step(Strict):
                   "building_statistics", "spatial_statistics", "building_terrain", "building_reference_validation",
                   "terrain_sensitivity","terrain_autocorrelation","network_topology","building_sensitivity",
                   "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
-                  "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","optical_profile","optical_change"]
+                  "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","optical_profile","optical_change",
+                  "landscape_metrics","landcover_transition","landcover_agreement","raster_spatial_stat","raster_association","raster_trend","raster_seasonal_break"]
     depends_on: list[str] = Field(default_factory=list, max_length=24)
     params: dict = Field(default_factory=dict)
     when: Condition | None = None
@@ -423,7 +474,8 @@ def freeze_context(project_id, supplied, plan):
         raise ValueError("Antimeridian-spanning AOI is unsupported.")
     used = {s.tool for s in plan.steps}
     needed = {}
-    if used & {"building_extraction","spectral_index","spectral_change","optical_profile","optical_change"}:
+    from .research_raster import MODES,PAIRED
+    if used & ({"building_extraction","spectral_index","spectral_change","optical_profile","optical_change"}|set(MODES)):
         needed["image"] = supplied.image_id
     if used & {"terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation",
                "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
@@ -431,7 +483,7 @@ def freeze_context(project_id, supplied, plan):
         if not supplied.dem_meters_confirmed:
             raise ValueError("Explicitly confirm DEM elevations in meters.")
         needed["dem"] = supplied.dem_id
-    if used & {"spectral_change","optical_change"}:
+    if used & ({"spectral_change","optical_change"}|PAIRED):
         needed["after_image"] = supplied.after_image_id
     assets = {}
     for role, uid in needed.items():
@@ -469,6 +521,19 @@ def freeze_context(project_id, supplied, plan):
                         raise ValueError("Optical band mapping exceeds selected image.")
                     if not assets[role]["covers_aoi"]:
                         raise ValueError("Optical research requires imagery covering the full AOI.")
+    if used & set(MODES):
+        cfg=supplied.raster_config
+        if cfg is None:raise ValueError("Confirm native raster semantics, band roles and units.")
+        for step in plan.steps:
+            if step.tool not in MODES:continue
+            if cfg.mode!=MODES[step.tool]:raise ValueError("Raster input mode differs from requested tool.")
+            if step.tool=="raster_association" and len(cfg.bands)!=2:raise ValueError("Association requires exactly two continuous bands.")
+            if step.tool=="raster_spatial_stat" and len(cfg.bands)!=1:raise ValueError("Spatial statistic requires exactly one continuous band.")
+            if step.tool=="raster_seasonal_break" and (len(cfg.bands)<2*step.params["min_segment"] or cfg.times_days[-1]-cfg.times_days[0]<2*step.params["period"]):
+                raise ValueError("Seasonal break needs two complete periods and two minimum-length segments.")
+            for role in ("image","after_image") if step.tool in PAIRED else ("image",):
+                if max(cfg.bands)>assets[role]["bands"] or not assets[role]["covers_aoi"]:
+                    raise ValueError("Native raster science requires full AOI coverage and approved available bands.")
     network_layer=None
     if "network_topology" in used:
         if not supplied.network_layer_id or not supplied.network_topology_confirmed:
@@ -538,6 +603,7 @@ def freeze_context(project_id, supplied, plan):
             "area_m2":measured["area_m2"], "assets":assets,"models":models,
             "spectral_bands":supplied.spectral_bands.model_dump() if supplied.spectral_bands else None,
             **({"optical_config":supplied.optical_config.model_dump()} if supplied.optical_config else {}),
+            **({"raster_config":supplied.raster_config.model_dump()} if supplied.raster_config else {}),
             "max_pixels":supplied.max_pixels,"memory_mb":supplied.memory_mb,
             "reference_layer":reference_layer,"network_layer":network_layer,
             "vector_sha256":vector_fingerprint(project_id) if used & {"spatial_select","topology_qa","building_reference_validation","network_topology"} else None}
@@ -594,6 +660,12 @@ def preset(name):
             {"id":"sensitivity","tool":"terrain_sensitivity"},
             {"id":"moran","tool":"terrain_autocorrelation","depends_on":["terrain"],
              "when":{"source_step":"terrain","metric":"valid_pixels","operator":"ge","threshold":3.}}]),
+        "landscape_research": ("Landscape composition and categorical change", [
+            {"id":"patches4","tool":"landscape_metrics"},{"id":"patches8","tool":"landscape_metrics","params":{"connectivity":8}},
+            {"id":"transition","tool":"landcover_transition"}]),
+        "raster_spatial": ("Native spatial structure", [
+            {"id":"moran","tool":"raster_spatial_stat"},{"id":"geary","tool":"raster_spatial_stat","params":{"statistic":"global_geary"}}]),
+        "raster_temporal": ("Native multi-date trend", [{"id":"trend","tool":"raster_trend"}]),
         "optical_ecology": ("Calibrated optical ecology screening", [
             {"id":"vegetation","tool":"optical_profile","params":{"index":"ndvi"}},
             {"id":"enhanced","tool":"optical_profile","params":{"index":"evi2"}},

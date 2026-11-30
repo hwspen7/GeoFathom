@@ -251,7 +251,7 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         async def complete_json(self,system,prompt):
             data=json.loads(prompt)
             assert "geometry" not in data["available"] and context["image_id"] not in prompt
-            assert "registered tools" in system and len(data["tools"])==24
+            assert "registered tools" in system and len(data["tools"])==31
             return proposed
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
     draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context})
@@ -1603,3 +1603,63 @@ def test_optical_physical_metadata_qa_and_misaligned_grid(tmp_path):
     assert result["qa_valid_pixels"]==3136-64
     assert result["valid_pixels"]==3136-128
     with pytest.raises(ValueError,match="exactly aligned"):execute(before,after,payload,lambda:None)
+
+
+def test_native_landscape_and_transition_actual_geotiffs(client,tmp_path):
+    pid=project(client)
+    before=np.ones((1,64,64),np.uint16);before[:,:,32:]=2
+    after=before.copy();after[:,4:60,4:18]=2
+    cfg={"mode":"categorical","bands":[1],"unit":"class codes","semantics_confirmed":True}
+    context={"area":region(),"image_id":raster(tmp_path,"landcover-before",before),
+             "after_image_id":raster(tmp_path,"landcover-after",after),"raster_config":cfg}
+    _,run=approve(client,pid,context,"landscape_research")
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    m=done["steps"]["patches4"]["metrics"]
+    assert m["class_count"]==2 and m["patch_count"]==2
+    assert m["shannon_diversity"]==pytest.approx(np.log(2))
+    assert m["largest_patch_fraction"]==.5 and m["internal_edge_length_m"]==56
+    assert done["steps"]["transition"]["metrics"]["changed_fraction"]==pytest.approx(.25)
+    assert done["steps"]["transition"]["metrics"]["changed_pixels"]==784
+    held=_revision_root(client,pid,context,[{"id":"agreement","tool":"landcover_agreement"}])
+    final=drive(client,pid,held["id"])
+    assert final["status"]=="completed",json.dumps(final["steps"],indent=2)
+    assert final["steps"]["agreement"]["metrics"]["overall_accuracy"]==.75
+
+
+def test_native_spatial_and_temporal_actual_geotiffs(client,tmp_path):
+    pid=project(client);yy,xx=np.indices((64,64))
+    raster_id=raster(tmp_path,"spatial",(xx+yy).astype(np.float32)[None])
+    context={"area":region(),"image_id":raster_id,"raster_config":{"mode":"continuous","bands":[1],
+             "unit":"m","semantics_confirmed":True}}
+    _,run=approve(client,pid,context,"raster_spatial")
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    assert done["steps"]["moran"]["metrics"]["observed"]>.9
+    assert done["steps"]["geary"]["metrics"]["observed"]<.1
+    days=[0.,10.,30.,60.]
+    stack=np.stack([xx+yy+.5*d for d in days]).astype(np.float32)
+    context={**context,"image_id":raster(tmp_path,"temporal",stack),"raster_config":{
+        "mode":"timeseries","bands":[1,2,3,4],"unit":"m","semantics_confirmed":True,"times_days":days}}
+    _,run=approve(client,pid,context,"raster_temporal")
+    done=drive(client,pid,run["id"])
+    assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    m=done["steps"]["trend"]["metrics"]
+    assert m["ols_mean_per_day"]==pytest.approx(.5)
+    assert m["sen_mean_per_day"]==pytest.approx(.5)
+    assert m["increasing_pixels"]==m["valid_pixels"]
+
+
+def test_landscape_connectivity_nodata_and_trend_exact_oracles():
+    from intelligence.research_raster import landscape,trend
+    z=np.array([[1.,2.,np.nan],[2.,1.,2.],[np.nan,2.,1.]])
+    valid=np.isfinite(z)
+    a=landscape(z,valid,2.,3.,4,lambda:None);b=landscape(z,valid,2.,3.,8,lambda:None)
+    assert a["patch_count"]==7 and b["patch_count"]==2
+    assert a["internal_edge_length_m"]==20 and a["internal_edge_length_m"]==b["internal_edge_length_m"]
+    t=np.array([0.,3.,8.,19.])
+    stack=np.stack([z+2*d for d in t])
+    result=trend(stack,valid,t,0.,lambda:None)
+    assert result["ols_mean_per_day"]==pytest.approx(2.)
+    assert result["sen_mean_per_day"]==pytest.approx(2.)
+    assert result["increasing_pixels"]==7
