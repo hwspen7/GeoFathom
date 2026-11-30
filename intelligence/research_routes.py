@@ -115,6 +115,147 @@ async def discover_data(project_id:str,body:DiscoveryRequest,request:Request,
         raise HTTPException(status_code=502,detail="Public catalog discovery unavailable or invalid.") from error
 
 
+class AcquisitionSelection(Strict):
+    item: str = Field(min_length=1,max_length=64)
+    role: Literal["blue","green","red","nir","rededge","swir1","swir2","scl"]
+
+
+class AcquisitionApproval(AcquisitionSelection):
+    manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    confirm_download: Literal[True]
+
+
+@router.post("/data/acquisition/resolve")
+def resolve_acquisition(project_id:str,body:AcquisitionSelection,request:Request,
+                        token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from storage.database import get_project
+    from imagery.research_acquisition import client,resolve
+    try:
+        get_project(project_id)
+        with client() as session:return resolve(session,body.item,body.role)
+    except httpx.HTTPError as error:raise HTTPException(502,"Public catalog unavailable.") from error
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
+@router.post("/data/acquisition/download",status_code=201)
+def download_acquisition(project_id:str,body:AcquisitionApproval,request:Request,
+                         token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    import shutil
+    import rasterio
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from storage.database import get_project
+    from imagery.store import imagery_dir,store_upload
+    from imagery.research_acquisition import client,resolve,download,MAX_BYTES
+    try:
+        get_project(project_id)
+        if body.confirm_download is not True:raise ValueError("Explicit download approval required.")
+        root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
+        if shutil.disk_usage(root).free<MAX_BYTES+32*1024**2:raise ValueError("Insufficient download disk budget.")
+        with client() as session,TemporaryDirectory(prefix=".acquire-",dir=root) as directory:
+            approved=resolve(session,body.item,body.role)
+            if approved["manifest_sha256"]!=body.manifest_sha256:raise ValueError("Catalog manifest changed; resolve again.")
+            target=Path(directory)/"raw.tif"
+            receipt=download(session,approved,target)
+            asset=store_upload(target,body.item+"-"+body.role+".tif",
+                               provenance=json.dumps(receipt,sort_keys=True,allow_nan=False))
+        return {"asset":asset,"acquisition":receipt,"research_approval":False}
+    except httpx.HTTPError as error:raise HTTPException(502,"Public asset transfer failed.") from error
+    except (StorageError,ValueError,TypeError,KeyError,OSError,RuntimeError,rasterio.errors.RasterioError) as error:raise _fail(error) from error
+
+
+class AssemblySource(Strict):
+    image_id: str = Field(min_length=36,max_length=36)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    band: int = Field(default=1,ge=1,le=1024,strict=True)
+
+
+class AssemblyBand(AssemblySource):
+    encoding: Literal["metadata","explicit"]="metadata"
+    scale: float = Field(default=1,gt=0,le=1e6)
+    offset: float = Field(default=0,ge=-1e6,le=1e6)
+
+
+class AssemblyQA(AssemblySource):
+    scheme: Literal["binary","sentinel_clear"]
+
+
+class AssemblyRequest(Strict):
+    template_id: str = Field(min_length=36,max_length=36)
+    template_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    bbox: list[float] = Field(min_length=4,max_length=4)
+    bindings: dict[Literal["blue","green","red","nir","rededge","swir1","swir2"],AssemblyBand] = Field(min_length=2,max_length=7)
+    qa: AssemblyQA
+    minimum_valid_fraction: float = Field(default=.5,gt=0,le=1)
+    confirm_same_acquisition_and_calibration: Literal[True]
+
+
+@router.post("/data/assemble",status_code=201)
+def assemble_data(project_id:str,body:AssemblyRequest,request:Request,
+                  token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    import shutil
+    import rasterio
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from pyproj.exceptions import ProjError
+    from storage.database import get_project
+    from storage.snapshots import copy_verified
+    from imagery.store import image_file,imagery_dir,store_upload,describe
+    from imagery.research_assembly import assemble,_open_grid,MAX_BYTES
+    from terrain.projection import grid_scale_error_percent
+    try:
+        get_project(project_id)
+        if body.confirm_same_acquisition_and_calibration is not True:raise ValueError("Explicit same-acquisition and calibration attestation required.")
+        expected={body.template_id:body.template_sha256}
+        known_items=set()
+        for role,binding in [*body.bindings.items(),("scl" if body.qa.scheme=="sentinel_clear" else "binary_qa",body.qa)]:
+            if binding.image_id in expected and expected[binding.image_id]!=binding.sha256:
+                raise ValueError("Conflicting source hash approvals.")
+            expected[binding.image_id]=binding.sha256
+            provenance=describe(binding.image_id).get("provenance")
+            try:metadata=json.loads(provenance) if isinstance(provenance,str) else None
+            except ValueError:metadata=None
+            if isinstance(metadata,dict) and metadata.get("schema")=="geofathom-sentinel-acquisition-1":
+                if metadata.get("role")!=role or binding.band!=1 or metadata.get("source_sha256")!=binding.sha256:
+                    raise ValueError("Selected catalog band or approved byte identity differs from acquisition receipt.")
+                known_items.add(metadata["item"])
+        if len(known_items)>1:raise ValueError("Catalog inputs are from different acquisitions.")
+        paths={uid:image_file(uid) for uid in expected}
+        total=0
+        for uid,p in paths.items():
+            size=p.stat().st_size
+            if not 0<size<=MAX_BYTES:raise ValueError("Assembly input exceeds byte budget.")
+            total+=size
+            with rasterio.open(p) as ds:_open_grid(ds,uid==body.template_id)
+        root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
+        if total>1024**3 or shutil.disk_usage(root).free<total+128*1024**2:
+            raise ValueError("Insufficient assembly snapshot budget.")
+        with TemporaryDirectory(prefix=".assemble-",dir=root) as directory:
+            base=Path(directory);snapshots={}
+            for uid,p in paths.items():
+                target=base/(uid+".tif")
+                if copy_verified(p,target)!=expected[uid]:raise ValueError("Approved raster source bytes changed.")
+                snapshots[uid]=target
+            with rasterio.open(snapshots[body.template_id]) as ds:grid_scale_error_percent(ds)
+            def spec(binding):
+                return {**binding.model_dump(mode="json"),"path":snapshots[binding.image_id]}
+            target=base/"assembly.tif"
+            receipt=assemble(snapshots[body.template_id],{r:spec(b) for r,b in body.bindings.items()},
+                             spec(body.qa),target,bbox=body.bbox,minimum_valid_fraction=body.minimum_valid_fraction)
+            receipt.update(template_id=body.template_id,qa_source_id=body.qa.image_id,
+                           source_ids={r:b.image_id for r,b in body.bindings.items()},
+                           catalog_items=sorted(known_items),same_acquisition_attested=True,
+                           calibration_attested=True,bbox=body.bbox)
+            asset=store_upload(target,"optical-common-support.tif",provenance=json.dumps(receipt,sort_keys=True,allow_nan=False))
+            return {"asset":asset,"assembly":receipt,"research_approval":False,
+                    "suggested_optical_config":{"bands":receipt["band_roles"],"qa_band":receipt["qa_band"],
+                                                "qa_scheme":"binary","reflectance_confirmed":False,"clear_attested":False}}
+    except (StorageError,ValueError,TypeError,KeyError,OSError,RuntimeError,ProjError,rasterio.errors.RasterioError) as error:raise _fail(error) from error
+
+
 class AlignmentRequest(Strict):
     source_id: str = Field(min_length=36,max_length=36)
     template_id: str = Field(min_length=36,max_length=36)
