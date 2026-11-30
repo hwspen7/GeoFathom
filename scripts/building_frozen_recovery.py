@@ -71,6 +71,10 @@ def run(a):
                 r["group"] in ident["training"]["train_groups"] or r["image_sha256"] in ident["training"]["train_image_sha256"] for r in rows):
             raise ValueError("Expert training overlaps frozen evaluation")
         experts[name]=(directory,m,ident)
+    native=None
+    if a.native_checkpoint:
+        from scripts.building_four_model_study import load_native_experiment
+        native=load_native_experiment(a,rows)
     records=[]
     area=ds["definition"]["provenance"]["core_area_m2"]
     for row,rgb,valid,gsd,extent,core,q,base,receipts in original_pool(a,ds,rows,plan,baseline=baseline):
@@ -100,6 +104,24 @@ def run(a):
             if name=="loft":pool=[c for c in pool if c["source"].split("@")[0]=="footprint"]
             pred[name]=independent_prediction(pool,valid)[0]
             allpool+=pool
+        if native is not None:
+            from vision.building_upgrade_cache import PredictionCache
+            from vision.building_dense_recovery import dense_pool
+            from vision.building_native_experiment import full_fields
+            cache=PredictionCache(a.output/"cache"/"native-instance")
+            key={"schema":"native-instance-roi-1","source":row["image_sha256"],"extent":extent,"model":a.native_identity}
+            saved=cache.get(key)
+            if saved is None:
+                if not a.capture_native:raise ValueError("Native cached fields missing; only --capture-native performs new inference")
+                image=np.where(valid[None],np.moveaxis(rgb,-1,0),0)
+                raw=full_fields(native,image,a.native_identity["tile_size"],a.native_identity["halo"],a.native_device)
+                values=np.concatenate([raw,valid[None].astype(np.float32)])
+                cache.put(key,values,{"native_grid":True,"roi_context_only":True})
+            else:values=saved[0]
+            if values.shape!=(11,*valid.shape) or not np.array_equal(values[10],valid):raise ValueError("Native field receipt differs")
+            npool=dense_pool(values[:10],valid,a.native_identity["tile_size"])
+            pred["dense_dino"]=independent_prediction(npool,valid)[0]
+            allpool+=npool
         validate_pool(allpool,valid.shape)
         pred["all_fixed_fusion"]=fixed_semantic_select(allpool,rgb,q,valid)
         result,recovery,trace=recover(allpool,rgb,valid,q)
@@ -127,7 +149,7 @@ def run(a):
             tp,fp,fn=(sum(r["actual"][k][t]["core_"+n] for r in records) for n in ("tp","fp","fn"))
             total[k][t]={"tp":tp,"fp":fp,"fn":fn,"f1":2*tp/max(1,2*tp+fp+fn)}
     result=sealed({"schema":"frozen-native-recovery-comparison","dataset":ds["fingerprint"],"plan":plan["sha256"],
-        "historical":baseline["sha256"],"experts":{k:v[2] for k,v in experts.items()},"aggregate":total,
+        "historical":baseline["sha256"],"experts":{k:v[2] for k,v in experts.items()},"native_identity":getattr(a,"native_identity",None),"aggregate":total,
         "samples":records,"fixed_policy":True,"test_evaluated":False,"model_promoted":False,"qualified":False})
     u.atomic_json(a.report,result)
     print(json.dumps(total,indent=2))
@@ -143,6 +165,10 @@ if __name__=="__main__":
     p.add_argument("--plan",type=Path,required=True)
     p.add_argument("--report",type=Path,required=True)
     p.add_argument("--models",nargs="+",choices=tuple(EXPERTS),default=["sam3","hisup","polyworld"])
+    p.add_argument("--native-checkpoint",type=Path)
+    p.add_argument("--native-backbone",type=Path,default=ROOT/"data/backbones/dinov3-vits16")
+    p.add_argument("--native-device",choices=("cuda","cpu"),default="cuda")
+    p.add_argument("--capture-native",action="store_true")
     p.add_argument("--halo",type=int,default=96)
     p.add_argument("--expert-workspace",action="append",default=[],metavar="MODEL=PATH")
     p.set_defaults(suite=True,small_pass=False)

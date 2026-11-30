@@ -109,6 +109,8 @@ def run(a):
     print(json.dumps({"baseline":base,"best_baseline":best},indent=2),flush=True)
     if a.audit_only:return
     if pending:raise ValueError("Complete or explicitly move incomplete capture directories before fitting")
+    if any(x[2].get("training_predictions_in_sample") for x in captures):
+        raise ValueError("In-sample DINO predictions are audit-only; quality fitting requires independently generated out-of-fold predictions")
     # Bounded inexpensive fit on training only; use validation only for
     # model/threshold choice. This is not an independent test result.
     examples=[];rng=np.random.default_rng(731)

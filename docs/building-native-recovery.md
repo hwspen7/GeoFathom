@@ -70,3 +70,24 @@ The independent research APIs do not imply the web production worker has
 adopted them. Medium-resolution MRPolyBuild requires its original sensor domain;
 LOFT requires real roof/offset outputs and a separate ground-footprint protocol.
 Do not infer perspective correction from image translation against reference labels.
+
+## Unified actual imagery workflow
+
+`scripts/building_unified_aoi.py` uses the existing local conda environments,
+reviewed model checkpoints, sealed AOI predictions and native recovery chain
+shared with the frozen study. It exports GeoTIFF/GeoJSON/CSV for GIS import.
+The runtime manifest uses the existing expert batch fields. It executes the
+selected experts, preserves completed caches, reports blocked experts, and
+requires explicit --allow-partial before exporting a subset. It never installs
+dependencies. The current in-memory route has a 1,048,576-pixel limit; the
+existing disk streaming workflow remains the large-scene route.
+
+For example, with a reviewed runtime manifest:
+```powershell
+python -u scripts/building_unified_aoi.py --source data/real-aoi/columbus/columbus-1024.tif --work data/unified-aoi-cache --output data/unified-aoi-result --runtime data/building-expert-runtime.json --authorized
+```
+Do not run this example unless the image and runtime manifest actually exist.
+Observed outlines and oblique ground footprints are distinct products.
+The latter requires genuine LOFT offset outputs and is never labeled as
+survey-grade positional accuracy. MRPolyBuild is not routed onto high-resolution
+imagery. Unreleased/missing weights are blockers, not synthetic outputs.
