@@ -37,3 +37,17 @@ def test_fusion_preserves_incumbent_and_adds_only_nonconflicting():
     raw=np.full((4,*v.shape),8.,np.float32)
     out=protected_additions(base,pred,raw,v,.9)
     assert (out[base>0]==1).all() and out.max()==2
+
+
+def test_training_crop_preserves_native_alignment_and_small_reference():
+    from scripts.building_visual_study import training_crop,quality_batches,policies
+    ids=np.zeros((256,256),np.int32);ids[120:124,120:124]=1
+    rgb=np.zeros((256,256,3),np.uint8);rgb[ids>0]=255
+    grid=np.zeros((CHANNELS,16,16),np.float16)
+    x,g,t=training_crop(rgb,ids,grid,np.random.default_rng(731))
+    assert x.shape==(3,256,256) and g.shape==(CHANNELS,16,16)
+    assert np.array_equal(x[0]>0,t[0]>0) and t[1].sum()>=1
+    assert len(policies())==13
+    c=candidate(ids>0,family="sam3",source="roof",representation="mask")
+    rows=list(quality_batches([c],ids,np.ones(ids.shape,bool),np.random.default_rng(731),24))
+    assert len(rows)==1 and rows[0][1][0]==1.
