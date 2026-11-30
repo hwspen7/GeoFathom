@@ -97,12 +97,19 @@ def evaluate(net,old,val,device):
 def improve(a,ds,net,old,train,val):
     import torch
     from safetensors.torch import save_file
-    from vision.building_learning import group_balanced_order
+    from vision.building_domain_recovery import region_order,radiometric_view,domain_coverage
+    from vision.building_dino import inject_lora,merge_lora
+    import copy
     if a.output.exists():raise ValueError("Choose a fresh warm-start output")
     # The previously trained encoder stays frozen. Only the native detail
     # decoder and the existing identity head are adapted; no new backbone.
     net.encoder.requires_grad_(False)
-    opt=torch.optim.AdamW((p for p in net.parameters() if p.requires_grad),lr=5e-5,weight_decay=1e-4)
+    adapted=inject_lora(net.encoder,a.adapt_rank) if a.adapt_rank else []
+    enc=[p for p in net.encoder.parameters() if p.requires_grad]
+    other=[p for k,p in net.named_parameters() if not k.startswith('encoder.') and p.requires_grad]
+    params=[{'params':other,'lr':5e-5}]
+    if enc:params.append({'params':enc,'lr':1e-5})
+    opt=torch.optim.AdamW(params,weight_decay=1e-4)
     rng=np.random.default_rng(731);torch.manual_seed(731)
     baseline=evaluate(net,old,val,a.device)
     print(json.dumps({"before":baseline}),flush=True)
@@ -113,7 +120,7 @@ def improve(a,ds,net,old,train,val):
     size=old["tile_size"]
     for epoch in range(a.epochs):
         net.train();net.encoder.eval()
-        order=group_balanced_order([r["group"] for r in train],np.ones(len(train)),rng,a.steps)
+        order=region_order(train,np.ones(len(train)),rng,a.steps)
         losses=[]
         for i in order:
             rgb,ids=read_row(train[i]);h,w=ids.shape
@@ -131,6 +138,7 @@ def improve(a,ds,net,old,train,val):
             turns=int(rng.integers(4))
             img=np.ascontiguousarray(np.rot90(rgb[:,y:y+size,x:x+size],turns,axes=(-2,-1)))
             truth=np.ascontiguousarray(np.rot90(ids[y:y+size,x:x+size],turns))
+            img=radiometric_view(img,rng)
             inp=torch.from_numpy(normalize(img)[None]).to(a.device)
             tar=torch.from_numpy(native_targets(truth)[None]).to(a.device)
             tid=torch.from_numpy(truth[None]).to(a.device)
@@ -144,9 +152,14 @@ def improve(a,ds,net,old,train,val):
         history.append(event);print(json.dumps(event),flush=True)
         if score>best and val_result["dense"]["0.5"]["f1"]>=baseline50:
             best=score;accepted=True
-            save_file({k:v.detach().cpu().contiguous() for k,v in net.state_dict().items()},str(a.output/"model.safetensors"))
+            # Merge into a CPU copy, not the live trainable network. The saved
+            # artifact retains the original ten-head checkpoint format.
+            merged=copy.deepcopy(net).cpu().eval();merge_lora(merged)
+            save_file({k:v.detach().contiguous() for k,v in merged.state_dict().items()},str(a.output/"model.safetensors"))
+            del merged
     report={**old,"parent_checkpoint_sha256":old["checkpoint_sha256"],"warm_start":True,
-            "objective":"native-pixel-offset-object-iou","validation_before":baseline,"warm_start_history":history,
+            "objective":"native-pixel-offset-object-iou","adapted_attention":adapted,
+            "domain_coverage":domain_coverage(ds),"region_balanced":True,"radiometric_augmentation":True,"validation_before":baseline,"warm_start_history":history,
             "validation_improved":accepted,"qualified":False,"model_promoted":False}
     if accepted:report["checkpoint_sha256"]=file_sha256(a.output/"model.safetensors")
     else:report.pop("checkpoint_sha256",None)
@@ -162,6 +175,7 @@ if __name__=="__main__":
     p.add_argument("--backbone",type=Path,default=ROOT/"data/backbones/dinov3-vits16")
     p.add_argument("--output",type=Path)
     p.add_argument("--device",choices=("cuda","cpu"),default="cuda")
+    p.add_argument("--adapt-rank",type=int,default=0,choices=(0,4,8,16))
     p.add_argument("--epochs",type=int,default=1)
     p.add_argument("--steps",type=int,default=96)
     p.add_argument("--authorized",action="store_true")

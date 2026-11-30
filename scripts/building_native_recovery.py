@@ -144,7 +144,7 @@ def run(a):
     if improved:
         model=sealed({"schema":"reviewed-native-quality","dataset":ds["fingerprint"],"model":portable,
             "mode":ranked.split("@")[0],"threshold":float(ranked.split("@")[1]),
-            "captures":[x[2] for x in captures],"seen_regions":sorted({r["region"] for r in rows}),
+            "captures":[x[2] for x in captures],"feature_sha256":file_sha256(ROOT/"vision/building_native_recovery.py"),"seen_regions":sorted({r["region"] for r in rows}),
             "seen_groups":sorted({r["group"] for r in rows}),"seen_images":sorted({r["image_sha256"] for r in rows}),
             "report_sha256":report["sha256"],"qualified":False,"model_promoted":False})
         atomic_json(a.output/"quality-model.json",model)

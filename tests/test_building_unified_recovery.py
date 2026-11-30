@@ -91,3 +91,13 @@ def test_unified_stream_runs_shared_windows_and_reuses_receipts(tmp_path):
     n=len(calls);a.output=tmp_path/"repeat"
     repeat=run_stream(a,runner=runner,size=64,stride=40)
     assert len(calls)==n and m["artifacts"]==repeat["artifacts"]
+
+def test_domain_augmentation_and_region_balance():
+    from vision.building_domain_recovery import radiometric_view,region_order
+    rng=np.random.default_rng(731)
+    rgb=np.full((3,32,32),127.,np.float32)
+    out=radiometric_view(rgb,rng)
+    assert out.shape==rgb.shape and np.isfinite(out).all() and out.min()>=0 and out.max()<=255
+    rows=[{"region":"a","group":"a1"}]*100+[{"region":"b","group":"b1"}]*2
+    ix=region_order(rows,np.ones(len(rows)),rng,40)
+    assert sum(i>=100 for i in ix)==20

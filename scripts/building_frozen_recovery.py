@@ -71,6 +71,10 @@ def run(a):
                 r["group"] in ident["training"]["train_groups"] or r["image_sha256"] in ident["training"]["train_image_sha256"] for r in rows):
             raise ValueError("Expert training overlaps frozen evaluation")
         experts[name]=(directory,m,ident)
+    ranker=None
+    if a.quality_ranker:
+        from vision.building_domain_recovery import reviewed_ranker
+        ranker=reviewed_ranker(a.quality_ranker,{k:v[2] for k,v in experts.items()},rows)
     learner=None
     if a.proposal_checkpoint:
         from vision.building_proposal_correction import load_reviewed
@@ -134,6 +138,17 @@ def run(a):
         result,recovery,trace=recover(allpool,rgb,valid,q,gsd=gsd,secondary=secondary,boundary=native_boundary)
         for key,p in recovery.items():
             pred["unified_"+key]=fixed_select(p,rgb,q,valid)[0] if key!=next(reversed(recovery)) else result
+        if ranker is not None:
+            # Evaluate the exact training-family distribution as a distinct
+            # ablation; do not feed extra legacy families into a three-family model.
+            from vision.building_domain_recovery import apply_ranker
+            from vision.building_dense_recovery import split_alternatives
+            from vision.building_unified_recovery import append_bounded
+            admitted=set(experts);subset=[c for c in allpool if c['family'] in admitted]
+            _,_,extra=evidence(subset,rgb,valid,recover=True)
+            subset,_=append_bounded(subset,extra)
+            subset,_=append_bounded(subset,split_alternatives(subset,rgb,valid))
+            pred['portable_ranker']=apply_ranker(ranker,subset,rgb,valid)[0]
         learner_trace=None;learned_pool=None
         if learner is not None:
             net,receipt,admitted=learner
@@ -166,7 +181,7 @@ def run(a):
             tp,fp,fn=(sum(r["actual"][k][t]["core_"+n] for r in records) for n in ("tp","fp","fn"))
             total[k][t]={"tp":tp,"fp":fp,"fn":fn,"f1":2*tp/max(1,2*tp+fp+fn)}
     result=sealed({"schema":"frozen-native-recovery-comparison","dataset":ds["fingerprint"],"plan":plan["sha256"],
-        "historical":baseline["sha256"],"experts":{k:v[2] for k,v in experts.items()},"native_identity":getattr(a,"native_identity",None),"proposal_checkpoint":learner[1]["sha256"] if learner else None,"aggregate":total,
+        "historical":baseline["sha256"],"experts":{k:v[2] for k,v in experts.items()},"native_identity":getattr(a,"native_identity",None),"proposal_checkpoint":learner[1]["sha256"] if learner else None,"quality_ranker":ranker["sha256"] if ranker else None,"aggregate":total,
         "samples":records,"fixed_policy":True,"test_evaluated":False,"model_promoted":False,"qualified":False})
     u.atomic_json(a.report,result)
     print(json.dumps(total,indent=2))
@@ -182,6 +197,7 @@ if __name__=="__main__":
     p.add_argument("--plan",type=Path,required=True)
     p.add_argument("--report",type=Path,required=True)
     p.add_argument("--models",nargs="+",choices=tuple(EXPERTS),default=["sam3","hisup","polyworld"])
+    p.add_argument("--quality-ranker",type=Path)
     p.add_argument("--proposal-checkpoint",type=Path)
     p.add_argument("--native-checkpoint",type=Path)
     p.add_argument("--native-backbone",type=Path,default=ROOT/"data/backbones/dinov3-vits16")
