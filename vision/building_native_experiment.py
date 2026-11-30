@@ -80,7 +80,9 @@ def full_fields(model, rgb, size, halo, device):
 
 def evaluate(model, rows, a, device):
     from .building_native_instance import decode_native
+    from .building_native_graph import affinity_decode
     total = {str(t): dict(tp=0, fp=0, fn=0) for t in (.5, .75, .9)}
+    graph_total = {str(t): dict(tp=0, fp=0, fn=0) for t in (.5, .75, .9)}
     per_scene = []
     for row in rows:
         rgb, ids = read_row(row)
@@ -88,17 +90,31 @@ def evaluate(model, rows, a, device):
         valid = np.ones(ids.shape, bool)
         pred, trace = decode_native(raw, valid, offset_scale=a.tile_size)
         scores = {}
+        graph_scores = {}
+        if a.action == "validate":
+            graph_ids,graph_trace = affinity_decode(raw,valid,offset_scale=a.tile_size)
         for t in (.5, .75, .9):
             m = object_score(pred, ids, valid, threshold=t, complete_only=True, minimum_pixels=4)
             scores[str(t)] = m
             for key in ("tp", "fp", "fn"):
                 total[str(t)][key] += m[key]
+            if a.action == "validate":
+                gm=object_score(graph_ids,ids,valid,threshold=t,complete_only=True,minimum_pixels=4)
+                graph_scores[str(t)]=gm
+                for key in ("tp","fp","fn"):
+                    graph_total[str(t)][key]+=gm[key]
         # Physical area is not invented for pixel-only benchmark data.
-        per_scene.append({"id": row["id"], "scores": scores, "decoder": trace})
+        per_scene.append({"id": row["id"], "scores": scores, "decoder": trace,
+                          **({"affinity_scores":graph_scores,"affinity_decoder":graph_trace} if a.action=="validate" else {})})
     for m in total.values():
         denominator = 2*m["tp"] + m["fp"] + m["fn"]
         m["f1"] = 2*m["tp"]/denominator if denominator else None
-    return {"aggregate": total, "scenes": per_scene, "qualified": False}
+    result={"aggregate": total, "scenes": per_scene, "qualified": False}
+    if a.action=="validate":
+        for m in graph_total.values():
+            denom=2*m["tp"]+m["fp"]+m["fn"];m["f1"]=2*m["tp"]/denom if denom else None
+        result["affinity_aggregate"]=graph_total
+    return result
 
 
 def run(a):

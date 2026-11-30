@@ -5,7 +5,6 @@ by geography, source group and image identity before copying any chips.
 Binary labels never become fabricated instance identities.
 """
 from pathlib import Path
-import shutil
 from collections import Counter
 import numpy as np
 import rasterio
@@ -119,7 +118,7 @@ def ingest(root, output, manifest, *, authorized=False):
         with rasterio.open(image) as src:
             if src.count!=3 or any(d!="uint8" for d in src.dtypes) or min(src.shape)<32 or max(src.shape)>2048:
                 raise ValueError("Source must be bounded uint8 RGB")
-            rgb=src.read();valid=(src.read_masks()>0).all(0)
+            rgb=src.read();valid=(src.read_masks()>0).all(0);observed=valid.copy()
             transform,crs=src.transform,src.crs
         if crs is None and "grid" in row:
             # A reviewed source metadata sidecar, not invented coordinates.
@@ -182,17 +181,13 @@ def ingest(root, output, manifest, *, authorized=False):
                  "compress":"deflate"}
         def write(name,arr,dtype,count,support):
             path=dest/name
-            with rasterio.open(path,"w",**profile,dtype=dtype,count=count) as dst:
-                dst.write(arr if count>1 else arr[None])
-                dst.write_mask(support.astype(np.uint8)*255)
+            with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True):
+                with rasterio.open(path,"w",**profile,dtype=dtype,count=count) as dst:
+                    dst.write(arr if count>1 else arr[None])
+                    dst.write_mask(support.astype(np.uint8)*255)
             return path
-        paths={"image":write("image.tif",rgb,"uint8",3,valid if row.get("mask_image_by_label",False) else (rgb.shape[0]==3)*np.ones(grid,bool)),
+        paths={"image":write("image.tif",rgb,"uint8",3,observed),
                "labels":write("labels.tif",np.where(valid,binary,0).astype(np.uint8),"uint8",1,valid)}
-        # Preserve original observed image support; do not expand it by label mask.
-        with rasterio.open(image) as src:
-            observed=(src.read_masks()>0).all(0)
-        with rasterio.open(paths["image"],"r+") as dst:
-            dst.write_mask(observed.astype(np.uint8)*255)
         if ids is not None:
             paths["instances"]=write("instances.tif",np.where(valid,ids,0),"int32",1,valid)
         frozen.append({**{k:row[k] for k in ("id","region","group","split","source","scene","label_definition")},

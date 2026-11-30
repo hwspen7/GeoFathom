@@ -107,13 +107,19 @@ def identity(a, m):
                 "implementation": u.hashes(("vision/building_experts.py",
                                              "vision/building_expert_adapters.py",
                                              "scripts/building_expert_study.py",
-                                             "vision/building_additional_adapters.py"))}
+                                             "vision/building_additional_adapters.py","vision/building_satlas.py"))}
     material["auxiliary"] = {key: file_sha256(path) for key, path in a.auxiliary.items()}
     required = set(EXPERTS[a.model].get("auxiliary", []))
     if a.model == "acpv":
         required = {"vae","vmamba"}
     if set(a.auxiliary) != required:
         raise ValueError("Required auxiliary files: "+", ".join(sorted(required)))
+    if a.model == "satlas-building":
+        report=json.loads((a.checkpoint.parent/"report.json").read_text(encoding="utf-8"))
+        if (report.get("schema")!="satlas-building-head" or report.get("checkpoint_sha256")!=digest
+                or report.get("backbone_sha256")!=material["auxiliary"]["backbone"]):
+            raise ValueError("Satlas trained-head provenance differs")
+        material["training"]={k:report[k] for k in ("dataset","train_regions","train_groups","train_image_sha256")}
     if a.model == "polyfootnet" and not a.upstream_revision:
         raise ValueError("PolyFootNet requires a real released checkpoint and reviewed source revision")
     if a.upstream is not None:
@@ -225,7 +231,12 @@ def score(a):
                 or m["halo"] != a.halo or m["suite"] != a.suite
                 or complete["input"] != m["sha256"] or complete["tiles"] != len(m["tiles"])):
             raise ValueError("Expert study scope differs")
-        experts[model] = (directory, m, complete["identity"])
+        ident=complete["identity"]
+        if "training" in ident:
+            tr=ident["training"]
+            if any(r["region"] in tr["train_regions"] or r["group"] in tr["train_groups"] or r["image_sha256"] in tr["train_image_sha256"] for r in rows):
+                raise ValueError("Expert training/evaluation geographic leakage")
+        experts[model] = (directory, m, ident)
     baseline = read_sealed(a.baseline_report) if a.baseline_report is not None else None
     historical = {r["sample"]:r for r in baseline["samples"]} if baseline else {}
     from vision.building_expert_quality import diagnostic, calibration_rows, scene_features, fuse

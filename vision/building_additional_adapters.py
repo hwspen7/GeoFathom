@@ -113,3 +113,57 @@ def polyworld(checkpoint, device, auxiliary):
                 out.append(c)
         return out
     return predict
+
+
+def hot_dino_large(checkpoint, device, auxiliary):
+    """Use the actual upstream Lightning decoder and separately supplied ViT-L."""
+    import torch
+    import torch.nn.functional as F
+    from dinov3_hot.model import DinoV3HotLit
+    from .building_experts import probability_candidates
+    raw = torch.load(str(checkpoint),map_location="cpu",weights_only=True)
+    state = raw["state_dict"]
+    lit = DinoV3HotLit.load_from_checkpoint(str(checkpoint),map_location="cpu",
+                                          ckpt_path=str(auxiliary["backbone"]),strict=False)
+    # Verify every provided tensor actually loaded, and no trainable decoder
+    # parameter is missing. The checkpoint intentionally excludes the encoder.
+    loaded = lit.state_dict()
+    for key,value in state.items():
+        if key not in loaded or loaded[key].shape!=value.shape or not torch.equal(loaded[key].cpu(),value.cpu()):
+            raise ValueError("HOT decoder tensor not loaded: "+key)
+    for key,value in lit.named_parameters():
+        if value.requires_grad and key not in state:
+            raise ValueError("HOT checkpoint omitted trainable parameter: "+key)
+    model = lit.net
+    if not any(len(getattr(module,"blocks",()))==24 and getattr(module,"embed_dim",0)==1024
+               for module in model.modules()):
+        raise ValueError("HOT requires the actual DINOv3 ViT-L/16 encoder")
+    model.to(device).eval()
+    mean=np.array([.4297,.4002,.3433],np.float32)
+    std=np.array([.2056,.1674,.1599],np.float32)
+    def predict(rgb):
+        z=((rgb.astype(np.float32)/255.-mean)/std).transpose(2,0,1).copy()
+        with torch.inference_mode():
+            logits=model(torch.from_numpy(z[None]).to(device))[0]
+            if logits.ndim!=4 or logits.shape[1]!=3:
+                raise ValueError("HOT three-field output contract differs")
+            logits=F.interpolate(logits,size=rgb.shape[:2],mode="bilinear",align_corners=False)
+            prob=logits[0,0].sigmoid().cpu().numpy()
+        return probability_candidates(prob,rgb.shape[:2],family="hot-dino-large")
+    return predict
+
+
+def satlas_building(checkpoint,device,auxiliary):
+    import torch
+    from safetensors.torch import load_file
+    from .building_satlas import create_model
+    from .building_experts import probability_candidates
+    model=create_model(auxiliary["backbone"])
+    model.head.load_state_dict(load_file(str(checkpoint)),strict=True)
+    model.to(device).eval()
+    def predict(rgb):
+        x=torch.from_numpy(np.ascontiguousarray(rgb.transpose(2,0,1)))[None].to(device).float()/255.
+        with torch.inference_mode():
+            p=model(x)[0,0].sigmoid().cpu().numpy()
+        return probability_candidates(p,rgb.shape[:2],family="satlas-building")
+    return predict
