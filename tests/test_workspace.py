@@ -268,3 +268,20 @@ def test_concurrent_first_workspace_reads_create_one_default_layer():
         snapshots=list(pool.map(read,range(8)))
     assert all(len(s["layers"])==1 and s["total"]==0 for s in snapshots)
     assert len({s["layers"][0]["id"] for s in snapshots})==1
+
+
+def test_workspace_style_read_never_issues_schema_ddl():
+    from storage.database import _connect
+    from storage.workspace import workspace
+    from storage.cartography import read_style_in_connection
+    root,_=setup();project=root.removeprefix("/projects/")
+    layer=workspace(project)["layers"][0]["id"]
+    with _connect() as conn:
+        conn.execute("BEGIN")
+        conn.execute("SELECT count(*) FROM geo_layers").fetchone()
+        statements=[]
+        conn.set_trace_callback(statements.append)
+        assert read_style_in_connection(conn,layer)["style_revision"]==0
+        conn.set_trace_callback(None)
+        assert not any("CREATE TABLE" in sql.upper() for sql in statements)
+        assert conn.in_transaction

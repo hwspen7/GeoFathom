@@ -120,6 +120,10 @@ def _validate(changes:dict[str,Any],current:dict[str,Any])->dict:
 
 
 def _ensure_table(conn):
+    # CREATE IF NOT EXISTS is still DDL. Never try it on a WAL read
+    # snapshot when the table is already present.
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='geo_layer_cartography'").fetchone():
+        return
     conn.execute("""
         CREATE TABLE IF NOT EXISTS geo_layer_cartography(
             layer_id TEXT PRIMARY KEY REFERENCES geo_layers(id) ON DELETE CASCADE,

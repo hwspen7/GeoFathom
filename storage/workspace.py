@@ -17,6 +17,10 @@ _DEFAULT = "Measurements"
 
 
 def _schema(conn):
+    # Existing workspaces need no schema writer. Avoid implicit commits
+    # and unnecessary writer contention from executescript on the hot path.
+    names={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE name IN ('geo_layers','geo_layer_members','geo_feature_revisions','geo_feature_trash','geo_layers_project_idx','geo_feature_trash_project')")}
+    if len(names)==6:return
     conn.executescript("""
     CREATE TABLE IF NOT EXISTS geo_layers (
       id TEXT PRIMARY KEY,
