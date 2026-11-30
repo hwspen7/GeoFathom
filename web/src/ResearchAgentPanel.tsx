@@ -4,7 +4,7 @@ import ResearchEvidenceView from './ResearchEvidenceView';
 import GuidedParameters,{numericOptions,validOptions} from './GuidedParameters';
 import CopilotAssessmentView from './CopilotAssessmentView';
 import ResearchAlignment from './ResearchAlignment';
-import {designResearch,assessResearchDesign,type ResearchDesign} from './api';
+import {designResearch,assessResearchDesign,prepareResearchExperiment,type ResearchExperimentFamily,type ResearchDesign} from './api';
 import {recommendResearchWorkflow,checkResearchReadiness,type CopilotIntent,type CopilotReadiness,type ResearchMapPreview,listResearchClouds,uploadResearchCloud,type ResearchCloud,proposeRevision,approveRevision,type RevisionProposal,type RevisionReceipt,reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,type ResearchHoldoutResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
 
 interface Props {
@@ -22,6 +22,7 @@ export default function ResearchAgentPanel(p:Props){
  const [open,setOpen]=useState(false),[question,setQuestion]=useState(''),[token,setToken]=useState('');
  const [intent,setIntent]=useState<CopilotIntent|null>(null),[readiness,setReadiness]=useState<CopilotReadiness|null>(null);
  const guidedTasks:ResearchPreset[]=['vector_review','site_assessment','terrain_research','hydrology_research','natural_uncertainty','drainage_screening','optical_ecology','landscape_research','terrain_ecology','natural_site_diagnosis','landcover_model','raster_spatial','raster_temporal','lidar_research','network_review','building_inventory'];
+ const [experiment,setExperiment]=useState<ResearchExperimentFamily>('routing');
  const [design,setDesign]=useState<ResearchDesign|null>(null),[designGeneration,setDesignGeneration]=useState(-1);
  const [parameterValues,setParameterValues]=useState<Record<string,string>>({});
  const [preset,setPreset]=useState<ResearchPreset|''>(''),[models,setModels]=useState<VisionModel[]>([]),[assets,setAssets]=useState<RasterAsset[]>([]);
@@ -232,6 +233,23 @@ export default function ResearchAgentPanel(p:Props){
         if(alive.current&&revision.current===generation){setDesign(value);setDesignGeneration(generation);}
       })}>Design scientific workflow</button>
       <p>Design the study independently of available data, then inspect required inputs. No jobs are created.</p>
+      <fieldset><legend>Controlled scientific experiment</legend>
+        <label>Experiment protocol<select value={experiment} onChange={e=>setExperiment(e.target.value as ResearchExperimentFamily)} disabled={busy}>
+          <option value="routing">Hydrology routing methods</option>
+          <option value="connectivity">Landscape connectivity</option>
+          <option value="vegetation_threshold">NDVI threshold sensitivity</option>
+          <option value="spatial_neighborhood">Spatial neighborhood sensitivity</option>
+        </select></label>
+        <button type="button" disabled={!ready} onClick={()=>void perform(async()=>{
+          const generation=revision.current;const input={question:question.trim(),context:context()};
+          const value=await prepareResearchExperiment(p.projectId!,token,input.question,input.context,experiment);
+          if(alive.current&&revision.current===generation){
+            setDesign(value);setDesignGeneration(generation);setProposal(null);setApprovedInput(null);approvalRequest.current=null;
+            if(value.proposal){approvalRequest.current=crypto.randomUUID();setApprovedInput(input);setProposal(value.proposal);}
+          }
+        })}>Prepare controlled experiment</button>
+        <p>Fixed reference and candidate methods, identical inputs, explicit approval. Comparisons are descriptive sensitivity, not accuracy claims.</p>
+      </fieldset>
       {design?.status==='unsupported'&&<p>No supported scientific design was proposed.</p>}
       {design?.status==='clarification'&&<p>{design.clarification}</p>}
       {design?.plan&&design.assessment&&<>
