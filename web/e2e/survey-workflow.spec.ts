@@ -26,9 +26,11 @@ async function setup(page:Page){
  // is active. Follow that real UI transition instead of waiting in pan mode.
  await toolbar.getByRole('button',{name:'Vertices',exact:true}).click();
  await expect(map).toHaveAttribute('data-map-camera-stable','true');
+ const projectedVertices=JSON.parse((await map.getAttribute('data-edit-handle-pixels'))??'[]') as number[][];
+ expect(projectedVertices.length).toBeGreaterThanOrEqual(4);
  await page.keyboard.press('Enter');
  await expect(toolbar.getByRole('button',{name:'Vertices',exact:true})).not.toHaveClass(/active/);
- return {project,ids,map,toolbar};
+ return {project,ids,map,toolbar,projectedVertices};
 }
 async function points(page:Page){
  const bounds=(await page.getByLabel('Interactive geospatial map').boundingBox())!;
@@ -147,17 +149,48 @@ for(const width of [1100,1280,1600])test(`drawing exits and error recovery stay 
 });
 
 test('splitting a polygon produces independent selectable objects and exits the tool',async({page})=>{
- const {toolbar,map}=await setup(page);
+ await page.setViewportSize({width:1600,height:900});
+ const {project,ids,toolbar,map,projectedVertices}=await setup(page);
+ const before=await (await page.request.get(`${API}/projects/${project}/workspace`)).json();
+ const original=before.features.find((f:{id:string})=>f.id===ids[0]);
+ const xs=projectedVertices.map(p=>p[0]),ys=projectedVertices.map(p=>p[1]);
+ const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys);
+ const midX=(left+right)/2,midY=(top+bottom)/2;
+ // Choose a real canvas line crossing both polygon boundaries, not arbitrary
+ // viewport edges which may be covered by floating legend or map controls.
+ const candidates=[[[left-25,midY],[right+25,midY]],[[midX,top-25],[midX,bottom+25]]];
  await toolbar.getByRole('button',{name:'Split line',exact:true}).click();
+ const cutter=await map.evaluate((element,lines)=>{
+  const rect=element.getBoundingClientRect();
+  return lines.find(line=>line.every(([x,y])=>{
+   const hit=document.elementFromPoint(rect.left+x,rect.top+y);
+   return hit?.matches('canvas.maplibregl-canvas')&&element.contains(hit);
+  }))??null;
+ },candidates);
+ expect(cutter,'A crossing cutter must have two unobstructed canvas endpoints').not.toBeNull();
  const bounds=(await map.boundingBox())!;
- await page.mouse.click(bounds.x+30,bounds.y+bounds.height/2);
- await page.mouse.click(bounds.x+bounds.width-30,bounds.y+bounds.height/2);
+ for(const [x,y] of cutter!){
+  await page.mouse.click(bounds.x+x,bounds.y+y);
+ }
+ await expect(toolbar.getByRole('group',{name:'Active drawing'})).toContainText('2 pts');
+ const splitResponse=page.waitForResponse(r=>r.url().endsWith('/edit/split')&&r.request().method()==='POST');
  await page.keyboard.press('Enter');
+ const response=await splitResponse;
+ expect(response.status(),await response.text()).toBe(200);
+ const divided=await response.json();
+ expect(divided.features).toHaveLength(2);
+ expect(divided.features.every((f:{geometry:{type:string};measurement:{area_m2:number}})=>f.geometry.type==='Polygon'&&f.measurement.area_m2>0)).toBe(true);
+ const total=divided.features.reduce((sum:number,f:{measurement:{area_m2:number}})=>sum+f.measurement.area_m2,0);
+ expect(Math.abs(total-original.measurement.area_m2)/original.measurement.area_m2).toBeLessThan(.005);
  await expect(toolbar.getByRole('button',{name:'Split line',exact:true})).toHaveAttribute('aria-pressed','false');
  await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'Split part 1',exact:true})).toBeVisible();
  await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'Split part 2',exact:true})).toBeVisible();
  await page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'Split part 2',exact:true}).click();
  await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'Split part 2',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'Split part 1',exact:true})).toHaveAttribute('aria-pressed','false');
+ const after=await (await page.request.get(`${API}/projects/${project}/workspace`)).json();
+ expect(after.total).toBe(before.total);
+ expect(after.features.find((f:{id:string})=>f.id===ids[0]).geometry).toEqual(original.geometry);
 });
 
 test('Enter commits a real hole and editing can return to pan with Enter',async({page})=>{
@@ -220,7 +253,13 @@ test('local row actions undo correctly and cancelling a sketch retains the selec
  await toolbar.getByRole('button',{name:'Rectangle',exact:true}).click();
  const p=await points(page);
  await page.mouse.click(p[0][0],p[0][1]);await page.mouse.click(p[2][0],p[2][1]);
- const local=page.locator('.workspace-feature-group').filter({has:page.locator('summary').filter({hasText:'Local drawings'})});
+ // Compact Objects are a flat list. Identify the draft by its owner ID,
+ // not the name shared with the persisted Polygon 1 or the removed group.
+ const tree=page.getByRole('region',{name:'Project feature tree'});
+ const local=tree.locator('[data-object-id^="scratch-"]');
+ await expect(local).toHaveCount(1);
+ const saved=tree.locator('[data-object-id]:not([data-object-id^="scratch-"])').getByRole('button',{name:'Polygon 1',exact:true});
+ await expect(saved).toBeVisible();
  await expect(local.getByRole('button',{name:'Polygon 1',exact:true})).toHaveAttribute('aria-pressed','true');
  await local.getByRole('button',{name:'Rename object'}).click();
  await local.getByRole('textbox',{name:'Object name'}).fill('Local study parcel');
@@ -231,6 +270,7 @@ test('local row actions undo correctly and cancelling a sketch retains the selec
  await expect(local.getByRole('button',{name:'Local study parcel',exact:true})).toHaveAttribute('aria-pressed','true');
  await local.getByRole('button',{name:'Delete object'}).click();
  await expect(local).toHaveCount(0);
+ await expect(saved).toBeVisible();
  await page.keyboard.press('Control+z');
  await expect(local.getByRole('button',{name:'Local study parcel',exact:true})).toHaveAttribute('aria-pressed','true');
  await page.reload();
