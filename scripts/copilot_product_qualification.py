@@ -24,6 +24,7 @@ REQUIRED={
  "raster_harmonization":["test_nearest_class_codes_and_grid","test_bilinear_plane_and_same_grid","test_nodata_is_not_interpolated","test_invalid_policy","test_invalid_input_and_no_overwrite","test_cross_crs_constant","test_research_alignment_api_creates_unapproved_asset"],
  "scientific_design":["test_scientific_design_missing_data_then_prepare_same_graph","test_scientific_design_abstention_and_clarification","test_scientific_design_rejects_invalid_provider_after_one_repair","test_scientific_design_parameter_requirements_and_conflicts"],
  "controlled_experiment":["test_controlled_protocol_and_deltas","test_controlled_experiment_fails_closed","test_controlled_experiment_invariants","test_controlled_protocol_rejects_changed_design","test_controlled_experiment_real_raster_workflow[routing]","test_controlled_experiment_real_raster_workflow[connectivity]","test_controlled_experiment_real_raster_workflow[vegetation_threshold]","test_controlled_experiment_real_raster_workflow[spatial_neighborhood]"],
+ "factorial_experiments":["test_factorial_exact_contrasts","test_factorial_rejects_unverified_arm","test_factorial_budget_never_truncates","test_factorial_graph_identity","test_factorial_physical_invariants","test_factorial_real_raster_workflow[runoff_factorial]","test_factorial_real_raster_workflow[routing_factorial]","test_factorial_real_raster_workflow[savi_factorial]"],
  "verified_delivery":["test_native_preview_support_and_verified_evidence_endpoint","test_copilot_assessment_distinguishes_execution_from_accuracy"],
 }
 BROWSER=[
@@ -32,6 +33,7 @@ BROWSER=[
  "Adaptive drainage workflow checks native scale, seals selected parameters and maps verified HAND evidence",
  "Research raster alignment creates a derived asset without approving a run",
  "Controlled landscape experiment compares verified common support without model promotion",
+ "Full factorial runoff experiment displays all arms and verified interaction",
 ]
 
 def read_cases(path):
