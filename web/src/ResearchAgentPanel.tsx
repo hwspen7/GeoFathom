@@ -4,7 +4,7 @@ import ResearchEvidenceView from './ResearchEvidenceView';
 import GuidedParameters,{numericOptions,validOptions} from './GuidedParameters';
 import CopilotAssessmentView from './CopilotAssessmentView';
 import ResearchAlignment from './ResearchAlignment';
-import {designResearch,assessResearchDesign,prepareResearchExperiment,type ResearchExperimentFamily,type ResearchDesign} from './api';
+import {designResearch,assessResearchDesign,prepareResearchExperiment,prepareResearchFactorial,type ResearchFactorialFamily,type ResearchExperimentFamily,type ResearchDesign} from './api';
 import {recommendResearchWorkflow,checkResearchReadiness,type CopilotIntent,type CopilotReadiness,type ResearchMapPreview,listResearchClouds,uploadResearchCloud,type ResearchCloud,proposeRevision,approveRevision,type RevisionProposal,type RevisionReceipt,reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,type ResearchHoldoutResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
 
 interface Props {
@@ -22,6 +22,7 @@ export default function ResearchAgentPanel(p:Props){
  const [open,setOpen]=useState(false),[question,setQuestion]=useState(''),[token,setToken]=useState('');
  const [intent,setIntent]=useState<CopilotIntent|null>(null),[readiness,setReadiness]=useState<CopilotReadiness|null>(null);
  const guidedTasks:ResearchPreset[]=['vector_review','site_assessment','terrain_research','hydrology_research','natural_uncertainty','drainage_screening','optical_ecology','landscape_research','terrain_ecology','natural_site_diagnosis','landcover_model','raster_spatial','raster_temporal','lidar_research','network_review','building_inventory'];
+ const [factorial,setFactorial]=useState<ResearchFactorialFamily>('runoff_factorial');
  const [experiment,setExperiment]=useState<ResearchExperimentFamily>('routing');
  const [design,setDesign]=useState<ResearchDesign|null>(null),[designGeneration,setDesignGeneration]=useState(-1);
  const [parameterValues,setParameterValues]=useState<Record<string,string>>({});
@@ -249,6 +250,22 @@ export default function ResearchAgentPanel(p:Props){
           }
         })}>Prepare controlled experiment</button>
         <p>Fixed reference and candidate methods, identical inputs, explicit approval. Comparisons are descriptive sensitivity, not accuracy claims.</p>
+      </fieldset>
+      <fieldset><legend>Full factorial experiment</legend>
+        <label>Factorial protocol<select value={factorial} onChange={e=>setFactorial(e.target.value as ResearchFactorialFamily)} disabled={busy}>
+          <option value="runoff_factorial">Rainfall × curve number</option>
+          <option value="routing_factorial">Routing × conditioning</option>
+          <option value="savi_factorial">SAVI soil L × threshold</option>
+        </select></label>
+        <p>Four required jobs, two factors, no partial designs or automatic execution.</p>
+        <button type="button" disabled={!ready} onClick={()=>void perform(async()=>{
+          const generation=revision.current;const input={question:question.trim(),context:context()};
+          const value=await prepareResearchFactorial(p.projectId!,token,input.question,input.context,factorial,4);
+          if(alive.current&&revision.current===generation){
+            setDesign(value);setDesignGeneration(generation);setProposal(null);setApprovedInput(null);approvalRequest.current=null;
+            if(value.proposal){approvalRequest.current=crypto.randomUUID();setApprovedInput(input);setProposal(value.proposal);}
+          }
+        })}>Prepare factorial experiment</button>
       </fieldset>
       {design?.status==='unsupported'&&<p>No supported scientific design was proposed.</p>}
       {design?.status==='clarification'&&<p>{design.clarification}</p>}
