@@ -675,3 +675,155 @@ def test_reference_protocol_does_not_confuse_support_counts_with_spatial_identit
     different["comparison_evidence"]["cohort_sha256"]=canonical_hash(["d"*64,ids[1]])
     validate_cohort(different["comparison_evidence"],different["metrics"],.5)
     assert evaluate_reference_protocol(rule,{"a":section("a","a"*64),"b":different})["status"]=="inconclusive"
+
+
+def optimization_plan():
+    steps=[]
+    for label,threshold,area in (("baseline",.5,100.),("strict",.65,150.),("recall",.35,0.)):
+        steps.extend([{"id":label,"tool":"building_extraction","params":{"strategy":"single","model_index":0,
+                      "instance_mode":"connected","probability_threshold":threshold,"minimum_area_m2":area}},
+                      {"id":"v_"+label,"tool":"building_reference_validation","depends_on":[label],
+                       "params":{"source_step":label}}])
+    return Plan.model_validate({"title":"Adaptive numerical calibration","steps":steps,
+        "optimization":{"validation_steps":["v_baseline","v_strict","v_recall"],"max_trials":2,"patience":1,
+                        "minimum_references":2,"minimum_predictions":1,"minimum_valid_fraction":1.,
+                        "minimum_precision":.99,"minimum_recall":.99,"minimum_f1":.99,
+                        "small_recall_target":1.,"minimum_small_references":1}})
+
+@pytest.mark.parametrize("autonomous",[False,True])
+def test_real_adaptive_calibration_preserves_budget_and_selects_recall_variant(client,monkeypatch,tmp_path,autonomous):
+    pid=project(client)
+    add_feature(client,pid,region(12,12,18,18),"Small reference")
+    add_feature(client,pid,region(38,34,50,46),"Large reference")
+    layer=client.get("/projects/"+pid+"/workspace").json()["layers"][0]["id"]
+    image=np.full((3,64,64),20,np.uint8)
+    image[0]=0;image[0,12:18,12:18]=255;image[0,34:46,38:50]=255
+    context={"area":region(),"image_id":raster(tmp_path,"calibration",image),"model_ids":models(tmp_path)[:1],
+             "reference_layer_id":layer,"reference_complete_confirmed":True}
+    parsed=optimization_plan()
+    question="Improve small-building recall on the designated calibration reference."
+    from intelligence.research_plan import freeze_context,seal
+    frozen=freeze_context(pid,ResearchContext.model_validate(context),parsed);frozen["question"]=question
+    body={"question":question,"context":context,"plan":parsed.model_dump(mode="json"),
+          "plan_sha256":seal(pid,parsed,frozen),"autonomous":autonomous}
+    from copy import deepcopy
+    forged=deepcopy(body);forged["plan"]["optimization"]["minimum_f1"]=.5
+    assert client.post(root(pid)+"/runs",json=forged,headers=TOKEN).status_code==422
+    run=post(client,root(pid)+"/runs",body,201)
+    uid=run["id"]
+    from jobs.queue import list_jobs
+    if autonomous:
+        end=time.monotonic()+90
+        while time.monotonic()<end:
+            current=get(client,root(pid)+"/runs/"+uid)
+            if current["status"] in engine.TERMINAL:break
+            time.sleep(.1)
+    else:
+        # A persisted reservation survives backpressure before submission.
+        monkeypatch.setenv("GEOFATHOM_EXTERNAL_WORKER","1")
+        import jobs.queue as queue
+        from storage.database import database_path,StorageError
+        real_queue=queue.queue_job
+        def backpressure(*args,**kwargs):
+            raise StorageError("Local background job queue is full.")
+        monkeypatch.setattr(queue,"queue_job",backpressure)
+        reserved=engine.advance(pid,uid)
+        assert reserved["steps"]["baseline"]["optimization_trial"]["round"]==1
+        assert list_jobs(pid)==[]
+        monkeypatch.setattr(queue,"queue_job",real_queue)
+        # Repeated concurrent calls cannot allocate more trial pairs.
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(lambda _:engine.advance(pid,uid),range(12)))
+        assert len(list_jobs(pid))==1
+        for _ in range(12):
+            current=engine.advance(pid,uid)
+            if current["status"] in engine.TERMINAL:break
+            for node in current["steps"].values():
+                if node["status"]=="queued":queue._worker(node["job_id"],str(database_path().resolve()))
+    assert current["status"]=="completed",current["steps"]
+    assert current["steps"]["v_baseline"]["metrics"]["recall"]==pytest.approx(.5)
+    assert current["steps"]["v_recall"]["metrics"]["recall"]==pytest.approx(1.)
+    assert current["steps"]["v_recall"]["metrics"]["f1"]==pytest.approx(1.)
+    assert current["steps"]["strict"]["status"]=="not_applicable"
+    assert current["steps"]["v_strict"]["status"]=="not_applicable"
+    assert len(list_jobs(pid))==4
+    report=get(client,root(pid)+"/runs/"+uid+"/report")
+    opt=report["optimization"]
+    assert opt["stop_reason"]=="target_met"
+    assert opt["incumbent"]=="v_recall"
+    assert opt["reserved_trials"]==opt["completed_trials"]==2
+    assert opt["job_budget"]==4
+    assert [r["extraction"] for r in opt["trials"]]==["baseline","recall"]
+    assert "Recall shortfall" in opt["trials"][1]["reason"]
+    assert opt["comparison"]["candidates"][0]["size_strata"][0]["recall"]==0.
+    assert opt["comparison"]["candidates"][1]["size_strata"][0]["recall"]==1.
+    assert get(client,root(pid)+"/runs/"+uid+"/report")["report_sha256"]==report["report_sha256"]
+    md=client.get(root(pid)+"/runs/"+uid+"/report?format=markdown",headers=TOKEN)
+    assert md.status_code==200 and "Adaptive calibration" in md.text and "target_met" in md.text
+    assert engine.advance(pid,uid)["status"]=="completed" and len(list_jobs(pid))==4
+
+def test_optimization_policy_rejects_budget_duplicates_and_unapproved_work():
+    from intelligence.research_plan import preset
+    data=optimization_plan().model_dump(mode="json")
+    from copy import deepcopy
+    for key,value in (("max_trials",4),("patience",2),("validation_steps",["v_baseline","v_baseline"])):
+        changed=deepcopy(data);changed["optimization"][key]=value
+        with pytest.raises(ValueError):Plan.model_validate(changed)
+    changed=deepcopy(data);changed["steps"].append({"id":"other","tool":"measure"})
+    with pytest.raises(ValueError):Plan.model_validate(changed)
+    changed=deepcopy(data);changed["steps"][3]["params"]["iou_threshold"]=.75
+    with pytest.raises(ValueError):Plan.model_validate(changed)
+    campaign=preset("building_optimization")
+    assert len(campaign.steps)==12 and campaign.optimization.max_trials==4
+
+def test_optimization_stops_and_diagnoses_using_verified_cohorts():
+    from intelligence.research_optimization import decision,reserve,stop_pending
+    from copy import deepcopy
+    plan=optimization_plan()
+    state={s.id:{"status":"pending"} for s in plan.steps}
+    initial=decision(plan,state,{})
+    assert initial["next_validation"]=="v_baseline"
+    assert reserve(plan,state,initial)
+    assert not reserve(plan,state,initial)
+    assert decision(plan,state,{})["next_validation"]=="v_baseline"
+    ids=[canonical_hash({"reference":j}) for j in range(2)]
+    def section(s,hits,n=1):
+        observations=[{"reference_sha256":identity,"area_m2":area,"matched_iou":.9 if j in hits else None}
+                      for j,(identity,area) in enumerate(zip(ids,[36.,144.]))]
+        return {"step":s,"status":"completed","output_sha256":"a"*64,
+                "metrics":{"predictions":n,"references":2,"matched":len(hits)},
+                "comparison_evidence":{"observations":observations,"cohort_sha256":canonical_hash(ids),
+                "support":{"sha256":"b"*64,"aoi_pixels":100,"valid_pixels":100,"valid_fraction":1.},
+                "source_sha256":{"image":"c"*64},"iou_threshold":.5}}
+    state["baseline"]["status"]=state["v_baseline"]["status"]="completed"
+    evidence={"v_baseline":section("v_baseline",{1})}
+    choice=decision(plan,state,evidence)
+    assert choice["next_validation"]=="v_recall" and "Recall shortfall" in choice["diagnosis"]
+    assert reserve(plan,state,choice)
+    state["recall"]["status"]=state["v_recall"]["status"]="completed"
+    evidence["v_recall"]=section("v_recall",{1})
+    result=decision(plan,state,evidence)
+    assert result["stop_reason"]=="trial_budget_exhausted"
+    assert result["incumbent"]=="v_baseline"
+    changed=deepcopy(evidence)
+    changed["v_recall"]["comparison_evidence"]["support"]["sha256"]="d"*64
+    assert decision(plan,state,changed)["stop_reason"]=="inconclusive_evidence"
+    stop_pending(state,result["stop_reason"])
+    assert state["strict"]["status"]=="not_applicable"
+    assert decision(plan,state,evidence)["stop_reason"]=="trial_budget_exhausted"
+    state["v_recall"]["status"]="failed"
+    assert decision(plan,state,evidence)["stop_reason"]=="trial_failed"
+    state["v_recall"]["status"]="cancelled"
+    assert decision(plan,state,evidence)["stop_reason"]=="cancelled"
+
+
+def test_optimization_rejects_unreserved_work_and_invalid_trace():
+    from intelligence.research_optimization import decision,reserve
+    plan=optimization_plan()
+    state={s.id:{"status":"pending"} for s in plan.steps}
+    reserve(plan,state,decision(plan,state,{}))
+    state["strict"]["status"]="queued"
+    with pytest.raises(ValueError,match="Unreserved"):decision(plan,state,{})
+    state["strict"]["status"]="pending"
+    state["baseline"]["optimization_trial"]["round"]=2
+    with pytest.raises(ValueError,match="round order"):decision(plan,state,{})

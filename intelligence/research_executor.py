@@ -171,6 +171,34 @@ def condition_receipt(project,step,state):
     return {**gate.model_dump(),"observed":value,"decision":decision,"source_output_sha256":upstream["output_sha256"]}
 
 
+def _optimization_sections(project,plan,context,state):
+    """Resolve every completed trial against actual extraction and validation jobs."""
+    from .research_optimization import pairs
+    from .research_statistics import validate_cohort
+    by_id={s.id:s for s in plan.steps}
+    sections={}
+    for sid,extract in pairs(plan).items():
+        node=state[sid]
+        if node["status"]!="completed":continue
+        job=_read_child(project,node["job_id"])
+        parent=_read_child(project,state[extract.id]["job_id"])
+        if (not job or not parent or job["status"]!="completed" or parent["status"]!="completed" or
+                canonical_hash(job["result"])!=node["output_sha256"] or
+                canonical_hash(parent["result"])!=state[extract.id]["output_sha256"]):
+            raise ValueError("Optimization trial evidence is missing or changed.")
+        verified=verify_result(by_id[sid],context,job)
+        verify_result(extract,context,parent)
+        evidence=job["result"]["comparison_evidence"]
+        validate_cohort(evidence,verified["metrics"],by_id[sid].params["iou_threshold"])
+        if (verified["metrics"]!=node["metrics"] or job["result"]["source_job_id"]!=parent["id"] or
+                job["result"]["source_output_sha256"]!=state[extract.id]["output_sha256"] or
+                evidence["support"]!=parent["result"].get("evaluation_support") or
+                evidence["source_sha256"]!=parent["result"].get("provenance",{}).get("source_sha256")):
+            raise ValueError("Optimization trial receipt does not match verified scientific evidence.")
+        sections[sid]={"step":sid,"status":"completed",**verified,"comparison_evidence":evidence}
+    return sections
+
+
 def advance(project,run):
     from jobs.queue import queue_job, cancel_job, _ensure
     from jobs.leases import recover_expired
@@ -182,9 +210,11 @@ def advance(project,run):
     if owner is None:
         return record
     state=record["steps"]
-    plan=Plan.model_validate(record["plan"])
     context=record["context"]
     try:
+        if canonical_hash({"schema":"geofathom-research-plan-1","project_id":project,"plan":record["plan"],"context":context})!=record["plan_sha256"]:
+            raise StorageError("Research plan or frozen inputs differ from the approved identity.")
+        plan=Plan.model_validate(record["plan"])
         cancelling=_renew(project,run,owner)
         # Reconcile persisted child IDs even if the caller crashed after enqueue
         # and before recording the status. A child is never submitted twice.
@@ -218,8 +248,35 @@ def advance(project,run):
                     elif node["status"]=="pending" and any(state[d]["status"]=="not_applicable" for d in step.depends_on):
                         node.update(status="not_applicable",reason="An approved prerequisite branch was not applicable.")
                         changed=True
+            allowed=None
+            if plan.optimization:
+                from . import research_optimization as optimization
+                try:
+                    sections=_optimization_sections(project,plan,context,state)
+                    choice=optimization.decision(plan,state,sections)
+                except (StorageError,ValueError,KeyError,TypeError,OverflowError) as error:
+                    # Never schedule more work from stale or inconsistent evidence.
+                    for node in state.values():
+                        if node["status"]=="pending":node.update(status="blocked",error="Optimization evidence: "+str(error)[:240])
+                    choice={"status":"stopped","stop_reason":"invalid_evidence"}
+                    # A failed verification must not become a successful run even
+                    # if all candidate slots already finished.
+                    if not any(n["status"] in ("failed","blocked") for n in state.values()):
+                        last=next((n for n in reversed(list(state.values())) if n["status"]=="completed"),None)
+                        if last is not None:last.update(status="failed",error="Optimization evidence failed revalidation.")
+                if choice["status"]=="stopped":
+                    optimization.stop_pending(state,choice["stop_reason"])
+                    allowed=set()
+                else:
+                    sid=choice["next_validation"]
+                    allowed={sid,optimization.pairs(plan)[sid].id}
+                    if optimization.reserve(plan,state,choice):
+                        # Durable reservation BEFORE queue submission. On a crash the
+                        # same pair and deterministic child ID are reconciled.
+                        _publish(project,run,owner,state,"running")
             capacity=MAX_PARALLEL-sum(n["status"] in ACTIVE for n in state.values())
             for step in plan.steps:
+                if allowed is not None and step.id not in allowed:continue
                 node=state[step.id]
                 if capacity<=0:
                     break
@@ -273,6 +330,8 @@ def retry(project,run):
         row=_row(c,project,run)
         if row["status"]!="failed" or (row["owner"] and row["expires"]>time.time()):
             raise ValueError("Only terminal failed research runs may be retried.")
+        if json.loads(row["plan"]).get("optimization"):
+            raise ValueError("Optimization trials have a fixed budget; approve a new campaign instead of retrying.")
         state=json.loads(row["state"])
         for step,node in state.items():
             if node["status"] in ("failed","blocked"):
@@ -295,6 +354,7 @@ def report(project,run):
     for step in record["plan"]["steps"]:
         node=record["steps"][step["id"]]
         section={"step":step["id"],"tool":step["tool"],"status":node["status"]}
+        if node.get("optimization_trial"):section["optimization_trial"]=node["optimization_trial"]
         if node.get("condition"):section["condition"]=node["condition"]
         if node.get("reason"):section["reason"]=node["reason"]
         if node["status"]=="completed":
@@ -303,7 +363,7 @@ def report(project,run):
                 raise StorageError("Recorded scientific result missing or altered; cannot issue report.")
             # Recompute metrics for decision-bearing plans from the actual output.
             # Preserve legacy report serialization for historical parent hashes.
-            if record["plan"].get("hypotheses") or record["plan"].get("model_selection"):
+            if record["plan"].get("hypotheses") or record["plan"].get("model_selection") or record["plan"].get("optimization"):
                 from .research_plan import Step
                 try:verified=verify_result(Step.model_validate(step),record["context"],job)
                 except (ValueError,TypeError,KeyError,OverflowError) as error:
@@ -311,7 +371,7 @@ def report(project,run):
                 if verified["metrics"]!=node["metrics"]:
                     raise StorageError("Recorded scientific metrics differ from verified job output.")
             section.update({k:node[k] for k in ("metrics","limitations","verification","accuracy_validation","output_sha256","artifacts")})
-            if (record["plan"].get("model_selection") or {}).get("protocol")=="paired_reference_v1" and step["tool"]=="building_reference_validation":
+            if (record["plan"].get("optimization") or record["plan"].get("model_selection") or {}).get("protocol")=="paired_reference_v1" and step["tool"]=="building_reference_validation":
                 from .research_statistics import validate_cohort
                 cohort=job["result"].get("comparison_evidence")
                 if cohort is not None:
@@ -342,6 +402,16 @@ def report(project,run):
     from .research_decisions import evaluate_decisions
     if record["plan"].get("hypotheses") or record["plan"].get("model_selection"):
         document["decisions"]=evaluate_decisions(record["plan"],sections)
+    if record["plan"].get("optimization"):
+        from .research_optimization import decision
+        plan=Plan.model_validate(record["plan"])
+        # Recheck dependency identity, not just the cached validation summary.
+        try:
+            verified_sections=_optimization_sections(project,plan,record["context"],record["steps"])
+            document["optimization"]=decision(plan,record["steps"],verified_sections)
+        except (ValueError,KeyError,TypeError,OverflowError) as error:
+            raise StorageError("Optimization report failed evidence verification.") from error
+        document["optimization"]["qualification"]="Adaptive search on the same calibration reference; not independent validation. Trial budget counts reserved pairs, not GPU seconds. No automatic promotion."
     document["report_sha256"]=canonical_hash(document)
     return document
 

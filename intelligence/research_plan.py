@@ -173,11 +173,28 @@ class ModelSelection(Strict):
     confidence_level: Literal[.90,.95,.99] = .95
     ranking: Literal["point_f1","wilson_lower_f1"] = "point_f1"
 
+class OptimizationPolicy(ModelSelection):
+    validation_steps: list[str] = Field(min_length=2,max_length=12)
+    max_trials: int = Field(default=4,ge=2,le=12)
+    patience: int = Field(default=2,ge=1,le=12)
+    minimum_gain: float = Field(default=.005,gt=0,le=.2)
+    minimum_f1: float = Field(default=.90,ge=0,le=1)
+    minimum_precision: float = Field(default=.85,ge=0,le=1)
+    minimum_recall: float = Field(default=.85,ge=0,le=1)
+    small_recall_target: float | None = Field(default=None,ge=0,le=1)
+    minimum_small_references: int = Field(default=5,ge=1,le=500)
+    @model_validator(mode="after")
+    def budget(self):
+        if self.max_trials>len(self.validation_steps) or self.patience>=self.max_trials:
+            raise ValueError("Optimization trial budget or patience exceeds its approved candidate pool.")
+        return self
+
 class Plan(Strict):
     title: str = Field(min_length=1, max_length=180)
     steps: list[Step] = Field(min_length=1, max_length=24)
     hypotheses: list[Hypothesis] = Field(default_factory=list,max_length=6)
     model_selection: ModelSelection | None = None
+    optimization: OptimizationPolicy | None = None
     @model_validator(mode="after")
     def graph(self):
         by_id = {s.id:s for s in self.steps}
@@ -207,8 +224,11 @@ class Plan(Strict):
             for criterion in hypothesis.criteria:
                 if criterion.step not in by_id or criterion.metric not in GATE_METRICS.get(by_id[criterion.step].tool,set()):
                     raise ValueError("Hypothesis must reference a registered metric of a planned step.")
-        if self.model_selection:
-            ids=self.model_selection.validation_steps
+        if self.optimization and (self.model_selection or self.hypotheses):
+            raise ValueError("Optimization uses its own preregistered objectives, not independent selection or hypotheses.")
+        selection=self.optimization or self.model_selection
+        if selection:
+            ids=selection.validation_steps
             if len(set(ids))!=len(ids) or any(s not in by_id or by_id[s].tool!="building_reference_validation" for s in ids):
                 raise ValueError("Selection requires distinct building reference validation steps.")
             variants=[by_id[by_id[s].params["source_step"]] for s in ids]
@@ -218,6 +238,8 @@ class Plan(Strict):
                 raise ValueError("Selection requires the same reference IoU threshold.")
             if any(by_id[s].when or by_id[s].depends_on!=[by_id[s].params["source_step"]] for s in ids) or any(s.when or s.depends_on for s in variants):
                 raise ValueError("Selection requires unconditional independent extraction variants and their direct validations.")
+            if self.optimization and set(by_id)!=set(ids)|{s.id for s in variants}:
+                raise ValueError("Optimization plans contain only approved extraction/validation trial pairs.")
         done = set()
         while len(done) < len(by_id):
             ready = {s.id for s in self.steps if s.id not in done and set(s.depends_on) <= done}
@@ -361,13 +383,14 @@ def freeze_context(project_id, supplied, plan):
         for step in plan.steps:
             if step.tool=="building_extraction":
                 route_models(models,step.params["strategy"],supplied.memory_mb,step.params.get("model_index"))
-        if plan.model_selection:
+        selection=plan.optimization or plan.model_selection
+        if selection:
             if not assets["image"]["covers_aoi"]:
                 raise ValueError("Model selection requires imagery covering the full AOI.")
             by_id={s.id:s for s in plan.steps}
             identities=[]
             band_sets=set()
-            for sid in plan.model_selection.validation_steps:
+            for sid in selection.validation_steps:
                 args=by_id[by_id[sid].params["source_step"]].params
                 a,b=route_models(models,args["strategy"],supplied.memory_mb,args.get("model_index"))
                 band_sets.update(tuple(sorted(x["bands"])) for x in (a,b) if x)
@@ -409,6 +432,15 @@ def route_models(models, strategy, memory_mb=64, model_index=None):
     raise ValueError("Ensemble requires two approved models with matching bands.")
 
 def preset(name):
+    if name=="building_optimization":
+        steps=[]; ids=[]
+        for j,(threshold,area) in enumerate(((.5,4.),(.35,4.),(.65,4.),(.5,1.),(.35,1.),(.65,8.))):
+            extract=f"extract_{j}"; validate=f"validate_{j}"
+            steps.extend([{"id":extract,"tool":"building_extraction","params":{"strategy":"single","model_index":0,
+                          "probability_threshold":threshold,"minimum_area_m2":area}},
+                          {"id":validate,"tool":"building_reference_validation","depends_on":[extract],"params":{"source_step":extract}}])
+            ids.append(validate)
+        return Plan.model_validate({"title":"Adaptive building calibration","steps":steps,"optimization":{"validation_steps":ids}})
     plans = {
         "site_assessment": ("Site assessment", [
             {"id":"area","tool":"measure"},

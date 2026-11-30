@@ -1435,7 +1435,7 @@ export function queueRemoteExperiment(projectId:string,payload:Record<string,unk
 }
 
 
-export type ResearchPreset='site_assessment'|'building_inventory'|'change_detection'|'vector_review'|'terrain_research'|'network_review';
+export type ResearchPreset='site_assessment'|'building_inventory'|'change_detection'|'vector_review'|'terrain_research'|'network_review'|'building_optimization';
 export interface ResearchContext {
   area:GeoJSON.Geometry;
   image_id:string|null;dem_id:string|null;after_image_id:string|null;
@@ -1454,7 +1454,10 @@ export interface ResearchDecisions {
   model_selection:{status:string;preferred_steps:string[];candidates:{step:string;status:string;f1?:number;precision?:number;recall?:number;output_sha256?:string;reason?:string;predictions?:number;references?:number;valid_fraction?:number;precision_interval?:number[];recall_interval?:number[];rank_score?:number;size_strata?:{size:string;references:number;matched:number;recall:number|null}[]}[];scope:string;rule:ResearchModelSelection;reasons?:string[];paired_recall?:{a:string;b:string;a_only:number;b_only:number;recall_difference_b_minus_a:number;p_exact:number;p_holm:number}[]}|null;
   qualification:string;
 }
+export interface ResearchOptimizationPolicy extends ResearchModelSelection {max_trials:number;patience:number;minimum_gain:number;small_recall_target:number|null;minimum_small_references:number}
+export interface ResearchOptimizationResult {status:string;stop_reason:string|null;diagnosis:string|null;trial_budget:number;reserved_trials:number;completed_trials:number;job_budget:number;incumbent:string|null;trials:{validation:string;extraction:string;round:number;reason:string}[];comparison:ResearchDecisions['model_selection'];qualification:string}
 export interface ResearchPlan {
+  optimization?:ResearchOptimizationPolicy|null;
   hypotheses?:ResearchHypothesis[];model_selection?:ResearchModelSelection|null;
   title:string;steps:{id:string;tool:string;depends_on:string[];params:Record<string,unknown>;when?:{source_step:string;metric:string;operator:string;threshold:number}|null}[];
 }
@@ -1465,6 +1468,7 @@ export interface ResearchStep {
   status:string;job_id:string;attempt:number;progress?:number;error?:string;
   metrics?:Record<string,number>;limitations?:string[];artifacts?:string[];reason?:string;
   condition?:{metric:string;observed:number;operator:string;threshold:number;decision:boolean};
+  optimization_trial?:{round:number;reason:string};
 }
 export interface ResearchRun {
   id:string;project_id:string;status:string;plan:ResearchPlan;context:Record<string,unknown>;

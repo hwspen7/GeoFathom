@@ -1,6 +1,6 @@
 import {useEffect,useState,useRef} from 'react';
 import {createPortal} from 'react-dom';
-import {reviewResearch,type ResearchReview,type ResearchDecisions,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
+import {reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
 
 interface Props {
  projectId:string|null;modelId:string;area:GeoJSON.Geometry|null;
@@ -25,6 +25,7 @@ export default function ResearchAgentPanel(p:Props){
  const [review,setReview]=useState<ResearchReview|null>(null),[reviewQuestion,setReviewQuestion]=useState(''),[parentRun,setParentRun]=useState<string|null>(null);
  const [showReview,setShowReview]=useState(false);
  const [decisions,setDecisions]=useState<ResearchDecisions|null>(null);
+ const [optimizationResult,setOptimizationResult]=useState<ResearchOptimizationResult|null>(null);
  const [decisionError,setDecisionError]=useState('');
  const [decisionRefresh,setDecisionRefresh]=useState(0);
  const [meter,setMeter]=useState(false),[spectral,setSpectral]=useState(false),[index,setIndex]=useState<'ndvi'|'ndwi'>('ndvi'),[first,setFirst]=useState('4'),[second,setSecond]=useState('3');
@@ -73,21 +74,36 @@ export default function ResearchAgentPanel(p:Props){
  const ready=Boolean(p.projectId&&token&&validArea&&question.trim().length>=2&&!busy);
  useEffect(()=>{setReview(null);setReviewQuestion('');setShowReview(false);},[run?.id,run?.status]);
  const hasDecisions=Boolean(run?.plan.hypotheses?.length||run?.plan.model_selection);
+ const hasOptimization=Boolean(run?.plan.optimization);
  useEffect(()=>{
-   setDecisions(null);setDecisionError('');
-   if(!p.projectId||!token||!run||!hasDecisions||!terminal(run.status))return;
+   setDecisions(null);setOptimizationResult(null);setDecisionError('');
+   if(!p.projectId||!token||!run||(!hasDecisions&&!hasOptimization)||!terminal(run.status))return;
    let disposed=false;
    researchReport(p.projectId,token,run.id).then(value=>{
-     if(!disposed)setDecisions((value.decisions as ResearchDecisions|undefined)??null);
+     if(!disposed){setDecisions((value.decisions as ResearchDecisions|undefined)??null);setOptimizationResult((value.optimization as ResearchOptimizationResult|undefined)??null);}
    }).catch(e=>{if(!disposed)setDecisionError(message(e));});
    return()=>{disposed=true;};
- },[p.projectId,token,run?.id,run?.status,hasDecisions,decisionRefresh]);
+ },[p.projectId,token,run?.id,run?.status,hasDecisions,hasOptimization,decisionRefresh]);
  const execution=run&&<section aria-label="Research execution" className="research-results unified-result-summary">
     <div className="section-heading">Research results</div><h3>{run.plan.title}</h3>
     <p role="status" className="research-status">Research status: {run.status}</p>
     <progress max={1} value={run.progress} aria-label="Research progress"/>
     <div className="research-metrics"><div><small>Completed</small><strong>{Object.values(run.steps).filter(s=>s.status==='completed').length}/{run.plan.steps.length}</strong></div><div><small>Failed / blocked</small><strong>{Object.values(run.steps).filter(s=>['failed','blocked'].includes(s.status)).length}</strong></div><div><small>Progress</small><strong>{Math.round(run.progress*100)}%</strong></div></div>
     <div className="research-tabs" role="group" aria-label="Research result view">{(['overview','evidence','exports'] as const).map(t=><button type="button" key={t} aria-pressed={resultTab===t} onClick={()=>setResultTab(t)}>{t==='overview'?'Overview':t==='evidence'?'Evidence':'Export'}</button>)}</div>
+    {resultTab==='overview'&&run.plan.optimization&&<section aria-label="Adaptive optimization" className="research-step">
+      <strong>Adaptive optimization</strong><p>Reserved trials: {Object.values(run.steps).filter(s=>s.optimization_trial).length}/{run.plan.optimization.max_trials} · job budget: {2*run.plan.optimization.max_trials}</p>
+      {run.plan.steps.filter(s=>run.steps[s.id].optimization_trial).sort((a,b)=>run.steps[a.id].optimization_trial!.round-run.steps[b.id].optimization_trial!.round).map(s=>{
+        const node=run.steps[s.id];const validation=run.plan.steps.find(x=>x.tool==='building_reference_validation'&&x.params.source_step===s.id);
+        const result=validation?run.steps[validation.id]:null;
+        return <div key={s.id} className="research-step"><strong>Round {node.optimization_trial!.round} · {s.id}</strong><p>{node.optimization_trial!.reason}</p><p>Extraction: {node.status} · Validation: {result?.status??'unavailable'}</p>
+          {result?.metrics&&<dl>{Object.entries(result.metrics).filter(([k])=>['f1','precision','recall','matched','references'].includes(k)).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v.toLocaleString(undefined,{maximumFractionDigits:4})}</dd></div>)}</dl>}</div>;
+      })}
+      {terminal(run.status)&&!optimizationResult&&!decisionError&&<p>Verifying optimization evidence…</p>}
+      {decisionError&&<><p role="alert">{decisionError}</p><button type="button" onClick={()=>setDecisionRefresh(v=>v+1)}>Reload optimization evidence</button></>}
+      {optimizationResult&&<><p>Stop: {optimizationResult.stop_reason?.replaceAll('_',' ')??'not recorded'}</p><p>Incumbent: {optimizationResult.incumbent??'None'}</p><p>{optimizationResult.diagnosis}</p>
+        {optimizationResult.comparison?.candidates.map(c=><div key={c.step} className="research-step"><strong>{c.step}</strong><p>F1: {c.f1?.toFixed(4)??'unavailable'} · P: {c.precision?.toFixed(4)??'unavailable'} · R: {c.recall?.toFixed(4)??'unavailable'}</p>{c.size_strata?.map(g=><p key={g.size}>{g.size.replaceAll('_',' ')}: {g.matched}/{g.references}</p>)}</div>)}
+        <p>{optimizationResult.qualification}</p></>}
+    </section>}
     {resultTab==='overview'&&hasDecisions&&<section aria-label="Research decisions" className="research-step">
       <strong>Research decisions</strong>
       {!terminal(run.status)&&<p>Criteria are fixed at approval. Awaiting verified results.</p>}
@@ -118,7 +134,8 @@ export default function ResearchAgentPanel(p:Props){
     </div>}
     {resultTab==='exports'&&<div className="research-export"><p>Verified results and source identities, with explicit scientific limitations.</p><button type="button" disabled={busy} onClick={()=>void perform(async()=>{const report=await researchReport(p.projectId!,token,run.id);if(alive.current)saveJson(report,'research-'+run.id+'.json');})}>Download research report</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'markdown'))}>Download Markdown report</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'csv'))}>Download scientific metrics CSV</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'zip'))}>Download reproducibility bundle</button></div>}
     {!terminal(run.status)&&<><button type="button" disabled={busy} onClick={()=>void perform(async()=>{const value=await researchAction(p.projectId!,token,run.id,'cancel');if(alive.current){setRun(value);setPaused(false);}})}>Cancel research</button>{paused&&<button type="button" disabled={busy} onClick={()=>{setError('');setPaused(false);}}>Resume monitoring</button>}</>}
-    {run.status==='failed'&&<button type="button" disabled={busy} onClick={()=>void perform(async()=>{const value=await researchAction(p.projectId!,token,run.id,'retry');if(alive.current){setRun(value);setPaused(false);}})}>Retry failed steps</button>}
+    {run.status==='failed'&&run.plan.optimization&&<p>Trial budget is sealed. Review the evidence and approve a new campaign instead of retrying.</p>}
+    {run.status==='failed'&&!run.plan.optimization&&<button type="button" disabled={busy} onClick={()=>void perform(async()=>{const value=await researchAction(p.projectId!,token,run.id,'retry');if(alive.current){setRun(value);setPaused(false);}})}>Retry failed steps</button>}
     {error&&<p role="alert">{error}</p>}
  </section>;
  function previewStep(jobId:string){return perform(async()=>{const job=await getGISJob(p.projectId!,jobId);const data=job.result as {features?:GeoJSON.Feature[];results?:{geometry:GeoJSON.Geometry}[]};if(alive.current)p.onPreview((data.features??data.results??[]).map(f=>f.geometry).filter((g):g is GeoJSON.Geometry=>Boolean(g)));});}
@@ -134,7 +151,7 @@ export default function ResearchAgentPanel(p:Props){
     <label>Planning<select aria-label="Research planning mode" value={preset} onChange={e=>{setPreset(e.target.value as ResearchPreset|'');if(e.target.value)setParentRun(null);invalidate();}}>
       <option value="">Selected language model</option><option value="vector_review">Project vector review</option>
       <option value="site_assessment">Site assessment (DEM)</option><option value="building_inventory">Building candidate inventory</option>
-      <option value="change_detection">Spectral change study</option><option value="terrain_research">Terrain sensitivity and Moran I</option><option value="network_review">Network topology review</option>
+      <option value="change_detection">Spectral change study</option><option value="terrain_research">Terrain sensitivity and Moran I</option><option value="network_review">Network topology review</option><option value="building_optimization">Adaptive building calibration</option>
     </select></label>
     <p>{validArea?'Selected polygon will be frozen at planning.':'Select a polygon study area on the map.'}</p>
     </div><div className="research-input-page" hidden={inputTab!=='sources'}>
@@ -171,6 +188,7 @@ export default function ResearchAgentPanel(p:Props){
       <ol>{proposal.plan.steps.map(s=><li key={s.id}><strong>{s.id} · {s.tool}</strong><p>{s.depends_on.length?'After: '+s.depends_on.join(', '):'Independent root'}</p>{s.when&&<small>When {s.when.source_step}.{s.when.metric} {s.when.operator} {s.when.threshold}</small>}<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(s.params,null,2)}</pre></li>)}</ol>
       {Boolean(proposal.plan.hypotheses?.length)&&<div className="research-step"><strong>Preregistered criteria</strong>{proposal.plan.hypotheses?.map(h=><div key={h.id}><p>{h.statement}</p>{h.criteria.map((c,i)=><p key={i}>{c.step}.{c.metric} {c.operator} {c.threshold}</p>)}</div>)}</div>}
       {proposal.plan.model_selection&&<div className="research-step"><strong>Reference-based model comparison</strong><p>Validation steps: {proposal.plan.model_selection.validation_steps.join(', ')}</p><p>Minimum precision {proposal.plan.model_selection.minimum_precision}; recall {proposal.plan.model_selection.minimum_recall}; F1 {proposal.plan.model_selection.minimum_f1}; tie tolerance {proposal.plan.model_selection.tie_tolerance}.</p>{proposal.plan.model_selection.protocol&&<><p>Minimum references: {proposal.plan.model_selection.minimum_references}; predictions: {proposal.plan.model_selection.minimum_predictions}; valid image fraction: {proposal.plan.model_selection.minimum_valid_fraction}.</p><p>Confidence level: {proposal.plan.model_selection.confidence_level}; ranking: {proposal.plan.model_selection.ranking?.replaceAll('_',' ')}.</p></>}<p>Rank eligible candidates by the approved score on common support. No automatic promotion.</p></div>}
+      {proposal.plan.optimization&&<div className="research-step"><strong>Approved optimization budget</strong><p>{proposal.plan.optimization.validation_steps.length} candidate pairs; at most {proposal.plan.optimization.max_trials} trials / {2*proposal.plan.optimization.max_trials} jobs.</p><p>Target F1 {proposal.plan.optimization.minimum_f1}; precision {proposal.plan.optimization.minimum_precision}; recall {proposal.plan.optimization.minimum_recall}.</p><p>Minimum gain {proposal.plan.optimization.minimum_gain}; patience {proposal.plan.optimization.patience}; minimum references {proposal.plan.optimization.minimum_references}; minimum predictions {proposal.plan.optimization.minimum_predictions}; valid image fraction {proposal.plan.optimization.minimum_valid_fraction}.</p>{proposal.plan.optimization.small_recall_target!==null&&<p>Small-building recall target {proposal.plan.optimization.small_recall_target}; minimum small references {proposal.plan.optimization.minimum_small_references}.</p>}<p>Ranking: {proposal.plan.optimization.ranking}; confidence: {proposal.plan.optimization.confidence_level}; tie tolerance: {proposal.plan.optimization.tie_tolerance}. Only the approved pairs may run. Calibration is not held-out validation.</p></div>}
       <details><summary>Frozen input manifest</summary><pre style={{maxHeight:220,overflow:'auto',whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(proposal.context,null,2)}</pre></details>
       <button type="button" disabled={busy||Boolean(run&&!terminal(run.status))} onClick={()=>void perform(async()=>{
         const value=await approveResearch(p.projectId!,token,approvedInput.question,approvedInput.context,proposal);

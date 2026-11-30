@@ -111,3 +111,15 @@ def safe_decisions(document):
                                 "scope":decisions["model_selection"]["scope"]}
                                if decisions.get("model_selection") else None),
             "qualification":decisions["qualification"]}
+
+
+def safe_optimization(document):
+    """Expose only bounded derived observations and stop reasons to the LLM."""
+    opt=document.get("optimization")
+    if not opt:return None
+    comparison=opt.get("comparison") or {}
+    return {"stop_reason":opt["stop_reason"],"incumbent":opt["incumbent"],
+            "reserved_trials":opt["reserved_trials"],"trial_budget":opt["trial_budget"],
+            "candidates":[{k:v for k,v in c.items() if k not in ("output_sha256","reason")}
+                          for c in comparison.get("candidates",[])],
+            "qualification":opt["qualification"]}

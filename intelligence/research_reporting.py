@@ -58,6 +58,16 @@ def markdown_report(document):
                 for pair in selection.get("paired_recall",[]):
                     lines.extend(["","- "+_text(pair["a"]+" vs "+pair["b"])+": recall difference "+str(pair["recall_difference_b_minus_a"])+", exact p "+str(pair["p_exact"])+", Holm p "+str(pair["p_holm"])])
             lines.append("")
+    if document.get("optimization"):
+        opt=document["optimization"]
+        lines.extend(["## Adaptive calibration","",_text(opt["qualification"]),"",
+                      "Stop reason: "+str(opt["stop_reason"]), "Reserved trials: "+str(opt["reserved_trials"])+"/"+str(opt["trial_budget"]),
+                      "Incumbent: "+str(opt["incumbent"]),_text(opt.get("diagnosis")),""])
+        for row in opt["trials"]:
+            lines.append("- Round "+str(row["round"])+": "+_text(row["validation"])+" — "+_text(row["reason"]))
+        for row in (opt.get("comparison") or {}).get("candidates",[]):
+            lines.append("- "+_text(row["step"])+": F1 "+str(row.get("f1"))+"; precision "+str(row.get("precision"))+"; recall "+str(row.get("recall")))
+        lines.append("")
     return "\n".join(lines)+"\n"
 
 def csv_report(document):

@@ -23,6 +23,15 @@ test('Research Agent approves a real DAG and downloads verified project evidence
  await page.getByText('Research Agent',{exact:true}).click();
  const panel=page.getByRole('region',{name:'Research agent',exact:true});
  await panel.getByLabel('Research operator token').fill(process.env.GEOFATHOM_MODEL_ADMIN_TOKEN||'building-browser-admin');
+ // Refuse optimization without approved sources before starting any run.
+ await panel.getByLabel('Research planning mode').selectOption('building_optimization');
+ await panel.getByLabel('Research question').fill('Optimize building recall.');
+ await panel.getByRole('button',{name:'Propose research plan'}).click();
+ await expect(panel.getByRole('alert')).toContainText(/missing|select|choose|confirm|image|raster/i);
+ await expect(panel.getByRole('region',{name:'Proposed research plan'})).toHaveCount(0);
+ const runs=await page.request.get(api+'/projects/'+project+'/research/runs',{headers:{'X-GeoFathom-Admin-Token':process.env.GEOFATHOM_MODEL_ADMIN_TOKEN||'building-browser-admin'}});
+ expect(runs.status()).toBe(200);
+ expect((await runs.json()).runs).toHaveLength(0);
  await panel.getByLabel('Research question').fill('Measure the selected polygon and review project topology.');
  await panel.getByLabel('Research planning mode').selectOption('vector_review');
  await panel.getByRole('button',{name:'Propose research plan'}).click();
