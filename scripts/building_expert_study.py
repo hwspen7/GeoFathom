@@ -128,6 +128,13 @@ def capture(a):
         raise ValueError("Direct expert does not accept external predictions")
     size = m["tile_size"]
     if mode == "direct":
+        import torch
+        if a.device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("Requested CUDA unavailable")
+        ident["runtime"] = {"torch": str(torch.__version__), "cuda": torch.version.cuda,
+                            "gpu": torch.cuda.get_device_name(0) if a.device == "cuda" else None}
+        if a.device == "cuda":
+            torch.cuda.reset_peak_memory_stats()
         if a.upstream is None:
             raise ValueError("Provide the reviewed upstream repository")
         from vision.building_expert_adapters import load
@@ -154,7 +161,8 @@ def capture(a):
         ident["import_sha256"] = file_sha256(a.predictions)
     root = directory / "predictions"
     root.mkdir(exist_ok=True)
-    for row in m["tiles"]:
+    selected = m["tiles"] if a.limit is None else m["tiles"][:a.limit]
+    for row in selected:
         target = root / ("%06d.json" % row["tile_id"])
         if target.exists():
             previous = read_sealed(target)
@@ -178,10 +186,20 @@ def capture(a):
         raise ValueError("Checkpoint changed during inference")
     if any(file_sha256(path) != ident["auxiliary"][key] for key,path in a.auxiliary.items()):
         raise ValueError("Auxiliary weights changed during inference")
+    telemetry = {}
+    if mode == "direct" and a.device == "cuda":
+        torch.cuda.synchronize()
+        telemetry = {"peak_allocated_mib": torch.cuda.max_memory_allocated()/1024**2,
+                     "peak_reserved_mib": torch.cuda.max_memory_reserved()/1024**2,
+                     "device": torch.cuda.get_device_name(0), "hardware_profiled": False}
+    if len(selected) < len(m["tiles"]):
+        return {"model": a.model, "tiles_processed_or_reused": len(selected),
+                "tiles_required": len(m["tiles"]), "complete": False,
+                "telemetry": telemetry, "qualified": False}
     receipt = sealed({"identity": ident, "input": m["sha256"],
                       "tiles": len(m["tiles"]), "qualified": False})
     u.atomic_json(directory / "completed.json", receipt)
-    return receipt
+    return {**receipt, "telemetry": telemetry}
 
 
 def score(a):
@@ -273,6 +291,7 @@ def main():
     p.add_argument("--halo", type=int, default=96)
     p.add_argument("--small-pass", action="store_true")
     p.add_argument("--max-tiles", type=int, default=512)
+    p.add_argument("--limit", type=int, help="Capture only the first N tiles for a smoke test; never mark a partial run complete.")
     p.add_argument("--upstream", type=Path)
     p.add_argument("--upstream-revision")
     p.add_argument("--checkpoint", type=Path)
@@ -285,6 +304,8 @@ def main():
     if a.action == "catalog":
         print(json.dumps(EXPERTS, indent=2))
         return
+    if a.limit is not None and (a.action != "capture" or not 1 <= a.limit <= 4096):
+        p.error("--limit is for bounded capture only")
     if not 0 <= a.halo <= 256 or not 1 <= a.max_tiles <= 4096:
         raise ValueError("Invalid expert budget")
     for key in ("workspace", "dataset", "results", "output", "plan", "upstream", "checkpoint", "predictions"):

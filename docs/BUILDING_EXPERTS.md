@@ -28,7 +28,7 @@ expert, not a native instance detector.
 
 ```powershell
 python scripts/building_expert_study.py catalog
-python scripts/building_expert_study.py prepare --model hisup --plan $plan --suite --small-pass
+python scripts/building_expert_study.py prepare --model hisup --plan $plan --suite
 ```
 
 Use the exact same plan, halo, dataset, old results and output parameters
@@ -50,8 +50,12 @@ environment setup; legacy runtime compatibility is not established.
 ```powershell
 $checkpoint = (Resolve-Path 'data/weights/hisup/crowdai_hrnet48_e100.pth').Path
 $hash = (Get-FileHash $checkpoint -Algorithm SHA256).Hash.ToLower()
-python scripts/building_expert_study.py capture --model hisup --upstream data/upstream/HiSup --checkpoint $checkpoint --checkpoint-sha256 $hash --device cuda --authorized
+python scripts/building_expert_study.py capture --model hisup --upstream data/upstream/HiSup --checkpoint $checkpoint --checkpoint-sha256 $hash --device cuda --authorized --limit 1
 ```
+
+Remove --limit 1 after the first tile succeeds; this reuses the smoke tile.
+Partial captures cannot enter scoring. GPU allocator telemetry is reported,
+not proof of kernel execution.
 
 Repeat with the actual SAM3, LOFT and ACPV paths and their own isolated Python
 environments. For SAM3 also specify --upstream-revision with the reviewed
@@ -92,7 +96,7 @@ Capture imports with --predictions PATH and the reviewed checkpoint/hash.
 ## Score
 
 ```powershell
-python scripts/building_expert_study.py score --plan $plan --suite --small-pass --models hisup sam3 loft
+python scripts/building_expert_study.py score --plan $plan --suite --models hisup sam3 loft
 ```
 
 Add acpv and hot-dino-large only when their capture receipts exist.

@@ -17,7 +17,7 @@ def hisup(checkpoint, device):
     import torch
     from hisup.config import cfg
     from hisup.detector import BuildingDetector
-    from hisup.dataset.build import build_transform
+    from hisup.dataset.transforms import Compose, ResizeImage, ToTensor, Normalize
     cfg = cfg.clone()
     cfg.merge_from_file("config-files/crowdai_hrnet48.yaml")
     cfg.MODEL.PRETRAINED = ""
@@ -27,7 +27,10 @@ def hisup(checkpoint, device):
     state = {k.removeprefix("module."): v for k, v in raw["model"].items()}
     model.load_state_dict(state, strict=True)
     model.to(device).eval()
-    transform = build_transform(cfg)
+    # Identical upstream image transform without importing training datasets.
+    transform = Compose([ResizeImage(cfg.DATASETS.IMAGE.HEIGHT, cfg.DATASETS.IMAGE.WIDTH),
+                         ToTensor(), Normalize(cfg.DATASETS.IMAGE.PIXEL_MEAN,
+                                               cfg.DATASETS.IMAGE.PIXEL_STD, cfg.DATASETS.IMAGE.TO_255)])
 
     def predict(rgb):
         if rgb.shape != (300, 300, 3):
