@@ -160,7 +160,11 @@ def _run_isolated(path,uid,owner,kind,project_id,payload,lost,scratch):
         daemon=False)
     started=time.monotonic()
     reader=None
+    watchdog=None
     try:
+        from .gpu_watchdog import config as gpu_watchdog_config,GPUWatchdog
+        limits=gpu_watchdog_config(kind,payload)
+        if limits is not None:watchdog=GPUWatchdog(limits)
         process.start()
         send.close()
         reader=ResultReader(receive)
@@ -173,18 +177,24 @@ def _run_isolated(path,uid,owner,kind,project_id,payload,lost,scratch):
                 raise RuntimeError("Worker lease lost during raster processing.")
             if time.monotonic()-started > timeout:
                 raise RuntimeError("Raster processing exceeded the wall-time budget.")
-            if reader.ready.wait(.15):
+            ready=reader.ready.wait(.15)
+            if watchdog is not None:watchdog.check()
+            if ready:
                 if lost.is_set():
                     raise RuntimeError("Worker lease lost during raster processing.")
                 if time.monotonic()-started > timeout:
                     raise RuntimeError("Raster processing exceeded the wall-time budget.")
-                return reader.get()
+                result=reader.get()
+                return watchdog.attach(result) if watchdog is not None else result
             if not process.is_alive():
                 # Check for a late IPC write, then report any native crash.
                 if reader.ready.wait(.15):
                     if lost.is_set():
                         raise RuntimeError("Worker lease lost during raster processing.")
-                    return reader.get()
+                    if time.monotonic()-started > timeout:
+                        raise RuntimeError("Raster processing exceeded the wall-time budget.")
+                    result=reader.get()
+                    return watchdog.attach(result) if watchdog is not None else result
                 raise RuntimeError(f"Raster subprocess exited without a result ({process.exitcode}).")
             try:
                 if monitor.memory_info().rss > rss_mb*1024*1024:
@@ -204,4 +214,7 @@ def _run_isolated(path,uid,owner,kind,project_id,payload,lost,scratch):
             finally:
                 connection.close()
     finally:
-        cleanup_child(process,receive,send,reader)
+        try:
+            cleanup_child(process,receive,send,reader)
+        finally:
+            if watchdog is not None:watchdog.close()

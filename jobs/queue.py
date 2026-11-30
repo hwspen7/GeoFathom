@@ -523,7 +523,9 @@ def _worker(uid,path):
                 "committed":time.monotonic()})
             owner_token=_ACTIVE_OWNER.set(owner)
             try:
-                if (kind in {"spectral_index","spectral_change",
+                from .gpu_watchdog import config as gpu_watchdog_config
+                gpu_guard=gpu_watchdog_config(kind,payload)
+                if gpu_guard is not None or (kind in {"spectral_index","spectral_change",
                              "semantic_segmentation","building_extraction","building_train","building_compare","stac_ndvi","remote_windowed","remote_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment","research_terrain"}
                         and (((payload.get("full_resolution") is True or kind in {"remote_windowed","remote_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment"})
                              and os.getenv("GEOFATHOM_RASTER_ISOLATE","1")=="1")
