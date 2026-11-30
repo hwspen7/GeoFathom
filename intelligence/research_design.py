@@ -84,7 +84,7 @@ def preview(design, context, project, question, *, prepare=False):
     """Compute a non-executable design receipt; never approve or enqueue."""
     if design.plan is None:
         return {"status":design.status,"clarification":design.clarification,
-                "plan":None,"assessment":None,"execution_authorized":False,"proposal":proposal}
+                "plan":None,"assessment":None,"execution_authorized":False,"proposal":None}
     plan=design.plan
     assessment=requirements(plan,context)
     if assessment["conflicts"]:
@@ -116,4 +116,4 @@ def preview(design, context, project, question, *, prepare=False):
     return {"status":"designed","clarification":None,"plan":normalized,"assessment":assessment,
             "design_sha256":canonical_hash({"schema":"geofathom-design-preview-1","project":project,
                                              "question":question,"plan":normalized,"context":context.model_dump(mode="json")}),
-            "execution_authorized":False}
+            "execution_authorized":False,"proposal":proposal}
