@@ -86,8 +86,8 @@ with tempfile.TemporaryDirectory() as directory:
  expect(Math.round(left!.width)).toBe(318);
  await expect(page.getByLabel('Terrain analysis inputs')).toBeVisible();
  await expect(page.getByRole('button',{name:'Get DEM',exact:true})).toHaveAttribute('aria-pressed','true');
- await expect(page.getByLabel('Terrain analysis inputs')).not.toContainText('01');
- await expect(page.getByLabel('Terrain analysis inputs')).not.toContainText('02');
+ await expect(page.getByLabel('Terrain analysis inputs').locator('.terrain-flat-heading'))
+  .toHaveText(['Elevation','Analysis']);
  const scrollModes=await page.locator('.gis-operations>.sidebar-scroll,.gis-results-monitor>.sidebar-scroll')
    .evaluateAll(elements=>elements.map(element=>getComputedStyle(element).overflowY));
  expect(scrollModes[0]).toBe('clip');
