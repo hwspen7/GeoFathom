@@ -91,7 +91,7 @@ def _native_slope(array,valid,dx,dy,gradient_method="horn"):
                 "gradient_pixels":int(out[2]),"maximum_slope_deg":out[3],
                 "engine":"cpp-horn"}
     # Matching Horn 3x3 fallback, restricted to complete valid windows.
-    p=np.lib.stride_tricks.sliding_window_view(z,(3,3))
+    p=np.lib.stride_tricks.sliding_window_view(z.astype(np.float64),(3,3))
     v=np.lib.stride_tricks.sliding_window_view(mask,(3,3))
     good=np.all(v.astype(bool),axis=(-1,-2))&np.all(np.isfinite(p),axis=(-1,-2))
     if gradient_method=="horn":

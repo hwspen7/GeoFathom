@@ -37,14 +37,17 @@ def physical_product(a,b,sa,sb,kind,rho,first_factors,second_factors):
     # GLS weights use the full contemporaneous covariance, including shared
     # factors; the resulting random and persistent errors remain separate.
     if kind=='gls':
-        va=sa*sa;vb=sb*sb;cov=rho*sa*sb
+        # Common datum errors cancel in the measurement contrast.
+        den=(sa-sb)**2+2*(1-rho)*sa*sb
+        numerator=sb*(sb-rho*sa)
+        scale=sa*sa+sb*sb
         for group in first_factors.keys()|second_factors.keys():
             x=first_factors.get(group,0.);y=second_factors.get(group,0.)
-            va=va+x*x;vb=vb+y*y;cov=cov+x*y
-        den=va+vb-2*cov
-        valid=np.isfinite(a)&np.isfinite(b)&np.isfinite(den)&(den>1e-12*np.maximum(va,vb))
-        da=np.divide(vb-cov,den,out=np.full(a.shape,np.nan),where=valid);db=1-da
-        value=da*a+db*b
+            delta=y-x;den=den+delta*delta;scale=scale+delta*delta
+            numerator=numerator+y*delta
+        valid=np.isfinite(a)&np.isfinite(b)&np.isfinite(den)&np.isfinite(numerator)&(sa>0)&(sb>0)&(den>1e-12*scale)
+        da=np.divide(numerator,den,out=np.full(a.shape,np.nan),where=valid);db=1-da
+        value=a+db*(b-a)
     else:
         value,_=propagate(a,b,sa,sb,kind,rho)
         valid=np.isfinite(value)
@@ -61,7 +64,8 @@ def physical_product(a,b,sa,sb,kind,rho,first_factors,second_factors):
     factors={}
     variance=noise*noise
     for group in first_factors.keys()|second_factors.keys():
-        loading=da*first_factors.get(group,0.)+db*second_factors.get(group,0.)
+        first=first_factors.get(group,0.)
+        loading=first+db*(second_factors.get(group,0.)-first) if kind=='gls' else da*first+db*second_factors.get(group,0.)
         loading=np.where(valid,loading,np.nan)
         factors[group]=loading
         variance=variance+loading*loading
@@ -80,10 +84,11 @@ def trend(values,random_sd,times,correlation,minimum,factors):
     if len(patterns)>4096 or sum(int(np.unpackbits(p)[:n].sum())**3 for p in patterns)>50_000_000:
         raise ValueError('Shared-error trend exceeds missingness/solve budget; reduce tile size.')
     out=np.full((3,h*w),np.nan);out[2]=valid.sum(axis=0)
-    t=np.asarray(times,float);span=t[-1]-t[0];t=(t-t[0])/span
+    t=np.asarray(times,float)
     for j,pattern in enumerate(patterns):
         ok=np.unpackbits(pattern)[:n].astype(bool)
         if ok.sum()<minimum:continue
+        local_t=t[ok]-t[ok][0];span=local_t[-1];local_t=local_t/span
         ri=np.linalg.inv(correlation[np.ix_(ok,ok)])
         positions=np.flatnonzero(ids==j)
         for start in range(0,len(positions),128):
@@ -103,7 +108,7 @@ def trend(values,random_sd,times,correlation,minimum,factors):
                 rhs=np.einsum('pnk,np->pk',u,rx)
                 coef=np.linalg.solve(middle,rhs[...,None])[...,0]
                 return rx-np.einsum('pnk,pk->np',riu,coef)
-            x0=1/sd;x1=t[ok,None]/sd
+            x0=1/sd;x1=local_t[:,None]/sd
             r0,r1,rz=apply(x0),apply(x1),apply(z)
             a00=np.sum(x0*r0,axis=0);a01=np.sum(x0*r1,axis=0);a11=np.sum(x1*r1,axis=0)
             b0=np.sum(x0*rz,axis=0);b1=np.sum(x1*rz,axis=0);det=a00*a11-a01*a01

@@ -255,12 +255,12 @@ def temporal_gls(values, sd, times, correlation, minimum):
     output = np.full((3, h*w), np.nan)
     output[2] = valid.sum(axis=0)
     t = np.asarray(times, float)
-    span = t[-1]-t[0]
-    t = (t-t[0])/span
     for j, pattern in enumerate(patterns):
         ok = np.unpackbits(pattern)[:n].astype(bool)
         if ok.sum() < minimum:
             continue
+        # Normalize over dates observed at this pixel, not missing dates.
+        local_t=t[ok]-t[ok][0];span=local_t[-1];local_t=local_t/span
         positions = np.flatnonzero(ids == j)
         r = correlation[np.ix_(ok, ok)]
         ri = np.linalg.inv(r)
@@ -268,7 +268,7 @@ def temporal_gls(values, sd, times, correlation, minimum):
         y = flat[np.ix_(ok, positions)]
         # Centering measurements prevents large physical baselines corrupting slope.
         y = y-y[:1]
-        x0, x1, z = 1/s, t[ok, None]/s, y/s
+        x0, x1, z = 1/s, local_t[:,None]/s, y/s
         a00 = np.einsum('ip,ij,jp->p', x0, ri, x0)
         a01 = np.einsum('ip,ij,jp->p', x0, ri, x1)
         a11 = np.einsum('ip,ij,jp->p', x1, ri, x1)

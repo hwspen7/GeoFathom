@@ -51,6 +51,8 @@ def derivatives(z, valid, dx, dy, gradient_method="horn"):
         raise RasterError("Unsupported terrain gradient method.")
     if min(z.shape)<3:
         raise RasterError("Terrain derivatives require a 3 × 3 grid.")
+    # Promote stored samples before arithmetic to preserve small relief.
+    z=np.asarray(z,dtype=np.float64)
     p=np.lib.stride_tricks.sliding_window_view(z,(3,3))
     windows=np.lib.stride_tricks.sliding_window_view(valid,(3,3))
     good=windows.all(axis=(-1,-2))
@@ -59,8 +61,8 @@ def derivatives(z, valid, dx, dy, gradient_method="horn"):
     c=p[:,:,1,1]
     if gradient_method=="horn":
         # Weighted differences from the full 3x3 neighborhood.
-        e=(p[:,:,0,2]+2*p[:,:,1,2]+p[:,:,2,2]-p[:,:,0,0]-2*p[:,:,1,0]-p[:,:,2,0])/(8*dx)
-        s=(p[:,:,2,0]+2*p[:,:,2,1]+p[:,:,2,2]-p[:,:,0,0]-2*p[:,:,0,1]-p[:,:,0,2])/(8*dy)
+        e=((p[:,:,0,2]-p[:,:,0,0])+2*(p[:,:,1,2]-p[:,:,1,0])+(p[:,:,2,2]-p[:,:,2,0]))/(8*dx)
+        s=((p[:,:,2,0]-p[:,:,0,0])+2*(p[:,:,2,1]-p[:,:,0,1])+(p[:,:,2,2]-p[:,:,0,2]))/(8*dy)
     else:
         # Zevenbergen-Thorne: cardinal-neighbor central differences.
         e=(p[:,:,1,2]-p[:,:,1,0])/(2*dx)
@@ -70,10 +72,10 @@ def derivatives(z, valid, dx, dy, gradient_method="horn"):
     aspect=np.degrees(np.arctan2(-e,s))%360
     aspect=np.where(gradient>1e-12,aspect,np.nan)
     tri=np.sqrt(((p-c[:,:,None,None])**2).sum(axis=(-1,-2)))
-    tpi=c-(p.sum(axis=(-1,-2))-c)/8
-    zxx=(p[:,:,1,0]+p[:,:,1,2]-2*c)/dx**2
-    zyy=(p[:,:,0,1]+p[:,:,2,1]-2*c)/dy**2
-    zxy=(p[:,:,2,2]-p[:,:,2,0]-p[:,:,0,2]+p[:,:,0,0])/(4*dx*dy)
+    tpi=-(p-c[:,:,None,None]).sum(axis=(-1,-2))/8
+    zxx=((p[:,:,1,0]-c)+(p[:,:,1,2]-c))/dx**2
+    zyy=((p[:,:,0,1]-c)+(p[:,:,2,1]-c))/dy**2
+    zxy=((p[:,:,2,2]-p[:,:,2,0])-(p[:,:,0,2]-p[:,:,0,0]))/(4*dx*dy)
     lap=zxx+zyy
     # Profile/plan curvature in inverse meters. A horizontal cell has
     # undefined slope direction, so directional curvature remains NoData.
