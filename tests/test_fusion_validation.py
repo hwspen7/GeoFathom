@@ -73,3 +73,18 @@ def test_reference_uncertainty_changes_coverage_without_changing_measured_error(
     uncertain=assess(c);assert uncertain['passed'] and uncertain['macro_rmse']==exact['macro_rmse']
     c['calibration_dataset_ids']=['independent-0']
     with pytest.raises(ValueError,match='tuning'):assess(c)
+
+
+def test_missing_predictions_cannot_hide_poor_regional_support(tmp_path):
+    c=fixture(tmp_path)
+    ref=c['sites'][0]['prediction']
+    with rasterio.open(ref['path'],'r+') as ds:
+        values=ds.read(1);values[:,::2]=ds.nodata if ds.nodata is not None else np.nan;ds.write(values,1)
+    ref['sha256']=digest(ref['path'])
+    result=assess(c)
+    assert not result['passed']
+    assert result['regions'][0]['reference_cells']==1024
+    assert result['regions'][0]['valid_fraction']==.5
+    assert result['regions'][0]['rmse']<c['maximum_macro_rmse']
+    c['minimum_valid_fraction']=.5
+    assert assess(c)['passed']

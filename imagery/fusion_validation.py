@@ -38,6 +38,7 @@ class ValidationConfig(Strict):
     block_cells: int = Field(default=32, ge=2, le=512, strict=True)
     bootstrap_replicates: int = Field(default=1000, ge=200, le=10000, strict=True)
     seed: int = Field(default=0, ge=0, le=2**32-1, strict=True)
+    minimum_valid_fraction: float = Field(default=.9, gt=0, le=1)
     maximum_macro_rmse: float = Field(gt=0, le=1e9)
     minimum_95_coverage: float = Field(default=.90, ge=0, le=1)
     maximum_95_coverage: float = Field(default=.99, ge=0, le=1)
@@ -68,6 +69,7 @@ def assess(config, check=lambda: None):
                 raise ValueError('Holdout input differs from frozen byte identity.')
             expected[path] = ref.sha256
         blocks = []
+        reference_cells = 0
         with ExitStack() as stack:
             datasets=[stack.enter_context(rasterio.open(ref.path)) for ref in refs];p,r,u=datasets[:3]
             for ds, ref in zip(datasets,refs):
@@ -94,6 +96,7 @@ def assess(config, check=lambda: None):
                 b = r.read(site.reference.band,window=win,masked=True).filled(np.nan)
                 sd = u.read(site.prediction_sd.band,window=win,masked=True).filled(np.nan)
                 rsd=datasets[3].read(site.reference_sd.band,window=win,masked=True).filled(np.nan) if len(datasets)==4 else np.full(sd.shape,site.reference_sd)
+                reference_cells += int(np.count_nonzero(np.isfinite(b)&(np.abs(b)<1e50)))
                 ok = np.isfinite(rsd)&(rsd>=0)&np.isfinite(a)&np.isfinite(b)&np.isfinite(sd)&(sd>0)&(np.abs(a)<1e50)&(np.abs(b)<1e50)
                 if not ok.any():
                     continue
@@ -114,7 +117,7 @@ def assess(config, check=lambda: None):
             check()
             draw = array[rng.integers(0,len(array),size=len(array))].sum(axis=0)
             boot.append(np.sqrt(draw[3]/draw[0]))
-        results.append(dict(region=site.region,dataset_id=site.dataset_id,cells=int(n),blocks=len(blocks),
+        results.append(dict(region=site.region,dataset_id=site.dataset_id,cells=int(n),reference_cells=reference_cells,valid_fraction=float(n/reference_cells),blocks=len(blocks),
                             bias=float(bias/n),mae=float(absolute/n),rmse=float(np.sqrt(sse/n)),
                             gaussian_95_coverage=float(covered/n),reference_error_model='Supplied standard uncertainty, independent of prediction error.' if isinstance(site.reference_sd,RasterRef) or site.reference_sd>0 else 'Reference explicitly treated as exact.',rmse_block_bootstrap_95=np.quantile(boot,[.025,.975]).tolist()))
     for path,h in expected.items():
@@ -123,7 +126,7 @@ def assess(config, check=lambda: None):
             raise ValueError('Reference or prediction changed during holdout assessment.')
     macro_rmse=float(np.mean([r['rmse'] for r in results]))
     # A good pooled score cannot conceal a failing geographic holdout.
-    passed=all(r['rmse']<=c.maximum_macro_rmse and c.minimum_95_coverage<=r['gaussian_95_coverage']<=c.maximum_95_coverage for r in results)
+    passed=all(r['valid_fraction']>=c.minimum_valid_fraction and r['rmse']<=c.maximum_macro_rmse and c.minimum_95_coverage<=r['gaussian_95_coverage']<=c.maximum_95_coverage for r in results)
     return dict(schema='geofathom-independent-fusion-validation-1',passed=passed,regions=results,
                 macro_rmse=macro_rmse,source_sha256=expected,configuration=c.model_dump(mode='json'),
                 qualification='Operator-declared independent real references, frozen predictions, per-region accuracy and whole-spatial-block bootstrap. Reference error is combined under declared independence; calibration/development dataset IDs are excluded. Unreported lineage or covariance cannot be inferred.')
