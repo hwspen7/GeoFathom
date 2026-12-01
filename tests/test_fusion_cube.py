@@ -211,3 +211,20 @@ def test_spatial_uncertainty_grid_and_target_nodata_are_enforced(tmp_path):
     wrong=raster(tmp_path/'wrong-sigma.tif',np.full((32,32),.01),20)
     c['epochs'][0]['channels']['red']['sd']=wrong
     with pytest.raises(ValueError,match='native science grid'):build(c,tmp_path/'bad-grid.tif')
+
+
+def test_radar_trend_uses_true_acquisition_times_instead_of_optical_pair_labels(tmp_path):
+    c=fixture(tmp_path,True);c['products']=['radar_db_ratio'];c['pair_correlation']={'radar_db_ratio':0.};c['max_time_offset_hours']=72
+    days=[0,5,9,24];origin=datetime(2025,1,1,tzinfo=timezone.utc)
+    for i,(e,day) in enumerate(zip(c['epochs'],days)):
+        instant=(origin+timedelta(days=day)).isoformat()
+        for role in ['vv','vh']:e['channels'][role]['datetime']=instant
+        e['channels']['vh']['source']=raster(tmp_path/f'actual-vh-{i}.tif',np.full((64,64),.2*10**((-10+.02*day)/10)))
+    out=tmp_path/'radar-true-time.tif';result=build(c,out)
+    assert result['product_times_days']['radar_db_ratio']==days
+    with rasterio.open(out) as ds:
+        band=next(x['band'] for x in result['band_layout'] if x.get('product')=='radar_db_ratio' and x['statistic']=='slope')
+        np.testing.assert_allclose(ds.read(band),.02,atol=1e-12)
+    c['max_time_offset_hours']=168
+    for role in ['vv','vh']:c['epochs'][0]['channels'][role]['datetime']=(origin+timedelta(days=6)).isoformat()
+    with pytest.raises(ValueError,match='timestamps'):build(c,tmp_path/'reversed-acquisitions.tif')

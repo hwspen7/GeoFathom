@@ -53,3 +53,45 @@ explicit standalone option; its server returned HTTP 403 to GitHub runners.
 Changing the declared data source preserves the native arithmetic/mask oracle
 and checksum requirements, rather than treating an inaccessible download as
 scientific success.
+
+## Independent natural-region transfer (2026-11-30)
+
+The pinned [OpenEarthMap protocol v2](fusion-natural-manifest-v2.json) selects
+original georeferenced RGB and independently human-annotated land-cover labels
+from the author's [published archive](https://zenodo.org/records/7223446).
+SHA-256 hashes and ZIP CRCs are recorded for each selected member. Partial
+range reads do not verify the full 9.1 GB archive MD5; the published MD5 is
+included only as publisher metadata. Dataset-specific attribution and license
+conditions still apply, and original imagery/labels are not redistributed.
+
+Training regions: Austin, Chicago, Tyrol West, Dolnoslaskie, Christchurch and
+Dar es Salaam (three official training tiles each). Holdout regions: Kagera,
+Kyoto and Vienna (two official validation tiles each). Sorted fixed members,
+training stride, feature definition, forest settings, spatial block bootstrap
+and acceptance criteria were frozen before evaluation. RGB features are not
+reflectance/NDVI. The first training population lacked agricultural samples;
+a training-only audit led to v2 before any holdout predictions were made.
+The [original manifest](fusion-natural-manifest.json) preserves that history.
+
+| Unseen region | Macro F1 | Mean IoU | Qualified |
+| --- | ---: | ---: | --- |
+| Kagera | 0.24446 | 0.16453 | No |
+| Kyoto | 0.15047 | 0.08677 | No |
+| Vienna | 0.24934 | 0.16918 | No |
+
+The [observed report](../validation/fusion-natural-independent-2026-11-30.json)
+retains per-class confusion matrices, recall/F1, geographic grids, block
+intervals and majority baselines. Every region failed the frozen macro-F1
+and/or natural-class recall gate. These are useful negative scientific
+results, not a release claim for a qualified land-cover model.
+
+```bash
+ORT_DISABLE_TELEMETRY=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  python scripts/fusion_natural_benchmark.py --cache build/fusion-natural-cache \
+  --output build/new-natural-independent-observed.json
+```
+
+The exit code is **2** for a completed but scientifically unqualified result,
+0 for qualification, and nonzero on acquisition/execution failure. Repeating
+the fixed evaluation is reproducibility checking; selecting a new model or
+threshold using these holdouts requires new untouched acceptance regions.

@@ -24,7 +24,7 @@ from .leases import (PROCESS_ID,LEASE_SECONDS,ensure_lease_schema,
 
 KINDS={"vector_import","vector_export","topology_qa","spatial_select","export_geojson","postgis_sync",
        "rebuild_index","spectral_index","spectral_change","semantic_segmentation","building_extraction","building_train","building_compare",
-       "stac_ndvi","remote_windowed","remote_cube","fusion_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment",
+       "stac_ndvi","remote_windowed","remote_cube","fusion_cube","fusion_calibrate","regional_acquisition","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment",
        "research_measure","research_vector","research_terrain","research_statistics","research_optical","research_raster","research_lidar"}
 _POOL=ThreadPoolExecutor(max_workers=2,thread_name_prefix="geofathom-gis")
 _LOCK=Lock()
@@ -159,6 +159,12 @@ def queue_job(project_id,kind,payload,reproduction=None,*,job_id=None,guard=None
         payload=validate(payload).model_dump(mode="json")
     if kind=="remote_experiment":
         from imagery.remote_experiments import validate
+        payload=validate(payload).model_dump(mode="json")
+    if kind=="regional_acquisition":
+        from imagery.fusion_regional_managed import validate
+        payload=validate(payload).model_dump(mode="json")
+    if kind=="fusion_calibrate":
+        from imagery.fusion_calibration_managed import validate
         payload=validate(payload).model_dump(mode="json")
     if kind=="fusion_cube":
         from imagery.fusion_cube_managed import validate
@@ -366,6 +372,12 @@ def _execute_impl(kind,project_id,payload):
     if kind in {"remote_model_train","remote_model_predict"}:
         from imagery.remote_model_managed import run_managed
         return run_managed(payload,_ACTIVE_JOB.get(),project_id,kind=="remote_model_train",_progress,check_cancelled)
+    if kind=="regional_acquisition":
+        from imagery.fusion_regional_managed import run_managed
+        return run_managed(payload,_ACTIVE_JOB.get(),_progress,check_cancelled)
+    if kind=="fusion_calibrate":
+        from imagery.fusion_calibration_managed import run_managed
+        return run_managed(payload,_ACTIVE_JOB.get(),_progress,check_cancelled)
     if kind=="fusion_cube":
         from imagery.fusion_cube_managed import run_managed
         return run_managed(payload,_ACTIVE_JOB.get(),_progress,check_cancelled)
@@ -532,8 +544,8 @@ def _worker(uid,path):
                 from .gpu_watchdog import config as gpu_watchdog_config
                 gpu_guard=gpu_watchdog_config(kind,payload)
                 if gpu_guard is not None or (kind in {"spectral_index","spectral_change",
-                             "semantic_segmentation","building_extraction","building_train","building_compare","stac_ndvi","remote_windowed","remote_cube","fusion_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment","research_terrain","research_optical","research_raster","research_lidar"}
-                        and (((payload.get("full_resolution") is True or kind in {"remote_windowed","remote_cube","fusion_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment"})
+                             "semantic_segmentation","building_extraction","building_train","building_compare","stac_ndvi","remote_windowed","remote_cube","fusion_cube","fusion_calibrate","regional_acquisition","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment","research_terrain","research_optical","research_raster","research_lidar"}
+                        and (((payload.get("full_resolution") is True or kind in {"remote_windowed","remote_cube","fusion_cube","fusion_calibrate","regional_acquisition","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment"})
                              and os.getenv("GEOFATHOM_RASTER_ISOLATE","1")=="1")
                              or os.getenv("GEOFATHOM_WORKER_MEMORY_MB","0")!="0")):
                     from .isolation import run_isolated
@@ -627,14 +639,19 @@ def _worker(uid,path):
                             for item in target.parent.glob(pattern):
                                 if item.is_dir():shutil.rmtree(item)
                                 else:item.unlink(missing_ok=True)
-                    if row and row['kind'] in {'remote_windowed','remote_cube','fusion_cube'} and row['status']!='completed':
+                    if row and row['kind']=='regional_acquisition' and row['status']!='completed':
+                        import shutil
+                        from imagery.fusion_regional_managed import archive_path
+                        archive_path(uid).unlink(missing_ok=True)
+                        for folder in archive_path(uid).parent.glob('.region-'+uid+'.region-*'):shutil.rmtree(folder,ignore_errors=True)
+                    if row and row['kind'] in {'remote_windowed','remote_cube','fusion_cube','fusion_calibrate'} and row['status']!='completed':
                         from imagery.remote_managed import result_path
                         result_path(uid).unlink(missing_ok=True)
-                        if row['kind'] in {'remote_cube','fusion_cube'}:
+                        if row['kind'] in {'remote_cube','fusion_cube','fusion_calibrate','regional_acquisition'}:
                             import shutil
                             root=result_path(uid).parent
                             # Reap job-owned scratch after a killed subprocess too.
-                            for pattern in ('.cube-'+uid+'-*','cube-input-'+uid+'-*','.fusion-'+uid+'-*','fusion-input-'+uid+'-*'):
+                            for pattern in ('.cube-'+uid+'-*','cube-input-'+uid+'-*','.fusion-'+uid+'-*','fusion-input-'+uid+'-*','.calibration-'+uid+'-*','calibration-input-'+uid+'-*'):
                                 for directory in root.glob(pattern):
                                     shutil.rmtree(directory,ignore_errors=False)
         finally:

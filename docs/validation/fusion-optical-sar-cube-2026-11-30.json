@@ -1,0 +1,675 @@
+{
+  "schema": "geofathom-fusion-cube-1",
+  "band_layout": [
+    {
+      "band": 1,
+      "product": "ndvi",
+      "epoch": "epoch-0",
+      "datetime": "2025-06-22T16:32:36.521000+00:00",
+      "measurement_datetime": "2025-06-22T16:32:36.521000+00:00",
+      "statistic": "value",
+      "unit": "unitless"
+    },
+    {
+      "band": 2,
+      "product": "ndvi",
+      "epoch": "epoch-0",
+      "datetime": "2025-06-22T16:32:36.521000+00:00",
+      "measurement_datetime": "2025-06-22T16:32:36.521000+00:00",
+      "statistic": "sd",
+      "unit": "unitless"
+    },
+    {
+      "band": 3,
+      "product": "ndvi",
+      "epoch": "epoch-1",
+      "datetime": "2025-08-31T16:32:35.750000+00:00",
+      "measurement_datetime": "2025-08-31T16:32:35.750000+00:00",
+      "statistic": "value",
+      "unit": "unitless"
+    },
+    {
+      "band": 4,
+      "product": "ndvi",
+      "epoch": "epoch-1",
+      "datetime": "2025-08-31T16:32:35.750000+00:00",
+      "measurement_datetime": "2025-08-31T16:32:35.750000+00:00",
+      "statistic": "sd",
+      "unit": "unitless"
+    },
+    {
+      "band": 5,
+      "product": "ndvi",
+      "epoch": "epoch-2",
+      "datetime": "2025-09-30T16:32:32.852000+00:00",
+      "measurement_datetime": "2025-09-30T16:32:32.852000+00:00",
+      "statistic": "value",
+      "unit": "unitless"
+    },
+    {
+      "band": 6,
+      "product": "ndvi",
+      "epoch": "epoch-2",
+      "datetime": "2025-09-30T16:32:32.852000+00:00",
+      "measurement_datetime": "2025-09-30T16:32:32.852000+00:00",
+      "statistic": "sd",
+      "unit": "unitless"
+    },
+    {
+      "band": 7,
+      "product": "ndvi",
+      "statistic": "slope",
+      "unit": "unitless/day"
+    },
+    {
+      "band": 8,
+      "product": "ndvi",
+      "statistic": "slope_sd",
+      "unit": "unitless/day"
+    },
+    {
+      "band": 9,
+      "product": "ndvi",
+      "statistic": "valid_count",
+      "unit": "count"
+    },
+    {
+      "band": 10,
+      "product": "radar_db_ratio",
+      "epoch": "epoch-0",
+      "datetime": "2025-06-22T16:32:36.521000+00:00",
+      "measurement_datetime": "2025-06-19T23:24:10.522275+00:00",
+      "statistic": "value",
+      "unit": "dB"
+    },
+    {
+      "band": 11,
+      "product": "radar_db_ratio",
+      "epoch": "epoch-0",
+      "datetime": "2025-06-22T16:32:36.521000+00:00",
+      "measurement_datetime": "2025-06-19T23:24:10.522275+00:00",
+      "statistic": "sd",
+      "unit": "dB"
+    },
+    {
+      "band": 12,
+      "product": "radar_db_ratio",
+      "epoch": "epoch-1",
+      "datetime": "2025-08-31T16:32:35.750000+00:00",
+      "measurement_datetime": "2025-08-30T23:24:02.878546+00:00",
+      "statistic": "value",
+      "unit": "dB"
+    },
+    {
+      "band": 13,
+      "product": "radar_db_ratio",
+      "epoch": "epoch-1",
+      "datetime": "2025-08-31T16:32:35.750000+00:00",
+      "measurement_datetime": "2025-08-30T23:24:02.878546+00:00",
+      "statistic": "sd",
+      "unit": "dB"
+    },
+    {
+      "band": 14,
+      "product": "radar_db_ratio",
+      "epoch": "epoch-2",
+      "datetime": "2025-09-30T16:32:32.852000+00:00",
+      "measurement_datetime": "2025-10-05T23:24:03.756958+00:00",
+      "statistic": "value",
+      "unit": "dB"
+    },
+    {
+      "band": 15,
+      "product": "radar_db_ratio",
+      "epoch": "epoch-2",
+      "datetime": "2025-09-30T16:32:32.852000+00:00",
+      "measurement_datetime": "2025-10-05T23:24:03.756958+00:00",
+      "statistic": "sd",
+      "unit": "dB"
+    },
+    {
+      "band": 16,
+      "product": "radar_db_ratio",
+      "statistic": "slope",
+      "unit": "dB/day"
+    },
+    {
+      "band": 17,
+      "product": "radar_db_ratio",
+      "statistic": "slope_sd",
+      "unit": "dB/day"
+    },
+    {
+      "band": 18,
+      "product": "radar_db_ratio",
+      "statistic": "valid_count",
+      "unit": "count"
+    },
+    {
+      "band": 19,
+      "epoch": "epoch-0",
+      "statistic": "joint_valid",
+      "unit": "binary"
+    },
+    {
+      "band": 20,
+      "epoch": "epoch-1",
+      "statistic": "joint_valid",
+      "unit": "binary"
+    },
+    {
+      "band": 21,
+      "epoch": "epoch-2",
+      "statistic": "joint_valid",
+      "unit": "binary"
+    }
+  ],
+  "times_days": [
+    0.0,
+    69.9999910763889,
+    99.99995753472223
+  ],
+  "utc_datetimes": [
+    "2025-06-22T16:32:36.521000+00:00",
+    "2025-08-31T16:32:35.750000+00:00",
+    "2025-09-30T16:32:32.852000+00:00"
+  ],
+  "product_times_days": {
+    "ndvi": [
+      0.0,
+      69.9999910763889,
+      99.99995753472223
+    ],
+    "radar_db_ratio": [
+      0.0,
+      71.99991153091435,
+      107.9999216977199
+    ]
+  },
+  "product_utc_datetimes": {
+    "ndvi": [
+      "2025-06-22T16:32:36.521000+00:00",
+      "2025-08-31T16:32:35.750000+00:00",
+      "2025-09-30T16:32:32.852000+00:00"
+    ],
+    "radar_db_ratio": [
+      "2025-06-19T23:24:10.522275+00:00",
+      "2025-08-30T23:24:02.878546+00:00",
+      "2025-10-05T23:24:03.756958+00:00"
+    ]
+  },
+  "shape": [
+    58,
+    45
+  ],
+  "crs": "EPSG:32617",
+  "affine": [
+    10.0,
+    0.0,
+    325840.0,
+    0.0,
+    -10.0,
+    4429760.0,
+    0.0,
+    0.0,
+    1.0
+  ],
+  "valid_observations": {
+    "ndvi": [
+      1629,
+      1469,
+      1406
+    ],
+    "radar_db_ratio": [
+      1629,
+      1469,
+      1406
+    ]
+  },
+  "trend_pixels": {
+    "ndvi": 1336,
+    "radar_db_ratio": 1336
+  },
+  "joint_valid_pixels": [
+    1629,
+    1469,
+    1406
+  ],
+  "resampling": "nearest",
+  "support_mode": "joint",
+  "workers": 2,
+  "max_inflight_tiles": 4,
+  "shared_error_groups": [],
+  "shared_warp_views": 0,
+  "estimated_workspace_bytes": 24117248,
+  "sha256": "e96db6391c1b2c8c515875955dea5a0b640f9036e256581d104402ed993b28f2",
+  "physical_recipe": {
+    "target": {
+      "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/target.tif",
+      "image_id": null,
+      "sha256": "7b240f67784708198ed33aecb9bcc628f1692518823ead0b68ba8d2860d5dde0",
+      "band": 1
+    },
+    "epochs": [
+      {
+        "id": "epoch-0",
+        "datetime": "2025-06-22T16:32:36.521000+00:00",
+        "channels": {
+          "red": {
+            "source": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/optical-epoch-0.tif",
+              "image_id": null,
+              "sha256": "a73fd8c51cebf933daddc3e673f58edde376ddacb35e81dfe109c204adf10a3d",
+              "band": 1
+            },
+            "sd": 0.01,
+            "quantity": "reflectance",
+            "unit": "reflectance",
+            "sensor": "sentinel-2c",
+            "evidence": "Illustrative supplied reflectance SD 0.01 and radar relative random SD 5 percent. This task demonstrates conditional processing, not independent accuracy.",
+            "scale": 1.0,
+            "offset": 0.0,
+            "datetime": "2025-06-22T16:32:36.521000+00:00",
+            "valid_from": null,
+            "valid_until": null,
+            "datum": null,
+            "relative_orbit": null,
+            "orbit_state": null,
+            "measurand": null,
+            "quality": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/optical-epoch-0.tif",
+              "image_id": null,
+              "sha256": "a73fd8c51cebf933daddc3e673f58edde376ddacb35e81dfe109c204adf10a3d",
+              "band": 3,
+              "scheme": "binary"
+            },
+            "bias_model": null,
+            "shared_errors": {}
+          },
+          "nir": {
+            "source": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/optical-epoch-0.tif",
+              "image_id": null,
+              "sha256": "a73fd8c51cebf933daddc3e673f58edde376ddacb35e81dfe109c204adf10a3d",
+              "band": 2
+            },
+            "sd": 0.01,
+            "quantity": "reflectance",
+            "unit": "reflectance",
+            "sensor": "sentinel-2c",
+            "evidence": "Illustrative supplied reflectance SD 0.01 and radar relative random SD 5 percent. This task demonstrates conditional processing, not independent accuracy.",
+            "scale": 1.0,
+            "offset": 0.0,
+            "datetime": "2025-06-22T16:32:36.521000+00:00",
+            "valid_from": null,
+            "valid_until": null,
+            "datum": null,
+            "relative_orbit": null,
+            "orbit_state": null,
+            "measurand": null,
+            "quality": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/optical-epoch-0.tif",
+              "image_id": null,
+              "sha256": "a73fd8c51cebf933daddc3e673f58edde376ddacb35e81dfe109c204adf10a3d",
+              "band": 3,
+              "scheme": "binary"
+            },
+            "bias_model": null,
+            "shared_errors": {}
+          },
+          "vv": {
+            "source": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/sar-0-vv.tif",
+              "image_id": null,
+              "sha256": "48efdb70fef4d69527fe229ffcd201d42c39f2f488f56e27523b4f1285bf4b33",
+              "band": 1
+            },
+            "sd": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/random-sd-0-vv.tif",
+              "image_id": null,
+              "sha256": "a007010c9218d1b5d19d21ce4353b2deb80b5eb8d11c6ab00f63111c731c712b",
+              "band": 1
+            },
+            "quantity": "gamma0",
+            "unit": "linear_power",
+            "sensor": "sentinel-1a",
+            "evidence": "Illustrative supplied reflectance SD 0.01 and radar relative random SD 5 percent. This task demonstrates conditional processing, not independent accuracy.",
+            "scale": 1.0,
+            "offset": 0.0,
+            "datetime": "2025-06-19T23:24:10.522275+00:00",
+            "valid_from": null,
+            "valid_until": null,
+            "datum": null,
+            "relative_orbit": 150,
+            "orbit_state": "ascending",
+            "measurand": null,
+            "quality": null,
+            "bias_model": null,
+            "shared_errors": {}
+          },
+          "vh": {
+            "source": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/sar-0-vh.tif",
+              "image_id": null,
+              "sha256": "667a8fe866b1361784d88df2d69f22d842119f0893520e39cd31fda01b80f726",
+              "band": 1
+            },
+            "sd": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/random-sd-0-vh.tif",
+              "image_id": null,
+              "sha256": "4f56cc08d7e770cad48883870717a43f7cebd0a190d05e1d85803da7f811dbe1",
+              "band": 1
+            },
+            "quantity": "gamma0",
+            "unit": "linear_power",
+            "sensor": "sentinel-1a",
+            "evidence": "Illustrative supplied reflectance SD 0.01 and radar relative random SD 5 percent. This task demonstrates conditional processing, not independent accuracy.",
+            "scale": 1.0,
+            "offset": 0.0,
+            "datetime": "2025-06-19T23:24:10.522275+00:00",
+            "valid_from": null,
+            "valid_until": null,
+            "datum": null,
+            "relative_orbit": 150,
+            "orbit_state": "ascending",
+            "measurand": null,
+            "quality": null,
+            "bias_model": null,
+            "shared_errors": {}
+          }
+        }
+      },
+      {
+        "id": "epoch-1",
+        "datetime": "2025-08-31T16:32:35.750000+00:00",
+        "channels": {
+          "red": {
+            "source": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/optical-epoch-1.tif",
+              "image_id": null,
+              "sha256": "cc0171833715f6828eae814f26823f015d9a45c376651e454b955955cb4f6241",
+              "band": 1
+            },
+            "sd": 0.01,
+            "quantity": "reflectance",
+            "unit": "reflectance",
+            "sensor": "sentinel-2c",
+            "evidence": "Illustrative supplied reflectance SD 0.01 and radar relative random SD 5 percent. This task demonstrates conditional processing, not independent accuracy.",
+            "scale": 1.0,
+            "offset": 0.0,
+            "datetime": "2025-08-31T16:32:35.750000+00:00",
+            "valid_from": null,
+            "valid_until": null,
+            "datum": null,
+            "relative_orbit": null,
+            "orbit_state": null,
+            "measurand": null,
+            "quality": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/optical-epoch-1.tif",
+              "image_id": null,
+              "sha256": "cc0171833715f6828eae814f26823f015d9a45c376651e454b955955cb4f6241",
+              "band": 3,
+              "scheme": "binary"
+            },
+            "bias_model": null,
+            "shared_errors": {}
+          },
+          "nir": {
+            "source": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/optical-epoch-1.tif",
+              "image_id": null,
+              "sha256": "cc0171833715f6828eae814f26823f015d9a45c376651e454b955955cb4f6241",
+              "band": 2
+            },
+            "sd": 0.01,
+            "quantity": "reflectance",
+            "unit": "reflectance",
+            "sensor": "sentinel-2c",
+            "evidence": "Illustrative supplied reflectance SD 0.01 and radar relative random SD 5 percent. This task demonstrates conditional processing, not independent accuracy.",
+            "scale": 1.0,
+            "offset": 0.0,
+            "datetime": "2025-08-31T16:32:35.750000+00:00",
+            "valid_from": null,
+            "valid_until": null,
+            "datum": null,
+            "relative_orbit": null,
+            "orbit_state": null,
+            "measurand": null,
+            "quality": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/optical-epoch-1.tif",
+              "image_id": null,
+              "sha256": "cc0171833715f6828eae814f26823f015d9a45c376651e454b955955cb4f6241",
+              "band": 3,
+              "scheme": "binary"
+            },
+            "bias_model": null,
+            "shared_errors": {}
+          },
+          "vv": {
+            "source": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/sar-1-vv.tif",
+              "image_id": null,
+              "sha256": "5ace53b1693f816f4cf48d6f6cb135b84e83b045c47255af88c9c2b505771051",
+              "band": 1
+            },
+            "sd": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/random-sd-1-vv.tif",
+              "image_id": null,
+              "sha256": "2e0d6a0f65574cee7b351767471778702002755ad34863a31c84787586541b70",
+              "band": 1
+            },
+            "quantity": "gamma0",
+            "unit": "linear_power",
+            "sensor": "sentinel-1a",
+            "evidence": "Illustrative supplied reflectance SD 0.01 and radar relative random SD 5 percent. This task demonstrates conditional processing, not independent accuracy.",
+            "scale": 1.0,
+            "offset": 0.0,
+            "datetime": "2025-08-30T23:24:02.878546+00:00",
+            "valid_from": null,
+            "valid_until": null,
+            "datum": null,
+            "relative_orbit": 150,
+            "orbit_state": "ascending",
+            "measurand": null,
+            "quality": null,
+            "bias_model": null,
+            "shared_errors": {}
+          },
+          "vh": {
+            "source": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/sar-1-vh.tif",
+              "image_id": null,
+              "sha256": "a2349813c05f23fc8190e3e40b0d77ad6c8455094489d62d9fadffec85fee318",
+              "band": 1
+            },
+            "sd": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/random-sd-1-vh.tif",
+              "image_id": null,
+              "sha256": "c76893798fd59a4fa7a9653a6ffa4a8c3d1221b561810d35d7910f7117ad75ff",
+              "band": 1
+            },
+            "quantity": "gamma0",
+            "unit": "linear_power",
+            "sensor": "sentinel-1a",
+            "evidence": "Illustrative supplied reflectance SD 0.01 and radar relative random SD 5 percent. This task demonstrates conditional processing, not independent accuracy.",
+            "scale": 1.0,
+            "offset": 0.0,
+            "datetime": "2025-08-30T23:24:02.878546+00:00",
+            "valid_from": null,
+            "valid_until": null,
+            "datum": null,
+            "relative_orbit": 150,
+            "orbit_state": "ascending",
+            "measurand": null,
+            "quality": null,
+            "bias_model": null,
+            "shared_errors": {}
+          }
+        }
+      },
+      {
+        "id": "epoch-2",
+        "datetime": "2025-09-30T16:32:32.852000+00:00",
+        "channels": {
+          "red": {
+            "source": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/optical-epoch-2.tif",
+              "image_id": null,
+              "sha256": "dbb84df7614f2c0d6d6fb216f3095c6c58565ffe5f9fe6171a0149d1d114a544",
+              "band": 1
+            },
+            "sd": 0.01,
+            "quantity": "reflectance",
+            "unit": "reflectance",
+            "sensor": "sentinel-2c",
+            "evidence": "Illustrative supplied reflectance SD 0.01 and radar relative random SD 5 percent. This task demonstrates conditional processing, not independent accuracy.",
+            "scale": 1.0,
+            "offset": 0.0,
+            "datetime": "2025-09-30T16:32:32.852000+00:00",
+            "valid_from": null,
+            "valid_until": null,
+            "datum": null,
+            "relative_orbit": null,
+            "orbit_state": null,
+            "measurand": null,
+            "quality": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/optical-epoch-2.tif",
+              "image_id": null,
+              "sha256": "dbb84df7614f2c0d6d6fb216f3095c6c58565ffe5f9fe6171a0149d1d114a544",
+              "band": 3,
+              "scheme": "binary"
+            },
+            "bias_model": null,
+            "shared_errors": {}
+          },
+          "nir": {
+            "source": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/optical-epoch-2.tif",
+              "image_id": null,
+              "sha256": "dbb84df7614f2c0d6d6fb216f3095c6c58565ffe5f9fe6171a0149d1d114a544",
+              "band": 2
+            },
+            "sd": 0.01,
+            "quantity": "reflectance",
+            "unit": "reflectance",
+            "sensor": "sentinel-2c",
+            "evidence": "Illustrative supplied reflectance SD 0.01 and radar relative random SD 5 percent. This task demonstrates conditional processing, not independent accuracy.",
+            "scale": 1.0,
+            "offset": 0.0,
+            "datetime": "2025-09-30T16:32:32.852000+00:00",
+            "valid_from": null,
+            "valid_until": null,
+            "datum": null,
+            "relative_orbit": null,
+            "orbit_state": null,
+            "measurand": null,
+            "quality": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/optical-epoch-2.tif",
+              "image_id": null,
+              "sha256": "dbb84df7614f2c0d6d6fb216f3095c6c58565ffe5f9fe6171a0149d1d114a544",
+              "band": 3,
+              "scheme": "binary"
+            },
+            "bias_model": null,
+            "shared_errors": {}
+          },
+          "vv": {
+            "source": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/sar-2-vv.tif",
+              "image_id": null,
+              "sha256": "3431a313327b9f0343f7366e9393e63f058ffad1cae960a6f25dd504a78eaed5",
+              "band": 1
+            },
+            "sd": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/random-sd-2-vv.tif",
+              "image_id": null,
+              "sha256": "fc84fdbe7fbe0afed7e772b37e89e429c7316857ec7d11e7ace6276b918cef8b",
+              "band": 1
+            },
+            "quantity": "gamma0",
+            "unit": "linear_power",
+            "sensor": "sentinel-1a",
+            "evidence": "Illustrative supplied reflectance SD 0.01 and radar relative random SD 5 percent. This task demonstrates conditional processing, not independent accuracy.",
+            "scale": 1.0,
+            "offset": 0.0,
+            "datetime": "2025-10-05T23:24:03.756958+00:00",
+            "valid_from": null,
+            "valid_until": null,
+            "datum": null,
+            "relative_orbit": 150,
+            "orbit_state": "ascending",
+            "measurand": null,
+            "quality": null,
+            "bias_model": null,
+            "shared_errors": {}
+          },
+          "vh": {
+            "source": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/sar-2-vh.tif",
+              "image_id": null,
+              "sha256": "ef8b63248c43330d6ffb7d6318dea949943c6eb537046b563d0e9114c00308a8",
+              "band": 1
+            },
+            "sd": {
+              "path": "/workspace/scratch/3d38843a74b2/GeoFathom/build/regional-sar-task/random-sd-2-vh.tif",
+              "image_id": null,
+              "sha256": "beb072a19d218d358787fefa4c53ca373b0bf22814dea7fcd5720dbe230f5bd2",
+              "band": 1
+            },
+            "quantity": "gamma0",
+            "unit": "linear_power",
+            "sensor": "sentinel-1a",
+            "evidence": "Illustrative supplied reflectance SD 0.01 and radar relative random SD 5 percent. This task demonstrates conditional processing, not independent accuracy.",
+            "scale": 1.0,
+            "offset": 0.0,
+            "datetime": "2025-10-05T23:24:03.756958+00:00",
+            "valid_from": null,
+            "valid_until": null,
+            "datum": null,
+            "relative_orbit": 150,
+            "orbit_state": "ascending",
+            "measurand": null,
+            "quality": null,
+            "bias_model": null,
+            "shared_errors": {}
+          }
+        }
+      }
+    ],
+    "products": [
+      "ndvi",
+      "radar_db_ratio"
+    ],
+    "pair_correlation": {
+      "ndvi": 0.0,
+      "radar_db_ratio": 0.0
+    },
+    "temporal_correlation": [
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "temporal_error_evidence": "Illustrative supplied reflectance SD 0.01 and radar relative random SD 5 percent. This task demonstrates conditional processing, not independent accuracy.",
+    "support_mode": "joint",
+    "max_time_offset_hours": 168.0,
+    "minimum_observations": 3,
+    "tile": 64,
+    "workers": 2,
+    "memory_mb": 256,
+    "disk_budget_mb": 2048
+  },
+  "qualification": "Conditional first-order input-error propagation and known-covariance GLS trends. Nearest sampling adds no spatial resolution. Named signed factors propagate persistent calibration/datum errors across dates. Supplied error covariance excludes unmodeled registration and process errors; no causal, accuracy or forecasting claim.",
+  "scope": "Actual common-region Sentinel-2C and same-orbit Sentinel-1A physical products, common QA, native ranged data and product-specific UTC trends. DSM prepared on same grid. Errors are illustrative supplied scenarios; no independent vegetation, water, height or radar accuracy qualification."
+}

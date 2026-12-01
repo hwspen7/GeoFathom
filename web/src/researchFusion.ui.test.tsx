@@ -4,7 +4,7 @@ import {cleanup,fireEvent,render,screen} from '@testing-library/react';
 import ResearchFusionCube from './ResearchFusionCube';
 import ResearchTrustedSources from './ResearchTrustedSources';
 import type {RasterAsset} from './api';
-const api=vi.hoisted(()=>({queueFusionCube:vi.fn(),getGISJob:vi.fn(),cancelGISJob:vi.fn(),downloadRemoteDiskJob:vi.fn(),registerRemoteJobImagery:vi.fn(),discoverTrustedSources:vi.fn(),downloadTrustedSource:vi.fn(),createFusionTarget:vi.fn(),gridResearchCloud:vi.fn()}));
+const api=vi.hoisted(()=>({planRegionalSources:vi.fn(),queueRegionalSources:vi.fn(),registerRegionalSources:vi.fn(),queueFusionCalibration:vi.fn(),listFusionCalibrations:vi.fn(),queueFusionCube:vi.fn(),getGISJob:vi.fn(),cancelGISJob:vi.fn(),downloadRemoteDiskJob:vi.fn(),registerRemoteJobImagery:vi.fn(),discoverTrustedSources:vi.fn(),downloadTrustedSource:vi.fn(),createFusionTarget:vi.fn(),gridResearchCloud:vi.fn()}));
 vi.mock('./api',()=>api);
 afterEach(()=>{cleanup();vi.clearAllMocks();});
 const assets=[{id:'a',sha256:'a'.repeat(64),name:'Optical',bands:3}] as RasterAsset[];
@@ -44,4 +44,29 @@ it('retains explicit source selection and rejects automatic source approval',asy
  expect(api.downloadTrustedSource).not.toHaveBeenCalled();fill('Available source asset','b'.repeat(64));
  expect(screen.getByRole('button',{name:'Acquire selected source'})).toHaveProperty('disabled',true);
  expect(screen.getByText(/The catalog date is not a survey epoch/)).toBeTruthy();
+});
+
+it('previews regional dates and invalidates approval when the region changes',async()=>{
+ const Preparation=(await import('./ResearchFusionPreparation')).default;
+ api.planRegionalSources.mockResolvedValue({plan_sha256:'b'.repeat(64),selected_platform:'sentinel-2c',asset_count:10,epochs:[{datetime:'2025-04-23T16:32:39Z'}],catalog_exhaustive:{optical:true},qualification:'Actual QA coverage is checked at preparation.'});
+ render(<Preparation {...props}/>);
+ fill('Regional WGS84 bounds','-83.04,39.995,-83.035,40');fill('Regional start date','2025-04-01');fill('Regional end date','2025-09-30');
+ fireEvent.click(screen.getByRole('button',{name:'Plan regional acquisitions'}));
+ await screen.findByText('sentinel-2c · 10 source assets');
+ expect(api.queueRegionalSources).not.toHaveBeenCalled();expect(screen.getByRole('button',{name:'Prepare approved regional sources'})).toHaveProperty('disabled',true);
+ fireEvent.click(screen.getByLabelText('Confirm these acquisition dates and transfer budget'));
+ fill('Minimum actual valid fraction','.9');
+ expect(screen.queryByLabelText('Reviewed regional source plan')).toBeNull();expect(api.queueRegionalSources).not.toHaveBeenCalled();
+});
+it('queues a frozen calibration with independent reference uncertainty',async()=>{
+ const Preparation=(await import('./ResearchFusionPreparation')).default;
+ api.queueFusionCalibration.mockResolvedValue({id:'cal',kind:'fusion_calibrate',status:'completed'});
+ render(<Preparation {...props}/>);
+ for(const label of ['Calibration candidate raster','Independent reference raster','Spatial control roles raster'])fill(label,'a');
+ fill('Candidate random standard uncertainty','.01');fill('Reference standard uncertainty','.002');fill('Predeclared maximum check RMSE','.02');
+ fill('Independent calibration dataset ID','independent-controls');fill('Reference collection and independence evidence','Separate field observations with geographically disjoint check controls.');
+ fireEvent.click(screen.getByLabelText('Confirm independent controls, error units and frozen acceptance threshold'));
+ fireEvent.click(screen.getByRole('button',{name:'Fit and independently check calibration'}));await screen.findByText('Calibration: completed');
+ expect(api.queueFusionCalibration).toHaveBeenCalledWith('project','operator',expect.objectContaining({reference_sd:.002,maximum_check_rmse:.02,mode:'offset'}));
+ expect(props.onCreated).not.toHaveBeenCalled();
 });

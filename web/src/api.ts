@@ -967,7 +967,7 @@ export function getVisionModels():Promise<VisionModels>{
 
 export type GISJobKind='topology_qa'|'spatial_select'|'export_geojson'|
   'postgis_sync'|'rebuild_index'|'spectral_index'|'spectral_change'|
-  'semantic_segmentation'|'building_extraction'|'building_train'|'building_compare'|'stac_ndvi'|'vector_import'|'vector_export'|'remote_windowed'|'remote_cube'|'fusion_cube'|'remote_model_train'|'remote_model_predict'|'remote_model_evaluate'|'remote_experiment';
+  'semantic_segmentation'|'building_extraction'|'building_train'|'building_compare'|'stac_ndvi'|'vector_import'|'vector_export'|'remote_windowed'|'remote_cube'|'fusion_cube'|'fusion_calibrate'|'regional_acquisition'|'remote_model_train'|'remote_model_predict'|'remote_model_evaluate'|'remote_experiment';
 export interface GISJob {
   id:string;project_id:string;kind:GISJobKind;
   status:'queued'|'running'|'completed'|'failed'|'cancelled'|'interrupted';
@@ -1685,4 +1685,22 @@ export function createFusionTarget(project:string,token:string,bbox:number[],res
 }
 export function gridResearchCloud(project:string,token:string,cloud:ResearchCloud,target:RasterAsset):Promise<{asset:RasterAsset}>{
  return request('/projects/'+encodeURIComponent(project)+'/research/data/sources/grid-cloud',{method:'POST',headers:{'Content-Type':'application/json','X-GeoFathom-Admin-Token':token},body:JSON.stringify({cloud_id:cloud.id,cloud_sha256:cloud.sha256,template_id:target.id,template_sha256:target.sha256,minimum_returns:3})});
+}
+
+export interface FusionCalibration {id:string;unit:string;datum:string|null;check:{rmse:number;gaussian_95_coverage:number};bias_model:{model:Record<string,unknown>;model_sha256:string}}
+export interface RegionalSourcePlan {plan_sha256:string;asset_count:number;selected_platform:string;request:Record<string,unknown>;epochs:Array<{datetime:string}>;catalog_exhaustive:Record<string,boolean>;qualification:string}
+export function planRegionalSources(project:string,token:string,payload:Record<string,unknown>):Promise<RegionalSourcePlan>{
+ return request(researchPath(project)+'/data/sources/regional/plan',{method:'POST',headers:researchHeaders(token),body:JSON.stringify(payload)});
+}
+export function queueRegionalSources(project:string,token:string,plan:RegionalSourcePlan):Promise<GISJob>{
+ return request('/projects/'+encodeURIComponent(project)+'/jobs',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({kind:'regional_acquisition',payload:{plan,plan_sha256:plan.plan_sha256}})});
+}
+export function registerRegionalSources(project:string,token:string,job:string):Promise<{assets:RasterAsset[];research_approval:false}>{
+ return request(researchPath(project)+'/data/sources/regional/'+encodeURIComponent(job)+'/register',{method:'POST',headers:researchHeaders(token)});
+}
+export function queueFusionCalibration(project:string,token:string,payload:Record<string,unknown>):Promise<GISJob>{
+ return request('/projects/'+encodeURIComponent(project)+'/jobs',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({kind:'fusion_calibrate',payload})});
+}
+export function listFusionCalibrations(project:string,token:string):Promise<{models:FusionCalibration[]}>{
+ return request(researchPath(project)+'/data/sources/calibrations',{headers:researchHeaders(token)});
 }

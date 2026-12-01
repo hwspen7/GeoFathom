@@ -13,7 +13,7 @@ router=APIRouter(prefix="/projects",tags=["background-jobs"])
 class SubmitJob(BaseModel):
     kind:Literal["topology_qa","spatial_select","export_geojson",
                  "postgis_sync","rebuild_index","spectral_index",
-                 "spectral_change","semantic_segmentation","building_extraction","building_train","building_compare","stac_ndvi","remote_windowed","remote_cube","fusion_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment"]
+                 "spectral_change","semantic_segmentation","building_extraction","building_train","building_compare","stac_ndvi","remote_windowed","remote_cube","fusion_cube","fusion_calibrate","regional_acquisition","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment"]
     payload:dict[str,Any]=Field(default_factory=dict)
 
 class RepeatScientificJob(BaseModel):
@@ -45,7 +45,7 @@ def submit(project_id:str,body:SubmitJob,request:Request,
            token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
     if getattr(request.state,"principal",None) and body.kind not in {"topology_qa","spatial_select","export_geojson"}:
         raise HTTPException(status_code=403,detail="Operator-only job.")
-    if body.kind in {"remote_windowed","remote_cube","fusion_cube","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment"}:
+    if body.kind in {"remote_windowed","remote_cube","fusion_cube","fusion_calibrate","regional_acquisition","remote_model_train","remote_model_predict","remote_model_evaluate","remote_experiment"}:
         from imagery.routes import require_raster_import
         require_raster_import(request,token)
     if body.kind in {"postgis_sync","rebuild_index","spectral_index",
@@ -100,6 +100,12 @@ def download_result(project_id:str,job_id:str,asset:str="footprints.geojson"):
             media={'tif':'image/tiff','geojson':'application/geo+json','csv':'text/csv','png':'image/png','svg':'image/svg+xml'}
             return FileResponse(path,media_type=media[path.suffix[1:]],filename=asset,
                                 headers={'Cache-Control':'no-store'})
+        if job['kind']=='regional_acquisition' and job['status']=='completed':
+            from imagery.fusion_regional_managed import archive_path
+            from imagery.remote_windowed import digest
+            path=archive_path(job_id)
+            if not path.is_file() or digest(path)!=job['result']['sha256']:raise StorageError('Regional preparation archive is missing or changed.')
+            return FileResponse(path,media_type='application/zip',filename='regional-research-assets.zip',headers={'Cache-Control':'no-store'})
         if job['kind']=='remote_experiment' and job['status']=='completed':
             from imagery.remote_experiments import experiment_path
             from imagery.remote_windowed import digest
@@ -112,7 +118,7 @@ def download_result(project_id:str,job_id:str,asset:str="footprints.geojson"):
             path=model_path(job_id)
             if not path.is_file() or digest(path)!=job['result']['sha256']:raise StorageError('Saved model is missing or changed.')
             return FileResponse(path,media_type='application/json',filename='remote-model.json',headers={'Cache-Control':'no-store'})
-        if job["kind"] in {"remote_windowed","remote_cube","fusion_cube","remote_model_predict","remote_model_evaluate"} and job["status"]=="completed":
+        if job["kind"] in {"remote_windowed","remote_cube","fusion_cube","fusion_calibrate","remote_model_predict","remote_model_evaluate"} and job["status"]=="completed":
             from imagery.remote_managed import result_path
             path=result_path(job_id)
             from imagery.remote_windowed import digest
@@ -138,10 +144,13 @@ def register_result(project_id:str,job_id:str,request:Request,
     require_raster_import(request,token)
     try:
         job=get_job(project_id,job_id)
-        if job['kind'] not in {'remote_cube','fusion_cube','remote_windowed','remote_model_predict','remote_model_evaluate'} or job['status']!='completed':
+        if job['kind'] not in {'remote_cube','fusion_cube','fusion_calibrate','remote_windowed','remote_model_predict','remote_model_evaluate'} or job['status']!='completed':
             raise StorageError('A completed scientific raster job is required.')
         path=result_path(job_id)
         if not path.is_file() or digest(path)!=job['result']['sha256']:
             raise StorageError('Scientific raster result is missing or changed.')
+        if job['kind']=='fusion_calibrate':
+            import json
+            return import_local_image(path,'Calibrated observation.tif',provenance=json.dumps(job['result'],sort_keys=True,allow_nan=False))
         return import_local_image(path,job['kind']+'-'+job_id+'.tif')
     except (StorageError,ValueError,OSError) as error:raise fail(error) from error

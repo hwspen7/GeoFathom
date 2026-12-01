@@ -17,7 +17,7 @@ from .store import imagery_dir, store_upload
 MAX_LOCAL_SOURCE_BYTES = 8 * 1024 * 1024 * 1024
 
 
-def import_local_image(source: Path, display_name: str | None = None) -> dict:
+def import_local_image(source: Path, display_name: str | None = None, provenance: str | None = None) -> dict:
     source = Path(source).expanduser().resolve(strict=True)
     if not source.is_file() or source.suffix.lower() not in (".tif",".tiff"):
         raise RasterError("Choose a local GeoTIFF or COG file.")
@@ -38,7 +38,7 @@ def import_local_image(source: Path, display_name: str | None = None) -> dict:
             shutil.copyfileobj(data,target,length=1024*1024)
         if stage.stat().st_size!=size:
             raise RasterError("Image copy was incomplete.")
-        return store_upload(stage,display_name or source.name)
+        return store_upload(stage,display_name or source.name,provenance=provenance)
     finally:
         stage.unlink(missing_ok=True)
 

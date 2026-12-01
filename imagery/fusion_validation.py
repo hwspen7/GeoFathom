@@ -3,6 +3,7 @@
 Real-data eligibility is an operator provenance declaration, never inferred from
 numerically plausible arrays. A missing independent reference cannot pass.
 """
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Literal
 
@@ -23,6 +24,7 @@ class HoldoutSite(Strict):
     prediction: RasterRef
     reference: RasterRef
     prediction_sd: RasterRef
+    reference_sd: float | RasterRef = Field(default=0, description="Reference standard uncertainty in physical units; zero explicitly treats the reference as exact.")
     unit: str = Field(min_length=1, max_length=80)
     vertical_datum: str | None = Field(default=None, min_length=1, max_length=160)
 
@@ -31,6 +33,7 @@ class ValidationConfig(Strict):
     sites: list[HoldoutSite] = Field(min_length=3, max_length=32)
     frozen_source_sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
     development_dataset_ids: list[str] = Field(min_length=1, max_length=100)
+    calibration_dataset_ids: list[str] = Field(default_factory=list, max_length=100)
     confirm_real_independent_references: Literal[True]
     block_cells: int = Field(default=32, ge=2, le=512, strict=True)
     bootstrap_replicates: int = Field(default=1000, ge=200, le=10000, strict=True)
@@ -44,14 +47,15 @@ def assess(config, check=lambda: None):
     c = ValidationConfig.model_validate(config)
     if len({s.region for s in c.sites}) != len(c.sites) or len({s.dataset_id for s in c.sites}) != len(c.sites):
         raise ValueError('Use distinct independently acquired regional holdouts.')
-    if set(s.dataset_id for s in c.sites) & set(c.development_dataset_ids):
+    if set(s.dataset_id for s in c.sites) & (set(c.development_dataset_ids)|set(c.calibration_dataset_ids)):
         raise ValueError('Reference dataset overlaps development or tuning data.')
     if len({s.unit for s in c.sites}) != 1 or c.minimum_95_coverage > c.maximum_95_coverage:
         raise ValueError('Validation units or coverage bounds conflict.')
     expected, results, footprints = {}, [], []
     all_reference_hashes = {s.reference.sha256 for s in c.sites}
     for site in c.sites:
-        refs = (site.prediction, site.reference, site.prediction_sd)
+        if isinstance(site.reference_sd,float) and not 0<=site.reference_sd<=1e9:raise ValueError('Reference standard uncertainty must be finite and nonnegative.')
+        refs = (site.prediction, site.reference, site.prediction_sd)+((site.reference_sd,) if isinstance(site.reference_sd,RasterRef) else ())
         if any(r.path is None for r in refs):
             raise ValueError('Independent holdout validator requires local reference files.')
         if site.prediction.sha256 in all_reference_hashes or site.prediction_sd.sha256 in all_reference_hashes:
@@ -64,8 +68,9 @@ def assess(config, check=lambda: None):
                 raise ValueError('Holdout input differs from frozen byte identity.')
             expected[path] = ref.sha256
         blocks = []
-        with rasterio.open(site.prediction.path) as p, rasterio.open(site.reference.path) as r, rasterio.open(site.prediction_sd.path) as u:
-            for ds, ref in zip((p,r,u),refs):
+        with ExitStack() as stack:
+            datasets=[stack.enter_context(rasterio.open(ref.path)) for ref in refs];p,r,u=datasets[:3]
+            for ds, ref in zip(datasets,refs):
                 _open_grid(ds,True)
                 if ref.band > ds.count or ds.crs != p.crs or ds.transform != p.transform or ds.shape != p.shape:
                     raise ValueError('Holdout values and uncertainty require an exactly common metric grid.')
@@ -88,11 +93,12 @@ def assess(config, check=lambda: None):
                 a = p.read(site.prediction.band,window=win,masked=True).filled(np.nan)
                 b = r.read(site.reference.band,window=win,masked=True).filled(np.nan)
                 sd = u.read(site.prediction_sd.band,window=win,masked=True).filled(np.nan)
-                ok = np.isfinite(a)&np.isfinite(b)&np.isfinite(sd)&(sd>0)&(np.abs(a)<1e50)&(np.abs(b)<1e50)
+                rsd=datasets[3].read(site.reference_sd.band,window=win,masked=True).filled(np.nan) if len(datasets)==4 else np.full(sd.shape,site.reference_sd)
+                ok = np.isfinite(rsd)&(rsd>=0)&np.isfinite(a)&np.isfinite(b)&np.isfinite(sd)&(sd>0)&(np.abs(a)<1e50)&(np.abs(b)<1e50)
                 if not ok.any():
                     continue
                 error = a[ok]-b[ok]
-                blocks.append([len(error),error.sum(),np.abs(error).sum(),np.square(error).sum(),np.count_nonzero(np.abs(error)<=1.959963984540054*sd[ok])])
+                blocks.append([len(error),error.sum(),np.abs(error).sum(),np.square(error).sum(),np.count_nonzero(np.abs(error)<=1.959963984540054*np.hypot(sd[ok],rsd[ok]))])
                 if len(blocks)>100_000:
                     raise ValueError('Holdout occupied-block budget exceeded.')
         if len(blocks)*c.bootstrap_replicates > 50_000_000:
@@ -110,7 +116,7 @@ def assess(config, check=lambda: None):
             boot.append(np.sqrt(draw[3]/draw[0]))
         results.append(dict(region=site.region,dataset_id=site.dataset_id,cells=int(n),blocks=len(blocks),
                             bias=float(bias/n),mae=float(absolute/n),rmse=float(np.sqrt(sse/n)),
-                            gaussian_95_coverage=float(covered/n),rmse_block_bootstrap_95=np.quantile(boot,[.025,.975]).tolist()))
+                            gaussian_95_coverage=float(covered/n),reference_error_model='Supplied standard uncertainty, independent of prediction error.' if isinstance(site.reference_sd,RasterRef) or site.reference_sd>0 else 'Reference explicitly treated as exact.',rmse_block_bootstrap_95=np.quantile(boot,[.025,.975]).tolist()))
     for path,h in expected.items():
         check()
         if digest(path)!=h:
@@ -120,4 +126,4 @@ def assess(config, check=lambda: None):
     passed=all(r['rmse']<=c.maximum_macro_rmse and c.minimum_95_coverage<=r['gaussian_95_coverage']<=c.maximum_95_coverage for r in results)
     return dict(schema='geofathom-independent-fusion-validation-1',passed=passed,regions=results,
                 macro_rmse=macro_rmse,source_sha256=expected,configuration=c.model_dump(mode='json'),
-                qualification='Operator-declared independent real references, frozen predictions, per-region accuracy and whole-spatial-block bootstrap. Reference error and unreported dataset leakage remain outside this assessment.')
+                qualification='Operator-declared independent real references, frozen predictions, per-region accuracy and whole-spatial-block bootstrap. Reference error is combined under declared independence; calibration/development dataset IDs are excluded. Unreported lineage or covariance cannot be inferred.')

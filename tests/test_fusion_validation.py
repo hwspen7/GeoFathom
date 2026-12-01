@@ -61,3 +61,15 @@ def test_holdout_region_names_cannot_hide_overlapping_geography(tmp_path):
         with rasterio.open(ref['path'],'r+') as ds:ds.transform=from_origin(500000,4500000,10,10)
         ref['sha256']=digest(ref['path'])
     with pytest.raises(ValueError,match='footprints overlap'):assess(c)
+
+
+def test_reference_uncertainty_changes_coverage_without_changing_measured_error(tmp_path):
+    c=fixture(tmp_path)
+    for site in c['sites']:
+        with rasterio.open(site['prediction_sd']['path'],'r+') as ds:ds.write(np.full((32,32),.002),1)
+        site['prediction_sd']['sha256']=digest(site['prediction_sd']['path'])
+    exact=assess(c);assert not exact['passed']
+    for site in c['sites']:site['reference_sd']=np.sqrt(.01**2-.002**2)
+    uncertain=assess(c);assert uncertain['passed'] and uncertain['macro_rmse']==exact['macro_rmse']
+    c['calibration_dataset_ids']=['independent-0']
+    with pytest.raises(ValueError,match='tuning'):assess(c)

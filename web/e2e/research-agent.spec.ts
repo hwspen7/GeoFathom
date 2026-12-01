@@ -454,3 +454,46 @@ with tempfile.TemporaryDirectory() as directory:
  const register=page.waitForResponse(r=>r.url().endsWith('/jobs/'+row.id+'/imagery')&&r.request().method()==='POST');
  await job.getByRole('button',{name:'Add cube to research sources'}).click();expect((await register).status()).toBe(201);
 });
+
+
+test('Independent calibration uses spatial controls, preserves shared errors and downloads a repeatable raster',async({page})=>{
+ test.setTimeout(120000);
+ const fixture=JSON.parse(execFileSync('python',['-c',`
+import json,tempfile
+from pathlib import Path
+import numpy as np,rasterio
+from rasterio.transform import from_origin
+from imagery.store import store_upload
+rng=np.random.default_rng(42);rr,cc=np.indices((64,64));x=.5+.25*np.sin(cc/5);y=x+.03+rng.normal(0,.002,x.shape)
+m=np.zeros(x.shape);m[:32]=1;m[48:]=2
+assets=[]
+with tempfile.TemporaryDirectory() as folder:
+ for name,z in [('candidate',x),('reference',y),('controls',m)]:
+  p=Path(folder)/(name+'.tif')
+  with rasterio.open(p,'w',driver='GTiff',height=64,width=64,count=1,dtype='float64',crs='EPSG:32617',transform=from_origin(500000,4500000,10,10),nodata=np.nan) as ds:ds.write(z,1)
+  assets.append(store_upload(p,'Calibration '+name))
+print(json.dumps(assets))
+`],{cwd:resolve('..'),env:{...process.env,GEOFATHOM_IMAGERY_DIR:resolve('..',process.env.GEOFATHOM_E2E_DATABASE_PATH||'data/e2e-geofathom.sqlite')+'.imagery'},encoding:'utf8'}));
+ const api='http://127.0.0.1:8000',token=process.env.GEOFATHOM_MODEL_ADMIN_TOKEN||'building-browser-admin';
+ const created=await page.request.post(api+'/projects',{data:{name:'Independent control calibration '+Date.now()}});expect(created.status()).toBe(201);
+ const project=(await created.json()).id;
+ await page.route('**/tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/ZecAAAAASUVORK5CYII=','base64')}));
+ await page.setViewportSize({width:1600,height:1000});await page.goto('/');await page.getByLabel('Active project').selectOption(project);
+ await expect(page.locator('#tools-raster')).toHaveAttribute('data-project-id',project);
+ await activateWorkspaceModule(page,'Assistant');await page.getByText('Research Agent',{exact:true}).click();
+ const panel=page.getByRole('region',{name:'Research agent',exact:true});await panel.getByLabel('Research operator token').fill(token);await panel.getByRole('button',{name:'Sources',exact:true}).click();
+ await panel.getByText('Regional preparation and independent calibration',{exact:true}).click();
+ for(const [i,label] of ['Calibration candidate raster','Independent reference raster','Spatial control roles raster'].entries())await panel.getByRole('combobox',{name:label,exact:true}).selectOption(fixture[i].id);
+ await panel.getByLabel('Candidate random standard uncertainty',{exact:true}).fill('.001');await panel.getByLabel('Reference standard uncertainty',{exact:true}).fill('.002');await panel.getByLabel('Predeclared maximum check RMSE',{exact:true}).fill('.01');
+ await panel.getByLabel('Independent calibration dataset ID').fill('browser-independent-control-fixture');await panel.getByLabel('Reference collection and independence evidence').fill('Synthetic engineering controls, separate fit/check blocks; no field-accuracy assertion.');
+ await panel.getByLabel('Confirm independent controls, error units and frozen acceptance threshold').check();
+ await panel.getByRole('button',{name:'Fit and independently check calibration'}).click();
+ const output=panel.getByRole('region',{name:'Fusion preparation job'});await expect(output.getByRole('status')).toHaveText('Calibration: completed',{timeout:45000});
+ const jobs=(await (await page.request.get(api+'/projects/'+project+'/jobs')).json()).jobs;
+ const job=await (await page.request.get(api+'/projects/'+project+'/jobs/'+jobs.find((j:{kind:string})=>j.kind==='fusion_calibrate').id)).json();
+ expect(job.result.model.offset).toBeCloseTo(.03,3);expect(job.result.shared_error_groups).toHaveLength(2);expect(job.result.model.check.rmse).toBeLessThan(.003);
+ const downloaded=page.waitForEvent('download');await output.getByRole('button',{name:'Download prepared result'}).click();
+ const file=await downloaded;expect(file.suggestedFilename()).toBe('calibrated-observation.tif');expect((await readFile((await file.path())!)).subarray(0,2).toString()).toBe('II');
+ const registered=page.waitForResponse(r=>r.url().endsWith('/jobs/'+job.id+'/imagery')&&r.request().method()==='POST');await output.getByRole('button',{name:'Add prepared assets to research sources'}).click();
+ const response=await registered;expect(response.status()).toBe(201);expect(JSON.parse((await response.json()).provenance).model_sha256).toBe(job.result.model_sha256);
+});

@@ -61,6 +61,33 @@ def run_managed(payload, job_id, progress, check):
                     m=receipt['metadata']
                     if role!=receipt['role'] or channel.relative_orbit!=m['sat:relative_orbit'] or channel.orbit_state!=m['sat:orbit_state']:
                         raise ValueError('Radar geometry differs from acquisition receipt.')
+            if receipt.get('schema')=='geofathom-regional-asset-1':
+                product=receipt['source_product'];kind=product['kind']
+                if product.get('sha256')!=channel.source.sha256 or channel.scale!=1 or channel.offset!=0:
+                    raise ValueError('Regional channel differs from its prepared byte identity or physical calibration.')
+                if kind=='optical':
+                    if channel.quantity!='reflectance' or product['band_roles'].get(role)!=channel.source.band or channel.datetime is None or instant(channel.datetime)!=instant(product['datetime']):
+                        raise ValueError('Regional optical role or exact acquisition time conflicts.')
+                    qa=channel.quality
+                    if qa is None or str(qa.image_id)!=str(channel.source.image_id) or qa.band!=product['qa_band'] or qa.sha256!=channel.source.sha256 or qa.scheme!='binary':
+                        raise ValueError('Regional optical channels require their paired common QA band.')
+                elif kind=='sar':
+                    meta=product['metadata']
+                    if channel.quantity!='gamma0' or role!=product['role'] or channel.source.band!=1 or channel.datetime is None or instant(channel.datetime)!=instant(product['datetime']) or channel.relative_orbit!=meta['sat:relative_orbit'] or channel.orbit_state!=meta['sat:orbit_state']:
+                        raise ValueError('Regional radar role, time or geometry conflicts.')
+                elif kind=='dsm':
+                    if channel.quantity!='dsm' or channel.source.band!=1 or channel.datum!=product['datum'] or channel.datetime is not None:
+                        raise ValueError('Regional composite DSM requires its physical role and validity interval.')
+                else:raise ValueError('An analysis target is not a scientific observation.')
+            if receipt.get('schema')=='geofathom-fusion-calibration-1':
+                if channel.source.band!=1 or channel.scale!=1 or channel.offset!=0 or channel.bias_model is not None:
+                    raise ValueError('Use calibrated values directly without applying the fitted model twice.')
+                if isinstance(channel.sd,(int,float)) or str(channel.sd.image_id)!=str(channel.source.image_id) or channel.sd.band!=2 or channel.sd.sha256!=channel.source.sha256:
+                    raise ValueError('Calibrated source requires its random-uncertainty band.')
+                for band,group in enumerate(receipt['shared_error_groups'],3):
+                    factor=channel.shared_errors.get(group)
+                    if not factor or isinstance(factor,(int,float)) or str(factor.image_id)!=str(channel.source.image_id) or factor.band!=band or factor.sha256!=channel.source.sha256:
+                        raise ValueError('Retain both shared coefficient-error bands from calibration.')
             if receipt.get('schema')=='geofathom-lidar-cube-grid-1':
                 if receipt['band_quantities'].get(str(channel.source.band))!=channel.quantity or channel.datum!=receipt['vertical_datum']:
                     raise ValueError('LiDAR channel role or datum differs from observed surface receipt.')

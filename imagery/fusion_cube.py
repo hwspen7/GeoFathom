@@ -8,7 +8,7 @@ silently inferred.
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from datetime import datetime
+from datetime import datetime,timedelta
 import json
 import os
 from pathlib import Path
@@ -27,6 +27,7 @@ from rasterio.warp import Resampling
 from .remote_windowed import digest, windows
 from .research_assembly import _open_grid, _qa
 from .trusted_sources import instant
+from .fusion_errors import BiasModel
 
 
 class Strict(BaseModel):
@@ -67,9 +68,14 @@ class Channel(Strict):
     orbit_state: Literal['ascending', 'descending'] | None = None
     measurand: str | None = Field(default=None, min_length=1, max_length=100)
     quality: Quality | None = None
+    bias_model: BiasModel | None = None
+    shared_errors: dict[str,float|RasterRef] = Field(default_factory=dict,max_length=8,description="Signed physical-unit loadings of named persistent errors, excluded from sd.")
 
     @model_validator(mode='after')
     def physical(self):
+        if any(not k.strip() or len(k)>120 or (isinstance(v,float) and abs(v)>1e6) for k,v in self.shared_errors.items()):
+            raise ValueError("Invalid shared-error group or signed loading.")
+        if self.bias_model and (self.bias_model.model.get("unit")!=self.unit or self.bias_model.model.get("datum")!=self.datum):raise ValueError("Fitted bias model units or datum conflict with channel.")
         if len(self.evidence.strip())<20 or not self.sensor.strip() or (self.datum is not None and not self.datum.strip()):
             raise ValueError('Physical calibration evidence and meaningful sensor/datum names required.')
         if self.quality and (self.source.path,self.source.image_id,self.source.band)==(self.quality.path,self.quality.image_id,self.quality.band):
@@ -134,6 +140,8 @@ class CubeConfig(Strict):
             raise ValueError('Invalid product list or temporal support threshold.')
         if set(self.pair_correlation) != set(self.products) or any(abs(r) >= 1 for r in self.pair_correlation.values()):
             raise ValueError('Supply a nonsingular pair error correlation for every product.')
+        groups={g for e in self.epochs for c in e.channels.values() for g in [*c.shared_errors,*(c.bias_model.groups if c.bias_model else [])]}
+        if len(groups)>8:raise ValueError('Use at most eight shared error groups per cube.')
         n = len(times)
         r = np.asarray(self.temporal_correlation, float)
         if r.shape != (n, n) or not np.isfinite(r).all() or not np.allclose(r, r.T, atol=1e-12, rtol=0) or not np.allclose(np.diag(r), 1, atol=1e-12, rtol=0) or np.linalg.eigvalsh(r).min() < 1e-6:
@@ -171,7 +179,23 @@ class CubeConfig(Strict):
                 signatures = {(e.channels[name].sensor, e.channels[name].unit, e.channels[name].datum, e.channels[name].measurand) for e in self.epochs}
                 if len(signatures) != 1:
                     raise ValueError('Temporal channels require consistent calibrated semantics across dates.')
+        for product in self.products:
+            observed=product_datetimes(self,product)
+            if any(b<=a for a,b in zip(observed,observed[1:])):
+                raise ValueError('Product observation timestamps must increase independently of paired epoch labels.')
         return self
+
+
+def product_datetimes(config,product):
+    result=[];roles=PRODUCTS[product][:2]
+    for epoch in config.epochs:
+        dynamic=[instant(epoch.channels[r].datetime) for r in roles if epoch.channels[r].datetime is not None]
+        # Simultaneous spectral/polarimetric pairs retain their exact instant.
+        # A mixed-date derived estimate is labeled by its mean dynamic time;
+        # static surveys contribute validity, not a fabricated acquisition time.
+        origin=dynamic[0] if dynamic else instant(epoch.datetime)
+        result.append(origin+timedelta(seconds=sum((t-origin).total_seconds() for t in dynamic)/len(dynamic)) if dynamic else origin)
+    return result
 
 
 def refs(config):
@@ -183,6 +207,8 @@ def refs(config):
                 yield c.sd
             if c.quality:
                 yield c.quality
+            for factor in c.shared_errors.values():
+                if isinstance(factor,RasterRef):yield factor
 
 
 def propagate(a, b, sa, sb, kind, rho):
@@ -275,11 +301,14 @@ def build(config, output, progress=None, check=lambda: None):
         if digest(p) != h:
             raise ValueError('Input bytes differ from approved SHA-256.')
     n, products = len(config.epochs), config.products
+    error_groups=sorted({g for e in config.epochs for c in e.channels.values() for g in [*c.shared_errors,*(c.bias_model.groups if c.bias_model else [])]})
     dates = [instant(e.datetime) for e in config.epochs]
     times = [(d-dates[0]).total_seconds()/86400 for d in dates]
+    product_dates={p:product_datetimes(config,p) for p in products}
+    product_times={p:[(d-product_dates[p][0]).total_seconds()/86400 for d in product_dates[p]] for p in products}
     # Conservative live-array budget includes queued tiles, kernel temporaries,
     # all temporal stacks and output buffers; GDAL cache is bounded separately.
-    workspace = config.tile**2*8*(n*len(products)*20+64)
+    workspace = config.tile**2*8*(n*len(products)*(20+4*len(error_groups))+64)
     capacity = config.workers*2
     if workspace*capacity > config.memory_mb*1024**2:
         raise ValueError('Tile, date and worker combination exceeds memory budget.')
@@ -349,13 +378,14 @@ def build(config, output, progress=None, check=lambda: None):
                             dtype='float64', nodata=np.nan,warp_mem_limit=8))
                     return warped[key]
                 views[i, name] = (view(c.source), view(c.sd, True) if isinstance(c.sd, RasterRef) else c.sd,
-                                  view(c.quality, True) if c.quality else None)
+                                  view(c.quality, True) if c.quality else None,
+                                  {g:view(v,True) if isinstance(v,RasterRef) else v for g,v in c.shared_errors.items()})
         layout = []
         for product in products:
             unit = PRODUCTS[product][4] or config.epochs[0].channels['first'].unit
-            for e in config.epochs:
+            for i,e in enumerate(config.epochs):
                 for statistic in ('value', 'sd'):
-                    layout.append(dict(product=product, epoch=e.id, datetime=e.datetime, statistic=statistic, unit=unit))
+                    layout.append(dict(product=product, epoch=e.id, datetime=e.datetime,measurement_datetime=product_dates[product][i].isoformat(), statistic=statistic, unit=unit))
             for statistic in ('slope', 'slope_sd', 'valid_count'):
                 layout.append(dict(product=product, statistic=statistic, unit='count' if statistic == 'valid_count' else unit+'/day'))
         for entry in layout:
@@ -373,41 +403,62 @@ def build(config, output, progress=None, check=lambda: None):
             for i, e in enumerate(config.epochs):
                 for name in used:
                     c = e.channels[name]
-                    src, sd, qa = views[i, name]
+                    src, sd, qa, shared = views[i, name]
                     a = src.read(c.source.band, window=win, masked=True).filled(np.nan)*c.scale+c.offset
                     s = sd.read(c.sd.band, window=win, masked=True).filled(np.nan) if isinstance(c.sd, RasterRef) else np.full(a.shape, sd)
                     ok = covered & np.isfinite(a) & np.isfinite(s) & (s > 0) & (np.abs(a) < 1e50) & (s <= 1e6)
                     if qa:
                         ok &= _qa(qa.read(c.quality.band, window=win, masked=True).filled(np.nan), c.quality.scheme)
+                    factors={}
+                    for group,source in shared.items():
+                        spec=c.shared_errors[group]
+                        factor=source.read(spec.band,window=win,masked=True).filled(np.nan) if isinstance(spec,RasterRef) else np.full(a.shape,source)
+                        ok &= np.isfinite(factor)&(np.abs(factor)<=1e6)
+                        factors[group]=factor
+                    if c.bias_model:
+                        model=c.bias_model.model;gain=model['gain'];original=a
+                        ok &= (original>=model['fit_range'][0])&(original<=model['fit_range'][1])
+                        root=np.asarray(model['error_factor'])
+                        factors={g:z*gain for g,z in factors.items()}
+                        for j,group in enumerate(c.bias_model.groups):
+                            if group in factors:raise ValueError('Fitted calibration error group is duplicated in manual loadings.')
+                            factors[group]=original*root[0,j]+root[1,j]
+                        a=original*gain+model['offset'];s=s*gain
                     a[~ok] = np.nan
                     s[~ok] = np.nan
-                    data[i, name] = (a, s)
+                    data[i, name] = (a, s, factors)
             return data
         def compute(data):
+            from .fusion_errors import physical_product,trend as error_trend
             computed, joint = [], None
             for product in products:
                 a, b = PRODUCTS[product][:2]
-                vals, sigs = [], []
+                vals, sigs, randoms = [], [], []
+                loadings={g:[] for g in error_groups}
                 for i in range(n):
-                    x, sx = data[i, a]
-                    y, sy = data[i, b]
-                    z, sd = propagate(x, y, sx, sy, product, config.pair_correlation[product])
+                    x, sx, fx = data[i, a]
+                    y, sy, fy = data[i, b]
+                    z, noise, factors, sd = physical_product(x,y,sx,sy,product,config.pair_correlation[product],fx,fy)
+                    randoms.append(noise)
+                    for group in error_groups:loadings[group].append(factors.get(group,np.zeros(z.shape)))
                     vals.append(z)
                     sigs.append(sd)
                 values, sigma = np.stack(vals), np.stack(sigs)
                 valid = np.isfinite(values) & np.isfinite(sigma) & (sigma > 0)
                 joint = valid if joint is None else joint & valid
-                computed.append((values,sigma,valid))
+                computed.append((values,sigma,valid,np.stack(randoms),{g:np.stack(z) for g,z in loadings.items()}))
             arrays, counts, trends = [], [], []
-            for values,sigma,valid in computed:
+            for product,(values,sigma,valid,randoms,loadings) in zip(products,computed):
                 if config.support_mode=='joint':
                     values=np.where(joint,values,np.nan)
                     sigma=np.where(joint,sigma,np.nan)
                     valid=joint
+                    randoms=np.where(joint,randoms,np.nan)
+                    loadings={g:np.where(joint,z,np.nan) for g,z in loadings.items()}
                 for value,sd in zip(values,sigma):
                     arrays.extend((value,sd))
                 counts.append(valid.sum(axis=(1,2)))
-                trend = temporal_gls(values, sigma, times, np.asarray(config.temporal_correlation), config.minimum_observations)
+                trend = error_trend(values,randoms,product_times[product],np.asarray(config.temporal_correlation),config.minimum_observations,loadings)
                 arrays.extend(trend)
                 trends.append(np.isfinite(trend[0]).sum())
             arrays.extend(joint.astype(float))
@@ -452,14 +503,14 @@ def build(config, output, progress=None, check=lambda: None):
                 raise ValueError('Input changed during cube construction.')
         receipt = dict(schema='geofathom-fusion-cube-1', source_sha256=expected,
                        band_layout=[dict(band=i, **entry) for i, entry in enumerate(layout, 1)],
-                       times_days=times, utc_datetimes=[d.isoformat() for d in dates],
+                       times_days=times, utc_datetimes=[d.isoformat() for d in dates],product_times_days=product_times,product_utc_datetimes={p:[d.isoformat() for d in v] for p,v in product_dates.items()},
                        shape=[target.height, target.width], crs=str(target.crs), affine=list(target.transform),
                        valid_observations={p: support[i].tolist() for i, p in enumerate(products)},
                        trend_pixels=dict(zip(products, map(int, trend_count))), joint_valid_pixels=joint_count.tolist(),
                        resampling='nearest', support_mode=config.support_mode, workers=config.workers, max_inflight_tiles=capacity,
-                       shared_warp_views=len(warped),estimated_workspace_bytes=workspace*capacity, sha256=digest(staged),
+                       shared_error_groups=error_groups,shared_warp_views=len(warped),estimated_workspace_bytes=workspace*capacity, sha256=digest(staged),
                        physical_recipe=config.model_dump(mode='json'),
-                       qualification='Conditional first-order input-error propagation and known-covariance GLS trends. Nearest sampling adds no spatial resolution. Supplied error covariance excludes unmodeled calibration, registration and process errors; no causal, accuracy or forecasting claim.')
+                       qualification='Conditional first-order input-error propagation and known-covariance GLS trends. Nearest sampling adds no spatial resolution. Named signed factors propagate persistent calibration/datum errors across dates. Supplied error covariance excludes unmodeled registration and process errors; no causal, accuracy or forecasting claim.')
         check()
         os.link(staged, out)
         return receipt

@@ -18,7 +18,7 @@ from imagery.fusion_cube import build
 from imagery.remote_windowed import digest, windows
 
 
-def _run(root, size=1024):
+def _run(root, size=1024, shared_errors=False):
     root=Path(root);root.mkdir(parents=True,exist_ok=True)
     dates=[0,2,5,9,14,20]
     roles=['red','nir','vv','vh','dtm','dsm']
@@ -43,6 +43,8 @@ def _run(root, size=1024):
                    quantity=quantity,unit=unit,sensor='fixture-'+quantity,evidence='Analytic scene-scale engineering fixture; not real calibration.',datetime=date)
             if band>=5:c['datum']='NAVD88'
             if quantity=='gamma0':c.update(relative_orbit=42,orbit_state='ascending')
+            if shared_errors:
+                c['shared_errors']={'common-'+quantity:(.002 if band<=4 else .25)*(1+day*.01)}
             channels[role]=c
         epochs.append(dict(id=f'epoch-{i}',datetime=date,channels=channels))
     config=dict(target=epochs[0]['channels']['red']['source'],epochs=epochs,products=['ndvi','radar_db_ratio','canopy_height'],
@@ -72,21 +74,21 @@ def _run(root, size=1024):
     return dict(schema='geofathom-fusion-scene-scale-1',passed=True,shape=[size,size],epochs=6,physical_products=3,
                 compared_values=compared,mismatched_values=mismatches,serial_seconds=serial_seconds,parallel_seconds=parallel_seconds,
                 observed_process_peak_rss_bytes=peak[0],observed_process_rss_growth_bytes=max(0,peak[0]-baseline),
-                estimated_parallel_workspace_bytes=second['estimated_workspace_bytes'],max_inflight_tiles=second['max_inflight_tiles'],
+                estimated_parallel_workspace_bytes=second['estimated_workspace_bytes'],max_inflight_tiles=second['max_inflight_tiles'],shared_error_groups=second['shared_error_groups'],
                 qualification='Actual tiled CPU execution and sampled whole-process RSS; synthetic engineering inputs, no independent scientific accuracy or GPU performance.')
 
 
-def run(root,size=1024):
+def run(root,size=1024,shared_errors=False):
     # Include verification reads in the same bounded native cache policy.
     with rasterio.Env(GDAL_CACHEMAX=16*1024**2):
-        return _run(root,size)
+        return _run(root,size,shared_errors)
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--work',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
-    p.add_argument('--size',type=int,default=1024,choices=[512,1024,2048]);a=p.parse_args()
+    p.add_argument('--size',type=int,default=1024,choices=[512,1024,2048]);p.add_argument('--shared-errors',action='store_true');a=p.parse_args()
     if a.output.exists():p.error('Choose a new report path.')
-    result=run(a.work,a.size)
+    result=run(a.work,a.size,a.shared_errors)
     with a.output.open('x') as stream:json.dump(result,stream,indent=2,allow_nan=False)
     print(json.dumps(result,indent=2))
 

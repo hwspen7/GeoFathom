@@ -170,3 +170,86 @@ def target_grid(project_id: str, body: TargetGrid, request: Request,
         return {'asset':asset,'grid':receipt,'research_approval':False}
     except (StorageError, ValueError, TypeError, KeyError, OSError, RuntimeError, rasterio.errors.RasterioError) as error:
         raise failure(error) from error
+
+
+from .fusion_region_plan import RegionalInput
+
+
+@router.post('/regional/plan')
+def regional_plan(project_id:str,body:RegionalInput,request:Request,
+                  token:str|None=Header(default=None,alias='X-GeoFathom-Admin-Token')):
+    from .fusion_region_plan import plan
+    try:
+        authorize(project_id,request,token)
+        with client() as session:return plan(session,body)
+    except (StorageError,ValueError,TypeError,KeyError,OSError,httpx.HTTPError) as error:raise failure(error) from error
+
+
+@router.post('/regional/{job_id}/register',status_code=201)
+def register_region(project_id:str,job_id:str,request:Request,
+                    token:str|None=Header(default=None,alias='X-GeoFathom-Admin-Token')):
+    from jobs.queue import get_job
+    from storage.database import _connect
+    from .fusion_regional_managed import archive_path
+    from .remote_windowed import digest
+    from .store import imagery_dir,store_upload,describe,image_file
+    import zipfile
+    imported=[]
+    try:
+        authorize(project_id,request,token);job=get_job(project_id,job_id)
+        if job['kind']!='regional_acquisition' or job['status']!='completed':raise ValueError('Choose a completed regional acquisition from this project.')
+        path=archive_path(job_id)
+        if not path.is_file() or digest(path)!=job['result']['sha256']:raise ValueError('Regional preparation archive changed.')
+        root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
+        with _connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute('CREATE TABLE IF NOT EXISTS research_region_registrations (job_id TEXT PRIMARY KEY REFERENCES gis_jobs(id) ON DELETE CASCADE, result TEXT NOT NULL)')
+            old=conn.execute('SELECT result FROM research_region_registrations WHERE job_id=?',(job_id,)).fetchone()
+            if old:
+                result=json.loads(old['result'])
+                for asset in result['assets']:describe(asset['id'])
+                return result
+            products=[dict(path='target.tif',kind='target'),*job['result']['products']]
+            if len(list(root.glob('*.tif')))+len(products)>100:raise ValueError('Regional assets exceed the current imagery catalog capacity.')
+            with zipfile.ZipFile(path) as archive,TemporaryDirectory(prefix='.register-region-',dir=root) as folder:
+                for i,product in enumerate(products):
+                    name=product['path']
+                    import re
+                    if not re.fullmatch(r'[A-Za-z0-9_.-]+\.tif',name):raise ValueError('Invalid regional raster member.')
+                    info=archive.getinfo(name)
+                    if not 0<info.file_size<=64*1024**2:raise ValueError('Regional raster member exceeds the registration budget.')
+                    target=Path(folder)/(str(i)+'.tif')
+                    with archive.open(info) as source,target.open('xb') as dest:
+                        count=0
+                        while block:=source.read(1024**2):
+                            count+=len(block)
+                            if count>info.file_size:raise ValueError('Regional raster member exceeds declared length.')
+                            dest.write(block)
+                    if count!=info.file_size or (product.get('sha256') and digest(target)!=product['sha256']):raise ValueError('Regional raster identity differs from prepared evidence.')
+                    receipt=dict(schema='geofathom-regional-asset-1',regional_job_id=job_id,plan_sha256=job['result']['plan']['plan_sha256'],
+                                 source_product=product,platform=job['result']['plan']['selected_platform'])
+                    asset=store_upload(target,name,provenance=json.dumps(receipt,sort_keys=True,allow_nan=False));imported.append(asset)
+            result={'assets':imported,'research_approval':False,'regional_job_id':job_id}
+            conn.execute('INSERT INTO research_region_registrations VALUES (?,?)',(job_id,json.dumps(result)))
+        return result
+    except (StorageError,ValueError,TypeError,KeyError,OSError,RuntimeError,rasterio.errors.RasterioError,zipfile.BadZipFile) as error:
+        for asset in imported:
+            try:
+                file=image_file(asset['id']);file.unlink(missing_ok=True);file.with_suffix('.json').unlink(missing_ok=True)
+            except OSError:pass
+        raise failure(error) from error
+
+
+@router.get('/calibrations')
+def calibration_models(project_id:str,request:Request,
+                       token:str|None=Header(default=None,alias='X-GeoFathom-Admin-Token')):
+    from jobs.queue import list_jobs,get_job
+    try:
+        authorize(project_id,request,token);models=[]
+        for row in list_jobs(project_id,100):
+            if row['kind']=='fusion_calibrate' and row['status']=='completed':
+                result=get_job(project_id,row['id'])['result']
+                models.append(dict(id=row['id'],unit=result['unit'],datum=result['datum'],check=result['model']['check'],
+                                   bias_model={'model':result['model'],'model_sha256':result['model_sha256']}))
+        return {'models':models}
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise failure(error) from error

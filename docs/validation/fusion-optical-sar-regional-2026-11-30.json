@@ -1,0 +1,3097 @@
+{
+  "schema": "geofathom-regional-preparation-1",
+  "plan": {
+    "schema": "geofathom-regional-acquisition-plan-1",
+    "selected_platform": "sentinel-2c",
+    "request": {
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "start": "2025-06-01T00:00:00Z",
+      "end": "2025-09-30T23:59:59Z",
+      "epochs": 3,
+      "platform": "auto",
+      "maximum_scene_cloud": 20.0,
+      "resolution_m": 10.0,
+      "include_dem": true,
+      "include_sar": true,
+      "maximum_sar_time_offset_hours": 168.0,
+      "minimum_valid_fraction": 0.5,
+      "download_budget_mb": 128
+    },
+    "epochs": [
+      {
+        "platform": "sentinel-2c",
+        "datetime": "2025-06-22T16:32:36.521000+00:00",
+        "day": "2025-06-22",
+        "optical": [
+          {
+            "red": {
+              "schema": "geofathom-sentinel-acquisition-1",
+              "collection": "sentinel-2-l2a",
+              "item": "S2C_17TLE_20250622_0_L2A",
+              "role": "red",
+              "acquired_at": "2025-06-22T16:32:36.521000+00:00",
+              "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/6/S2C_17TLE_20250622_0_L2A/B04.tif",
+              "catalog_calibration": {
+                "scale": 0.0001,
+                "offset": -0.1
+              },
+              "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+              "manifest_sha256": "9e9c89d5a7208ed9e3d196ebb466aefe9ea2a2364c3a9c015e707d316487605e"
+            },
+            "nir": {
+              "schema": "geofathom-sentinel-acquisition-1",
+              "collection": "sentinel-2-l2a",
+              "item": "S2C_17TLE_20250622_0_L2A",
+              "role": "nir",
+              "acquired_at": "2025-06-22T16:32:36.521000+00:00",
+              "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/6/S2C_17TLE_20250622_0_L2A/B08.tif",
+              "catalog_calibration": {
+                "scale": 0.0001,
+                "offset": -0.1
+              },
+              "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+              "manifest_sha256": "3d20c1b6a7b8a008f81f84df223e0ef1a2967425fefb622bb2f4519e7bcb3ad2"
+            },
+            "scl": {
+              "schema": "geofathom-sentinel-acquisition-1",
+              "collection": "sentinel-2-l2a",
+              "item": "S2C_17TLE_20250622_0_L2A",
+              "role": "scl",
+              "acquired_at": "2025-06-22T16:32:36.521000+00:00",
+              "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/6/S2C_17TLE_20250622_0_L2A/SCL.tif",
+              "catalog_calibration": null,
+              "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+              "manifest_sha256": "815aa8d8249bb06ea3112abf71bd813da837d61de63b920ed523927475266f32"
+            }
+          }
+        ],
+        "footprint_coverage": 1.0,
+        "sar": {
+          "vv": {
+            "schema": "geofathom-trusted-acquisition-1",
+            "collection": "sentinel-1-rtc",
+            "item": "S1A_IW_GRDH_1SDV_20250619T232358_20250619T232423_059722_076A87_rtc",
+            "role": "vv",
+            "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/6/19/IW/DV/S1A_IW_GRDH_1SDV_20250619T232358_20250619T232423_059722_076A87_221C/measurement/iw-vv.rtc.tiff",
+            "quantity": "gamma0",
+            "unit": "linear_power",
+            "datetime": "2025-06-19T23:24:10.522275+00:00",
+            "start_datetime": "2025-06-19T23:24:10.522275+00:00",
+            "end_datetime": "2025-06-19T23:24:10.522275+00:00",
+            "metadata": {
+              "sat:relative_orbit": 150,
+              "sat:orbit_state": "ascending",
+              "sar:polarizations": [
+                "VV",
+                "VH"
+              ],
+              "proj:epsg": 32617
+            },
+            "vertical_datum": null,
+            "time_semantics": "catalog_observation_interval",
+            "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+            "manifest_sha256": "3c1e994abcc0e010f78afb0afe77ccf6c6b1ec4844c796839865d359b9d83ed8"
+          },
+          "vh": {
+            "schema": "geofathom-trusted-acquisition-1",
+            "collection": "sentinel-1-rtc",
+            "item": "S1A_IW_GRDH_1SDV_20250619T232358_20250619T232423_059722_076A87_rtc",
+            "role": "vh",
+            "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/6/19/IW/DV/S1A_IW_GRDH_1SDV_20250619T232358_20250619T232423_059722_076A87_221C/measurement/iw-vh.rtc.tiff",
+            "quantity": "gamma0",
+            "unit": "linear_power",
+            "datetime": "2025-06-19T23:24:10.522275+00:00",
+            "start_datetime": "2025-06-19T23:24:10.522275+00:00",
+            "end_datetime": "2025-06-19T23:24:10.522275+00:00",
+            "metadata": {
+              "sat:relative_orbit": 150,
+              "sat:orbit_state": "ascending",
+              "sar:polarizations": [
+                "VV",
+                "VH"
+              ],
+              "proj:epsg": 32617
+            },
+            "vertical_datum": null,
+            "time_semantics": "catalog_observation_interval",
+            "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+            "manifest_sha256": "58b5aae6edc96b57c3410966e522ce0d5dec754d1a8764b354c61383baa8ace5"
+          }
+        }
+      },
+      {
+        "platform": "sentinel-2c",
+        "datetime": "2025-08-31T16:32:35.750000+00:00",
+        "day": "2025-08-31",
+        "optical": [
+          {
+            "red": {
+              "schema": "geofathom-sentinel-acquisition-1",
+              "collection": "sentinel-2-l2a",
+              "item": "S2C_17TLE_20250831_0_L2A",
+              "role": "red",
+              "acquired_at": "2025-08-31T16:32:35.750000+00:00",
+              "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/8/S2C_17TLE_20250831_0_L2A/B04.tif",
+              "catalog_calibration": {
+                "scale": 0.0001,
+                "offset": -0.1
+              },
+              "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+              "manifest_sha256": "837145753a7cbd8867b8a4bfadc8dc98c0aeb06d144712373e7387339b73ffe2"
+            },
+            "nir": {
+              "schema": "geofathom-sentinel-acquisition-1",
+              "collection": "sentinel-2-l2a",
+              "item": "S2C_17TLE_20250831_0_L2A",
+              "role": "nir",
+              "acquired_at": "2025-08-31T16:32:35.750000+00:00",
+              "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/8/S2C_17TLE_20250831_0_L2A/B08.tif",
+              "catalog_calibration": {
+                "scale": 0.0001,
+                "offset": -0.1
+              },
+              "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+              "manifest_sha256": "d1f500b8116561bae3c14db124beaa16bac658e68bb71649061c97880bad5923"
+            },
+            "scl": {
+              "schema": "geofathom-sentinel-acquisition-1",
+              "collection": "sentinel-2-l2a",
+              "item": "S2C_17TLE_20250831_0_L2A",
+              "role": "scl",
+              "acquired_at": "2025-08-31T16:32:35.750000+00:00",
+              "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/8/S2C_17TLE_20250831_0_L2A/SCL.tif",
+              "catalog_calibration": null,
+              "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+              "manifest_sha256": "79348201b7d1119406e33a2e36b3a2a0e68961436c1365fa447b5edd955d8a1a"
+            }
+          }
+        ],
+        "footprint_coverage": 1.0,
+        "sar": {
+          "vv": {
+            "schema": "geofathom-trusted-acquisition-1",
+            "collection": "sentinel-1-rtc",
+            "item": "S1A_IW_GRDH_1SDV_20250830T232350_20250830T232415_060772_079083_rtc",
+            "role": "vv",
+            "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/8/30/IW/DV/S1A_IW_GRDH_1SDV_20250830T232350_20250830T232415_060772_079083_DE2F/measurement/iw-vv.rtc.tiff",
+            "quantity": "gamma0",
+            "unit": "linear_power",
+            "datetime": "2025-08-30T23:24:02.878546+00:00",
+            "start_datetime": "2025-08-30T23:24:02.878546+00:00",
+            "end_datetime": "2025-08-30T23:24:02.878546+00:00",
+            "metadata": {
+              "sat:relative_orbit": 150,
+              "sat:orbit_state": "ascending",
+              "sar:polarizations": [
+                "VV",
+                "VH"
+              ],
+              "proj:epsg": 32617
+            },
+            "vertical_datum": null,
+            "time_semantics": "catalog_observation_interval",
+            "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+            "manifest_sha256": "779c4a1cd0cfdad9b3e2ddd5e6c0acf7fcbaf0fc22d5c7e2edd96ac2bdf1bf88"
+          },
+          "vh": {
+            "schema": "geofathom-trusted-acquisition-1",
+            "collection": "sentinel-1-rtc",
+            "item": "S1A_IW_GRDH_1SDV_20250830T232350_20250830T232415_060772_079083_rtc",
+            "role": "vh",
+            "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/8/30/IW/DV/S1A_IW_GRDH_1SDV_20250830T232350_20250830T232415_060772_079083_DE2F/measurement/iw-vh.rtc.tiff",
+            "quantity": "gamma0",
+            "unit": "linear_power",
+            "datetime": "2025-08-30T23:24:02.878546+00:00",
+            "start_datetime": "2025-08-30T23:24:02.878546+00:00",
+            "end_datetime": "2025-08-30T23:24:02.878546+00:00",
+            "metadata": {
+              "sat:relative_orbit": 150,
+              "sat:orbit_state": "ascending",
+              "sar:polarizations": [
+                "VV",
+                "VH"
+              ],
+              "proj:epsg": 32617
+            },
+            "vertical_datum": null,
+            "time_semantics": "catalog_observation_interval",
+            "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+            "manifest_sha256": "3771a2b5cca11c7d37d2ca3d1b2f675151face7bb34cb5032d76930a79fd07ab"
+          }
+        }
+      },
+      {
+        "platform": "sentinel-2c",
+        "datetime": "2025-09-30T16:32:32.852000+00:00",
+        "day": "2025-09-30",
+        "optical": [
+          {
+            "red": {
+              "schema": "geofathom-sentinel-acquisition-1",
+              "collection": "sentinel-2-l2a",
+              "item": "S2C_17TLE_20250930_0_L2A",
+              "role": "red",
+              "acquired_at": "2025-09-30T16:32:32.852000+00:00",
+              "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/9/S2C_17TLE_20250930_0_L2A/B04.tif",
+              "catalog_calibration": {
+                "scale": 0.0001,
+                "offset": -0.1
+              },
+              "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+              "manifest_sha256": "265b59deab2b7f88be9244c4160c82d783191b2c3b3438d2950dab9662fa752d"
+            },
+            "nir": {
+              "schema": "geofathom-sentinel-acquisition-1",
+              "collection": "sentinel-2-l2a",
+              "item": "S2C_17TLE_20250930_0_L2A",
+              "role": "nir",
+              "acquired_at": "2025-09-30T16:32:32.852000+00:00",
+              "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/9/S2C_17TLE_20250930_0_L2A/B08.tif",
+              "catalog_calibration": {
+                "scale": 0.0001,
+                "offset": -0.1
+              },
+              "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+              "manifest_sha256": "9f4cb7a2e2e32af61b7d867c7cec3751ccc74bb9cba068855474a534623ee765"
+            },
+            "scl": {
+              "schema": "geofathom-sentinel-acquisition-1",
+              "collection": "sentinel-2-l2a",
+              "item": "S2C_17TLE_20250930_0_L2A",
+              "role": "scl",
+              "acquired_at": "2025-09-30T16:32:32.852000+00:00",
+              "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/9/S2C_17TLE_20250930_0_L2A/SCL.tif",
+              "catalog_calibration": null,
+              "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+              "manifest_sha256": "3490cb004b27914d18d0330855966afd4573e766a32c5d51c6d16049c8c3280e"
+            }
+          }
+        ],
+        "footprint_coverage": 1.0,
+        "sar": {
+          "vv": {
+            "schema": "geofathom-trusted-acquisition-1",
+            "collection": "sentinel-1-rtc",
+            "item": "S1A_IW_GRDH_1SDV_20251005T232351_20251005T232416_061297_07A59A_rtc",
+            "role": "vv",
+            "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/10/5/IW/DV/S1A_IW_GRDH_1SDV_20251005T232351_20251005T232416_061297_07A59A_234E/measurement/iw-vv.rtc.tiff",
+            "quantity": "gamma0",
+            "unit": "linear_power",
+            "datetime": "2025-10-05T23:24:03.756958+00:00",
+            "start_datetime": "2025-10-05T23:24:03.756958+00:00",
+            "end_datetime": "2025-10-05T23:24:03.756958+00:00",
+            "metadata": {
+              "sat:relative_orbit": 150,
+              "sat:orbit_state": "ascending",
+              "sar:polarizations": [
+                "VV",
+                "VH"
+              ],
+              "proj:epsg": 32617
+            },
+            "vertical_datum": null,
+            "time_semantics": "catalog_observation_interval",
+            "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+            "manifest_sha256": "4aa5a3f151460cfae3dc4f0981bb963513f5269fce7a929b0b40ba8d1faa78ca"
+          },
+          "vh": {
+            "schema": "geofathom-trusted-acquisition-1",
+            "collection": "sentinel-1-rtc",
+            "item": "S1A_IW_GRDH_1SDV_20251005T232351_20251005T232416_061297_07A59A_rtc",
+            "role": "vh",
+            "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/10/5/IW/DV/S1A_IW_GRDH_1SDV_20251005T232351_20251005T232416_061297_07A59A_234E/measurement/iw-vh.rtc.tiff",
+            "quantity": "gamma0",
+            "unit": "linear_power",
+            "datetime": "2025-10-05T23:24:03.756958+00:00",
+            "start_datetime": "2025-10-05T23:24:03.756958+00:00",
+            "end_datetime": "2025-10-05T23:24:03.756958+00:00",
+            "metadata": {
+              "sat:relative_orbit": 150,
+              "sat:orbit_state": "ascending",
+              "sar:polarizations": [
+                "VV",
+                "VH"
+              ],
+              "proj:epsg": 32617
+            },
+            "vertical_datum": null,
+            "time_semantics": "catalog_observation_interval",
+            "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+            "manifest_sha256": "e21c86933a296d8b40f2d6073b1b5c896722d31fb2b701ff8e3b766c94296a4e"
+          }
+        }
+      }
+    ],
+    "dem": [
+      {
+        "schema": "geofathom-trusted-acquisition-1",
+        "collection": "cop-dem-glo-30",
+        "item": "Copernicus_DSM_COG_10_N39_00_W084_00_DEM",
+        "role": "data",
+        "href": "https://elevationeuwest.blob.core.windows.net/copernicus-dem/COP30_hh/Copernicus_DSM_COG_10_N39_00_W084_00_DEM.tif",
+        "quantity": "dsm",
+        "unit": "m",
+        "datetime": "2021-04-22T00:00:00+00:00",
+        "start_datetime": "2021-04-22T00:00:00+00:00",
+        "end_datetime": "2021-04-22T00:00:00+00:00",
+        "metadata": {
+          "proj:epsg": 4326
+        },
+        "vertical_datum": "EGM2008",
+        "time_semantics": "composite_publication_date_not_survey_epoch",
+        "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+        "manifest_sha256": "a33ba0407863f42bc050fea2d5d5eeb1c34acbd5535e2c1f8c5e57e4057e4212"
+      }
+    ],
+    "catalog_exhaustive": {
+      "optical": true,
+      "dem": true,
+      "sar": true
+    },
+    "qualification": "Bounded footprint planning only; actual calibrated QA-valid coverage is measured during preparation. SAR scenes are unique and share platform/orbit/pass.",
+    "plan_sha256": "58e069d68a21ac332855078c07e6299d7056b97d7f29113c749a603bb27ce3fe",
+    "asset_count": 16
+  },
+  "products": [
+    {
+      "path": "optical-epoch-0.tif",
+      "kind": "optical",
+      "datetime": "2025-06-22T16:32:36.521000+00:00",
+      "band_roles": {
+        "red": 1,
+        "nir": 2
+      },
+      "qa_band": 3,
+      "sha256": "a73fd8c51cebf933daddc3e673f58edde376ddacb35e81dfe109c204adf10a3d",
+      "mosaic": {
+        "schema": "geofathom-paired-optical-mosaic-1",
+        "sha256": "a73fd8c51cebf933daddc3e673f58edde376ddacb35e81dfe109c204adf10a3d",
+        "valid_cells": 2610,
+        "valid_fraction": 1.0,
+        "source_pixel_counts": [
+          2610
+        ],
+        "resampling": "nearest",
+        "unit": "reflectance",
+        "selection": "One native observation supplies both bands and its SCL at each cell."
+      }
+    },
+    {
+      "path": "sar-0-vv.tif",
+      "kind": "sar",
+      "role": "vv",
+      "datetime": "2025-06-19T23:24:10.522275+00:00",
+      "metadata": {
+        "sat:relative_orbit": 150,
+        "sat:orbit_state": "ascending",
+        "sar:polarizations": [
+          "VV",
+          "VH"
+        ],
+        "proj:epsg": 32617
+      },
+      "sha256": "48efdb70fef4d69527fe229ffcd201d42c39f2f488f56e27523b4f1285bf4b33",
+      "mosaic": {
+        "schema": "geofathom-regional-mosaic-1",
+        "sha256": "48efdb70fef4d69527fe229ffcd201d42c39f2f488f56e27523b4f1285bf4b33",
+        "valid_cells": 2610,
+        "valid_fraction": 1.0,
+        "source_pixel_counts": [
+          2610
+        ],
+        "resampling": "nearest",
+        "unit": "linear_power",
+        "datum": null
+      }
+    },
+    {
+      "path": "sar-0-vh.tif",
+      "kind": "sar",
+      "role": "vh",
+      "datetime": "2025-06-19T23:24:10.522275+00:00",
+      "metadata": {
+        "sat:relative_orbit": 150,
+        "sat:orbit_state": "ascending",
+        "sar:polarizations": [
+          "VV",
+          "VH"
+        ],
+        "proj:epsg": 32617
+      },
+      "sha256": "667a8fe866b1361784d88df2d69f22d842119f0893520e39cd31fda01b80f726",
+      "mosaic": {
+        "schema": "geofathom-regional-mosaic-1",
+        "sha256": "667a8fe866b1361784d88df2d69f22d842119f0893520e39cd31fda01b80f726",
+        "valid_cells": 2610,
+        "valid_fraction": 1.0,
+        "source_pixel_counts": [
+          2610
+        ],
+        "resampling": "nearest",
+        "unit": "linear_power",
+        "datum": null
+      }
+    },
+    {
+      "path": "optical-epoch-1.tif",
+      "kind": "optical",
+      "datetime": "2025-08-31T16:32:35.750000+00:00",
+      "band_roles": {
+        "red": 1,
+        "nir": 2
+      },
+      "qa_band": 3,
+      "sha256": "cc0171833715f6828eae814f26823f015d9a45c376651e454b955955cb4f6241",
+      "mosaic": {
+        "schema": "geofathom-paired-optical-mosaic-1",
+        "sha256": "cc0171833715f6828eae814f26823f015d9a45c376651e454b955955cb4f6241",
+        "valid_cells": 2570,
+        "valid_fraction": 0.9846743295019157,
+        "source_pixel_counts": [
+          2570
+        ],
+        "resampling": "nearest",
+        "unit": "reflectance",
+        "selection": "One native observation supplies both bands and its SCL at each cell."
+      }
+    },
+    {
+      "path": "sar-1-vv.tif",
+      "kind": "sar",
+      "role": "vv",
+      "datetime": "2025-08-30T23:24:02.878546+00:00",
+      "metadata": {
+        "sat:relative_orbit": 150,
+        "sat:orbit_state": "ascending",
+        "sar:polarizations": [
+          "VV",
+          "VH"
+        ],
+        "proj:epsg": 32617
+      },
+      "sha256": "5ace53b1693f816f4cf48d6f6cb135b84e83b045c47255af88c9c2b505771051",
+      "mosaic": {
+        "schema": "geofathom-regional-mosaic-1",
+        "sha256": "5ace53b1693f816f4cf48d6f6cb135b84e83b045c47255af88c9c2b505771051",
+        "valid_cells": 2610,
+        "valid_fraction": 1.0,
+        "source_pixel_counts": [
+          2610
+        ],
+        "resampling": "nearest",
+        "unit": "linear_power",
+        "datum": null
+      }
+    },
+    {
+      "path": "sar-1-vh.tif",
+      "kind": "sar",
+      "role": "vh",
+      "datetime": "2025-08-30T23:24:02.878546+00:00",
+      "metadata": {
+        "sat:relative_orbit": 150,
+        "sat:orbit_state": "ascending",
+        "sar:polarizations": [
+          "VV",
+          "VH"
+        ],
+        "proj:epsg": 32617
+      },
+      "sha256": "a2349813c05f23fc8190e3e40b0d77ad6c8455094489d62d9fadffec85fee318",
+      "mosaic": {
+        "schema": "geofathom-regional-mosaic-1",
+        "sha256": "a2349813c05f23fc8190e3e40b0d77ad6c8455094489d62d9fadffec85fee318",
+        "valid_cells": 2610,
+        "valid_fraction": 1.0,
+        "source_pixel_counts": [
+          2610
+        ],
+        "resampling": "nearest",
+        "unit": "linear_power",
+        "datum": null
+      }
+    },
+    {
+      "path": "optical-epoch-2.tif",
+      "kind": "optical",
+      "datetime": "2025-09-30T16:32:32.852000+00:00",
+      "band_roles": {
+        "red": 1,
+        "nir": 2
+      },
+      "qa_band": 3,
+      "sha256": "dbb84df7614f2c0d6d6fb216f3095c6c58565ffe5f9fe6171a0149d1d114a544",
+      "mosaic": {
+        "schema": "geofathom-paired-optical-mosaic-1",
+        "sha256": "dbb84df7614f2c0d6d6fb216f3095c6c58565ffe5f9fe6171a0149d1d114a544",
+        "valid_cells": 2574,
+        "valid_fraction": 0.9862068965517241,
+        "source_pixel_counts": [
+          2574
+        ],
+        "resampling": "nearest",
+        "unit": "reflectance",
+        "selection": "One native observation supplies both bands and its SCL at each cell."
+      }
+    },
+    {
+      "path": "sar-2-vv.tif",
+      "kind": "sar",
+      "role": "vv",
+      "datetime": "2025-10-05T23:24:03.756958+00:00",
+      "metadata": {
+        "sat:relative_orbit": 150,
+        "sat:orbit_state": "ascending",
+        "sar:polarizations": [
+          "VV",
+          "VH"
+        ],
+        "proj:epsg": 32617
+      },
+      "sha256": "3431a313327b9f0343f7366e9393e63f058ffad1cae960a6f25dd504a78eaed5",
+      "mosaic": {
+        "schema": "geofathom-regional-mosaic-1",
+        "sha256": "3431a313327b9f0343f7366e9393e63f058ffad1cae960a6f25dd504a78eaed5",
+        "valid_cells": 2610,
+        "valid_fraction": 1.0,
+        "source_pixel_counts": [
+          2610
+        ],
+        "resampling": "nearest",
+        "unit": "linear_power",
+        "datum": null
+      }
+    },
+    {
+      "path": "sar-2-vh.tif",
+      "kind": "sar",
+      "role": "vh",
+      "datetime": "2025-10-05T23:24:03.756958+00:00",
+      "metadata": {
+        "sat:relative_orbit": 150,
+        "sat:orbit_state": "ascending",
+        "sar:polarizations": [
+          "VV",
+          "VH"
+        ],
+        "proj:epsg": 32617
+      },
+      "sha256": "ef8b63248c43330d6ffb7d6318dea949943c6eb537046b563d0e9114c00308a8",
+      "mosaic": {
+        "schema": "geofathom-regional-mosaic-1",
+        "sha256": "ef8b63248c43330d6ffb7d6318dea949943c6eb537046b563d0e9114c00308a8",
+        "valid_cells": 2610,
+        "valid_fraction": 1.0,
+        "source_pixel_counts": [
+          2610
+        ],
+        "resampling": "nearest",
+        "unit": "linear_power",
+        "datum": null
+      }
+    },
+    {
+      "path": "dsm.tif",
+      "kind": "dsm",
+      "datum": "EGM2008",
+      "sha256": "4d53f3bf22b4ba7b2ab96df988abc85e24d54835d06f7ce759bb7b58fac6c211",
+      "mosaic": {
+        "schema": "geofathom-regional-mosaic-1",
+        "sha256": "4d53f3bf22b4ba7b2ab96df988abc85e24d54835d06f7ce759bb7b58fac6c211",
+        "valid_cells": 2596,
+        "valid_fraction": 0.9946360153256705,
+        "source_pixel_counts": [
+          2596
+        ],
+        "resampling": "nearest",
+        "unit": "m",
+        "datum": "EGM2008"
+      }
+    }
+  ],
+  "acquisitions": [
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-sentinel-acquisition-1",
+        "collection": "sentinel-2-l2a",
+        "item": "S2C_17TLE_20250622_0_L2A",
+        "role": "red",
+        "acquired_at": "2025-06-22T16:32:36.521000+00:00",
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/6/S2C_17TLE_20250622_0_L2A/B04.tif",
+        "catalog_calibration": {
+          "scale": 0.0001,
+          "offset": -0.1
+        },
+        "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+        "manifest_sha256": "9e9c89d5a7208ed9e3d196ebb466aefe9ea2a2364c3a9c015e707d316487605e"
+      },
+      "source_identity": {
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/6/S2C_17TLE_20250622_0_L2A/B04.tif",
+        "strong_etag": "\"d5b77813e80d407625e9744e1cccf323-28\"",
+        "object_bytes": 228449430,
+        "transferred_bytes": 2,
+        "cached_read_bytes": 9568256,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "2c1d545a8dc7a6384bc678c7b4b061b0efffaee8dd55cac889e1fc86650dabc0",
+            "start": 0
+          },
+          {
+            "end": 156368896,
+            "sha256": "6a198bec8a150bf4a7aaf6ed66442a46e7ddff65608bb05813b27d66536c6057",
+            "start": 156303360
+          },
+          {
+            "end": 156434432,
+            "sha256": "d59a9b3d840b69cc1712bd3a5565e125621cb83cac98b1cd318373a94f8d1b53",
+            "start": 156368896
+          },
+          {
+            "end": 156499968,
+            "sha256": "eda70d09b4fb80eb8e0430bf9bf5efa9360c3a5f04fea4040bb0276606f7a249",
+            "start": 156434432
+          },
+          {
+            "end": 156565504,
+            "sha256": "73b2aba5d9554e479f520f3160e040222d85a5a2475a8dc4e1aaee8e5e8a2512",
+            "start": 156499968
+          },
+          {
+            "end": 156631040,
+            "sha256": "90242ee96ecaca4dc910873e2f031f2918006b4ef59a6bb99afedbc94ab7d9d4",
+            "start": 156565504
+          },
+          {
+            "end": 156696576,
+            "sha256": "38b7ded154b73af0d3247105dec2ac61cc7ffcf166009b9fb19c357feed82629",
+            "start": 156631040
+          },
+          {
+            "end": 156762112,
+            "sha256": "15792b7d90dff2cea4c9ca09f1adeacea5aa80833511b10dd9077910c34b75dc",
+            "start": 156696576
+          },
+          {
+            "end": 156827648,
+            "sha256": "52095bf66b60198e9a74c9c7013721e0e30b47fcd9449d487c8f5df68b00928c",
+            "start": 156762112
+          },
+          {
+            "end": 156893184,
+            "sha256": "3ebb5f7f64b3bc12f6c5807715c8add92bb2b3d3f61029b3c0012e32b0ca3b1c",
+            "start": 156827648
+          },
+          {
+            "end": 156958720,
+            "sha256": "7a356efc9e9cf1b77c2cb8bd49ef4081476de382e796bf1aad58d1b656e7bd80",
+            "start": 156893184
+          },
+          {
+            "end": 157024256,
+            "sha256": "5f3e1c981f6fba4d4e8a0646e4c2b47cb3218034a8e1cc8a69e8faaecee1fa09",
+            "start": 156958720
+          },
+          {
+            "end": 157089792,
+            "sha256": "831d747970a9d2335430ee347d7a47a6f78a2563bfa0c697b2ec50fc57f40d22",
+            "start": 157024256
+          },
+          {
+            "end": 157155328,
+            "sha256": "20dcfc06634183f79c73ea10ff9ca02e5f594852d85f8a7af1add6b1a60a7a8a",
+            "start": 157089792
+          },
+          {
+            "end": 157220864,
+            "sha256": "771cc8cfdd2a155473b7fe5c185a2a9bec21c27ca96c5761228dff6d3124ad12",
+            "start": 157155328
+          },
+          {
+            "end": 157286400,
+            "sha256": "330a0725bf15570a7be574d510ffa8948efb9a18bbc8742a6a85a6802deec619",
+            "start": 157220864
+          },
+          {
+            "end": 157351936,
+            "sha256": "253c663bd7a86fb9420ff93597e543d319b934cf743cad354ec88f06967e71ab",
+            "start": 157286400
+          },
+          {
+            "end": 157417472,
+            "sha256": "c728a3f094c1459f2d9efb24481d958830afb1903b2bfb916a9fa10982f8c278",
+            "start": 157351936
+          },
+          {
+            "end": 157483008,
+            "sha256": "b70c95752ba8f05744549940d9b721d5b9dfed64ee9a120f2ce15c8e76cc041c",
+            "start": 157417472
+          },
+          {
+            "end": 157548544,
+            "sha256": "557889f705f1bbd3ea32e2fb35b54c77891c2ebe6909f940869a586352fdac16",
+            "start": 157483008
+          },
+          {
+            "end": 157614080,
+            "sha256": "d6ff56a8d04b95d916e0ea725df8fea3fc75ff3e520ccaac8c6a5e883080234f",
+            "start": 157548544
+          },
+          {
+            "end": 157679616,
+            "sha256": "f566d9b89656d0ee86cc80c1ea11d13f168095ba6e989df39ecda37dc9425d83",
+            "start": 157614080
+          },
+          {
+            "end": 157745152,
+            "sha256": "8658c2187f9c5b4b76b0c85e262ef79499b026bd64c439eab8c56a607fe45696",
+            "start": 157679616
+          },
+          {
+            "end": 157810688,
+            "sha256": "6026635f321868630e1dcf602cf1f45b9737ea82f8a146f4da5ec385655fb912",
+            "start": 157745152
+          },
+          {
+            "end": 157876224,
+            "sha256": "a84127d3bd29f7c26ec6998c9b86e3f2baf91f8c29535211209352d409d1f79b",
+            "start": 157810688
+          },
+          {
+            "end": 157941760,
+            "sha256": "736c3717f9f0a46ecef1d73205bc342e38799c2c22b006f1ab510d2e865d869b",
+            "start": 157876224
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        2584,
+        7024,
+        45,
+        58
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "reflectance",
+      "unit": "reflectance",
+      "sha256": "197bd2a835cb9c1673b7433192f7ab00236c7d45cb709d1dcd6c1178f793305b",
+      "calibration": {
+        "scale": 0.0001,
+        "offset": -0.1
+      },
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-sentinel-acquisition-1",
+        "collection": "sentinel-2-l2a",
+        "item": "S2C_17TLE_20250622_0_L2A",
+        "role": "nir",
+        "acquired_at": "2025-06-22T16:32:36.521000+00:00",
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/6/S2C_17TLE_20250622_0_L2A/B08.tif",
+        "catalog_calibration": {
+          "scale": 0.0001,
+          "offset": -0.1
+        },
+        "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+        "manifest_sha256": "3d20c1b6a7b8a008f81f84df223e0ef1a2967425fefb622bb2f4519e7bcb3ad2"
+      },
+      "source_identity": {
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/6/S2C_17TLE_20250622_0_L2A/B08.tif",
+        "strong_etag": "\"5bcc61c8f14a49543083304118567537-30\"",
+        "object_bytes": 250416645,
+        "transferred_bytes": 2,
+        "cached_read_bytes": 9699328,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "f5347ca6c1a98aa096d84bf49e08e500c1ea72711fb5fde7532244d8e37debd9",
+            "start": 0
+          },
+          {
+            "end": 171311104,
+            "sha256": "e5dc7e24f5542185de6c0fcb2aff7ed026e2af71c57dcd90e0a6eb72e05fdf21",
+            "start": 171245568
+          },
+          {
+            "end": 171376640,
+            "sha256": "ddccbe8eeb4084c1bbc816ca38ba1959e37b9ac0224cae09e3996ab7ce7fc042",
+            "start": 171311104
+          },
+          {
+            "end": 171442176,
+            "sha256": "1bccfadd6b36a71e5784a32a61b717890aa0f4c0de057c76c440e034471d6a89",
+            "start": 171376640
+          },
+          {
+            "end": 171507712,
+            "sha256": "04c8be1d7be4c586b30dc1e53bf923cb783475997e4d324ba1184715c6008508",
+            "start": 171442176
+          },
+          {
+            "end": 171573248,
+            "sha256": "414b3c5729a0bce1b15819199362ab4f4b5ff47009941669325f39f5cf6f0010",
+            "start": 171507712
+          },
+          {
+            "end": 171638784,
+            "sha256": "f7e27b6971ebaf2eed6d261da9168ce7073cf2409ca7dc11222471d7faec7008",
+            "start": 171573248
+          },
+          {
+            "end": 171704320,
+            "sha256": "055cbcac36201fd2f6ed9427b2a0b07a07b990453e155448c31f549cfa745794",
+            "start": 171638784
+          },
+          {
+            "end": 171769856,
+            "sha256": "4ab15b2e1bd5d9495170fb4bb5504bc6cc07371de884b7d674726887c90e5a0b",
+            "start": 171704320
+          },
+          {
+            "end": 171835392,
+            "sha256": "7e9e0699ef3aab644c6aeb08578c3a0720c6f32884bd857fdeab9f2ec1f0467b",
+            "start": 171769856
+          },
+          {
+            "end": 171900928,
+            "sha256": "f8536d5697b17e61c3345a4c5ceec157c8bcedddd21516b672ad5d32878bdf44",
+            "start": 171835392
+          },
+          {
+            "end": 171966464,
+            "sha256": "a9dad9e9d9abc0dfdb9721bcebed29efd95c6feae66efbbce99316e97b172385",
+            "start": 171900928
+          },
+          {
+            "end": 172032000,
+            "sha256": "f94b3bf75e042938d07cb12798ba7a68d5b526d5b166c9ce135e19060e1f3068",
+            "start": 171966464
+          },
+          {
+            "end": 172097536,
+            "sha256": "d7efca09fb8125d1509ed1c8d2a7cff99d775ca68caec02c9157816fa2f7ce96",
+            "start": 172032000
+          },
+          {
+            "end": 172163072,
+            "sha256": "5642e3a6928ddaaf551d9023a03a7f2c0a5608da5bf8c1d06077931dfe48a580",
+            "start": 172097536
+          },
+          {
+            "end": 172228608,
+            "sha256": "2e7e24375db04863465b21415cc2f66c3ef53c1ec704a03f943df8dccccf9b06",
+            "start": 172163072
+          },
+          {
+            "end": 172294144,
+            "sha256": "9a85c2c1805ebe7634144359f5b702513797094dffdcce08456564e178c9b80c",
+            "start": 172228608
+          },
+          {
+            "end": 172359680,
+            "sha256": "92f925b08a7ab52aab7b4779c93f185e76652f7897de3c2d0a7e4be9bb8597fa",
+            "start": 172294144
+          },
+          {
+            "end": 172425216,
+            "sha256": "6b1729317aa61aa090c7f1ac754bef213411a4758f471d7ee86ba604746ee029",
+            "start": 172359680
+          },
+          {
+            "end": 172490752,
+            "sha256": "eb703430adfc0cf2f8e8a92c83517ef8890bf1868d32d587d86f711a8bbcf5f1",
+            "start": 172425216
+          },
+          {
+            "end": 172556288,
+            "sha256": "901ad1877bc52a6206850f014c4da7b66cd064617d5196dc47abf516c3db56f8",
+            "start": 172490752
+          },
+          {
+            "end": 172621824,
+            "sha256": "605c4b866c101bc68b161d9ae155c2ab9b0dd3eb227fb778f4133e9caefbd9bd",
+            "start": 172556288
+          },
+          {
+            "end": 172687360,
+            "sha256": "5a300b2ee78fa4290fec24585ee57fa06dfb9d4b510f8183048dbeaafe6e9f46",
+            "start": 172621824
+          },
+          {
+            "end": 172752896,
+            "sha256": "08787e087ea68a29894dc03e051647af1fef80f481e010259187a28f7d10acc2",
+            "start": 172687360
+          },
+          {
+            "end": 172818432,
+            "sha256": "11ef56a834eddac9c1e2586825977a46105c7e21389044616fb8bbbb4a045611",
+            "start": 172752896
+          },
+          {
+            "end": 172883968,
+            "sha256": "ad4bb922307afd68088acf8ee3e91b71be2fb4803025c4d1c54e4d4e5453af68",
+            "start": 172818432
+          },
+          {
+            "end": 172949504,
+            "sha256": "e8a995427c70098766c4ddfd237769b17d5a701330960296e3df6be1c2428ea1",
+            "start": 172883968
+          },
+          {
+            "end": 173015040,
+            "sha256": "62e2061b7e5b1666b6f31450d879151e88617de7bf65a081c3bc2e4a61ca24ee",
+            "start": 172949504
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        2584,
+        7024,
+        45,
+        58
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "reflectance",
+      "unit": "reflectance",
+      "sha256": "4f40a658678237d603afaefc966d6417a87c25492c43e8df8c3e383b1026a9fe",
+      "calibration": {
+        "scale": 0.0001,
+        "offset": -0.1
+      },
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-sentinel-acquisition-1",
+        "collection": "sentinel-2-l2a",
+        "item": "S2C_17TLE_20250622_0_L2A",
+        "role": "scl",
+        "acquired_at": "2025-06-22T16:32:36.521000+00:00",
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/6/S2C_17TLE_20250622_0_L2A/SCL.tif",
+        "catalog_calibration": null,
+        "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+        "manifest_sha256": "815aa8d8249bb06ea3112abf71bd813da837d61de63b920ed523927475266f32"
+      },
+      "source_identity": {
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/6/S2C_17TLE_20250622_0_L2A/SCL.tif",
+        "strong_etag": "\"5769191884fa1e0f50ff873572c95fc8\"",
+        "object_bytes": 3823751,
+        "transferred_bytes": 2,
+        "cached_read_bytes": 7995392,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "5c80f90966e1a5af17c68dde115b2a318ddc542730afbaa5ab6643ee676cf853",
+            "start": 0
+          },
+          {
+            "end": 2621440,
+            "sha256": "9a93131385e288d5ca8f574850ea638e6587a3e7e4b63831c05cfdf2eccd0a6a",
+            "start": 2555904
+          },
+          {
+            "end": 2686976,
+            "sha256": "f01efe380f88c0bd7f46a525e49cae9e4be75470fd846908c78a8d842cbd39e3",
+            "start": 2621440
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        1292,
+        3512,
+        23,
+        29
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "class",
+      "unit": "class",
+      "sha256": "02604dec6d5f7f2debb66b40b199316a8eb66b3579f26f8d610681d3184d6253",
+      "calibration": null,
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-trusted-acquisition-1",
+        "collection": "sentinel-1-rtc",
+        "item": "S1A_IW_GRDH_1SDV_20250619T232358_20250619T232423_059722_076A87_rtc",
+        "role": "vv",
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/6/19/IW/DV/S1A_IW_GRDH_1SDV_20250619T232358_20250619T232423_059722_076A87_221C/measurement/iw-vv.rtc.tiff",
+        "quantity": "gamma0",
+        "unit": "linear_power",
+        "datetime": "2025-06-19T23:24:10.522275+00:00",
+        "start_datetime": "2025-06-19T23:24:10.522275+00:00",
+        "end_datetime": "2025-06-19T23:24:10.522275+00:00",
+        "metadata": {
+          "sat:relative_orbit": 150,
+          "sat:orbit_state": "ascending",
+          "sar:polarizations": [
+            "VV",
+            "VH"
+          ],
+          "proj:epsg": 32617
+        },
+        "vertical_datum": null,
+        "time_semantics": "catalog_observation_interval",
+        "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+        "manifest_sha256": "3c1e994abcc0e010f78afb0afe77ccf6c6b1ec4844c796839865d359b9d83ed8"
+      },
+      "source_identity": {
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/6/19/IW/DV/S1A_IW_GRDH_1SDV_20250619T232358_20250619T232423_059722_076A87_221C/measurement/iw-vv.rtc.tiff",
+        "strong_etag": "\"0x8DDAFDF39B7E052\"",
+        "object_bytes": 1850467856,
+        "transferred_bytes": 983042,
+        "cached_read_bytes": 13959168,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "43abf537dd4e62589d10c89b3e73a9eea33d8a1679aef701ec7ea8732e75e2eb",
+            "start": 0
+          },
+          {
+            "start": 1101725696,
+            "end": 1101791232,
+            "sha256": "4afab33b4a6782c152f6e4abd81e9f73bce9711590ed47d9a609a14fcbd6fcb4"
+          },
+          {
+            "start": 1101791232,
+            "end": 1101856768,
+            "sha256": "5445d51c412a37443a1b75a645f47f5f81fe6caf464f98f663e0151a4e659831"
+          },
+          {
+            "start": 1101856768,
+            "end": 1101922304,
+            "sha256": "d94a62233dd2d63f8eddd51e36652e545aa537be48190878ca7251990c9a9189"
+          },
+          {
+            "start": 1101922304,
+            "end": 1101987840,
+            "sha256": "4f33ad9447c4baf41f2248deab178161abe97feb747d67446a2740332d732344"
+          },
+          {
+            "start": 1101987840,
+            "end": 1102053376,
+            "sha256": "a8b4378ceed6e23273b7ab315868bfe96d97979ebc7b8698f9afcdb30ad93c59"
+          },
+          {
+            "start": 1102053376,
+            "end": 1102118912,
+            "sha256": "73d9b43241d7717787c97434cc6644b27d3dbaada23a54659b267ceb5d1fa969"
+          },
+          {
+            "start": 1102118912,
+            "end": 1102184448,
+            "sha256": "e74f24e4629512548ae420b5baf85c4d6c36178e756245941579884a6625f116"
+          },
+          {
+            "start": 1102184448,
+            "end": 1102249984,
+            "sha256": "23bdb47ad344e21df5fdeffd912fb3a69016dc865c0dee18453cc831043af562"
+          },
+          {
+            "start": 1102249984,
+            "end": 1102315520,
+            "sha256": "4def2b63b6ea8ae2dc81a0f1ffed82078973fc497937ba4a40fa3a1beb84b2f5"
+          },
+          {
+            "start": 1102315520,
+            "end": 1102381056,
+            "sha256": "01112afb70a4284dfdf046a3aba136a91c2bfa5de22898ea543af3b8af27e33b"
+          },
+          {
+            "start": 1102381056,
+            "end": 1102446592,
+            "sha256": "3de44c0f604edfc9b0b812fb7ea167b7b182a127655f8c1a823d75aaf50b2a4d"
+          },
+          {
+            "start": 1102446592,
+            "end": 1102512128,
+            "sha256": "29586efc92231abd146948bbda81fe6063e4f7a3c7b44091e7b411968ddfad71"
+          },
+          {
+            "start": 1102512128,
+            "end": 1102577664,
+            "sha256": "eddf2a4562a132b46d7e2cccca1cd86964ffebdac79b75d6172909570c4249ff"
+          },
+          {
+            "start": 1102577664,
+            "end": 1102643200,
+            "sha256": "f1ff80b03419af9c51fe528c854f518d43821aa962e168bc95289618e72a3890"
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        3208,
+        10031,
+        45,
+        58
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "gamma0",
+      "unit": "linear_power",
+      "sha256": "8e021d68f704b499593e7cf3fbc72b76811051cb1faa90a502d5715602a25d66",
+      "calibration": null,
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-trusted-acquisition-1",
+        "collection": "sentinel-1-rtc",
+        "item": "S1A_IW_GRDH_1SDV_20250619T232358_20250619T232423_059722_076A87_rtc",
+        "role": "vh",
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/6/19/IW/DV/S1A_IW_GRDH_1SDV_20250619T232358_20250619T232423_059722_076A87_221C/measurement/iw-vh.rtc.tiff",
+        "quantity": "gamma0",
+        "unit": "linear_power",
+        "datetime": "2025-06-19T23:24:10.522275+00:00",
+        "start_datetime": "2025-06-19T23:24:10.522275+00:00",
+        "end_datetime": "2025-06-19T23:24:10.522275+00:00",
+        "metadata": {
+          "sat:relative_orbit": 150,
+          "sat:orbit_state": "ascending",
+          "sar:polarizations": [
+            "VV",
+            "VH"
+          ],
+          "proj:epsg": 32617
+        },
+        "vertical_datum": null,
+        "time_semantics": "catalog_observation_interval",
+        "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+        "manifest_sha256": "58b5aae6edc96b57c3410966e522ce0d5dec754d1a8764b354c61383baa8ace5"
+      },
+      "source_identity": {
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/6/19/IW/DV/S1A_IW_GRDH_1SDV_20250619T232358_20250619T232423_059722_076A87_221C/measurement/iw-vh.rtc.tiff",
+        "strong_etag": "\"0x8DDAFDF564A6858\"",
+        "object_bytes": 1844924624,
+        "transferred_bytes": 983042,
+        "cached_read_bytes": 13959168,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "1024c192e416964e1185a870c2448c3540949a4d6b5169793e1060f697668018",
+            "start": 0
+          },
+          {
+            "start": 1098317824,
+            "end": 1098383360,
+            "sha256": "82f48befa79e79252e84bcda400877146198a5a1ee56dad36d4a822edc2d2128"
+          },
+          {
+            "start": 1098383360,
+            "end": 1098448896,
+            "sha256": "7d2412f9d82c294f14a3eab660a457cff5b51bae5e797dd35852dd1f0064fd54"
+          },
+          {
+            "start": 1098448896,
+            "end": 1098514432,
+            "sha256": "79edf4c69431d30149bdce7444f68dd4b6e3801e2d13a6fa22fb88062c598ce0"
+          },
+          {
+            "start": 1098514432,
+            "end": 1098579968,
+            "sha256": "c5a5c7700b287b93d5a0f49a9886346a02c6ba4bf6fd0b769df5e40a3bc4a6ee"
+          },
+          {
+            "start": 1098579968,
+            "end": 1098645504,
+            "sha256": "7fe4cb15bd0c2a3f2f27840846ea6e3deebe2170b2289a6f16b2c7748bef8bfa"
+          },
+          {
+            "start": 1098645504,
+            "end": 1098711040,
+            "sha256": "a8fa08ad7709fef67d6f923fe696dd0df64f724c01c6be3c0eaf90257a973de2"
+          },
+          {
+            "start": 1098711040,
+            "end": 1098776576,
+            "sha256": "5b6b1dca5e9e4b763c48da595471b83a539a1148c7a81548df76fe9ebc5ebeb2"
+          },
+          {
+            "start": 1098776576,
+            "end": 1098842112,
+            "sha256": "e41005dc8fe207ce941afb46eccb75dd5e6e5f3400a5ac2687b1ca1715f29f6e"
+          },
+          {
+            "start": 1098842112,
+            "end": 1098907648,
+            "sha256": "9a440282189cb109500d1e3c306831597be5cac0151e761816269637029a88ac"
+          },
+          {
+            "start": 1098907648,
+            "end": 1098973184,
+            "sha256": "3f5f413d1597b5e0a9a5d6a7121174447a435fdfb91f9e03e09b58081cdd05b2"
+          },
+          {
+            "start": 1098973184,
+            "end": 1099038720,
+            "sha256": "3576493bbe29f19ae64d18d111a7d72ed20aa8b7ea303e1a873db20472b67825"
+          },
+          {
+            "start": 1099038720,
+            "end": 1099104256,
+            "sha256": "b474bb5817231ca116a15bd1aba843a5bea2adcaa849364d55bb27c4ca0f0d23"
+          },
+          {
+            "start": 1099104256,
+            "end": 1099169792,
+            "sha256": "fe228d33a26dbe3d2f182b2c4f14b66904326cea1475f5c697f270fd4c9e4189"
+          },
+          {
+            "start": 1099169792,
+            "end": 1099235328,
+            "sha256": "1a74ca923ed2dbe86da5bb4eee5ec206ed161568687c8943b776e5f0ce0ce4ef"
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        3208,
+        10031,
+        45,
+        58
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "gamma0",
+      "unit": "linear_power",
+      "sha256": "784e50a749a51c63c7e9c9e2fba3899388426c44b3ef71a67ef727e6621c9482",
+      "calibration": null,
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-sentinel-acquisition-1",
+        "collection": "sentinel-2-l2a",
+        "item": "S2C_17TLE_20250831_0_L2A",
+        "role": "red",
+        "acquired_at": "2025-08-31T16:32:35.750000+00:00",
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/8/S2C_17TLE_20250831_0_L2A/B04.tif",
+        "catalog_calibration": {
+          "scale": 0.0001,
+          "offset": -0.1
+        },
+        "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+        "manifest_sha256": "837145753a7cbd8867b8a4bfadc8dc98c0aeb06d144712373e7387339b73ffe2"
+      },
+      "source_identity": {
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/8/S2C_17TLE_20250831_0_L2A/B04.tif",
+        "strong_etag": "\"38c291004c6144ef2ef3df25c70bc7c7-27\"",
+        "object_bytes": 219789489,
+        "transferred_bytes": 2,
+        "cached_read_bytes": 9633792,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "3fc2f342cb5820e3a4e28449b091ae2ad57a7dbbc77b2cbaee1110b4376b51b6",
+            "start": 0
+          },
+          {
+            "end": 149946368,
+            "sha256": "11180c2265d2065bd9812919b4cfbab4238e0ad859908618814fb37d556b521d",
+            "start": 149880832
+          },
+          {
+            "end": 150011904,
+            "sha256": "e348f990456b4c9d776a3c1ff0cd1eb2708b656be40588ec0e94b00c397b0873",
+            "start": 149946368
+          },
+          {
+            "end": 150077440,
+            "sha256": "c134c799f4dc30ed489bf4fc199e41ef61ca8fe10baf03138a418ec0af2df2c9",
+            "start": 150011904
+          },
+          {
+            "end": 150142976,
+            "sha256": "74f46b0b37d0bc02f2e682b88cfbe579106824125bbff096ef7717bea527ac46",
+            "start": 150077440
+          },
+          {
+            "end": 150208512,
+            "sha256": "b9d46c087be4d46dcf0fe907b15a8e3d72336984639500b4af9dc9f0831cef9d",
+            "start": 150142976
+          },
+          {
+            "end": 150274048,
+            "sha256": "28179b9b7f0849620c16694a6359958e5683c07a5a0f9be729801a06b52cd6dc",
+            "start": 150208512
+          },
+          {
+            "end": 150339584,
+            "sha256": "161e49546f6d98b988a7a2700bf634c3408e6eb24b0b0b25d4502361d804bfe6",
+            "start": 150274048
+          },
+          {
+            "end": 150405120,
+            "sha256": "d219d8fbfff7aaaf0f66581ac2080c14fe90fd21ef6a1a1b5321f27ece97be7a",
+            "start": 150339584
+          },
+          {
+            "end": 150470656,
+            "sha256": "0b72f8087360078581f630dcd259f65ac64a7ed61b49f1c93e773dcd1ef9950a",
+            "start": 150405120
+          },
+          {
+            "end": 150536192,
+            "sha256": "bae1c7c8d4cb9973bf3dc07a7b630fbedc336c5c795c44fc1d755a93207d1825",
+            "start": 150470656
+          },
+          {
+            "end": 150601728,
+            "sha256": "897b4e53fcb3c75edb632ffda97dabc42ca6e56f88071daff422cd34e4649887",
+            "start": 150536192
+          },
+          {
+            "end": 150667264,
+            "sha256": "1728c8a66877fd39718894a0d97003ad2aa7d0f5d7b09ee3256cc5be2793a525",
+            "start": 150601728
+          },
+          {
+            "end": 150732800,
+            "sha256": "59ff6aa29c5fb8ead31a3884e352aa77658a7fe0eaedec806a25deeb49b245a6",
+            "start": 150667264
+          },
+          {
+            "end": 150798336,
+            "sha256": "2ef71f635ff8f5911bf37b344f2760bca0483447d6b4b230ffb11de4a9303dea",
+            "start": 150732800
+          },
+          {
+            "end": 150863872,
+            "sha256": "77e7bd19f99108441cd4b389d73cbc6ec0e47b2b19ce066982e28a29d2bc4c9a",
+            "start": 150798336
+          },
+          {
+            "end": 150929408,
+            "sha256": "a5786d3e155f4add01865ebf0d098ccade42bbcdbc8f478a5ff0d7249ee55e3d",
+            "start": 150863872
+          },
+          {
+            "end": 150994944,
+            "sha256": "2922fd9f9df2bfb4d6d04bb8afe214f7af5b2a20c6f3e7246cfcd852209f9fc6",
+            "start": 150929408
+          },
+          {
+            "end": 151060480,
+            "sha256": "d942958065588e7c1bb6c344cc2f7a318cf8dedb543c6286cdb0f5f758f95fab",
+            "start": 150994944
+          },
+          {
+            "end": 151126016,
+            "sha256": "3d344407a3a1709ac52f39e1eb7eb871ad2560dc5851a779e9c8fe76e8346ec6",
+            "start": 151060480
+          },
+          {
+            "end": 151191552,
+            "sha256": "90b8af2f9bdf2179e5228226873573da5c98aea6f9c230942e44643bf2ec4cf3",
+            "start": 151126016
+          },
+          {
+            "end": 151257088,
+            "sha256": "7028c960e274eb6653a9e003f35e922ff61639120c434d09a8f0e6419804b52f",
+            "start": 151191552
+          },
+          {
+            "end": 151322624,
+            "sha256": "b64f8d3296c17109b4b2fc11d02d98855fc8c521b8d51d296ff0dd51eeacc2b5",
+            "start": 151257088
+          },
+          {
+            "end": 151388160,
+            "sha256": "d0617b87cb2f05e3ad36509e2ae45bd7bc13a6ab97f177f255f8a32907fcdafb",
+            "start": 151322624
+          },
+          {
+            "end": 151453696,
+            "sha256": "db849f38f0a62438ced5f0eaa2136bc932d07185d6ff01b0fd3f211c16996fbe",
+            "start": 151388160
+          },
+          {
+            "end": 151519232,
+            "sha256": "92b7f8eac4da1c9a2c59eac7c0d6c3554b2ee86b021eb7879ab43061b32bb5c7",
+            "start": 151453696
+          },
+          {
+            "end": 151584768,
+            "sha256": "6a4475ddae02cc7f3deeb88b39c4b55aae3dde91a371acdfd2d73ef2e81c02f1",
+            "start": 151519232
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        2584,
+        7024,
+        45,
+        58
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "reflectance",
+      "unit": "reflectance",
+      "sha256": "727d57126b5c9c072d7548a89b4f7bd08faabba06c891c7c0c23e6d7cf2d7cd1",
+      "calibration": {
+        "scale": 0.0001,
+        "offset": -0.1
+      },
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-sentinel-acquisition-1",
+        "collection": "sentinel-2-l2a",
+        "item": "S2C_17TLE_20250831_0_L2A",
+        "role": "nir",
+        "acquired_at": "2025-08-31T16:32:35.750000+00:00",
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/8/S2C_17TLE_20250831_0_L2A/B08.tif",
+        "catalog_calibration": {
+          "scale": 0.0001,
+          "offset": -0.1
+        },
+        "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+        "manifest_sha256": "d1f500b8116561bae3c14db124beaa16bac658e68bb71649061c97880bad5923"
+      },
+      "source_identity": {
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/8/S2C_17TLE_20250831_0_L2A/B08.tif",
+        "strong_etag": "\"904687ceb9052f5d9331922b48d8f39c-31\"",
+        "object_bytes": 252570611,
+        "transferred_bytes": 2,
+        "cached_read_bytes": 9699328,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "508df44a827347001a1a28ed7fd3dc91e7c3b6dc2813dc4cc794cf97d1fd0abe",
+            "start": 0
+          },
+          {
+            "end": 172621824,
+            "sha256": "ae6f9a114d79dac05342ce04f621eec59f5cae126a3983acddbb77e05faadfc1",
+            "start": 172556288
+          },
+          {
+            "end": 172687360,
+            "sha256": "cf079929a71564dcc8867388abe8af9226dbefc6075c05a3746bbd12b5557bca",
+            "start": 172621824
+          },
+          {
+            "end": 172752896,
+            "sha256": "5da716a1842aaabcb88bfcb9a7da42b0a770ede30087b2f0df9635195fc57cea",
+            "start": 172687360
+          },
+          {
+            "end": 172818432,
+            "sha256": "a8806e2db9b3c10ae2eb2c22e2af08537f68833946c0238b5065a60479894f64",
+            "start": 172752896
+          },
+          {
+            "end": 172883968,
+            "sha256": "5be89a613a7c91cfe25fa9b2b924ed8d03645b1adb19f83bd03b109e4280e429",
+            "start": 172818432
+          },
+          {
+            "end": 172949504,
+            "sha256": "c5d8b0a45658e3949b50bd8cce98db5c7e589b1486f8cd7b4c7081636b778f57",
+            "start": 172883968
+          },
+          {
+            "end": 173015040,
+            "sha256": "ce16a303f1ea432081a9019bb08e4bf8dc09e386622fd1b07078c8ee50dd9c84",
+            "start": 172949504
+          },
+          {
+            "end": 173080576,
+            "sha256": "5b1af0d46798e7e0b0f0cfed585265e82b1a971bb732b6bacfaaf8d70d01b3aa",
+            "start": 173015040
+          },
+          {
+            "end": 173146112,
+            "sha256": "6533d22cd671d0da7b07c9b4cbe104c2b8afaf608f11268dceb13f4b77f9713a",
+            "start": 173080576
+          },
+          {
+            "end": 173211648,
+            "sha256": "a3cf2504f74b0282bc62a3b251c364e7e264d26b9c3cb86587138002c3c1fe33",
+            "start": 173146112
+          },
+          {
+            "end": 173277184,
+            "sha256": "5664a1fd5f082fee79e59dd137438c8659e306cfa6b63960dd5680b0d9a48943",
+            "start": 173211648
+          },
+          {
+            "end": 173342720,
+            "sha256": "462c901058fccfd77426871ac5060e8dc47d0d666b79b985c59d055fb80c671a",
+            "start": 173277184
+          },
+          {
+            "end": 173408256,
+            "sha256": "ca5ae8514fcfe9f0a7b5492ac6df47479057ffdd128e15c3d16ccbf1bf9cb4f3",
+            "start": 173342720
+          },
+          {
+            "end": 173473792,
+            "sha256": "523825c6d33ef6bc824ba88cc9ce68be5d54a030d8eff09feaaf9fc77bc7dce2",
+            "start": 173408256
+          },
+          {
+            "end": 173539328,
+            "sha256": "0165d4d84c3e51090a3d2a352a6222991eb96302c8002443431388562482bd30",
+            "start": 173473792
+          },
+          {
+            "end": 173604864,
+            "sha256": "c1c7c54a7062726252bbd8dfe6eebaec1fea0f8f5891fcb408977acdd10332d2",
+            "start": 173539328
+          },
+          {
+            "end": 173670400,
+            "sha256": "d2a11b0c47acf8245bb9c4e4705a7fe19528ff97079322414072f09af2556d39",
+            "start": 173604864
+          },
+          {
+            "end": 173735936,
+            "sha256": "d2e587d275a485e99b0b6cd49dc4cdc87ba267b6e7591794d4cbd79b180ee6a6",
+            "start": 173670400
+          },
+          {
+            "end": 173801472,
+            "sha256": "b3dc856cc9c4c33492c9318490d085aa30f9821098e019dc1bc62d030ed38aee",
+            "start": 173735936
+          },
+          {
+            "end": 173867008,
+            "sha256": "1807b2b57114edbfa03c8782a17380fcdf691a721d12f94e4912e524bffcf5f6",
+            "start": 173801472
+          },
+          {
+            "end": 173932544,
+            "sha256": "f03ee4951507779a3e75ff7365b8dfdf553c0ac2b2dc20f3ccf37e4ff4a2943c",
+            "start": 173867008
+          },
+          {
+            "end": 173998080,
+            "sha256": "47500e937d97cbecae84d0716e20cf502942304a57ed676c6bed77ac217d88ae",
+            "start": 173932544
+          },
+          {
+            "end": 174063616,
+            "sha256": "bc9df74c67f517aeb65a1ff3867c66f9dbfcc410e1061c2f42dfd0cf75b75a00",
+            "start": 173998080
+          },
+          {
+            "end": 174129152,
+            "sha256": "de92fd6d8dbaa0441bc8cc444c9c0bf221e046182df56434573701c9cbbc11af",
+            "start": 174063616
+          },
+          {
+            "end": 174194688,
+            "sha256": "75fb7d2948ea5001f79081d9bb7a870c2b9114ef3eab3669e74fb015d31824fa",
+            "start": 174129152
+          },
+          {
+            "end": 174260224,
+            "sha256": "967f391fbebb9cbef8319c7970d90069d954419cecb3305103207f873245c684",
+            "start": 174194688
+          },
+          {
+            "end": 174325760,
+            "sha256": "5f32379eee2e25d2366501f88c46551d8474d375772ef3bef7d8609928cffd6b",
+            "start": 174260224
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        2584,
+        7024,
+        45,
+        58
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "reflectance",
+      "unit": "reflectance",
+      "sha256": "04b0f2bd5e98d777cdb23c3703b4eb24100a8fee80ef727d882e204950a88eff",
+      "calibration": {
+        "scale": 0.0001,
+        "offset": -0.1
+      },
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-sentinel-acquisition-1",
+        "collection": "sentinel-2-l2a",
+        "item": "S2C_17TLE_20250831_0_L2A",
+        "role": "scl",
+        "acquired_at": "2025-08-31T16:32:35.750000+00:00",
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/8/S2C_17TLE_20250831_0_L2A/SCL.tif",
+        "catalog_calibration": null,
+        "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+        "manifest_sha256": "79348201b7d1119406e33a2e36b3a2a0e68961436c1365fa447b5edd955d8a1a"
+      },
+      "source_identity": {
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/8/S2C_17TLE_20250831_0_L2A/SCL.tif",
+        "strong_etag": "\"8d1397238588cafd3c60b405cc4ede64\"",
+        "object_bytes": 1988244,
+        "transferred_bytes": 2,
+        "cached_read_bytes": 7929856,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "49c64eb5c131da43c14ed447ce30f811f075974f64a95acc359117c2283991db",
+            "start": 0
+          },
+          {
+            "end": 1376256,
+            "sha256": "37087a9cf151eee8ed4beda7836c57eab30276af0bc811c222018ad3efd5bfdb",
+            "start": 1310720
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        1292,
+        3512,
+        23,
+        29
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "class",
+      "unit": "class",
+      "sha256": "5056c40fe23b270f3807754a90d162855ff7c83a6d47f5efc5be6cbebefc649d",
+      "calibration": null,
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-trusted-acquisition-1",
+        "collection": "sentinel-1-rtc",
+        "item": "S1A_IW_GRDH_1SDV_20250830T232350_20250830T232415_060772_079083_rtc",
+        "role": "vv",
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/8/30/IW/DV/S1A_IW_GRDH_1SDV_20250830T232350_20250830T232415_060772_079083_DE2F/measurement/iw-vv.rtc.tiff",
+        "quantity": "gamma0",
+        "unit": "linear_power",
+        "datetime": "2025-08-30T23:24:02.878546+00:00",
+        "start_datetime": "2025-08-30T23:24:02.878546+00:00",
+        "end_datetime": "2025-08-30T23:24:02.878546+00:00",
+        "metadata": {
+          "sat:relative_orbit": 150,
+          "sat:orbit_state": "ascending",
+          "sar:polarizations": [
+            "VV",
+            "VH"
+          ],
+          "proj:epsg": 32617
+        },
+        "vertical_datum": null,
+        "time_semantics": "catalog_observation_interval",
+        "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+        "manifest_sha256": "779c4a1cd0cfdad9b3e2ddd5e6c0acf7fcbaf0fc22d5c7e2edd96ac2bdf1bf88"
+      },
+      "source_identity": {
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/8/30/IW/DV/S1A_IW_GRDH_1SDV_20250830T232350_20250830T232415_060772_079083_DE2F/measurement/iw-vv.rtc.tiff",
+        "strong_etag": "\"0x8DDE8685680EFA3\"",
+        "object_bytes": 1857568223,
+        "transferred_bytes": 1835010,
+        "cached_read_bytes": 14024704,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "7cabc75fc3d1571cc6ce620b0ed1d21bf6947c0d60966bb0de9e87144319dbfc",
+            "start": 0
+          },
+          {
+            "start": 763953152,
+            "end": 764018688,
+            "sha256": "56b41a305b61a05da00781f56963afb7c7b40aa05fe47ff1de367ca72f28d7bc"
+          },
+          {
+            "start": 764018688,
+            "end": 764084224,
+            "sha256": "d4e7545b3ddad77d691c68b231dd4eda7ef19f21ff68f97f300b019d1d0183d1"
+          },
+          {
+            "start": 764084224,
+            "end": 764149760,
+            "sha256": "26da710b9f54dbbf4ea5bee123e4a3c77c19b1fb826dae3a31df462a4cd7a2da"
+          },
+          {
+            "start": 764149760,
+            "end": 764215296,
+            "sha256": "6ea353a165a78fb7bd61f61f791fe1659fd64cd3168a00c1cedd98a80d76c4f5"
+          },
+          {
+            "start": 764215296,
+            "end": 764280832,
+            "sha256": "967304abffd32b9cbdd96bc19d955d3da1bdf22c0f9d9d7a580f1c84e0064d7c"
+          },
+          {
+            "start": 764280832,
+            "end": 764346368,
+            "sha256": "31f3142f440170a6382669bcde410e37ee7853a5b272f7d2664e14f15377923d"
+          },
+          {
+            "start": 764346368,
+            "end": 764411904,
+            "sha256": "ecd1f657f9ff6b53384ff8382b4150ace923c88a64952be3281b4dc1614de9b0"
+          },
+          {
+            "start": 764411904,
+            "end": 764477440,
+            "sha256": "985dd1986f8a86c7f1d6511e2be39c4a227e6e222af9c807fd60c56ccf39ea0d"
+          },
+          {
+            "start": 764477440,
+            "end": 764542976,
+            "sha256": "c53bd58b97ce6099b950b85c2c96904240e132be777e701662abbd15d73bfbe1"
+          },
+          {
+            "start": 764542976,
+            "end": 764608512,
+            "sha256": "43fe1105b1a5afc329facf74589dfa57100208b957169dbb260ff6de880ed1b5"
+          },
+          {
+            "start": 764608512,
+            "end": 764674048,
+            "sha256": "4ba5db2816a56b1d6b3710c728304e724e00150b8b1c38e439b47cb6873def8d"
+          },
+          {
+            "start": 764674048,
+            "end": 764739584,
+            "sha256": "ef4b27d4b5f2ff65c2780d01813e855d7a7d7558f2eeca12605419f11ce33582"
+          },
+          {
+            "start": 764739584,
+            "end": 764805120,
+            "sha256": "a12e984c07092c2b89d4f10e8c2a8b90c784b72ff8a8256608e41b7227b1d170"
+          },
+          {
+            "end": 764870656,
+            "sha256": "3b481fada7662e65c57ffc250dd4ec4ca0cbc79126ee4b27b083d572ff4b4cfe",
+            "start": 764805120
+          },
+          {
+            "start": 764870656,
+            "end": 764936192,
+            "sha256": "ae7e7e487c8160afd966a971f79817f8a3884121635129b8343934306c54b1ba"
+          },
+          {
+            "start": 764936192,
+            "end": 765001728,
+            "sha256": "7f2d80d3fe82887e38afbbe55b37478c03043cc98bea4693dff6add6874bd773"
+          },
+          {
+            "start": 765001728,
+            "end": 765067264,
+            "sha256": "07ac240ee5431e2388ccd06f815fa098b14c3498795809c27aafeb4bc3bb9c05"
+          },
+          {
+            "start": 765067264,
+            "end": 765132800,
+            "sha256": "e1f702b85aacc6bc7897b4d6d707da85c3c64218316b337674c60accb34d52b7"
+          },
+          {
+            "start": 765132800,
+            "end": 765198336,
+            "sha256": "2b573063bc5d737adf7f97d45dd98946cc42f44e22d2dae7ecc3eae5734c8676"
+          },
+          {
+            "start": 765198336,
+            "end": 765263872,
+            "sha256": "295292c8249dd44d2228625e6f21f7509d10c48b6ab7c5b7c8ff93feddca3e0a"
+          },
+          {
+            "start": 765263872,
+            "end": 765329408,
+            "sha256": "0542ab4e5ba25bb88f24c5614a2e17a4d0af869bc61671cf95fb0d8b3b35f829"
+          },
+          {
+            "start": 765329408,
+            "end": 765394944,
+            "sha256": "b51c8e3ae79a452d8998b8143695e04d6c8bb473d92c7fd8671cf09d609fc3c0"
+          },
+          {
+            "start": 765394944,
+            "end": 765460480,
+            "sha256": "ebc497563c7edbe51747b4e00386c5427f8f0436211e582b3f04353582dae9e8"
+          },
+          {
+            "start": 765460480,
+            "end": 765526016,
+            "sha256": "e4bb25128934d45e17afc997862a85c07f7aa8a76305e6876331e1e80690856d"
+          },
+          {
+            "start": 765526016,
+            "end": 765591552,
+            "sha256": "1ea31c6072d85e418eed41341852c708669d00173796fb0c9c18da0b768a9844"
+          },
+          {
+            "start": 765591552,
+            "end": 765657088,
+            "sha256": "c8fc9dd6b9b695fa0c1c8709ec1d12e6e4750074f443593ff829efffb2f54ba7"
+          },
+          {
+            "start": 765657088,
+            "end": 765722624,
+            "sha256": "4e7ec06fcb549411f2b3bf71bceaadf88fe13f8b168715cda3ffe4099368d96c"
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        2557,
+        6014,
+        45,
+        58
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "gamma0",
+      "unit": "linear_power",
+      "sha256": "39a72f1cf4bf28be2971940d65f4b1c8b5de3156d80a1f728861c2c6a28703fe",
+      "calibration": null,
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-trusted-acquisition-1",
+        "collection": "sentinel-1-rtc",
+        "item": "S1A_IW_GRDH_1SDV_20250830T232350_20250830T232415_060772_079083_rtc",
+        "role": "vh",
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/8/30/IW/DV/S1A_IW_GRDH_1SDV_20250830T232350_20250830T232415_060772_079083_DE2F/measurement/iw-vh.rtc.tiff",
+        "quantity": "gamma0",
+        "unit": "linear_power",
+        "datetime": "2025-08-30T23:24:02.878546+00:00",
+        "start_datetime": "2025-08-30T23:24:02.878546+00:00",
+        "end_datetime": "2025-08-30T23:24:02.878546+00:00",
+        "metadata": {
+          "sat:relative_orbit": 150,
+          "sat:orbit_state": "ascending",
+          "sar:polarizations": [
+            "VV",
+            "VH"
+          ],
+          "proj:epsg": 32617
+        },
+        "vertical_datum": null,
+        "time_semantics": "catalog_observation_interval",
+        "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+        "manifest_sha256": "3771a2b5cca11c7d37d2ca3d1b2f675151face7bb34cb5032d76930a79fd07ab"
+      },
+      "source_identity": {
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/8/30/IW/DV/S1A_IW_GRDH_1SDV_20250830T232350_20250830T232415_060772_079083_DE2F/measurement/iw-vh.rtc.tiff",
+        "strong_etag": "\"0x8DDE8686F6E036F\"",
+        "object_bytes": 1852161107,
+        "transferred_bytes": 1835010,
+        "cached_read_bytes": 14024704,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "6b3b728b888289158b7d61cfa36fad0d92969e556b78bff45a3d1b8f8fa4c6d2",
+            "start": 0
+          },
+          {
+            "start": 761135104,
+            "end": 761200640,
+            "sha256": "be1e71544f0c5c327c0039bd49bf7d0c48fdfcb53e44f59299383e1092c8f0f7"
+          },
+          {
+            "start": 761200640,
+            "end": 761266176,
+            "sha256": "19bbf210cfc4edfba8b5f9e73b297e4c6281c5b2570294b08408041514b527d0"
+          },
+          {
+            "start": 761266176,
+            "end": 761331712,
+            "sha256": "b71c04f7088a356e552d2349ed622b0df28e933a77220e575ffafbcc2efccaab"
+          },
+          {
+            "start": 761331712,
+            "end": 761397248,
+            "sha256": "535e514e41ee220bc3b3a46c5840830dc7c75798c1704c7921375a45845dea34"
+          },
+          {
+            "start": 761397248,
+            "end": 761462784,
+            "sha256": "3c9ad0f27ebefcc592b6004fac957b84624d44dd399ade410c022642681989d6"
+          },
+          {
+            "start": 761462784,
+            "end": 761528320,
+            "sha256": "4c46aad9484ba5b12d6efe01fa48fa990bacfe0712fa9f4e8dcac7b47b7ce549"
+          },
+          {
+            "start": 761528320,
+            "end": 761593856,
+            "sha256": "71502b8166e7afbc2f57fea54fd5004909e259c4b7e65870ad244e27c5ee1974"
+          },
+          {
+            "start": 761593856,
+            "end": 761659392,
+            "sha256": "e3b5240a08ea4cd5eb910c556a002a5e5839feb7dc0fe70112982b45168410c6"
+          },
+          {
+            "start": 761659392,
+            "end": 761724928,
+            "sha256": "e460e520d1ddcc290a12f66b2855b32a73890e7125ddd584328f789e3b8eade4"
+          },
+          {
+            "start": 761724928,
+            "end": 761790464,
+            "sha256": "727d381a6fddd2ebb964bd8613e7a8198b8478fee14478eb0b691e30dad8bffc"
+          },
+          {
+            "start": 761790464,
+            "end": 761856000,
+            "sha256": "0213d822f844795faf9b5b2956a50b98e8ecc2ee295dee434e6e0fe05fc1917b"
+          },
+          {
+            "start": 761856000,
+            "end": 761921536,
+            "sha256": "6a8e6c332f1dfe463dc28098a6c6d57576f73dcb93962e81bafb9695d3ca50ce"
+          },
+          {
+            "start": 761921536,
+            "end": 761987072,
+            "sha256": "09e1920d43783b2d70c4869a52461826ac7311ae89cb6cb25e7dfa298e07cb47"
+          },
+          {
+            "end": 762052608,
+            "sha256": "afb51b1f16e95ff9ea7ba97c6f6413341c9d2c617be95d1a2aa5e3771f90966c",
+            "start": 761987072
+          },
+          {
+            "start": 762052608,
+            "end": 762118144,
+            "sha256": "3b10f5dca8fb281858a804a66592c3d31d03a0c527cdfd9e592d9ea02060d37c"
+          },
+          {
+            "start": 762118144,
+            "end": 762183680,
+            "sha256": "af25131768d61f3c363e3083355ce052223ce88a0ae8abdd5e51feef64abaff5"
+          },
+          {
+            "start": 762183680,
+            "end": 762249216,
+            "sha256": "d31dee7b977d94f761bf7422fd29c56f430e951674086f909ccb4c78652b1190"
+          },
+          {
+            "start": 762249216,
+            "end": 762314752,
+            "sha256": "44b243fc0f1620e81465895d58816d0617437cf68c9c5a39e7175484f97dd347"
+          },
+          {
+            "start": 762314752,
+            "end": 762380288,
+            "sha256": "463f54cd4179a8ae1fee8f3a13ebf1163737d490885ef47ebe2030568840c712"
+          },
+          {
+            "start": 762380288,
+            "end": 762445824,
+            "sha256": "1bd745f65ec100fc15e36066d15c134f82f170a359fd424b6c0e0f50e2de49b5"
+          },
+          {
+            "start": 762445824,
+            "end": 762511360,
+            "sha256": "18bd32c57599f8f1bff8885d9ab7d99232d79078d489eeb60c8c7cfe2a704c7d"
+          },
+          {
+            "start": 762511360,
+            "end": 762576896,
+            "sha256": "a7aad9fa63f2eaacad4ddc77695dc3e487c9dee96e6d340f15e9679bc203e59d"
+          },
+          {
+            "start": 762576896,
+            "end": 762642432,
+            "sha256": "a98ec862a0b3de1b039d5d3203beaf234175e52d9b21714904a42c2368d78ce8"
+          },
+          {
+            "start": 762642432,
+            "end": 762707968,
+            "sha256": "4f369ff7c30f4b5fe4283033032648dfa4328c95bb66ba97826f8aa5172edd25"
+          },
+          {
+            "start": 762707968,
+            "end": 762773504,
+            "sha256": "b5c8479d4fb1316bc8b4eba4318145f8648d81a302c66f88c87f0c4b6fa15037"
+          },
+          {
+            "start": 762773504,
+            "end": 762839040,
+            "sha256": "6e475319ee817cdeae3a82d6254503da4ce1bff1641933861838125ce1aa3683"
+          },
+          {
+            "start": 762839040,
+            "end": 762904576,
+            "sha256": "260e7246ed45fea432c7c358aabd2e31bf417e5f1d7a9412e9068adf7f942ba4"
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        2557,
+        6014,
+        45,
+        58
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "gamma0",
+      "unit": "linear_power",
+      "sha256": "0e28a08edf5e3586e2a03184b98014bb63915aa170542d20a3f0d483a8d484c8",
+      "calibration": null,
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-sentinel-acquisition-1",
+        "collection": "sentinel-2-l2a",
+        "item": "S2C_17TLE_20250930_0_L2A",
+        "role": "red",
+        "acquired_at": "2025-09-30T16:32:32.852000+00:00",
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/9/S2C_17TLE_20250930_0_L2A/B04.tif",
+        "catalog_calibration": {
+          "scale": 0.0001,
+          "offset": -0.1
+        },
+        "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+        "manifest_sha256": "265b59deab2b7f88be9244c4160c82d783191b2c3b3438d2950dab9662fa752d"
+      },
+      "source_identity": {
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/9/S2C_17TLE_20250930_0_L2A/B04.tif",
+        "strong_etag": "\"e7694f4d3a67da30d749a5f2d96f447b-27\"",
+        "object_bytes": 220724939,
+        "transferred_bytes": 1703938,
+        "cached_read_bytes": 7864320,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "69c48e9d81a6bcb72f458632d514ee46743067bdb59e6e52ca2b4464933d70d5",
+            "start": 0
+          },
+          {
+            "start": 151453696,
+            "end": 151519232,
+            "sha256": "722438592a2a6351432ce501e9a254e140dcfabc7533c936f30782db99032e51"
+          },
+          {
+            "start": 151519232,
+            "end": 151584768,
+            "sha256": "82978dd988d565176efdaed8f6b8c071e321d8a52aee28d55f8254e68a2d03ad"
+          },
+          {
+            "start": 151584768,
+            "end": 151650304,
+            "sha256": "619f97dccb7181265802037e73168e4c39d86134c1515d2b1ba542ad67a4cb1a"
+          },
+          {
+            "start": 151650304,
+            "end": 151715840,
+            "sha256": "236d3787e9f4349b3cfad21d5df87f6d01578d8e6a1f5fbf4e397deb613360b2"
+          },
+          {
+            "start": 151715840,
+            "end": 151781376,
+            "sha256": "b986f2b3f923334b792e9327a4e8f90b8249510a1c194dac58c82fcea035cec4"
+          },
+          {
+            "start": 151781376,
+            "end": 151846912,
+            "sha256": "2f0326d42f0f43c344c77beb327feb7e35cd89a5d9a08163b06b023094cf9235"
+          },
+          {
+            "start": 151846912,
+            "end": 151912448,
+            "sha256": "aeb0f260323f65a6bdee9cf46860648101304ed8d642bc683a6a0fdea72d5c52"
+          },
+          {
+            "start": 151912448,
+            "end": 151977984,
+            "sha256": "f13d9f027f0c4270851b23175267198a4b2759bc98e8e15ffa25efa085502707"
+          },
+          {
+            "start": 151977984,
+            "end": 152043520,
+            "sha256": "f7cbfb1aa05e85855a3213392c3088a8890c3c6ff5f5af122b7d0dc9ffa3ca6b"
+          },
+          {
+            "start": 152043520,
+            "end": 152109056,
+            "sha256": "d719ec7ade0bb71d188926f81cae2946c4907f19004653f3bc11628b7f782f20"
+          },
+          {
+            "start": 152109056,
+            "end": 152174592,
+            "sha256": "517cadfa068b2e3b2b1047b0d1a71ec7ecabb6f31aadcd02812bb0ca29b81aab"
+          },
+          {
+            "start": 152174592,
+            "end": 152240128,
+            "sha256": "1cd3d095599c20f45787b801e358130d6ae66622af2d5fdac04074d0caabc8fe"
+          },
+          {
+            "start": 152240128,
+            "end": 152305664,
+            "sha256": "2959d23a814b7ad1b498101b49f4b8a9b53ea9cb8e7d972ecf13dbf7c896b90f"
+          },
+          {
+            "start": 152305664,
+            "end": 152371200,
+            "sha256": "e1e155ae59e1e891d3dcc96015101e0acbdad8ffd2b4cf0225f6f173e06cac76"
+          },
+          {
+            "start": 152371200,
+            "end": 152436736,
+            "sha256": "735ab1035e59a2668c240637b57fafe2ade8e77a6768cff247685aa7f98bcfab"
+          },
+          {
+            "start": 152436736,
+            "end": 152502272,
+            "sha256": "b8de1c8a4fac7125071895926a181193dcc063822c09f4d830e7267f0c778d61"
+          },
+          {
+            "end": 152567808,
+            "sha256": "29a1a130c8148ada5fb1bd3b78ebbb2f50b089348824af43d498ffa63f82b891",
+            "start": 152502272
+          },
+          {
+            "start": 152567808,
+            "end": 152633344,
+            "sha256": "b4b845b131e3c6613809fa1cae6032f87a40d317c05b3ce98aca81f54806a489"
+          },
+          {
+            "start": 152633344,
+            "end": 152698880,
+            "sha256": "184df8408ac54ac832263673484407f47fbc1b16b26e845b75394f9413169cfa"
+          },
+          {
+            "start": 152698880,
+            "end": 152764416,
+            "sha256": "513e9f30f22139f0bef0e0e60430b9a9ecf006fa6934046bb48789bbd29f162e"
+          },
+          {
+            "start": 152764416,
+            "end": 152829952,
+            "sha256": "6080e04d81e4122392477644e1628cf386d726637263cfb4f0e940a1045ef8ee"
+          },
+          {
+            "start": 152829952,
+            "end": 152895488,
+            "sha256": "2352fc6ed29dbeae9bead66e8cb4ac54cc5f31791f6922c307b1c9f2addf9b0c"
+          },
+          {
+            "start": 152895488,
+            "end": 152961024,
+            "sha256": "328b5585e123eab86a37af4c4cad43de22a4d14a7483942c5432ab7e1c75c969"
+          },
+          {
+            "start": 152961024,
+            "end": 153026560,
+            "sha256": "52e7f0a9aed51617c28a0bca3d228f5befee4adab5b710130ba101d316203fb1"
+          },
+          {
+            "start": 153026560,
+            "end": 153092096,
+            "sha256": "e13ea67df9d0685c0495b9cc1ee23a0b12762794e3886acd8c198d24b66552e9"
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        2584,
+        7024,
+        45,
+        58
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "reflectance",
+      "unit": "reflectance",
+      "sha256": "e1f2f9991226a4c49146e56e03ad12d053242275cecf4a50ab53f637e4779140",
+      "calibration": {
+        "scale": 0.0001,
+        "offset": -0.1
+      },
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-sentinel-acquisition-1",
+        "collection": "sentinel-2-l2a",
+        "item": "S2C_17TLE_20250930_0_L2A",
+        "role": "nir",
+        "acquired_at": "2025-09-30T16:32:32.852000+00:00",
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/9/S2C_17TLE_20250930_0_L2A/B08.tif",
+        "catalog_calibration": {
+          "scale": 0.0001,
+          "offset": -0.1
+        },
+        "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+        "manifest_sha256": "9f4cb7a2e2e32af61b7d867c7cec3751ccc74bb9cba068855474a534623ee765"
+      },
+      "source_identity": {
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/9/S2C_17TLE_20250930_0_L2A/B08.tif",
+        "strong_etag": "\"e36f1684d5bf78ab0a2a123eb260d6a0-30\"",
+        "object_bytes": 247957387,
+        "transferred_bytes": 1769474,
+        "cached_read_bytes": 7864320,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "6aa60b61b83ea2f2829891f46a06ed459d537d5336c7105a0e04f19c4580705c",
+            "start": 0
+          },
+          {
+            "start": 169803776,
+            "end": 169869312,
+            "sha256": "dbd6781bf6e46828dbbd5b369a214fda14397e5bd5ff35c75f0dd23eb42b503e"
+          },
+          {
+            "start": 169869312,
+            "end": 169934848,
+            "sha256": "2676182b78fbc41c31d145883b23497fd5705827fbbe8936e7609e142af6cfe6"
+          },
+          {
+            "start": 169934848,
+            "end": 170000384,
+            "sha256": "44a616be6715563d9a30913572b621b8019667dc77072533af106c23861401ee"
+          },
+          {
+            "start": 170000384,
+            "end": 170065920,
+            "sha256": "a9b1d4d8179f695e42aba006adb611f34fa6cf092e75d471808aebff54fd2ec1"
+          },
+          {
+            "start": 170065920,
+            "end": 170131456,
+            "sha256": "0f2e7edc84848e2f01bd39240f1fd412e8f3e5573a37c242a45d46bbf8a7dbeb"
+          },
+          {
+            "start": 170131456,
+            "end": 170196992,
+            "sha256": "b6ea600b1082d5e97f90cf9268d8d6ee1dc505979ee130514b80ee281819528e"
+          },
+          {
+            "start": 170196992,
+            "end": 170262528,
+            "sha256": "86ce812254fd423a9bc3db15e57cb2698f27a487c994a63e4a2fbb78616cebaa"
+          },
+          {
+            "start": 170262528,
+            "end": 170328064,
+            "sha256": "fb5016473a0e34d33e20515d4320bb6b30774415906a25538de0236c96dec16a"
+          },
+          {
+            "start": 170328064,
+            "end": 170393600,
+            "sha256": "5486ef972c864d00f254907283bbd3399253acfcffed72b4b3f9a6222311a56a"
+          },
+          {
+            "start": 170393600,
+            "end": 170459136,
+            "sha256": "b4969470b369c4e6d62fa7c902f490409c7cb7dc8a12f5976cfff6e56f61305d"
+          },
+          {
+            "start": 170459136,
+            "end": 170524672,
+            "sha256": "c001a4d156e511824d8501b342debfb57f89aa37dafde2cf60e0b4cb74047b89"
+          },
+          {
+            "start": 170524672,
+            "end": 170590208,
+            "sha256": "437293b679e90e99e1b351b559bb635a16c23ed0c7bbed90a5dff943f890461b"
+          },
+          {
+            "start": 170590208,
+            "end": 170655744,
+            "sha256": "6999a8ef7b075b14a07085b7a53b7ce1aa22f514d156f31bbbb43135b4967a3f"
+          },
+          {
+            "start": 170655744,
+            "end": 170721280,
+            "sha256": "ceee36568c79e5b2881bd7581f48a3f86ed0491675c91540ba05947ad3dee4c1"
+          },
+          {
+            "start": 170721280,
+            "end": 170786816,
+            "sha256": "3325e125e1abf872fb028f5a0a2b5fba87740f9ddcfad9944015796d73eee706"
+          },
+          {
+            "start": 170786816,
+            "end": 170852352,
+            "sha256": "f69b7391cb9b74f60c6c29b960d5eaefaebe2221f49791da1b8156fc8221e3ea"
+          },
+          {
+            "end": 170917888,
+            "sha256": "2ff889f556ba33d1c92e241688c292937f46ecd9a49b63e8f2b6de773176f8fd",
+            "start": 170852352
+          },
+          {
+            "start": 170917888,
+            "end": 170983424,
+            "sha256": "1e46cd46088a2ea09b9aba793832731c6efd9282ece3e870821f6f4ed2cbaf77"
+          },
+          {
+            "start": 170983424,
+            "end": 171048960,
+            "sha256": "16e62f89c7f1341323ae225155f61e77ca59d79861622ac64c03cbb8328eab2c"
+          },
+          {
+            "start": 171048960,
+            "end": 171114496,
+            "sha256": "90366c53def5b45f5305fad63350847d3465771dd2a28d7c1ad44e2910cb1f6a"
+          },
+          {
+            "start": 171114496,
+            "end": 171180032,
+            "sha256": "a107d8e7160c231d00cbf657e32f09ab429c256fb7c034e2cdc3683f6d2782db"
+          },
+          {
+            "start": 171180032,
+            "end": 171245568,
+            "sha256": "cbde1ca57afe90ea29639720c5e7229f308ac6932fc643b0bb93f4519e01519f"
+          },
+          {
+            "start": 171245568,
+            "end": 171311104,
+            "sha256": "be3cbee582d458ce38d8c2cc26683a0d5c59f39b99d74096856ff2fd561773e9"
+          },
+          {
+            "start": 171311104,
+            "end": 171376640,
+            "sha256": "9164f470480a78ab1ca0a1ef2bcf39434b238abb58302b234a57ce24e9f84ff7"
+          },
+          {
+            "start": 171376640,
+            "end": 171442176,
+            "sha256": "39b910e440d02251c5ecc720368bd6824fec38f17b5c1b4a20db627ac324d697"
+          },
+          {
+            "start": 171442176,
+            "end": 171507712,
+            "sha256": "8817cea621d4c2f6c033d743108ed0fceb54df5c53b39a3792a36f8f0b968cdc"
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        2584,
+        7024,
+        45,
+        58
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "reflectance",
+      "unit": "reflectance",
+      "sha256": "7c88cb7e170cac213ab3afb14f34000dd5fd8820d908986d7ca29aca5c16c394",
+      "calibration": {
+        "scale": 0.0001,
+        "offset": -0.1
+      },
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-sentinel-acquisition-1",
+        "collection": "sentinel-2-l2a",
+        "item": "S2C_17TLE_20250930_0_L2A",
+        "role": "scl",
+        "acquired_at": "2025-09-30T16:32:32.852000+00:00",
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/9/S2C_17TLE_20250930_0_L2A/SCL.tif",
+        "catalog_calibration": null,
+        "qualification": "Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation.",
+        "manifest_sha256": "3490cb004b27914d18d0330855966afd4573e766a32c5d51c6d16049c8c3280e"
+      },
+      "source_identity": {
+        "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/T/LE/2025/9/S2C_17TLE_20250930_0_L2A/SCL.tif",
+        "strong_etag": "\"e0241c31fd4468553dc4daade65321fa\"",
+        "object_bytes": 3576052,
+        "transferred_bytes": 196610,
+        "cached_read_bytes": 7798784,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "8bfcee5f2877b00c7a2dbca9e154b78e61de4f56527b937171fe70187921655a",
+            "start": 0
+          },
+          {
+            "start": 2490368,
+            "end": 2555904,
+            "sha256": "6df1bf87756dceeafbea9599fa0f2902474af5373eebc1701cd602b9417e32a8"
+          },
+          {
+            "start": 2555904,
+            "end": 2621440,
+            "sha256": "9a364eb7140704ffe45bb2d3c4542653516363dd14ce14e71c237a7251cb7ce3"
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        1292,
+        3512,
+        23,
+        29
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "class",
+      "unit": "class",
+      "sha256": "17f5c75a71342a22afc233dc122f75b72272c9701c75703350bb6b9d144d6310",
+      "calibration": null,
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-trusted-acquisition-1",
+        "collection": "sentinel-1-rtc",
+        "item": "S1A_IW_GRDH_1SDV_20251005T232351_20251005T232416_061297_07A59A_rtc",
+        "role": "vv",
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/10/5/IW/DV/S1A_IW_GRDH_1SDV_20251005T232351_20251005T232416_061297_07A59A_234E/measurement/iw-vv.rtc.tiff",
+        "quantity": "gamma0",
+        "unit": "linear_power",
+        "datetime": "2025-10-05T23:24:03.756958+00:00",
+        "start_datetime": "2025-10-05T23:24:03.756958+00:00",
+        "end_datetime": "2025-10-05T23:24:03.756958+00:00",
+        "metadata": {
+          "sat:relative_orbit": 150,
+          "sat:orbit_state": "ascending",
+          "sar:polarizations": [
+            "VV",
+            "VH"
+          ],
+          "proj:epsg": 32617
+        },
+        "vertical_datum": null,
+        "time_semantics": "catalog_observation_interval",
+        "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+        "manifest_sha256": "4aa5a3f151460cfae3dc4f0981bb963513f5269fce7a929b0b40ba8d1faa78ca"
+      },
+      "source_identity": {
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/10/5/IW/DV/S1A_IW_GRDH_1SDV_20251005T232351_20251005T232416_061297_07A59A_234E/measurement/iw-vv.rtc.tiff",
+        "strong_etag": "\"0x8DE04B4553B107A\"",
+        "object_bytes": 1852276749,
+        "transferred_bytes": 1835010,
+        "cached_read_bytes": 14024704,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "1669f174e6d2907d4427a1e731221ef5ceae374bb652a477fcff3987193d3c02",
+            "start": 0
+          },
+          {
+            "start": 761331712,
+            "end": 761397248,
+            "sha256": "c4f142f824076983a9d8d03fb38f7f4a140378c63e609931d95942b64f0f2bd4"
+          },
+          {
+            "start": 761397248,
+            "end": 761462784,
+            "sha256": "83ba6c085831790db9bff2d622dc18e3b83e5326bf296be47dd14817a10843f7"
+          },
+          {
+            "start": 761462784,
+            "end": 761528320,
+            "sha256": "339903eeaf00ce987a87909e61dbf5ff349ca2bb5d64bec772080dfc0df2faa3"
+          },
+          {
+            "start": 761528320,
+            "end": 761593856,
+            "sha256": "b4d09dec0fc0815df83012214225f9f1c5cd355d090116ae943a551205ef4e34"
+          },
+          {
+            "start": 761593856,
+            "end": 761659392,
+            "sha256": "d0b8fb2ec71996dd971abd6823b5040e4b38782b57d37d5569c2594ec48ae4a4"
+          },
+          {
+            "start": 761659392,
+            "end": 761724928,
+            "sha256": "94979686fc8a968df1e7c16459029a11a2338776b2ab9a1e714efdd62e89c8f5"
+          },
+          {
+            "start": 761724928,
+            "end": 761790464,
+            "sha256": "67e218aafc4cde9d2344b49ab48335f883c566e3aab0ac3e75783bd1ba4b6572"
+          },
+          {
+            "start": 761790464,
+            "end": 761856000,
+            "sha256": "5cb48fde7c7c31aaa0e592cf2ef8a29185f0c93e2d2d6dde3fb6be06e90d691f"
+          },
+          {
+            "start": 761856000,
+            "end": 761921536,
+            "sha256": "b29a056a285f91da467f4658fd5cd15972432e171bb7d690510f3bca052493f2"
+          },
+          {
+            "start": 761921536,
+            "end": 761987072,
+            "sha256": "cfa6e2c031fb4a2a53341871dbd702767d15ad855f5e2bf90cc3caf8ad977da1"
+          },
+          {
+            "start": 761987072,
+            "end": 762052608,
+            "sha256": "e842a82f9034319681d8a822376c926b7e2039804911779ca6f1abeb8de27b40"
+          },
+          {
+            "start": 762052608,
+            "end": 762118144,
+            "sha256": "fcebd3abb91319e73fe2eef8ec7fc44509ba9c8a40059b5dc85aafb38dec0cca"
+          },
+          {
+            "start": 762118144,
+            "end": 762183680,
+            "sha256": "c70a860242b703174eee89a9a30927801bc57bea8fbdfc90a3358b1979936684"
+          },
+          {
+            "end": 762249216,
+            "sha256": "1becb2d9a73071a2845bc87b62c89302cf2e6e64e6d46684e09ae1f3ac6cb81f",
+            "start": 762183680
+          },
+          {
+            "start": 762249216,
+            "end": 762314752,
+            "sha256": "17b6edef9916b3dea75f8cac7d211bb14587f9f08963f880e327dc536629c747"
+          },
+          {
+            "start": 762314752,
+            "end": 762380288,
+            "sha256": "5eb98c162f6e9c4a88257ce6fe108b9c2826730b948c9d7a975a5fdf8171bd32"
+          },
+          {
+            "start": 762380288,
+            "end": 762445824,
+            "sha256": "79cd24034944565d2fb3c6d7ea9fcdc7f1726aab271f1f819b056b155314d8a6"
+          },
+          {
+            "start": 762445824,
+            "end": 762511360,
+            "sha256": "778be08233e2b297afba11bf79832568ba7ea5b0dc57ace3a8732fd4c035ce4c"
+          },
+          {
+            "start": 762511360,
+            "end": 762576896,
+            "sha256": "8dd22440a9a840c47ede2ca26d6a5436454605c2ac1bebce8417759939a23288"
+          },
+          {
+            "start": 762576896,
+            "end": 762642432,
+            "sha256": "5a123a0dc833a7410bbe37a9dc796d1b08b750ac38fa971b2332a144de2a0e6a"
+          },
+          {
+            "start": 762642432,
+            "end": 762707968,
+            "sha256": "8a825c8003c899b7bed3e7b99f44d5e41eacebb08575de01ad451eb438b6f766"
+          },
+          {
+            "start": 762707968,
+            "end": 762773504,
+            "sha256": "792307e287c2f309190fffa121b6b0b5924a73461843313f5b5a9e6240e14def"
+          },
+          {
+            "start": 762773504,
+            "end": 762839040,
+            "sha256": "bae8f37c8b2eaa5e1e660baa1c56b68b5a00dcf692e1c2fed16fe0f004643fd2"
+          },
+          {
+            "start": 762839040,
+            "end": 762904576,
+            "sha256": "7b53641949271b48485ffa53c881823da7138a28d1bef62b91635793e297fbec"
+          },
+          {
+            "start": 762904576,
+            "end": 762970112,
+            "sha256": "70f493cd55867338b03760192de86694b780272a8b193c5b4cfbb071d9428ed1"
+          },
+          {
+            "start": 762970112,
+            "end": 763035648,
+            "sha256": "36e77364ca1025232a7a826f28f46b847eed9cdd875fe605874a8e44b87076ce"
+          },
+          {
+            "start": 763035648,
+            "end": 763101184,
+            "sha256": "360348941d1bcff9dddce81b4931eac26dbfed5e0d6d4fdb928bba390e805845"
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        2557,
+        6012,
+        45,
+        58
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "gamma0",
+      "unit": "linear_power",
+      "sha256": "976f1adff727b88586676dd27ba9395dc62b02590cb9bceed60509b06bdb839d",
+      "calibration": null,
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-trusted-acquisition-1",
+        "collection": "sentinel-1-rtc",
+        "item": "S1A_IW_GRDH_1SDV_20251005T232351_20251005T232416_061297_07A59A_rtc",
+        "role": "vh",
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/10/5/IW/DV/S1A_IW_GRDH_1SDV_20251005T232351_20251005T232416_061297_07A59A_234E/measurement/iw-vh.rtc.tiff",
+        "quantity": "gamma0",
+        "unit": "linear_power",
+        "datetime": "2025-10-05T23:24:03.756958+00:00",
+        "start_datetime": "2025-10-05T23:24:03.756958+00:00",
+        "end_datetime": "2025-10-05T23:24:03.756958+00:00",
+        "metadata": {
+          "sat:relative_orbit": 150,
+          "sat:orbit_state": "ascending",
+          "sar:polarizations": [
+            "VV",
+            "VH"
+          ],
+          "proj:epsg": 32617
+        },
+        "vertical_datum": null,
+        "time_semantics": "catalog_observation_interval",
+        "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+        "manifest_sha256": "e21c86933a296d8b40f2d6073b1b5c896722d31fb2b701ff8e3b766c94296a4e"
+      },
+      "source_identity": {
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2025/10/5/IW/DV/S1A_IW_GRDH_1SDV_20251005T232351_20251005T232416_061297_07A59A_234E/measurement/iw-vh.rtc.tiff",
+        "strong_etag": "\"0x8DE04B46EA76058\"",
+        "object_bytes": 1842578892,
+        "transferred_bytes": 1835010,
+        "cached_read_bytes": 14024704,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "2b3a606b0961f3e541ea818c104084ec9afc99430eb661165ada523b4d4e08af",
+            "start": 0
+          },
+          {
+            "start": 756219904,
+            "end": 756285440,
+            "sha256": "4dc0ca06581224d8ec8878987d6adfcffa3a46f9e4318785286d8d086c8e24af"
+          },
+          {
+            "start": 756285440,
+            "end": 756350976,
+            "sha256": "caffb1987f836dada65b82e8752ab8b5c9898943268cc08a5ea02b1f52b12463"
+          },
+          {
+            "start": 756350976,
+            "end": 756416512,
+            "sha256": "067df08dea314e6f769fa206999f8d8e84304cd4786436ee15cce81e55604956"
+          },
+          {
+            "start": 756416512,
+            "end": 756482048,
+            "sha256": "6125e1431c40eb6f1e166fdb2977aba314e599df774e7338fbbd43aee11be132"
+          },
+          {
+            "start": 756482048,
+            "end": 756547584,
+            "sha256": "a2d1bf18b0b84226ce532039c0786b9edb520f1a883621926e446ced723ff09d"
+          },
+          {
+            "start": 756547584,
+            "end": 756613120,
+            "sha256": "34ef20f436e5e6cfed9c3033412859792a7814d3c7d275d05b016aca8dbcdd60"
+          },
+          {
+            "start": 756613120,
+            "end": 756678656,
+            "sha256": "3bc4bb9ce573700082b21b60d3de47be494c962bbabc774326c40436129e0500"
+          },
+          {
+            "start": 756678656,
+            "end": 756744192,
+            "sha256": "99a90454592222e84f47a28c6e617342e8fa357358c6fbad87c8c97c21294466"
+          },
+          {
+            "start": 756744192,
+            "end": 756809728,
+            "sha256": "52fc17f12c1b1dcf027dcc48a7690bbd1330ec660d694bb76ce7c5f7b1b34b2b"
+          },
+          {
+            "start": 756809728,
+            "end": 756875264,
+            "sha256": "a09f17888efcbc8518fcbe08b7978303181cc8097f824e166a41ce44d8790f96"
+          },
+          {
+            "start": 756875264,
+            "end": 756940800,
+            "sha256": "43e33eee1a4772113b5d13c1f3b56a790c56501a39a5ca162fdc374e2a3e977e"
+          },
+          {
+            "start": 756940800,
+            "end": 757006336,
+            "sha256": "eada844631cb0140af5bfc77fc293ab110df0e13250f90b7236a3c2ad7f3ff77"
+          },
+          {
+            "start": 757006336,
+            "end": 757071872,
+            "sha256": "1ff33422af44774c73bb85b764f1c82247d21d42a7b039ec7e46595528a9e225"
+          },
+          {
+            "end": 757137408,
+            "sha256": "37ce4cc2643a9a128d5c79a075245eab73d18be3ad48e125a2b28fa1672f4ed1",
+            "start": 757071872
+          },
+          {
+            "start": 757137408,
+            "end": 757202944,
+            "sha256": "88307891239b265c933df32bbae3dd0c2ba67b8aa631a1271d9e0739569c7c98"
+          },
+          {
+            "start": 757202944,
+            "end": 757268480,
+            "sha256": "94cbac28ac7795826dcf4077584dae993e774ea9d7546baa480e45a4a0049fee"
+          },
+          {
+            "start": 757268480,
+            "end": 757334016,
+            "sha256": "47480787f91c1fe5653cd943ea9ad77b75eff3c7d91f1620b859a6e67745a371"
+          },
+          {
+            "start": 757334016,
+            "end": 757399552,
+            "sha256": "710f6749ea6be2c30a1783711e2879786f8cd1cf2d1adbcdabb879c4d174c076"
+          },
+          {
+            "start": 757399552,
+            "end": 757465088,
+            "sha256": "8ff5f0fd886b3adc7c8991acf89f28151101e68de2e74ae22fcf7b9c3943bb65"
+          },
+          {
+            "start": 757465088,
+            "end": 757530624,
+            "sha256": "dcc864fd833bc6bebca328265ef0fa4ea680e18f99051e6e4606ec143abacc78"
+          },
+          {
+            "start": 757530624,
+            "end": 757596160,
+            "sha256": "9f01f8b8587502e7ff534778407c2a6adad439bd137479ed75cf1a331dbf069b"
+          },
+          {
+            "start": 757596160,
+            "end": 757661696,
+            "sha256": "eee92dab31984199ee0c6d2f6102f40a738225995543994f49683d1a92167310"
+          },
+          {
+            "start": 757661696,
+            "end": 757727232,
+            "sha256": "8b03ba3cc6a0d7ca7d4c9df186c6120203f8a5eb1ea9d9fbd3e2e7c6f4499047"
+          },
+          {
+            "start": 757727232,
+            "end": 757792768,
+            "sha256": "24715891d0d70fdb3b84dfa179c5d79e86f42fec7ebcc81602e6b5dabab7becf"
+          },
+          {
+            "start": 757792768,
+            "end": 757858304,
+            "sha256": "02a782248dd331bb8f81c3ea731130a73ba3146e5c749c4060135dcb63c3cc82"
+          },
+          {
+            "start": 757858304,
+            "end": 757923840,
+            "sha256": "650f6da8617e11f7e6246ff885a7346e687c657760b1658f1bb47dbad1fe648f"
+          },
+          {
+            "start": 757923840,
+            "end": 757989376,
+            "sha256": "9d813bc7c34041aaa8996399e5ce0345eac15e9c3a231f58e43488b9acb1d9fe"
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        2557,
+        6012,
+        45,
+        58
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "gamma0",
+      "unit": "linear_power",
+      "sha256": "cb6838a7d6dddfd9833fc6181b07d1ee36f343374459e4464aae2da40fdc9571",
+      "calibration": null,
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    },
+    {
+      "schema": "geofathom-native-aoi-1",
+      "parent_manifest": {
+        "schema": "geofathom-trusted-acquisition-1",
+        "collection": "cop-dem-glo-30",
+        "item": "Copernicus_DSM_COG_10_N39_00_W084_00_DEM",
+        "role": "data",
+        "href": "https://elevationeuwest.blob.core.windows.net/copernicus-dem/COP30_hh/Copernicus_DSM_COG_10_N39_00_W084_00_DEM.tif",
+        "quantity": "dsm",
+        "unit": "m",
+        "datetime": "2021-04-22T00:00:00+00:00",
+        "start_datetime": "2021-04-22T00:00:00+00:00",
+        "end_datetime": "2021-04-22T00:00:00+00:00",
+        "metadata": {
+          "proj:epsg": 4326
+        },
+        "vertical_datum": "EGM2008",
+        "time_semantics": "composite_publication_date_not_survey_epoch",
+        "qualification": "Catalog semantics and byte identity; independent calibration, uncertainty and accuracy remain unverified.",
+        "manifest_sha256": "a33ba0407863f42bc050fea2d5d5eeb1c34acbd5535e2c1f8c5e57e4057e4212"
+      },
+      "source_identity": {
+        "href": "https://elevationeuwest.blob.core.windows.net/copernicus-dem/COP30_hh/Copernicus_DSM_COG_10_N39_00_W084_00_DEM.tif",
+        "strong_etag": "\"0x8D975BC7ABC8048\"",
+        "object_bytes": 41506001,
+        "transferred_bytes": 2,
+        "cached_read_bytes": 7340032,
+        "range_blocks": [
+          {
+            "end": 65536,
+            "sha256": "147d0ec720f94bf8e53959582d0f55daf65f793f7b80714d52917a63d96bee9e",
+            "start": 0
+          },
+          {
+            "end": 17891328,
+            "sha256": "bf3da7f382fd5130ef596070cd5d5fd0e0aa600fd491e40d47d8f1c8d14a0f5b",
+            "start": 17825792
+          },
+          {
+            "end": 17956864,
+            "sha256": "486023fdf2a7c6ccbc7781c189c593505bec32885f8df9542098dc00e3e689c8",
+            "start": 17891328
+          },
+          {
+            "end": 18022400,
+            "sha256": "069126eae60e9157e705c8c215a393c38492c7fc83590e8e9228e72d301c7884",
+            "start": 17956864
+          },
+          {
+            "end": 18087936,
+            "sha256": "3fcf1a7c1efbfb86b0f8c5c811cc2d9ce90e7e2867464476354f8fd0c2c54168",
+            "start": 18022400
+          },
+          {
+            "end": 18153472,
+            "sha256": "7ae3813b03893d22fd628b92c34434151b56f39efa680eb4ad5d3fe6ab55c045",
+            "start": 18087936
+          },
+          {
+            "end": 18219008,
+            "sha256": "5ee7fa2a32db9543588dae6f464531105194d7ba632d8bc237336676458f78b2",
+            "start": 18153472
+          },
+          {
+            "end": 18284544,
+            "sha256": "45aed9bd79afc56537d97a304342a5a172cd493ddfc82ba9e0e123f0e6c67586",
+            "start": 18219008
+          },
+          {
+            "end": 18350080,
+            "sha256": "4b477207810148d991aad9ce3e217c189915ca271fbc57235820508c7d45daab",
+            "start": 18284544
+          },
+          {
+            "end": 18415616,
+            "sha256": "d9861cbc46e0b817f7860ac90853eaa8f83895543fd1fa17208b8039ac6a21f3",
+            "start": 18350080
+          },
+          {
+            "end": 18481152,
+            "sha256": "5ce178c04a651ea425f182f71db7e84f183920c064e9c6ae4095ad491686e256",
+            "start": 18415616
+          },
+          {
+            "end": 18546688,
+            "sha256": "407a246dd7be1331ad3069c59bcd729eb5333f3f7f351b308c59fe9e063588eb",
+            "start": 18481152
+          },
+          {
+            "end": 18612224,
+            "sha256": "86f341eb6a644b5cc2853bb9eb17f7a4b8dcf488f16dff0575d7aca0630e6a61",
+            "start": 18546688
+          },
+          {
+            "end": 18677760,
+            "sha256": "b4cc865a280511b15fe0ff2524deed2a13698e5418fdcf8b7d01fa99b3783bf1",
+            "start": 18612224
+          },
+          {
+            "end": 18743296,
+            "sha256": "74092ac54882aa0beb983dcb922dbb0030d0dd8cb27a9d94bf005c60a9dd751f",
+            "start": 18677760
+          },
+          {
+            "end": 18808832,
+            "sha256": "7c28a8ade4ccb2a99e174926a0bf7a3feb9bd707bd7dce97288131485f5e941d",
+            "start": 18743296
+          },
+          {
+            "end": 18874368,
+            "sha256": "12befe3670d4e3481a2417475ed4525eedec6148f08d73114b52e0397d866a22",
+            "start": 18808832
+          },
+          {
+            "end": 18939904,
+            "sha256": "321d7a2a875af2d74b9988a59c39cf255bab55a37bb9abef35037c97dd460575",
+            "start": 18874368
+          },
+          {
+            "end": 19005440,
+            "sha256": "78497424d68926b38f121dbaa8bfd5cfb0f5be78d636e64eebbd2d6c2ebdf7e4",
+            "start": 18939904
+          },
+          {
+            "end": 19070976,
+            "sha256": "b83ec80ac05b70cc51310dc90f2dccbf4707b5d3131d8575f8346564641c0b46",
+            "start": 19005440
+          },
+          {
+            "end": 19136512,
+            "sha256": "7dfa3834b355558d892014c02d3810de4f043e20ee22d9d0e780dcc10995bc20",
+            "start": 19070976
+          },
+          {
+            "end": 19202048,
+            "sha256": "b6e16edbeec910e968f0d9de3ac46d0e1261cb9c84691427b48b9812d36b2598",
+            "start": 19136512
+          },
+          {
+            "end": 19267584,
+            "sha256": "fa9c5caec71c2dc05d60d04a4d45b44723c53b8553211113c97458f215be3ad5",
+            "start": 19202048
+          }
+        ],
+        "whole_object_sha256": null,
+        "identity_scope": "Verified ranges of one HTTP entity; not a whole-file checksum."
+      },
+      "source_window": [
+        3456,
+        0,
+        19,
+        19
+      ],
+      "bbox": [
+        -83.04,
+        39.995,
+        -83.035,
+        40.0
+      ],
+      "quantity": "dsm",
+      "unit": "m",
+      "sha256": "8766e25d33a2e93d42c56c14b1bebf7a2d99dec7977d6a3f0d02b83bd351c13f",
+      "calibration": null,
+      "qualification": "Native bounded subset of a revalidated catalog asset; physical calibration retained, cloud QA must still be explicitly applied."
+    }
+  ],
+  "transferred_bytes": 12976160,
+  "qualification": "Prepared calibrated regional assets; independent instrument/model uncertainty must be supplied before scientific fusion. Native gaps retained; no ground-accuracy attestation.",
+  "sha256": "bf492b458c4a6ac2b3119a4e70b7c3ace093f6892920dec2cf13090817093781"
+}
