@@ -259,7 +259,7 @@ def temporal_gls(values, sd, times, correlation, minimum):
         ok = np.unpackbits(pattern)[:n].astype(bool)
         if ok.sum() < minimum:
             continue
-        # Normalize over dates observed at this pixel, not missing dates.
+        # Normalize to actual observations, not dates missing at this pixel.
         local_t=t[ok]-t[ok][0];span=local_t[-1];local_t=local_t/span
         positions = np.flatnonzero(ids == j)
         r = correlation[np.ix_(ok, ok)]

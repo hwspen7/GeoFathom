@@ -37,7 +37,8 @@ def physical_product(a,b,sa,sb,kind,rho,first_factors,second_factors):
     # GLS weights use the full contemporaneous covariance, including shared
     # factors; the resulting random and persistent errors remain separate.
     if kind=='gls':
-        # Common datum errors cancel in the measurement contrast.
+        # Work in measurement contrasts. A common datum cancels exactly from
+        # the weights, while remaining present in output uncertainty.
         den=(sa-sb)**2+2*(1-rho)*sa*sb
         numerator=sb*(sb-rho*sa)
         scale=sa*sa+sb*sb

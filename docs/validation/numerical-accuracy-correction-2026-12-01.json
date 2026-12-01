@@ -1,0 +1,85 @@
+{
+  "schema": "geofathom-numerical-accuracy-correction-1",
+  "baseline_commit": "739b0aab8e1cdaba1c3b7447c18d33446dec92b2",
+  "terrain": {
+    "east": {
+      "before_max_absolute_error": 0.00048828125,
+      "after_max_absolute_error": 0.0
+    },
+    "tpi": {
+      "before_max_absolute_error": 0.00115966796875,
+      "after_max_absolute_error": 0.0
+    },
+    "slope_map": {
+      "before_max_absolute_error": 0.02864943510584106,
+      "after_max_absolute_error": 0.0
+    },
+    "curvature": {
+      "before_max_absolute_error": 0.0020751953125,
+      "after_max_absolute_error": 0.0
+    }
+  },
+  "temporal": {
+    "before_finite": false,
+    "after_slope": 0.2000000000177636,
+    "expected_slope": 0.2,
+    "absolute_slope_error": 1.776359614957812e-11,
+    "conditional_standard_error": 70.71067990495678,
+    "note": "Short observation interval remains statistically uncertain; repaired numerical support is not higher physical certainty."
+  },
+  "shared_datum_fusion": {
+    "before_finite": false,
+    "after_value": 10.4,
+    "expected_value": 10.4,
+    "random_standard_error": 0.008944271909999158,
+    "retained_shared_standard_error": 100000000.0
+  },
+  "scope": "Controlled analytic numerical precision only. No field accuracy or new land-cover model qualification. Terrain input quantization is retained, not reversed. East and TPI are additionally checked with exact Fraction arithmetic in test_numeric_accuracy.py; slope and curvature figures are float64 stencil agreement.",
+  "verification": {
+    "baseline_new_oracles": {
+      "counts": {
+        "passed": 0,
+        "failed": 4,
+        "skipped": 0
+      },
+      "junit_sha256": "ad2603f73106d8874a4776fc9e7f85b1507a8cee718240bdc1f60a8b57dbddd1"
+    },
+    "focused_regression": {
+      "counts": {
+        "passed": 83,
+        "failed": 0,
+        "skipped": 0
+      },
+      "junit_sha256": "523b6ddd597aadbd1f9303afe1d37269ea844005321573a5dbdfdcbfab8e998e"
+    },
+    "research_regression": {
+      "counts": {
+        "passed": 735,
+        "failed": 0,
+        "skipped": 0
+      },
+      "junit_sha256": "8084611bfa06ab5bc31d1321ff18a8a26245a3a90e19a3d82a4c27beec7d0df3"
+    },
+    "independent_domain_oracles": {
+      "counts": {
+        "passed": 447,
+        "failed": 0,
+        "skipped": 0
+      },
+      "junit_sha256": "179c9d6436abcc6ac2cfe2130dd64f1601eb64fc2b278c31473be981e7bc9f47"
+    },
+    "affected_browser_workflows": {
+      "counts": {
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0
+      },
+      "junit_sha256": "c0dbd78d2c4e7d53e58b5868094f0f352fb123878050fb792cdc6dcfbfc50da1"
+    },
+    "qualification_gate_unit_tests": {
+      "passed": 5,
+      "scope": "Run again after adding the precision cases to required acceptance."
+    }
+  },
+  "source_tree_sha256": "b4ea85da26625537a3dcb419207b58b93f13bb2235717bee36e6fb8a3dea1cb6"
+}

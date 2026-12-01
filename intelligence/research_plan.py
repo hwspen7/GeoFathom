@@ -240,6 +240,14 @@ class SpatialFoldArgs(Strict):
     folds: int=Field(default=3,ge=3,le=5)
     buffer_cells: int=Field(default=1,ge=0,le=16)
 
+class LandcoverArgs(SpatialFoldArgs):
+    classifier: Literal["random_forest","nearest_centroid"]="random_forest"
+    trees: int=Field(default=64,ge=16,le=128,strict=True)
+    max_depth: int=Field(default=16,ge=2,le=24,strict=True)
+    min_leaf: int=Field(default=3,ge=1,le=100,strict=True)
+    max_training_cells: int=Field(default=12000,ge=200,le=50000,strict=True)
+    seed: int=Field(default=42,ge=0,le=2147483647,strict=True)
+
 class TerrainOpticalArgs(SpatialFoldArgs):
     common_terrain_support: bool=False
     index: OpticalIndex="ndvi"
@@ -287,6 +295,15 @@ class TemporalInferenceArgs(Strict):
 
 class DiffusiveWaveArgs(Strict):
     rainfall_mm: float=Field(ge=0,le=1000)
+    runoff_timing: Literal["uniform_effective","cumulative_scs"]="uniform_effective"
+    rainfall_weights: list[float]|None=Field(default=None,min_length=1,max_length=48)
+    @model_validator(mode="after")
+    def storm_shape(self):
+        if self.rainfall_weights is not None:
+            import math
+            if self.runoff_timing!="cumulative_scs" or any(not math.isfinite(x) or x<0 for x in self.rainfall_weights) or sum(self.rainfall_weights)<=0:
+                raise ValueError("Rainfall weights require cumulative SCS, finite nonnegative equal-duration bins and positive total.")
+        return self
     curve_number: float=Field(ge=1,le=100)
     duration_s: float=Field(default=3600.,ge=1,le=86400)
     manning_n: float=Field(default=.04,ge=.01,le=.5)
@@ -333,7 +350,7 @@ TOOLS = {
     "raster_forecast": (ForecastArgs,"Linear trend forecast and expanding-window strictly future hindcast against persistence."),
     "raster_temporal_inference": (TemporalInferenceArgs,"Circular moving-block residual bootstrap trend inference with BY correction, regular dates."),
     "terrain_optical_association": (TerrainOpticalArgs,"Native aligned DEM and optical index association, with spatially blocked buffered predictive validation."),
-    "landcover_classification": (SpatialFoldArgs,"Spatially blocked optical nearest-centroid classification on separate positive label raster; out-of-fold assessment, not deployed model."),
+    "landcover_classification": (LandcoverArgs,"Spatially buffered random-forest or explicit nearest-centroid classification, training-only stratified sampling, out-of-fold confusion and probability diagnostics; not independent geographic accuracy."),
     "lidar_quality": (Empty,"Project-scoped point-cloud AOI quality, duplicate counts and elevation distribution."),
     "lidar_geometry": (CloudGeometryArgs,"Local PCA point-cloud geometry and roughness on identifiable neighborhoods."),
     "lidar_canopy": (CloudCanopyArgs,"Ground-normalized canopy return distribution using a separate ground cloud and bounded TIN support."),
@@ -389,7 +406,7 @@ GATE_METRICS={
     "raster_forecast":{"forecast_mean","hindcast_rmse","hindcast_skill"},
     "raster_temporal_inference":{"significant_pixels","significant_fraction"},
     "terrain_optical_association":{"pearson_r","r_squared","cv_rmse","baseline_rmse","cv_skill"},
-    "landcover_classification":{"overall_accuracy","macro_recall","majority_baseline_accuracy"},
+    "landcover_classification":{"overall_accuracy","macro_recall","macro_f1","mean_iou","majority_baseline_accuracy"},
     "lidar_quality":{"input_points","unique_points","median_z_m"},
     "lidar_geometry":{"valid_neighborhoods","mean_roughness_m","mean_planarity"},
     "lidar_canopy":{"supported_returns","return_fraction_above_threshold"},

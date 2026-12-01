@@ -26,6 +26,7 @@ class PlanRequest(Strict):
     preset_options: dict[str, int | float]=Field(default_factory=dict,max_length=8)
 
 class CopilotRequest(Strict):
+    mode: Literal["provider","offline"]="provider"
     question: str=Field(min_length=2,max_length=2000)
     context: ResearchContext
     model_id: str|None=Field(default=None,max_length=63)
@@ -39,6 +40,11 @@ async def copilot_intent(project_id:str,body:CopilotRequest,request:Request,
     from .research_copilot import Intent,task_catalog,readiness
     try:
         await run_in_threadpool(get_project,project_id)
+        if body.mode=="offline":
+            from .research_offline_intent import select
+            result=select(body.question);result['readiness']=None
+            if result['task']:result['readiness']=await run_in_threadpool(readiness,project_id,body.context,result['task'])
+            return result
         provider=_provider(body.model_id)
         # Select on question semantics, NOT currently available data; a
         # missing DEM must not cause an irrelevant vector recommendation.

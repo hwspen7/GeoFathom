@@ -7,7 +7,7 @@ const fields:Partial<Record<ResearchPreset,Field[]>>={
  hydrology_research:[f('stream_cells','Channel threshold (contributing cells)',100,1,250000,1),f('mfd_exponent','MFD routing exponent',1.1,.5,8,.1)],
  natural_uncertainty:[f('sigma_m','DEM error standard deviation (m)',.5,.001,100,.001),f('samples','Monte Carlo samples per model',32,20,128,1)],
  optical_ecology:[f('ndvi_threshold','NDVI screening threshold',.3,-1,1,.01)],
- natural_site_diagnosis:folds,terrain_ecology:folds,landcover_model:folds,
+ natural_site_diagnosis:folds,terrain_ecology:folds,landcover_model:[...folds,f('trees','Classifier tree count',64,16,128,1),f('min_leaf','Classifier minimum leaf samples',3,1,100,1),f('max_training_cells','Classifier training cap per fold',12000,200,50000,1)],
  raster_spatial:[f('permutations','Spatial permutation count',99,19,999,1)],
  raster_temporal:[f('slope_threshold','Absolute trend threshold (units/day)',0,0,1e9,.001)],
  lidar_research:[f('neighbors','PCA neighborhood size',16,3,64,1)]

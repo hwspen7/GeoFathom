@@ -405,6 +405,17 @@ def verify_result(step, context, job):
             if abs(mean*n*cell-expected)>max(1e-8,expected*1e-9) or abs(wet*cell-area)>1e-8 or met!=int(err<=step.params["refinement_tolerance_m"]):raise ValueError("Diffusive-wave support or refinement mismatch.")
             metrics.update(mass_residual_m3=residual,mean_final_depth_m=mean,maximum_final_depth_m=maximum,peak_depth_m=peak,
                            wet_pixels=wet,wet_area_m2=area,refinement_mean_absolute_depth_m=err,refinement_target_met=met,fine_steps=steps,limited_cell_steps=limited)
+            ledger=result.get('water_budget_timeseries');timing=step.params.get('runoff_timing','uniform_effective');weights=step.params.get('rainfall_weights') or [1.]
+            if result.get('runoff_timing')!=timing or result.get('rainfall_weights')!=weights or not isinstance(ledger,list) or not 1<=len(ledger)<=201:raise ValueError('Storm timing or bounded water budget differs from approval.')
+            import numpy as np
+            duration=step.params['duration_s'];breaks=np.linspace(0,duration,len(weights)+1);cumulative=np.r_[0.,np.cumsum(weights)/sum(weights)];previous=0.
+            for entry in ledger:
+                t=entry.get('time_s')
+                if type(t) not in (float,int) or not previous<t<=duration or any(type(entry.get(k)) not in (float,int) or not isfinite(entry[k]) or entry[k]<0 for k in ['cumulative_runoff_mm','stored_volume_m3','input_volume_m3','maximum_depth_m']):raise ValueError('Invalid storm water-budget record.')
+                target=expected*t/duration if timing=='uniform_effective' else curve_number_depth(step.params['rainfall_mm']*float(np.interp(t,breaks,cumulative)),step.params['curve_number'])/1000*n*cell
+                if abs(entry['input_volume_m3']-target)>max(1e-8,target*1e-9) or abs(entry['stored_volume_m3']-target)>max(1e-8,target*1e-9) or abs(entry['cumulative_runoff_mm']/1000*n*cell-target)>max(1e-8,target*1e-9):raise ValueError('Temporal water budget differs from approved rainfall.')
+                previous=t
+            if abs(previous-duration)>1e-9:raise ValueError('Storm ledger does not reach the final time.')
             if not met:warnings.append("Coarse/fine depth tolerance not met; numerical scenario remains inconclusive.")
         elif tool=="hydrology_runoff_scenario":
             from .research_hazards import curve_number_depth

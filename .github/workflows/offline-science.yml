@@ -1,0 +1,47 @@
+name: Offline scientific module oracles
+on:
+  push:
+    branches: [feature/ai-research-agent]
+  pull_request:
+    branches: [main, develop]
+    paths: ['intelligence/**','imagery/**','terrain/**','analysis/**','tests/**','scripts/offline*','.github/workflows/offline-science.yml']
+  workflow_dispatch:
+jobs:
+  offline-domain-oracles:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ORT_DISABLE_TELEMETRY: '1'
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install actual numerical and independent reference engines
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gdal-bin
+          python -m pip install -c requirements/linux.lock -e '.[dev,vision,lidar]' 'pysheds==0.5'
+      - name: Exercise every offline scientific domain and its independent references
+        run: |
+          mkdir -p build
+          python -m pytest -q tests/test_spatial_science.py tests/test_spatial_workflows.py tests/test_network_science.py tests/test_spacetime_science.py tests/test_lidar_science.py tests/test_lidar_advanced.py tests/test_lidar_geometry.py tests/test_lidar_disk_uncertainty.py tests/test_lidar_registration.py tests/test_lidar_reconstruction.py tests/test_lidar_inference.py tests/test_lidar_structures.py tests/test_lidar_covariance_screen.py tests/test_lidar_tiles.py tests/test_terrain_research.py tests/test_terrain_professional.py tests/test_terrain_advanced.py tests/test_terrain_scientific_invariants.py tests/test_terrain_uncertainty.py tests/test_terrain_independent_references.py --junitxml=build/offline-oracles.xml
+          python - <<'PY'
+          from pathlib import Path
+          from scripts.copilot_product_qualification import read_cases
+          from scripts.offline_module_qualification import DOMAINS
+          rows,error=read_cases(Path('build/offline-oracles.xml'))
+          assert error is None and rows and all(r['status']=='passed' for r in rows),(error,rows)
+          for domain,modules in DOMAINS.items():
+              for module in modules:
+                  assert any(r['class'].split('.')[-1]==module for r in rows),(domain,module)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: offline-domain-oracles
+          path: build/offline-oracles.xml
+          if-no-files-found: error

@@ -51,7 +51,7 @@ def derivatives(z, valid, dx, dy, gradient_method="horn"):
         raise RasterError("Unsupported terrain gradient method.")
     if min(z.shape)<3:
         raise RasterError("Terrain derivatives require a 3 × 3 grid.")
-    # Promote stored samples before arithmetic to preserve small relief.
+    # Promote before arithmetic: preserve stored float32 or integer relief.
     z=np.asarray(z,dtype=np.float64)
     p=np.lib.stride_tricks.sliding_window_view(z,(3,3))
     windows=np.lib.stride_tricks.sliding_window_view(valid,(3,3))

@@ -1553,8 +1553,8 @@ export interface CopilotIntent {
  planner:{mode:string;provider:string;model:string};
  readiness:CopilotReadiness|null;
 }
-export function recommendResearchWorkflow(projectId:string,token:string,question:string,context:ResearchContext,modelId:string):Promise<CopilotIntent>{
- return request(researchPath(projectId)+'/copilot/intent',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,context,model_id:modelId||null})});
+export function recommendResearchWorkflow(projectId:string,token:string,question:string,context:ResearchContext,modelId:string,mode:'provider'|'offline'='provider'):Promise<CopilotIntent>{
+ return request(researchPath(projectId)+'/copilot/intent',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,context,model_id:modelId||null,mode})});
 }
 export function proposeResearch(projectId:string,token:string,question:string,context:ResearchContext,modelId:string,preset:ResearchPreset|null,parentRunId:string|null=null,presetOptions:Record<string,number>={}):Promise<ResearchProposal>{
   return request(researchPath(projectId)+'/plan',{method:'POST',headers:researchHeaders(token),
@@ -1566,7 +1566,7 @@ export function approveResearch(projectId:string,token:string,question:string,co
 }
 export interface CopilotAssessment {
  execution_status:string;completed_steps:number;planned_steps:number;accuracy_status:string;question?:string;
- findings:{step:string;tool:string;kind:string;statement:string;facts:{metric:string;value:number}[];limitations:string[];next_action:string;output_sha256:string}[];
+ findings:{step:string;tool:string;kind:string;diagnostics?:{integrity:string;coverage_fraction:number|null;numerical_resolution:string;predictive_skill:string;applicability:string;flags:{code:string;message:string;next_action:string}[];qualification:string};statement:string;facts:{metric:string;value:number}[];limitations:string[];next_action:string;output_sha256:string}[];
  unresolved:{step:string;tool:string;status:string}[];
  criteria:{id:string;statement:string;status:string}[];
  adaptive_comparison?:{status:string;preferred_step:string|null;reason:string;qualification:string;candidates:{step:string;predictor:string;cv_skill:number;cv_rmse:number;output_sha256:string}[]};
@@ -1703,4 +1703,8 @@ export function queueFusionCalibration(project:string,token:string,payload:Recor
 }
 export function listFusionCalibrations(project:string,token:string):Promise<{models:FusionCalibration[]}>{
  return request(researchPath(project)+'/data/sources/calibrations',{headers:researchHeaders(token)});
+}
+
+export function prepareElevationSource(project:string,token:string,payload:{image_id:string;image_sha256:string;band:number;vertical_datum:string|null;confirm_elevation_metres:true}):Promise<{asset:RasterAsset;research_approval:false}>{
+ return request(researchPath(project)+'/data/sources/elevation-band',{method:'POST',headers:researchHeaders(token),body:JSON.stringify(payload)});
 }

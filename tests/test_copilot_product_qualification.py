@@ -34,3 +34,13 @@ def test_product_qualification_requires_complete_parameterized_inventory():
         assert not evaluate(py+[duplicate],br)["passed"]
         altered=[{**r,"status":"skipped"} if r is selected[-1] else r for r in py]
         assert not evaluate(altered,br)["passed"]
+
+
+def test_unrelated_skip_and_suite_collection_error_cannot_pass(tmp_path):
+    py,br=fixtures()
+    py.append({'name':'optional_dependency_missing','class':'tests.extra','status':'skipped','seconds':0})
+    assert not evaluate(py,br)['passed']
+    path=tmp_path/'collection.xml'
+    path.write_text('<testsuite><error message="collection failed"/><testcase name="ok"/></testsuite>')
+    rows,error=read_cases(path)
+    assert not rows and 'collection error' in error

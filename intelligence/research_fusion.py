@@ -45,26 +45,51 @@ def regression(x,y,valid,options,check):
 
 def classification(stack,labels,valid,options,check):
     from imagery.remote_kernels import classify
+    from imagery.remote_confidence import probability_scores
+    from sklearn.ensemble import RandomForestClassifier
+    from .research_plan import LandcoverArgs
+    options=LandcoverArgs.model_validate(options).model_dump()
+    labels=np.asarray(labels);stack=np.asarray(stack,float);valid=np.asarray(valid,bool)
+    if stack.ndim!=3 or stack.shape[1:]!=labels.shape or valid.shape!=labels.shape or stack.shape[0]>16:
+        raise ValueError("Use aligned bounded optical features and labels.")
+    if not np.isfinite(stack[:,valid]).all() or not np.isfinite(labels[valid]).all() or np.any(labels[valid]<=0) or np.any(labels[valid]!=np.floor(labels[valid])):
+        raise ValueError("Classification requires finite features and positive integer reference codes.")
     classes=np.unique(labels[valid]).astype(int)
     if not 2<=len(classes)<=32:raise ValueError("Land-cover labels require 2–32 positive classes; zero is unlabeled.")
-    matrix=np.zeros((len(classes),len(classes)),np.int64);rows=[]
+    matrix=np.zeros((len(classes),len(classes)),np.int64);rows=[];all_prob=[];all_truth=[]
     stack=np.where(valid[None],stack,np.nan)
     for f,train,test in splits(valid,options["block_cells"],options["folds"],options["buffer_cells"]):
-        check()
-        counts=np.array([np.count_nonzero(train&(labels==c)) for c in classes])
+        check();counts=np.array([np.count_nonzero(train&(labels==c)) for c in classes])
         if np.any(counts<2):raise ValueError("Every spatial training fold needs at least two labeled cells per class.")
-        prediction,*_=classify(stack,np.where(train,labels,0.))
-        obs=np.searchsorted(classes,labels[test]);pred=np.searchsorted(classes,prediction[test])
-        if np.any(pred>=len(classes)) or not np.array_equal(classes[pred],prediction[test]):
-            raise ValueError("Classifier returned an unknown label.")
-        m=np.bincount(obs*len(classes)+pred,minlength=len(classes)**2).reshape(matrix.shape)
-        matrix+=m
-        rows.append({"fold":f,"train":int(train.sum()),"test":int(test.sum()),"correct":int(np.trace(m)),
-                     "baseline_correct":int(np.count_nonzero(labels[test]==classes[np.argmax(counts)]))})
-    n=int(valid.sum())
-    return {"classes":classes.tolist(),"confusion_matrix":matrix.tolist(),"fold_results":rows,
-            "overall_accuracy":float(np.trace(matrix)/n),"majority_baseline_accuracy":sum(r["baseline_correct"] for r in rows)/n,
-            "macro_recall":float(np.mean(np.diag(matrix)/matrix.sum(axis=1)))}
+        training_cells=int(train.sum());sampled=training_cells
+        if options["classifier"]=="nearest_centroid":
+            prediction,*_=classify(stack,np.where(train,labels,0.));predicted=prediction[test];prob=None
+        else:
+            # The deterministic stratified cap sees training labels only. The
+            # held-out cohort and all valid test cells are always retained.
+            rng=np.random.default_rng(options['seed']+f);budget=options['max_training_cells'];indices=[]
+            share=budget//len(classes)
+            for c in classes:
+                candidates=np.flatnonzero(train&(labels==c))
+                indices.extend(np.sort(rng.choice(candidates,min(len(candidates),share),replace=False)).tolist())
+            indices=np.sort(indices);sampled=len(indices)
+            x=stack.reshape(stack.shape[0],-1).T
+            forest=RandomForestClassifier(n_estimators=options['trees'],max_depth=options['max_depth'],min_samples_leaf=options['min_leaf'],class_weight='balanced_subsample',random_state=options['seed']+f,n_jobs=1)
+            forest.fit(x[indices],labels.ravel()[indices].astype(int));check()
+            prob=forest.predict_proba(x[test.ravel()]);predicted=forest.classes_[np.argmax(prob,axis=1)]
+            if not np.array_equal(forest.classes_,classes):raise ValueError('Spatial training lost a declared class.')
+            all_prob.append(prob);all_truth.append(labels[test].astype(int))
+        obs=np.searchsorted(classes,labels[test]);pred=np.searchsorted(classes,predicted)
+        if np.any(pred>=len(classes)) or not np.array_equal(classes[pred],predicted):raise ValueError("Classifier returned an unknown label.")
+        m=np.bincount(obs*len(classes)+pred,minlength=len(classes)**2).reshape(matrix.shape);matrix+=m
+        rows.append({"fold":f,"train":training_cells,"sampled_train":sampled,"test":int(test.sum()),"correct":int(np.trace(m)),"baseline_correct":int(np.count_nonzero(labels[test]==classes[np.argmax(counts)])),"confusion_matrix":m.tolist()})
+    n=int(valid.sum());support=matrix.sum(axis=1);predicted_support=matrix.sum(axis=0);diagonal=np.diag(matrix)
+    recall=np.divide(diagonal,support,out=np.zeros(len(classes)),where=support>0)
+    f1=np.divide(2*diagonal,support+predicted_support,out=np.zeros(len(classes)),where=support+predicted_support>0)
+    iou=np.divide(diagonal,support+predicted_support-diagonal,out=np.zeros(len(classes)),where=support+predicted_support-diagonal>0)
+    result={"classes":classes.tolist(),"confusion_matrix":matrix.tolist(),"fold_results":rows,"overall_accuracy":float(np.trace(matrix)/n),"majority_baseline_accuracy":sum(r["baseline_correct"] for r in rows)/n,"macro_recall":float(recall.mean()),"macro_f1":float(f1.mean()),"mean_iou":float(iou.mean()),"class_support":support.tolist(),"class_recall":recall.tolist(),"class_f1":f1.tolist(),"classifier":options['classifier'],"parameters":options,"sampling":"Deterministic class-stratified training-only cap; every valid out-of-fold test cell retained.","independent_geographic_accuracy":False}
+    if all_prob:result['probability_diagnostics']={**probability_scores(np.concatenate(all_prob),np.concatenate(all_truth),classes),'interpretation':'Uncalibrated spatial out-of-fold forest votes; not a deployment confidence guarantee.'}
+    check();return result
 
 
 def execute(path,second,payload,check):
@@ -108,7 +133,7 @@ def execute(path,second,payload,check):
         labels=labels[0];valid &= np.isfinite(labels)&(labels>0)
         if valid.sum()<12:raise ValueError("Insufficient labeled, quality-valid optical support.")
         result=classification(stack,labels,valid,opts,check)
-        result["warning"]="Spatially buffered out-of-fold nearest-centroid baseline on operator-provided positive class labels; zero is unlabeled. No final deployed model, independent geographic accuracy, or causal inference."
+        result["warning"]="Spatially buffered out-of-fold classification on operator-provided positive integer class labels; zero is unlabeled. Training-only stratified cap is reported per fold; all held-out cells are scored. No independent geographic accuracy or causal inference."
     else:raise ValueError("Unknown cross-domain tool.")
     count=int(valid.sum())
     result.update(valid_pixels=count,covered_pixels=int(covered.sum()),window_pixels=int(covered.size),cell_area_m2=cell,

@@ -11,6 +11,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 REQUIRED={
+ "numerical_precision":["test_terrain_stencils_preserve_stored_float32_relief","test_late_valid_dates_do_not_lose_a_resolvable_trend","test_shared_datum_preserves_gls_value_and_independent_noise","test_terrain_fallback_agrees_with_stored_sample_oracle"],
  "terrain_and_hydrology":["test_natural_research_real_dem_hydrology_and_geomorphology","test_drainage_height_and_runoff_real_research","test_diffusive_wave_closed_domain_mass_and_flat_oracle"],
  "uncertainty":["test_natural_uncertainty_and_multiscale_real_workflow"],
  "optical_and_landscape":["test_optical_ecology_real_calibrated_native_grid_and_common_change","test_native_landscape_and_transition_actual_geotiffs"],
@@ -33,11 +34,14 @@ REQUIRED={
  "trusted_multisource":["test_metadata_preserves_physics_intervals_and_identity","test_metadata_rejects_untrusted_or_ambiguous_assets","test_download_verifies_bytes_and_strips_transient_access_token","test_transfer_failure_has_no_partial_or_approved_output","test_discovery_is_bounded_rejects_nonoverlap_and_validates_before_io","test_project_api_auth_and_durable_acquisition_receipt","test_legacy_rtc_catalog_without_optional_product_property_is_still_bound_to_scene","test_classified_streaming_grid_retains_observed_support_and_noise_exclusion","test_cloud_grid_failures_preserve_inputs_and_clean_staging","test_project_cloud_to_raster_api_has_project_and_hash_isolation","test_bounded_metric_target_from_wgs84_envelope","test_invalid_or_unbounded_target_fails_before_creation"],
  "independent_holdout_protocol":["test_blocked_holdout_statistics_and_strict_geographic_acceptance","test_fail_closed_on_missing_or_nonindependent_holdouts"],
  "regional_preparation_and_calibration":["test_joint_date_selection_finds_sparse_feasible_radar_series","test_unique_sar_matching_retains_orbit_time_and_registered_platform_aliases","test_same_platform_automatic_selection_and_frozen_plan","test_plan_requires_complete_calibrated_eligible_observations","test_catalog_does_not_follow_unapproved_pagination","test_paired_mosaic_never_combines_bands_from_different_native_pieces","test_partial_crop_decodes_actual_ranges_calibrates_and_never_requests_auxiliary_urls","test_regional_register_is_atomic_idempotent_and_project_scoped","test_managed_calibration_executes_downloads_registers_and_repeats","test_spatially_independent_calibration_exports_random_and_persistent_errors","test_reference_uncertainty_changes_coverage_without_changing_measured_error","test_huge_common_datum_bias_cannot_destroy_small_trend_precision"],
+ "offline_maturity":["test_bilingual_catalog_scopes","test_offline_api_never_contacts_provider_or_launches_jobs","test_nonlinear_forest_beats_linear_centroid_without_training_on_test","test_verified_classification_checks_each_fold_and_reports_macro_metrics","test_delayed_storm_preserves_event_mass_at_every_recorded_time","test_bad_model_and_unresolved_solver_are_not_hidden_by_completion","test_portable_model_and_halo_prediction_match_whole_native_image","test_regional_multiband_source_becomes_valid_terrain_without_losing_mask_or_datum"],
  "verified_delivery":["test_native_preview_support_and_verified_evidence_endpoint","test_copilot_assessment_distinguishes_execution_from_accuracy"],
 }
 # Exact collected cardinalities for bounded adversarial protocol suites.
 # A single passing parameterization must not satisfy an entire required family.
 REQUIRED_CASE_COUNTS={
+    "test_late_valid_dates_do_not_lose_a_resolvable_trend":2,
+    "test_bilingual_catalog_scopes":16,
     "test_unique_sar_matching_retains_orbit_time_and_registered_platform_aliases":5,
     "test_plan_requires_complete_calibrated_eligible_observations":5,
     "test_catalog_does_not_follow_unapproved_pagination":4,
@@ -85,6 +89,8 @@ REQUIRED_CASE_COUNTS={
 }
 
 BROWSER=[
+ "Offline workflow matching prepares an explicit plan without a language model or automatic jobs",
+ "Offline storm scenario executes its approved rainfall timeline and verifies every recorded water budget",
  "Independent calibration uses spatial controls, preserves shared errors and downloads a repeatable raster",
  "Temporal fusion cube uses real dated rasters, uncertainty, durable job and downloaded output",
  "Research Agent approves a real DAG and downloads verified project evidence",
@@ -104,6 +110,9 @@ def read_cases(path):
             duration=float(case.get("time","0"))
             if not math.isfinite(duration) or duration<0:raise ValueError("Invalid case time.")
             rows.append({"name":case.get("name",""),"class":case.get("classname",""),"status":state,"seconds":duration})
+        case_errors={id(node) for case in root.iter("testcase") for node in case.iter() if node.tag in ("failure","error")}
+        if any(id(node) not in case_errors for node in root.iter() if node.tag in ("failure","error")):
+            raise ValueError("Suite-level failure or collection error.")
         if not rows:raise ValueError("No testcase records.")
         if len({(x["class"],x["name"]) for x in rows})!=len(rows):raise ValueError("Duplicate testcase identity.")
         return rows,None
@@ -128,7 +137,7 @@ def evaluate(python,browser):
     for name,rows in (("python",python),("browser",browser)):
         totals[name]={k:sum(r["status"]==k for r in rows) for k in ("passed","failed","skipped")}
         totals[name]["case_seconds"]=sum(r["seconds"] for r in rows)
-        if not rows or totals[name]["failed"]:errors.append(name+" report missing or contains failures")
+        if not rows or totals[name]["failed"] or totals[name]["skipped"]:errors.append(name+" report missing or contains failures or skipped cases")
     return {"scope":"Controlled engineering acceptance. Live LLM and independent regional accuracy not established.","passed":not errors and all(d["passed"] for d in domains.values()),"errors":errors,"domains":domains,"totals":totals}
 
 def main():

@@ -27,7 +27,7 @@ export default function CopilotAssessmentView({projectId,token,runId,status,onIn
  <details><summary>Conditional effects</summary>{Object.entries(data.factorial_experiment.contrasts.simple_effects).map(([k,rows])=><div key={k}><strong>{k.replaceAll('_',' ')}</strong>{rows.map((r,i)=><p key={i}>{Object.entries(r.at).map(([key,value])=>key.replaceAll('_',' ')+': '+value).join(' · ')} — {r.difference.toPrecision(6)}</p>)}</div>)}</details></>}
  <p>{data.factorial_experiment.qualification}</p>{data.factorial_experiment.next_action&&<p>{data.factorial_experiment.next_action}</p>}</section>}
  {data.findings.map(f=><details key={f.step}><summary>{f.step.replaceAll('_',' ')} · {f.kind.replaceAll('_',' ')}</summary>
- <p>{f.statement}</p><dl>{f.facts.map(x=><div key={x.metric}><dt>{x.metric.replaceAll('_',' ')}</dt><dd>{x.value.toLocaleString(undefined,{maximumFractionDigits:6})}</dd></div>)}</dl>
+ <p>{f.statement}</p>{f.diagnostics&&<section aria-label={f.step+' applicability diagnostics'}><p>Applicability: {f.diagnostics.applicability.replaceAll('_',' ')}</p><p>Numerical resolution: {f.diagnostics.numerical_resolution.replaceAll('_',' ')} · Predictive skill: {f.diagnostics.predictive_skill.replaceAll('_',' ')}</p>{f.diagnostics.flags.map(flag=><div key={flag.code}><p>{flag.message}</p><p>{flag.next_action}</p></div>)}<p>{f.diagnostics.qualification}</p></section>}<dl>{f.facts.map(x=><div key={x.metric}><dt>{x.metric.replaceAll('_',' ')}</dt><dd>{x.value.toLocaleString(undefined,{maximumFractionDigits:6})}</dd></div>)}</dl>
  {f.limitations.map((l,j)=><p key={j}>{l}</p>)}<p><strong>Next:</strong> {f.next_action}</p>
  <button type="button" onClick={()=>onInspect(f.step)}>Inspect evidence</button></details>)}
  <p>{data.qualification}</p></>}

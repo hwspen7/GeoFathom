@@ -497,3 +497,44 @@ print(json.dumps(assets))
  const registered=page.waitForResponse(r=>r.url().endsWith('/jobs/'+job.id+'/imagery')&&r.request().method()==='POST');await output.getByRole('button',{name:'Add prepared assets to research sources'}).click();
  const response=await registered;expect(response.status()).toBe(201);expect(JSON.parse((await response.json()).provenance).model_sha256).toBe(job.result.model_sha256);
 });
+
+
+test('Offline workflow matching prepares an explicit plan without a language model or automatic jobs',async({page})=>{
+ const api='http://127.0.0.1:8000',token=process.env.GEOFATHOM_MODEL_ADMIN_TOKEN||'building-browser-admin';
+ const created=await page.request.post(api+'/projects',{data:{name:'Offline matching '+Date.now()}});const project=(await created.json()).id;
+ await page.request.post(api+'/projects/'+project+'/features',{data:{name:'Offline AOI',geometry:{type:'Polygon',coordinates:[[[-83,40],[-82.999,40],[-82.999,40.001],[-83,40.001],[-83,40]]]}}});
+ await page.route('**/tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/ZecAAAAASUVORK5CYII=','base64')}));
+ await page.setViewportSize({width:1600,height:900});await page.goto('/');await page.getByLabel('Active project').selectOption(project);await expect(page.locator('#tools-raster')).toHaveAttribute('data-project-id',project);
+ await activateWorkspaceModule(page,'Survey');await page.getByRole('complementary',{name:'Operations'}).getByRole('button',{name:'Offline AOI',exact:true}).click();await activateWorkspaceModule(page,'Assistant');await page.getByText('Research Agent',{exact:true}).click();
+ const panel=page.getByRole('region',{name:'Research agent',exact:true});await panel.getByLabel('Research operator token').fill(token);await panel.getByLabel('Research question').fill('Inspect polygon topology in the selected area.');await panel.getByLabel('Workflow recommendation engine').selectOption('offline');
+ const recommendation=page.waitForResponse(r=>r.url().endsWith('/copilot/intent'));await panel.getByRole('button',{name:'Recommend workflow',exact:true}).click();const response=await recommendation;expect(response.status()).toBe(200);expect((await response.json()).planner.mode).toBe('offline_rules_v1');
+ expect((await (await page.request.get(api+'/projects/'+project+'/jobs')).json()).jobs).toHaveLength(0);
+ await panel.getByRole('button',{name:'Use recommended workflow'}).click();await expect(panel.getByLabel('Research planning mode')).toHaveValue('vector_review');await panel.getByRole('button',{name:'Propose research plan'}).click();
+ await expect(panel.getByRole('region',{name:'Proposed research plan'})).toBeVisible();expect((await (await page.request.get(api+'/projects/'+project+'/jobs')).json()).jobs).toHaveLength(0);
+});
+
+
+test('Offline storm scenario executes its approved rainfall timeline and verifies every recorded water budget',async({page})=>{
+ test.setTimeout(120000);
+ const asset=JSON.parse(execFileSync('python',['-c',`
+import json,tempfile
+from pathlib import Path
+import numpy as np,rasterio
+from rasterio.transform import from_origin
+from imagery.store import store_upload
+with tempfile.TemporaryDirectory() as folder:
+ p=Path(folder)/'storm-dem.tif'
+ with rasterio.open(p,'w',driver='GTiff',width=64,height=64,count=1,dtype='float64',crs='EPSG:32617',transform=from_origin(500000,4500000,1,1)) as ds:ds.write(np.zeros((64,64)),1);ds.set_band_unit(1,'m')
+ print(json.dumps(store_upload(p,'Storm flat DEM')))
+`],{cwd:resolve('..'),env:{...process.env,GEOFATHOM_IMAGERY_DIR:resolve('..',process.env.GEOFATHOM_E2E_DATABASE_PATH||'data/e2e-geofathom.sqlite')+'.imagery'},encoding:'utf8'}));
+ const api='http://127.0.0.1:8000',token=process.env.GEOFATHOM_MODEL_ADMIN_TOKEN||'building-browser-admin';const created=await page.request.post(api+'/projects',{data:{name:'Storm timing '+Date.now()}});const project=(await created.json()).id;
+ const geometry=JSON.parse(execFileSync('python',['-c',"import json; from rasterio.warp import transform_geom; print(json.dumps(transform_geom('EPSG:32617','EPSG:4326',{'type':'Polygon','coordinates':[[[500004,4499940],[500060,4499940],[500060,4499996],[500004,4499996],[500004,4499940]]]})))"],{encoding:'utf8'}));
+ await page.request.post(api+'/projects/'+project+'/features',{data:{name:'Storm AOI',geometry}});await page.route('**/tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/ZecAAAAASUVORK5CYII=','base64')}));
+ await page.setViewportSize({width:1600,height:1000});await page.goto('/');await page.getByLabel('Active project').selectOption(project);await expect(page.locator('#tools-raster')).toHaveAttribute('data-project-id',project);await activateWorkspaceModule(page,'Survey');await page.getByRole('complementary',{name:'Operations'}).getByRole('button',{name:'Storm AOI',exact:true}).click();await activateWorkspaceModule(page,'Assistant');await page.getByText('Research Agent',{exact:true}).click();
+ const panel=page.getByRole('region',{name:'Research agent',exact:true});await panel.getByLabel('Research operator token').fill(token);await panel.getByRole('button',{name:'Sources',exact:true}).click();await panel.getByLabel('Research DEM').selectOption(asset.id);await panel.getByLabel('Confirm DEM elevations in meters').check();await panel.getByRole('button',{name:'Plan',exact:true}).click();await panel.getByText('Offline storm scenario',{exact:true}).click();
+ await panel.getByLabel('Event rainfall (mm)').fill('100');await panel.getByLabel('Event curve number').fill('100');await panel.getByLabel('Storm duration (seconds)').fill('100');await panel.getByLabel('Storm numerical steps').fill('20');await panel.getByLabel('Equal-duration rainfall weights').fill('0,1');await panel.getByRole('button',{name:'Prepare storm scenario for review'}).click();
+ const plan=panel.getByRole('region',{name:'Proposed research plan'});await expect(plan).toBeVisible();await expect(plan.locator('pre').first()).toContainText('cumulative_scs');await plan.getByRole('button',{name:'Approve and execute research'}).click();
+ const result=page.getByRole('complementary',{name:'Results monitor'}).getByRole('region',{name:'Research execution'});await expect(result.getByRole('status')).toHaveText('Research status: completed',{timeout:45000});
+ const jobs=(await (await page.request.get(api+'/projects/'+project+'/jobs')).json()).jobs;const job=await (await page.request.get(api+'/projects/'+project+'/jobs/'+jobs.find((j:{kind:string})=>j.kind==='research_terrain').id)).json();
+ expect(job.result.runoff_timing).toBe('cumulative_scs');expect(job.result.mass_residual_m3).toBeLessThan(1e-8);expect(job.result.water_budget_timeseries.filter((r:{time_s:number})=>r.time_s<=50).every((r:{stored_volume_m3:number})=>r.stored_volume_m3===0)).toBe(true);
+});

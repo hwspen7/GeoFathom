@@ -253,3 +253,21 @@ def calibration_models(project_id:str,request:Request,
                                    bias_model={'model':result['model'],'model_sha256':result['model_sha256']}))
         return {'models':models}
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise failure(error) from error
+
+
+class ElevationSource(Strict):
+    image_id:str=Field(min_length=36,max_length=36)
+    image_sha256:str=Field(pattern=r'^[0-9a-f]{64}$')
+    band:int=Field(default=1,ge=1,le=64,strict=True)
+    vertical_datum:str|None=Field(default=None,min_length=1,max_length=160)
+    confirm_elevation_metres:Literal[True]
+
+
+@router.post('/elevation-band',status_code=201)
+def elevation_source(project_id:str,body:ElevationSource,request:Request,
+                     token:str|None=Header(default=None,alias='X-GeoFathom-Admin-Token')):
+    from .research_elevation_source import extract
+    try:
+        authorize(project_id,request,token)
+        return extract(body.image_id,body.image_sha256,body.band,body.vertical_datum)
+    except (StorageError,ValueError,TypeError,KeyError,OSError,RuntimeError,rasterio.errors.RasterioError) as error:raise failure(error) from error

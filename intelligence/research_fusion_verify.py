@@ -41,4 +41,22 @@ def verify(tool,params,context,result,number):
         if m.sum()!=n or np.trace(m)!=correct or np.any(m.sum(axis=1)==0):raise ValueError("Classification matrix disagrees with fold evidence.")
         compare("overall_accuracy",correct/n,0,1);compare("majority_baseline_accuracy",baseline/n,0,1)
         compare("macro_recall",float(np.mean(np.diag(m)/m.sum(axis=1))),0,1)
+        from .research_plan import LandcoverArgs
+        approved=LandcoverArgs.model_validate(params).model_dump()
+        if result.get('classifier')!=approved['classifier'] or result.get('parameters')!=approved or result.get('independent_geographic_accuracy') is not False:
+            raise ValueError('Classifier parameters or qualification differ from approval.')
+        matrices=[]
+        for row in rows:
+            sampled=count(row['sampled_train'],2,row['train'])
+            if approved['classifier']=='random_forest' and sampled>approved['max_training_cells']:raise ValueError('Forest sample cap exceeded.')
+            part=np.asarray(row['confusion_matrix'])
+            if part.shape!=(k,k) or not np.issubdtype(part.dtype,np.integer) or np.any(part<0) or int(part.sum())!=row['test'] or int(np.trace(part))!=row['correct']:
+                raise ValueError('Fold confusion matrix differs from held-out evidence.')
+            matrices.append(part)
+        if not np.array_equal(sum(matrices),m):raise ValueError('Fold confusion matrices do not aggregate.')
+        support=m.sum(axis=1);pred=m.sum(axis=0);diag=np.diag(m)
+        f1=np.divide(2*diag,support+pred,out=np.zeros(k),where=support+pred>0)
+        iou=np.divide(diag,support+pred-diag,out=np.zeros(k),where=support+pred-diag>0)
+        compare('macro_f1',float(f1.mean()),0,1);compare('mean_iou',float(iou.mean()),0,1)
+        if result.get('class_support')!=support.tolist() or not np.allclose(result.get('class_recall'),diag/support) or not np.allclose(result.get('class_f1'),f1):raise ValueError('Per-class diagnostics differ from reference counts.')
     return metrics

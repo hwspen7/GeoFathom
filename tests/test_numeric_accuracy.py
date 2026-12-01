@@ -1,13 +1,15 @@
-"""Analytic precision references for stored relief and dated physical fusion."""
+"""Analytic precision oracles; these do not claim independent field accuracy."""
 from fractions import Fraction
 import numpy as np
 import pytest
 
 
-def test_float32_terrain_stencil_preserves_stored_relief():
+def test_terrain_stencils_preserve_stored_float32_relief():
     from terrain.professional import derivatives
     r,c=np.indices((9,9));z=(8000+.013*c+.007*r).astype(np.float32)
     got=derivatives(z,np.ones(z.shape,bool),.5,2.)
+    # Rational arithmetic on stored samples isolates computation error from
+    # source quantization; no smoother reference DEM is substituted.
     expected=[];actual=[]
     for row in range(1,8):
         for col in range(1,8):
@@ -20,7 +22,7 @@ def test_float32_terrain_stencil_preserves_stored_relief():
 
 
 @pytest.mark.parametrize('shared',[False,True])
-def test_observed_dates_control_short_valid_trend(shared):
+def test_late_valid_dates_do_not_lose_a_resolvable_trend(shared):
     from imagery.fusion_errors import trend
     t=np.array([0.,10000.,10000.00001,10000.00002])
     y=(5+.2*(t-t[1])).reshape(4,1,1);y[0]=np.nan;sd=np.full_like(y,.001)
@@ -31,7 +33,7 @@ def test_observed_dates_control_short_valid_trend(shared):
     assert got[1,0,0]==pytest.approx(expected_sd,rel=1e-9)
 
 
-def test_large_common_datum_keeps_gls_value_and_uncertainty():
+def test_shared_datum_preserves_gls_value_and_independent_noise():
     from imagery.fusion_errors import physical_product
     a=np.array([[10.]]);b=np.array([[12.]]);sa=np.array([[.01]]);sb=np.array([[.02]])
     common=np.array([[1e8]])
@@ -42,7 +44,7 @@ def test_large_common_datum_keeps_gls_value_and_uncertainty():
     assert total.item()==pytest.approx(1e8)
 
 
-def test_terrain_summary_fallback_matches_stored_stencil(monkeypatch):
+def test_terrain_fallback_agrees_with_stored_sample_oracle(monkeypatch):
     from terrain import engine
     from terrain.professional import derivatives
     monkeypatch.setattr(engine,'_native',lambda:None)

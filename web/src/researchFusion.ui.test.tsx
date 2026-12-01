@@ -4,7 +4,7 @@ import {cleanup,fireEvent,render,screen} from '@testing-library/react';
 import ResearchFusionCube from './ResearchFusionCube';
 import ResearchTrustedSources from './ResearchTrustedSources';
 import type {RasterAsset} from './api';
-const api=vi.hoisted(()=>({planRegionalSources:vi.fn(),queueRegionalSources:vi.fn(),registerRegionalSources:vi.fn(),queueFusionCalibration:vi.fn(),listFusionCalibrations:vi.fn(),queueFusionCube:vi.fn(),getGISJob:vi.fn(),cancelGISJob:vi.fn(),downloadRemoteDiskJob:vi.fn(),registerRemoteJobImagery:vi.fn(),discoverTrustedSources:vi.fn(),downloadTrustedSource:vi.fn(),createFusionTarget:vi.fn(),gridResearchCloud:vi.fn()}));
+const api=vi.hoisted(()=>({prepareElevationSource:vi.fn(),planRegionalSources:vi.fn(),queueRegionalSources:vi.fn(),registerRegionalSources:vi.fn(),queueFusionCalibration:vi.fn(),listFusionCalibrations:vi.fn(),queueFusionCube:vi.fn(),getGISJob:vi.fn(),cancelGISJob:vi.fn(),downloadRemoteDiskJob:vi.fn(),registerRemoteJobImagery:vi.fn(),discoverTrustedSources:vi.fn(),downloadTrustedSource:vi.fn(),createFusionTarget:vi.fn(),gridResearchCloud:vi.fn()}));
 vi.mock('./api',()=>api);
 afterEach(()=>{cleanup();vi.clearAllMocks();});
 const assets=[{id:'a',sha256:'a'.repeat(64),name:'Optical',bands:3}] as RasterAsset[];
@@ -69,4 +69,18 @@ it('queues a frozen calibration with independent reference uncertainty',async()=
  fireEvent.click(screen.getByRole('button',{name:'Fit and independently check calibration'}));await screen.findByText('Calibration: completed');
  expect(api.queueFusionCalibration).toHaveBeenCalledWith('project','operator',expect.objectContaining({reference_sd:.002,maximum_check_rmse:.02,mode:'offset'}));
  expect(props.onCreated).not.toHaveBeenCalled();
+});
+
+it('prepares a declared storm timeline without executing or approving it',async()=>{
+ const Storm=(await import('./ResearchStormScenario')).default,prepare=vi.fn(),invalidate=vi.fn();render(<Storm disabled={false} onPrepare={prepare} onInvalidate={invalidate}/>);
+ fill('Equal-duration rainfall weights','0,1');fireEvent.click(screen.getByRole('button',{name:'Prepare storm scenario for review'}));
+ expect(prepare).toHaveBeenCalledWith(expect.objectContaining({steps:[expect.objectContaining({tool:'hydrology_diffusive_wave',params:expect.objectContaining({runoff_timing:'cumulative_scs',rainfall_weights:[0,1]})})]}));
+ fill('Equal-duration rainfall weights','-1,2');fireEvent.click(screen.getByRole('button',{name:'Prepare storm scenario for review'}));expect(prepare).toHaveBeenCalledTimes(1);expect(screen.getByRole('alert')).toBeTruthy();
+});
+
+it('requires renewed elevation confirmation when the chosen band changes',async()=>{
+ const Elevation=(await import('./ResearchElevationSource')).default;render(<Elevation {...props}/>);
+ fill('Elevation source raster','a');fireEvent.click(screen.getByLabelText('Confirm this band contains metre elevations'));
+ expect(screen.getByRole('button',{name:'Create terrain elevation source'})).toHaveProperty('disabled',false);
+ fill('Physical elevation band','2');expect(screen.getByRole('button',{name:'Create terrain elevation source'})).toHaveProperty('disabled',true);
 });

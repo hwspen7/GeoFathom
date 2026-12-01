@@ -21,7 +21,7 @@ TASKS={
     "landscape_research":("Land cover and landscape change","Compare native aligned class maps, patch structure and class transitions."),
     "terrain_ecology":("Terrain–vegetation association","Spatially buffered within-scene predictive association, not causality or a time trend."),
     "natural_site_diagnosis":("Integrated landscape diagnostic","Joint DEM, drainage and NDVI assessment with held-out predictive comparisons; single date."),
-    "landcover_model":("Land-cover model baseline","Spatially blocked nearest-centroid classification against labeled native imagery; no deployed model."),
+    "landcover_model":("Land-cover model baseline","Spatially buffered random-forest classification with class-specific out-of-fold and probability diagnostics; no independent regional accuracy claim."),
     "raster_spatial":("Spatial autocorrelation","Moran and Geary statistics of a continuous native raster."),
     "raster_temporal":("Multi-date raster trend","Descriptive OLS and Theil–Sen trends of the same variable on dated bands; not a future forecast."),
     "lidar_research":("Point cloud geometry","Quality and local geometry of a bounded XYZ or LAS cloud; not survey accuracy."),

@@ -27,7 +27,7 @@ PRIMARY={
     "landscape_metrics":("class_count","patch_count","shannon_diversity"),
     "landcover_transition":("changed_fraction","changed_pixels"),
     "landcover_agreement":("overall_accuracy","kappa"),
-    "landcover_classification":("overall_accuracy","macro_recall","majority_baseline_accuracy"),
+    "landcover_classification":("macro_f1","mean_iou","macro_recall","majority_baseline_accuracy"),
     "terrain_optical_association":("pearson_r","cv_skill","cv_rmse","baseline_rmse"),
     "raster_trend":("sen_mean_per_day","increasing_pixels","decreasing_pixels"),
     "raster_forecast":("forecast_mean","hindcast_rmse","persistence_rmse","hindcast_skill"),
@@ -101,11 +101,13 @@ def assess(project,run):
             experiment_evidence[sid]={"status":"completed","result":job["result"],
                                       "metrics":evidence["metrics"],"output_sha256":evidence["output_sha256"]}
         metrics=evidence["metrics"];kind,statement,next_action=finding(tool,metrics)
+        from .research_diagnostics import diagnose
+        diagnostics=diagnose(tool,metrics,job["result"],plans[sid]["params"])
         if tool=="terrain_optical_association":predictors.append({"step":sid,"params":plans[sid]["params"],"metrics":metrics,"result":job["result"],"output_sha256":evidence["output_sha256"]})
         keys=[k for k in PRIMARY.get(tool,tuple(sorted(metrics))[:3]) if k in metrics]
         facts=[{"metric":k,"value":metrics[k]} for k in keys
                if not isinstance(metrics[k],bool) and isinstance(metrics[k],(int,float)) and isfinite(metrics[k])]
-        findings.append({"step":sid,"tool":tool,"kind":kind,"statement":statement,"facts":facts,
+        findings.append({"step":sid,"tool":tool,"kind":kind,"diagnostics":diagnostics,"statement":statement,"facts":facts,
                          "limitations":evidence["limitations"],"next_action":next_action,
                          "output_sha256":evidence["output_sha256"]})
     decisions=(document.get("decisions") or {}).get("hypotheses",[])

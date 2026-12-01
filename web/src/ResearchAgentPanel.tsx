@@ -6,6 +6,8 @@ import CopilotAssessmentView from './CopilotAssessmentView';
 import ResearchAlignment from './ResearchAlignment';
 import ResearchDataAcquisition from './ResearchDataAcquisition';
 import ResearchTrustedSources from './ResearchTrustedSources';
+import ResearchStormScenario from './ResearchStormScenario';
+import ResearchElevationSource from './ResearchElevationSource';
 import ResearchFusionCube from './ResearchFusionCube';
 import ResearchFusionPreparation from './ResearchFusionPreparation';
 import ResearchNativeOpticalStack from './ResearchNativeOpticalStack';
@@ -25,6 +27,7 @@ function saveJson(data:unknown,name:string){
  document.body.appendChild(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 export default function ResearchAgentPanel(p:Props){
+ const [intentMode,setIntentMode]=useState<'provider'|'offline'>('provider');
  const [open,setOpen]=useState(false),[question,setQuestion]=useState(''),[token,setToken]=useState('');
  const [intent,setIntent]=useState<CopilotIntent|null>(null),[readiness,setReadiness]=useState<CopilotReadiness|null>(null);
  const guidedTasks:ResearchPreset[]=['vector_review','site_assessment','terrain_research','hydrology_research','natural_uncertainty','drainage_screening','optical_ecology','landscape_research','terrain_ecology','natural_site_diagnosis','landcover_model','raster_spatial','raster_temporal','lidar_research','network_review','building_inventory'];
@@ -217,8 +220,9 @@ export default function ResearchAgentPanel(p:Props){
     {parentRun&&<div className="research-step"><strong>{preset==='building_holdout'?'Locked geographic holdout':'Follow-up research'}</strong><p>{preset==='building_holdout'?'Select a new disjoint map area, different imagery and separate reference layer. The calibrated parameters are locked.':'Uses verified metrics from the selected historical run. Current input sources still require confirmation.'}</p><button type="button" onClick={()=>{setParentRun(null);setPreset('');setHoldoutConfirmed(false);invalidate();}}>Start independent research</button></div>}
     <label>Research question<textarea aria-label="Research question" rows={3} maxLength={2000} value={question} onChange={e=>{setQuestion(e.target.value);invalidate();}}/></label>
     {!parentRun&&<section className="research-step" aria-label="Guided workflow recommendation">
-      <button type="button" disabled={!ready} onClick={()=>void perform(async()=>{const generation=revision.current;const value=await recommendResearchWorkflow(p.projectId!,token,question.trim(),context(),p.modelId);if(alive.current&&generation===revision.current)setIntent(value);})}>Recommend workflow</button>
-      <p>AI selects a bounded workflow. Review its scope and input requirements before creating a plan.</p>
+      <label>Workflow recommendation engine<select aria-label="Workflow recommendation engine" value={intentMode} onChange={e=>{setIntentMode(e.target.value as 'provider'|'offline');setIntent(null);invalidate();}}><option value="provider">Configured language model</option><option value="offline">Offline catalog matching</option></select></label>
+      <button type="button" disabled={!ready} onClick={()=>void perform(async()=>{const generation=revision.current;const value=await recommendResearchWorkflow(p.projectId!,token,question.trim(),context(),p.modelId,intentMode);if(alive.current&&generation===revision.current)setIntent(value);})}>Recommend workflow</button>
+      <p>{intentMode==='offline'?'Local bilingual rules match a catalog scope; this is not language-model reasoning.':'AI selects a bounded workflow.'} Review its scope and input requirements before creating a plan.</p>
       {intent?.status==='clarification'&&<p>{intent.clarification}</p>}
       {intent?.status==='unsupported'&&<p>No guided workflow covers this request. Refine the question or use advanced planning; unsupported conclusions are not guaranteed.</p>}
       {intent?.readiness&&<><strong>{intent.readiness.title}</strong><p>{intent.readiness.scope}</p><p>{intent.readiness.step_count} analysis steps · {intent.readiness.status.replaceAll('_',' ')}</p>
@@ -230,10 +234,15 @@ export default function ResearchAgentPanel(p:Props){
       <option value="">Advanced: selected language model</option>
       <optgroup label="General GIS and spatial science"><option value="vector_review">Project vector review</option><option value="site_assessment">Site assessment (DEM)</option><option value="raster_spatial">Spatial statistics</option><option value="network_review">Network topology review</option></optgroup>
       <optgroup label="Terrain and hydrology"><option value="terrain_research">Terrain sensitivity and Moran I</option><option value="hydrology_research">Terrain and hydrology research</option><option value="natural_uncertainty">Terrain and drainage uncertainty</option><option value="drainage_screening">Drainage-relative terrain screening</option></optgroup>
-      <optgroup label="Remote sensing and ecology"><option value="change_detection">Spectral change study</option><option value="optical_ecology">Calibrated optical ecology</option><option value="landscape_research">Landscape and land cover change</option><option value="terrain_ecology">Terrain–optical ecology association</option><option value="natural_site_diagnosis">Integrated natural landscape diagnosis</option><option value="landcover_model">Spatially blocked land-cover baseline</option></optgroup>
+      <optgroup label="Remote sensing and ecology"><option value="change_detection">Spectral change study</option><option value="optical_ecology">Calibrated optical ecology</option><option value="landscape_research">Landscape and land cover change</option><option value="terrain_ecology">Terrain–optical ecology association</option><option value="natural_site_diagnosis">Integrated natural landscape diagnosis</option><option value="landcover_model">Spatially validated land-cover classifier</option></optgroup>
       <optgroup label="Time and three-dimensional science"><option value="raster_temporal">Multi-date raster trends</option><option value="lidar_research">Point cloud research</option></optgroup>
       <optgroup label="Building research"><option value="building_inventory">Building candidate inventory</option><option value="building_optimization">Adaptive building calibration</option>{parentRun&&preset==='building_holdout'&&<option value="building_holdout">Locked geographic holdout</option>}</optgroup>
     </select></label>
+    {!parentRun&&<ResearchStormScenario key={String(p.projectId)+':storm:'+token} disabled={busy||!p.projectId||!token||!validArea} onInvalidate={invalidate} onPrepare={plan=>void perform(async()=>{
+      const input={question:'Assess the selected region under an explicitly specified closed-domain storm scenario.',context:context()};setQuestion(input.question);invalidate();setPreset('');const generation=revision.current;
+      const value=await assessResearchDesign(p.projectId!,token,input.question,input.context,plan,true);
+      if(alive.current&&revision.current===generation){setDesign(value);setDesignGeneration(generation);if(value.proposal){approvalRequest.current=crypto.randomUUID();setApprovedInput(input);setProposal(value.proposal);}}
+    })}/>}
     {!parentRun&&!preset&&<section className="research-step" aria-label="Scientific design preview">
       <button type="button" disabled={!ready} onClick={()=>void perform(async()=>{
         const generation=revision.current;const input={question:question.trim(),context:context()};
@@ -308,6 +317,7 @@ export default function ResearchAgentPanel(p:Props){
     <p>{validArea?'Selected polygon will be frozen at planning.':'Select a polygon study area on the map.'}</p>
     </div><div className="research-input-page" hidden={inputTab!=='sources'}>
     <ResearchTrustedSources key={String(p.projectId)+':trusted:'+token} projectId={p.projectId} token={token} disabled={busy} assets={assets} clouds={clouds} onCloudCreated={cloud=>setClouds(old=>[...old.filter(c=>c.id!==cloud.id),cloud])} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>
+    <ResearchElevationSource key={String(p.projectId)+':elevation:'+token} projectId={p.projectId} token={token} assets={assets} disabled={busy} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>
     <ResearchFusionPreparation key={String(p.projectId)+':preparation:'+token} projectId={p.projectId} token={token} assets={assets} disabled={busy} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>
     <ResearchFusionCube key={String(p.projectId)+':fusion:'+token} projectId={p.projectId} token={token} assets={assets} disabled={busy} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>
     <ResearchDataAcquisition key={String(p.projectId)+':'+token} projectId={p.projectId} token={token} assets={assets} disabled={busy} onCreated={asset=>setAssets(old=>[...old.filter(a=>a.id!==asset.id),asset])}/>
