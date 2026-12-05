@@ -2840,3 +2840,45 @@ def test_covariance_change_actual_cloud_publication_contract(client):
     run=_revision_root(client,pid,ctx,[{"id":"covariance","tool":"lidar_covariance_change","params":params}])
     done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
     assert done["steps"]["covariance"]["metrics"]["tested_cores"]>0
+
+
+@pytest.mark.parametrize("bins",[30,40])
+@pytest.mark.parametrize("values",[
+    [0.]*20,
+    [45.,np.nextafter(45.,np.inf)]*10,
+    [45.,np.nextafter(45.,np.inf),np.nextafter(np.nextafter(45.,np.inf),np.inf)]*8,
+    [-3.,0.,9.],
+    [0.,np.nextafter(0.,1.)],
+    [np.finfo(float).max]*2,
+    [-np.finfo(float).max,np.finfo(float).max],
+])
+def test_scientific_histogram_preserves_population_at_float_limits(values,bins):
+    from intelligence.research_figure_renderers import stable_histogram
+    counts,edges=stable_histogram(values,bins)
+    assert 1<=len(counts)<=bins
+    assert len(edges)==len(counts)+1
+    assert np.isfinite(edges).all()
+    assert np.all(edges[1:]>edges[:-1])
+    assert edges[0]<=min(values) and edges[-1]>=max(values)
+    assert counts.sum()==len(values)
+    # Independently count membership, including the rightmost endpoint.
+    expected=[sum(left<=v and (v<right or (j==len(counts)-1 and v==right))
+                  for v in values)
+              for j,(left,right) in enumerate(zip(edges[:-1],edges[1:]))]
+    assert counts.tolist()==expected
+
+
+def test_uncertainty_renderer_near_constant_realizations():
+    from matplotlib.figure import Figure
+    from intelligence.research_figures import _save
+    from intelligence.research_figure_catalog import RECIPES
+    from intelligence.research_figure_renderers import render_recipe
+    values=[45.,np.nextafter(45.,np.inf)]*12
+    fig=Figure(figsize=(6,4));ax=fig.add_subplot(111)
+    data,caption=render_recipe(ax,fig,RECIPES["terrain_slope_uncertainty"],{},
+                               {"realizations":values},{})
+    assert data["population"]==len(values)
+    assert sum(data["counts"])==len(values)
+    assert data["actual_bins"]==1
+    png,svg=_save(fig)
+    assert png.startswith(bytes([137,80,78,71,13,10,26,10])) and b"<svg" in svg

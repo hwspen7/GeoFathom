@@ -169,7 +169,8 @@ def render(document, evidence):
                                  "minimum":float(values.min()), "maximum":float(values.max())}
                     caption = f"Native AOI cells, {grid['crs']}; NoData is masked. Units: {unit}."
                 elif kind.endswith("_distribution"):
-                    n, edges = np.histogram(values, bins=30)
+                    from .research_figure_renderers import stable_histogram
+                    n, edges = stable_histogram(values, 30)
                     ax.stairs(n, edges, fill=True, alpha=.8)
                     ax.set(xlabel=f"{'Elevation' if is_elevation else 'Slope'} ({unit})", ylabel="Native cell count")
                     ax.grid(axis="y", alpha=.25)

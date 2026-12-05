@@ -23,11 +23,36 @@ def _bars(ax, labels, values, unit):
     ax.set_xlabel(unit)
     return {"labels":list(labels),"values":values,"unit":unit}
 
+def stable_histogram(values, bins):
+    """Count every observation using strictly increasing representable edges.
+
+    Near-constant populations can span fewer floating-point values than the
+    requested bin count (e.g. DEM common-offset slope realizations). Use
+    explicit, deduplicated edges rather than padding or perturbing the data.
+    A constant population has one display bin, not artificial uncertainty.
+    """
+    a=np.asarray(values,dtype=np.float64).ravel()
+    if not a.size or not np.isfinite(a).all() or type(bins) is not int or not 1<=bins<=256:
+        raise ValueError("Invalid histogram population or bin budget.")
+    lo,hi=float(a.min()),float(a.max())
+    if lo==hi:
+        span=max(abs(lo)*1e-6,1e-12)
+        left,right=lo-span,hi+span
+        edges=np.array([left if np.isfinite(left) else lo,right if np.isfinite(right) else hi])
+    else:
+        t=np.linspace(0.,1.,bins+1)
+        edges=np.unique(np.clip((1.-t)*lo+t*hi,lo,hi))
+    counts,edges=np.histogram(a,bins=edges)
+    if len(edges)<2 or not np.all(edges[1:]>edges[:-1]) or int(counts.sum())!=a.size:
+        raise ValueError("Histogram population or interval mismatch.")
+    return counts,edges
+
+
 def capture_histogram(values):
     a=np.asarray(values)
     a=a[np.isfinite(a)]
     if not len(a):raise ValueError("Empty point-cloud figure population.")
-    counts,edges=np.histogram(a,bins=40)
+    counts,edges=stable_histogram(a,40)
     return {"counts":counts.tolist(),"edges":edges.tolist(),"population":int(len(a))}
 
 def capture_cloud(points,epsg):
@@ -82,10 +107,10 @@ def render_recipe(ax,fig,recipe,document,result,metrics):
         rows=result["classes"]
         return _bars(ax,[r["class"] for r in rows],[r[arg] for r in rows],arg),"Native class codes on verified common support."
     if family=="histogram":
-        key,unit=arg;values=_numbers(result[key]);counts,edges=np.histogram(values,bins=30)
+        key,unit=arg;values=_numbers(result[key]);counts,edges=stable_histogram(values,30)
         ax.stairs(counts,edges,fill=True,alpha=.8)
         ax.set(xlabel=unit,ylabel="Realization count")
-        return {"edges":edges.tolist(),"counts":counts.tolist(),"unit":unit},"Recorded numerical realizations under the approved error model; not observed field accuracy."
+        return {"edges":edges.tolist(),"counts":counts.tolist(),"unit":unit,"population":len(values),"requested_bins":30,"actual_bins":len(counts)},"Recorded numerical realizations under the approved error model; not observed field accuracy. Bin count is limited by representable numeric intervals for constant or near-constant data."
     if family=="vector":return _vector(ax,document,result,arg)
     if family in ("preview","field","preview_hist"):
         from .research_preview import validate_preview,native_preview_values
@@ -101,7 +126,7 @@ def render_recipe(ax,fig,recipe,document,result,metrics):
             h,w=values.shape;xx=a[2]+np.arange(w+1)*a[0];yy=a[5]+np.arange(h+1)*a[4]
         elif family!="preview":raise ValueError("Native values unavailable; recompute the result.")
         if family=="preview_hist":
-            finite=values[np.isfinite(values)];counts,edges=np.histogram(finite,bins=40)
+            finite=values[np.isfinite(values)];counts,edges=stable_histogram(finite,40)
             ax.stairs(counts,edges,fill=True,alpha=.8);ax.set(xlabel=p["quantity"]+" ("+p["unit"]+")",ylabel="Native cell count")
             return {"counts":counts.tolist(),"edges":edges.tolist(),"population":int(len(finite)),"unit":p["unit"]},"All finite native result cells; no spatial resampling."
         im=ax.pcolormesh(xx,yy,np.ma.masked_invalid(values),shading="flat",cmap="viridis",rasterized=True)
