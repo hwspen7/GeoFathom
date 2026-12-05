@@ -538,3 +538,75 @@ with tempfile.TemporaryDirectory() as folder:
  const jobs=(await (await page.request.get(api+'/projects/'+project+'/jobs')).json()).jobs;const job=await (await page.request.get(api+'/projects/'+project+'/jobs/'+jobs.find((j:{kind:string})=>j.kind==='research_terrain').id)).json();
  expect(job.result.runoff_timing).toBe('cumulative_scs');expect(job.result.mass_residual_m3).toBeLessThan(1e-8);expect(job.result.water_budget_timeseries.filter((r:{time_s:number})=>r.time_s<=50).every((r:{stored_volume_m3:number})=>r.stored_volume_m3===0)).toBe(true);
 });
+
+test('Illustrated terrain research downloads six native scientific figures and Markdown through the browser',async({page})=>{
+ test.setTimeout(180000);
+ const fixture=JSON.parse(execFileSync('python',['-c',`
+import json,tempfile
+from pathlib import Path
+import numpy as np,rasterio
+from rasterio.transform import from_origin
+from rasterio.warp import transform_geom
+from shapely.geometry import box,mapping
+from imagery.store import store_upload
+with tempfile.TemporaryDirectory() as directory:
+ p=Path(directory)/'illustrated-dem.tif'
+ yy,xx=np.indices((64,64))
+ with rasterio.open(p,'w',driver='GTiff',width=64,height=64,count=1,dtype='float32',
+   crs='EPSG:32617',transform=from_origin(500000,4500000,10,10),nodata=-9999) as ds:
+  ds.write((100+.25*xx+.1*yy+.002*xx*yy).astype(np.float32),1)
+  ds.update_tags(VERTICAL_DATUM='NAVD88',VERTICAL_UNIT='meter')
+ asset=store_upload(p,'Illustrated terrain reference DEM.tif')
+ geometry=transform_geom('EPSG:32617','EPSG:4326',mapping(box(500040,4499400,500600,4499960)))
+ print(json.dumps({'id':asset['id'],'geometry':geometry}))
+`],{cwd:resolve('..'),env:{...process.env,GEOFATHOM_IMAGERY_DIR:resolve('..',process.env.GEOFATHOM_E2E_DATABASE_PATH||'data/e2e-geofathom.sqlite')+'.imagery'},encoding:'utf8'}));
+ const api='http://127.0.0.1:8000',token=process.env.GEOFATHOM_MODEL_ADMIN_TOKEN||'building-browser-admin';
+ const headers={'X-GeoFathom-Admin-Token':token};
+ const created=await page.request.post(api+'/projects',{data:{name:'Illustrated native terrain '+Date.now()}});
+ expect(created.status(),await created.text()).toBe(201);
+ const project=(await created.json()).id as string;
+ const context={area:fixture.geometry,dem_id:fixture.id,dem_meters_confirmed:true};
+ const question='Render six verified terrain research figures and a Markdown report.';
+ const plan={title:'Illustrated native terrain',steps:[{id:'morph',tool:'terrain_morphology'},{id:'scales',tool:'terrain_multiscale'}],
+   figures:['elevation_map','slope_map','elevation_distribution','slope_distribution','aspect_rose','multiscale_comparison'].map(kind=>({kind,source_step:kind==='multiscale_comparison'?'scales':'morph'}))};
+ // A reviewed structured fixture isolates browser and renderer qualification from a live model.
+ const root=api+'/projects/'+project+'/research';
+ const prepared=await page.request.post(root+'/design/assess',{headers,data:{question,context,plan,prepare:true}});
+ expect(prepared.status(),await prepared.text()).toBe(200);
+ const proposal=(await prepared.json()).proposal;
+ expect(proposal).toBeTruthy();
+ const approved=await page.request.post(root+'/runs',{headers,data:{question,context,plan:proposal.plan,plan_sha256:proposal.plan_sha256,autonomous:true}});
+ expect(approved.status(),await approved.text()).toBe(201);
+ const run=(await approved.json()).id as string;
+ await page.route('**/tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/ZecAAAAASUVORK5CYII=','base64')}));
+ await page.setViewportSize({width:1600,height:900});await page.goto('/');
+ await page.getByLabel('Active project').selectOption(project);
+ await expect(page.locator('#tools-raster')).toHaveAttribute('data-project-id',project);
+ await activateWorkspaceModule(page,'Assistant');await page.getByText('Research Agent',{exact:true}).click();
+ const panel=page.getByRole('region',{name:'Research agent',exact:true});
+ await panel.getByLabel('Research operator token').fill(token);
+ await panel.getByRole('button',{name:'History',exact:true}).click();
+ await panel.getByRole('button',{name:'Load previous research runs'}).click();
+ await panel.getByLabel('Saved research run').selectOption(run);
+ const execution=page.getByRole('complementary',{name:'Results monitor'}).getByRole('region',{name:'Research execution'});
+ await expect(execution.getByRole('status')).toHaveText('Research status: completed',{timeout:90000});
+ await execution.getByRole('button',{name:'Export',exact:true}).click();
+ await expect(execution.getByText(/includes the illustrated Markdown report/)).toBeVisible();
+ const downloadEvent=page.waitForEvent('download',{timeout:90000});
+ await execution.getByRole('button',{name:'Download reproducibility bundle'}).click();
+ const download=await downloadEvent;
+ expect(download.suggestedFilename()).toMatch(/^research-.*\.zip$/);
+ const archive=await download.path();expect(archive).not.toBeNull();
+ const result=JSON.parse(execFileSync('python',['-c',`
+import hashlib,json,sys,zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+ receipts=json.loads(z.read('figures/receipts.json'))
+ manifest=json.loads(z.read('manifest.json'))
+ md=z.read('report.md').decode()
+ print(json.dumps({'count':len(receipts),'links':all(r['png'] in md for r in receipts),
+ 'manifest':all(hashlib.sha256(z.read(k)).hexdigest()==v for k,v in manifest.items()),
+ 'png':all(z.read(r['png']).startswith(bytes([137,80,78,71,13,10,26,10])) for r in receipts),
+ 'svg':all(b'<svg' in z.read(r['svg']) for r in receipts)}))
+`,archive!],{encoding:'utf8'}));
+ expect(result).toEqual({count:6,links:true,manifest:true,png:true,svg:true});
+});
