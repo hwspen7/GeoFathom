@@ -4,6 +4,7 @@ The LLM selects kinds and source step IDs only. Rendering never executes model c
 downloads data, reads arbitrary paths, or accepts model-supplied numeric values.
 """
 import base64
+from copy import deepcopy
 import io
 import math
 import threading
@@ -90,7 +91,7 @@ def _native(result, metrics):
     return elevation, slope, counts, grid
 
 
-def _save(fig,dpi):
+def _save(fig,dpi=300):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     png, svg = io.BytesIO(), io.BytesIO()
     FigureCanvasAgg(fig)
@@ -126,12 +127,15 @@ def render(document, evidence):
             if (not section or section["tool"] != expected or section["status"] != "completed"
                 or section.get("verification")!="contract_and_input_identity_checked"
                 or not result or canonical_hash(result) != section["output_sha256"]):
-                raise ValueError("Figure dependency missing or differs from verified evidence.")
+                raise ValueError(f"Figure dependency missing or differs from verified evidence: {kind}/{step}.")
+            # Renderers receive private working data, never mutable scientific evidence.
+            result=deepcopy(result)
+            source_digest=section["output_sha256"]
             metrics = section["metrics"]
             family=RECIPES[kind][2] if kind in RECIPES else None
             fig=Figure(figsize=style.figure_size(kind,family),layout="constrained")
             fig.get_layout_engine().set(rect=(.015,.065,.97,.925),w_pad=.06,h_pad=.06)
-            ax = fig.add_subplot(111, projection="polar" if kind == "aspect_rose" else None)
+            ax = fig.add_subplot(121 if kind=="slope_map" else 111, projection="polar" if kind == "aspect_rose" else None)
             if kind in RECIPES:
                 from .research_figure_renderers import render_recipe
                 plot_data,caption=render_recipe(ax,fig,RECIPES[kind],document,result,metrics)
@@ -176,7 +180,15 @@ def render(document, evidence):
                                         ticks=[(a+b)/2 for a,b in zip(edges[:-1],edges[1:])])
                         cb.set_ticklabels([f"{a:g}–{b:g}°" for a,b in zip(edges[:-1],edges[1:])])
                         cb.set_label("Slope class (degrees)")
-                    cartography=style.map_context(ax,grid["crs"],grid=grid,area=document["context"].get("area"))
+                        continuous=fig.add_subplot(122)
+                        raw=continuous.imshow(np.ma.masked_invalid(array),extent=extent,origin="upper",
+                                              interpolation="nearest",cmap=style.masked_cmap("viridis"),vmin=0,
+                                              vmax=max(float(values.max()),1e-9))
+                        fig.colorbar(raw,ax=continuous,label="Slope (°)",shrink=.85,pad=.03)
+                        style.map_context(continuous,grid["crs"],grid=grid,area=document["context"].get("area"),compact=True)
+                        style.style_axes(continuous,"Continuous slope")
+                        title="Classified slope"
+                    cartography=style.map_context(ax,grid["crs"],grid=grid,area=document["context"].get("area"),compact=not is_elevation)
                     plot_data={"grid":grid,"valid_pixels":int(len(values)),
                                "minimum":float(values.min()),"maximum":float(values.max()),"cartography":cartography}
                     if not is_elevation:
@@ -184,6 +196,8 @@ def render(document, evidence):
                         classes["projected_area_m2"]=[float(n*abs(a[0]*a[4])) for n in classes["counts"]]
                         classes["area_semantics"]="Native projected cell area; no fractional AOI clipping."
                         plot_data["slope_classes"]=classes
+                        plot_data["continuous_color_limits"]=[0.,max(float(values.max()),1e-9)]
+                        plot_data["panels"]=["classified","continuous"]
                     caption=f"Native AOI cells, {grid['crs']}; masked cells have no displayed support. Units: {unit}. No spatial interpolation."
                     if not is_elevation:caption+=" Fixed descriptive slope intervals, not a hazard or regulatory classification."
                 elif kind.endswith("_distribution"):
@@ -209,7 +223,10 @@ def render(document, evidence):
                                "directional_cells":total,"population":total,
                                "aspect_reference":"Recorded kernel aspect convention; compass sectors."}
                     caption = f"Sixteen compass sectors; {sum(counts):,} directional cells. Flats excluded."
-            plot_data["source_hash_prefix"]=section["output_sha256"][:12]
+            plot_data=deepcopy(plot_data)
+            plot_data["source_hash_prefix"]=source_digest[:12]
+            if canonical_hash(result)!=source_digest:
+                raise ValueError(f"Renderer mutated its scientific input: {kind}/{step}.")
             style.style_axes(ax,title)
             style.footer(fig,kind=kind,step=step,caption=caption,plot_data=plot_data)
             stem=f"figures/{index:02d}-{kind.replace('_','-')}"
@@ -219,6 +236,6 @@ def render(document, evidence):
                 raise ValueError("Rendered figures exceed the bounded publication image budget.")
             files[stem+".png"], files[stem+".svg"] = png, svg
             receipts.append({"kind":kind,"source_step":step,"source_output_sha256":section["output_sha256"],
-                             "status":"rendered","png":stem+".png","svg":stem+".svg","title":title,
+                             "status":"rendered","png":stem+".png","svg":stem+".svg","title":REGISTRY[kind][1],
                              "caption":caption,"data":plot_data,"render_quality":quality})
     return files, receipts

@@ -55,3 +55,34 @@ def test_artifact_gate_rejects_blank_and_corrupt_files():
     quality=style.validate_artifacts(png_bytes,svg_bytes)
     assert quality["profile"]==style.PROFILE and quality["png_pixels"]==[1920,1200]
     with pytest.raises(Exception):style.validate_artifacts(png_bytes,b"not svg")
+
+
+def test_render_multiple_figures_cannot_mutate_cloud_evidence():
+    from copy import deepcopy
+    from jobs.reproducibility import canonical_hash
+    from intelligence.research_figures import render
+    cloud={"cloud_figure_data":{"elevation":{"counts":[4],"edges":[11.9,12.1],"population":4},
+            "point_map":{"points":[[500000,4500000,12],[500001,4500000,12],[500000,4500001,12],[500001,4500001,12]],
+                         "population":4,"epsg":32617,"sampling":"all recorded points"}}}
+    evidence={"quality":cloud}
+    document={"complete":True,"status":"completed","context":{},
+              "plan":{"figure_policy":"all_steps","steps":[{"id":"quality","tool":"lidar_quality"}]},
+              "sections":[{"step":"quality","tool":"lidar_quality","status":"completed",
+                           "verification":"contract_and_input_identity_checked","output_sha256":canonical_hash(cloud),
+                           "metrics":{"input_points":4}}]}
+    original=deepcopy(evidence)
+    files,receipts=render(document,evidence)
+    assert len(files)==4 and len(receipts)==2
+    assert evidence==original
+    assert all(r["source_output_sha256"]==canonical_hash(cloud) for r in receipts)
+    # Returned receipts must not expose a mutable reference to original data.
+    receipts[0]["data"]["counts"][0]=999
+    assert evidence==original
+
+
+def test_save_default_dpi_preserves_existing_callers():
+    from matplotlib.figure import Figure
+    from intelligence.research_figures import _save
+    fig=Figure(figsize=(6,4));fig.add_subplot().plot([1,2],[2,1])
+    png,svg=_save(fig)
+    assert style.validate_artifacts(png,svg)["png_pixels"]==[1800,1200]

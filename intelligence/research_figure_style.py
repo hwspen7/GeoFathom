@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
-PROFILE="geofathom-publication-v2"
+PROFILE="geofathom-publication-v3"
 INK="#263746"
 MUTED="#586b78"
 BLUE="#286d98"
@@ -34,6 +34,7 @@ def rc():
 
 def figure_size(kind,family=None):
     if kind=="aspect_rose":return (7.4,5.7)
+    if kind=="slope_map":return (12.2,6.0)
     if kind.endswith("_map") or family in ("vector","preview","field","cloud_map"):
         return (8.3,5.8)
     if family in ("matrix","transition"):return (8.3,6.0)
@@ -71,7 +72,7 @@ def masked_cmap(name):
     return cmap
 
 
-def map_context(ax,crs_input,*,grid=None,area=None):
+def map_context(ax,crs_input,*,grid=None,area=None,compact=False):
     """Decorate a projected map without changing extent or data resolution."""
     from pyproj import CRS,Transformer
     from matplotlib.lines import Line2D
@@ -83,9 +84,10 @@ def map_context(ax,crs_input,*,grid=None,area=None):
     metric=crs.is_projected and len(crs.axis_info)>=2 and all(
         abs(axis.unit_conversion_factor-1)<1e-9 for axis in crs.axis_info[:2])
     xmin,xmax=ax.get_xlim();ymin,ymax=ax.get_ylim()
-    ax.set_facecolor(MASK)
+    ax.set_facecolor(MASK if grid is not None else "white")
     ax.set_aspect("equal",adjustable="box")
-    ax.xaxis.set_major_locator(MaxNLocator(5));ax.yaxis.set_major_locator(MaxNLocator(5))
+    ax.xaxis.set_major_locator(MaxNLocator(3 if compact else 5))
+    ax.yaxis.set_major_locator(MaxNLocator(4 if compact else 5))
     if metric:
         ax.xaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
         ax.yaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
@@ -130,7 +132,8 @@ def map_context(ax,crs_input,*,grid=None,area=None):
                     ha="center",va="center",fontsize=8,fontweight="bold",
                     bbox={"facecolor":"white","edgecolor":"none","alpha":.9,"pad":2},
                     arrowprops={"arrowstyle":"-|>","color":INK,"lw":1.2},zorder=8)
-    if handles:ax.legend(handles=handles,loc="upper left",frameon=True,facecolor="white",framealpha=.94)
+    if handles:ax.legend(handles=handles,loc="upper left",frameon=True,facecolor="white",framealpha=.94,
+                         fontsize=6.5 if compact else 8)
     return {"crs":crs.to_string(),"scale_bar_m":scale,"north":"grid_north" if scale is not None else None,
             "native_cell_size":([abs(grid["affine"][0]),abs(grid["affine"][4])] if grid is not None else None),
             "aoi_outline":area is not None,"masked_color":MASK if grid is not None else None}
@@ -201,7 +204,13 @@ def footer(fig,*,kind,step,caption,plot_data):
         unit=plot_data.get("unit","")
         lines.extend([f"n={summary['count']:,}",f"Mean {fmt(summary['mean'])} {unit}",f"Median {fmt(summary['quantiles']['median'])} {unit}",
                       f"SD {fmt(summary['population_sd'])} {unit}"])
-    fig.text(.025,.025,"  |  ".join(lines),fontsize=7,color=MUTED,ha="left",va="bottom",wrap=True)
+    # Keep context separate from numeric statistics so small and portrait figures
+    # do not lose footer text outside the page.
+    import textwrap
+    content="  |  ".join(lines)
+    width=max(60,int(fig.get_figwidth()*15))
+    fig.text(.025,.018,"\n".join(textwrap.wrap(content,width=width,break_long_words=False)),
+             fontsize=7,color=MUTED,ha="left",va="bottom",linespacing=1.2)
     # Source captions and full numeric support are kept in receipts/report.
 
 

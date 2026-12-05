@@ -37,7 +37,9 @@ def collect_verified_run(project,run):
     evidence=engine.bundle_evidence(project,document)
     # Scope to the renderer under test; the original report and run are not mutated.
     view={**document,"plan":{**document["plan"],"figure_policy":"selected","figures":specs}}
+    before=canonical_hash(evidence)
     files,receipts=render(view,evidence)
+    assert canonical_hash(evidence)==before, "Figure rendering mutated scientific evidence"
     assert len(receipts)==len(specs)
     for receipt in receipts:
         assert receipt["status"]=="rendered"
@@ -71,7 +73,7 @@ def main():
     else:
         coverage.unlink(missing_ok=True)
         env={**os.environ,_ENV:str(coverage)}
-        rc=subprocess.call([sys.executable,"-m","pytest","-q","tests/test_research_agent.py"],env=env)
+        rc=subprocess.call([sys.executable,"-m","pytest","-q","tests/test_research_agent.py","tests/test_research_figure_style.py"],env=env)
     rows=[json.loads(line) for line in coverage.read_text(encoding="utf-8").splitlines()] if coverage.exists() else []
     seen={row["kind"] for row in rows}
     missing=sorted(set(REGISTRY)-seen)

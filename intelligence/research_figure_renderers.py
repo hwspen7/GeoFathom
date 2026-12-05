@@ -130,16 +130,28 @@ def render_recipe(ax,fig,recipe,document,result,metrics):
             finite=values[np.isfinite(values)];counts,edges=stable_histogram(finite,40)
             detail=style.distribution(ax,finite,counts,edges,p["unit"],label=p["quantity"])
             return {"counts":counts.tolist(),"edges":edges.tolist(),"population":int(len(finite)),"unit":p["unit"],**detail},"All finite native result cells; no spatial resampling."
-        name="RdBu_r" if "residual" in p["quantity"].lower() or "change" in p["quantity"].lower() else "cividis"
+        quantity=p["quantity"].lower()
+        name="RdBu_r" if "residual" in quantity or "change" in quantity else "cividis"
         limits={}
+        # Binary membership may only use discrete colours on actual native
+        # 0/1 cells. Aggregated blocks are continuous proportions.
+        finite=values[np.isfinite(values)]
+        binary=native and recipe[0]=="hydrology_network" and np.all(np.isin(finite,[0.,1.]))
+        if binary:
+            from matplotlib.colors import ListedColormap,BoundaryNorm
+            cmap=ListedColormap(["#d6dfe4",style.TEAL]);cmap.set_bad(style.MASK)
+            limits={"norm":BoundaryNorm([-.5,.5,1.5],2)}
+        else:cmap=style.masked_cmap(name)
         if name=="RdBu_r":
             bound=float(np.nanmax(np.abs(values)))
             if bound>0:limits={"vmin":-bound,"vmax":bound}
-        im=ax.pcolormesh(xx,yy,np.ma.masked_invalid(values),shading="flat",cmap=style.masked_cmap(name),rasterized=True,**limits)
-        fig.colorbar(im,ax=ax,label=p["unit"],shrink=.85,pad=.03)
+        im=ax.pcolormesh(xx,yy,np.ma.masked_invalid(values),shading="flat",cmap=cmap,rasterized=True,**limits)
+        cb=fig.colorbar(im,ax=ax,label=p["unit"],shrink=.85,pad=.03)
+        if binary:cb.set_ticks([0,1],labels=["Outside","Inside"])
         cartography=style.map_context(ax,grid["crs"],grid=grid,area=document["context"].get("area"))
         receipt={k:v for k,v in p.items() if k!="native_values"};receipt["native_resolution"]=native
         receipt["cartography"]=cartography;receipt["display_color_limits"]=list(map(float,im.get_clim()))
+        receipt["display_semantics"]="native_binary_membership" if binary else "native_continuous" if native else "block_mean_display"
         return receipt,("Native finite result cells; NoData masked; "+grid["crs"] if native else "Block means of native finite cells; display-only, not per-pixel values; "+grid["crs"])
     if family in ("transition","matrix"):
         if family=="transition":
@@ -186,7 +198,7 @@ def render_recipe(ax,fig,recipe,document,result,metrics):
         if expected!=d["population"]:raise ValueError("LiDAR histogram differs from verified point support.")
         ax.stairs(counts,edges,fill=True,facecolor=style.BLUE,edgecolor=style.BLUE,alpha=.82)
         ax.set(xlabel=arg.capitalize()+" (m)",ylabel="Return count");ax.grid(axis="y")
-        return d,"Full recorded finite point population, no sampled histogram."
+        return dict(d),"Full recorded finite point population, no sampled histogram."
     if family=="cloud_map":
         d=result["cloud_figure_data"]["point_map"];points=np.asarray(d["points"],float)
         if d["population"]!=metrics["input_points"] or points.ndim!=2 or points.shape[1]!=3 or not 1<=len(points)<=12000 or not np.isfinite(points).all():raise ValueError("Invalid LiDAR display point sample.")
