@@ -73,6 +73,9 @@ def drive(client,pid,uid,timeout=90):
     while time.monotonic()<end:
         run=post(client,root(pid)+"/runs/"+uid+"/advance")
         if run["status"] in engine.TERMINAL:
+            if run["status"]=="completed":
+                from scripts.qualify_research_figures import collect_verified_run
+                collect_verified_run(pid,uid)
             return run
         time.sleep(.08)
     pytest.fail("Research workflow did not terminate: "+str(run["steps"]))
@@ -2799,3 +2802,41 @@ def test_illustrated_publication_is_persistent_and_authenticated(client):
     with _connect() as c:
         c.execute("UPDATE research_publications SET bundle_sha256=? WHERE run_id=?",("0"*64,run["id"]))
     assert client.get(base+"/report?format=zip",headers=TOKEN).status_code==422
+
+
+def test_additional_native_raster_publication_contracts(client,tmp_path):
+    pid=project(client);yy,xx=np.indices((64,64));rng=np.random.default_rng(318)
+    def execute(tool,stack,mode="multiband",params=None,**config):
+        ctx={"area":region(4,4,12,12),"image_id":raster(tmp_path,tool,np.asarray(stack,dtype=np.float32)),
+             "raster_config":{"mode":mode,"bands":list(range(1,len(stack)+1)),"unit":"m","semantics_confirmed":True,**config}}
+        run=_revision_root(client,pid,ctx,[{"id":"analysis","tool":tool,"params":params or {}}])
+        done=drive(client,pid,run["id"])
+        assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+        return done["steps"]["analysis"]["metrics"]
+    stack=np.stack([np.full(xx.shape,x,dtype=float) for x in (.8,.8,.4,.8,.8,.8)])
+    assert execute("hyperspectral_absorption",stack,wavelengths_nm=[400.,450.,500.,550.,600.,650.],unit="reflectance")["absorption_mean"]==pytest.approx(.5,abs=1e-6)
+    obs=np.full(xx.shape,np.nan);obs[5,5]=obs[5,10]=obs[10,5]=obs[10,10]=7.
+    assert execute("raster_kriging",np.stack([np.ones(xx.shape),obs]),params={"range_m":3.,"sill":1.,"nugget_ratio":.05})["prediction_mean"]==pytest.approx(7.)
+    assert execute("distributed_runoff",np.stack([np.full(xx.shape,100.),np.full(xx.shape,80.)]),unit="rainfall mm and curve number")["runoff_volume_m3"]>0
+    assert execute("raster_association",np.stack([xx+yy,2*xx+yy]),mode="continuous")["pearson_r"]>0
+    assert execute("spatial_error_model",np.stack([2*xx+rng.normal(size=xx.shape),xx]))["rmse"]>0
+    assert execute("raster_local_hotspots",np.stack([xx+yy]),mode="continuous",params={"permutations":19})["tested_pixels"]>0
+    stack=np.stack([xx+.3*t+rng.normal(0,.1,xx.shape) for t in range(12)])
+    assert execute("raster_temporal_inference",stack,mode="timeseries",times_days=list(range(12)),params={"permutations":19,"block_length":3})["tested_pixels"]>0
+
+
+def test_covariance_change_actual_cloud_publication_contract(client):
+    pid=project(client)
+    points=np.asarray([[500000.+x,4500000.-y,10.+.02*x] for x in range(8,16) for y in range(8,16)])
+    def put(pts):
+        raw="x,y,z\n"+"".join(",".join(str(v) for v in row)+"\n" for row in pts)
+        response=client.post(root(pid)+"/clouds?epsg=32617&vertical_datum=NAVD88",
+                             files={"cloud":("cloud.csv",raw.encode(),"text/csv")},headers=TOKEN)
+        assert response.status_code==201,response.text
+        return response.json()["id"]
+    ctx={"area":region(),"cloud_id":put(points+np.array([0.,0.,.2])),"reference_cloud_id":put(points)}
+    params={"cell_size_m":2.,"neighbors":16,"radius_m":3.,"half_depth_m":3.,"horizontal_sigma_m":.05,
+            "vertical_sigma_m":.05,"registration_sigma_m":.05,"minimum_neighbors":3}
+    run=_revision_root(client,pid,ctx,[{"id":"covariance","tool":"lidar_covariance_change","params":params}])
+    done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    assert done["steps"]["covariance"]["metrics"]["tested_cores"]>0

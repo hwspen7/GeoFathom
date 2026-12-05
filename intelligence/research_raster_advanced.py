@@ -29,6 +29,8 @@ def execute(op,stack,common,grid,cfg,opt,check):
         rain=float(rainfall.sum()*cell/1000);runoff=float(depth.sum()*cell/1000)
         result={"rainfall_volume_m3":rain,"runoff_volume_m3":runoff,"runoff_fraction":runoff/rain if rain else 0.,
                 "runoff_mean_mm":float(depth.mean()),"warning":"Cellwise NRCS effective runoff from operator-provided rainfall mm and curve number fields. Not routed discharge or observed flooding."}
+        a=np.full(common.shape,np.nan);a[common]=depth
+        result["figure_fields"]={"depth":make_preview(a,grid,"Effective runoff depth","mm")}
     elif op=="sar_coherence":
         from imagery.remote_sar_complex import complex_products
         names=("master_real","master_imag","slave_real","slave_imag")
@@ -51,6 +53,7 @@ def execute(op,stack,common,grid,cfg,opt,check):
         result={**{"fused_"+k:v for k,v in summarize(out).items()},
                 **{"uncertainty_"+k:v for k,v in summarize(sd).items()},
                 "negative_weight_cells":meta["negative_weight_cells"],"warning":meta["model"],"preview":make_preview(out,grid,"GLS fused estimate",cfg["unit"])}
+        result["figure_fields"]={"uncertainty":make_preview(sd,grid,"Fusion standard uncertainty",cfg["unit"])}
     elif op=="raster_kriging":
         from analysis.science_geostatistics import ordinary_kriging
         # Band one is a target-validity template, band two sparse observations.
@@ -60,14 +63,16 @@ def execute(op,stack,common,grid,cfg,opt,check):
                 **{"uncertainty_"+k:v for k,v in summarize(sd).items()},
                 **{k:meta[k] for k in ("observations","loo_rmse","loo_mae","loo_gaussian_95_coverage")},
                 "warning":meta["interpretation"],"preview":make_preview(pred,grid,"Kriging prediction",cfg["unit"])}
+        result["figure_fields"]={"uncertainty":make_preview(sd,grid,"Kriging standard uncertainty",cfg["unit"])}
     elif op=="spatial_error_model":
         from analysis.science_geostatistics import spatial_error_regression
-        _,_,_,meta=spatial_error_regression([g(j) for j in range(len(stack))],opt,"residual")
+        residual,_,_,meta=spatial_error_regression([g(j) for j in range(len(stack))],opt,"residual")
         result={k:meta[k] for k in ("lambda","log_likelihood","aic","innovation_variance","rmse")}
         for k in ("residual_moran_i","innovation_moran_i"):
             if meta[k] is not None:result[k]=meta[k]
         result["coefficients"]=meta["coefficients"];result["conditional_coefficient_se"]=meta["conditional_coefficient_se"]
         result["warning"]=meta["interpretation"]
+        result["figure_fields"]={"residual":make_preview(residual,grid,"Spatial regression residual",cfg["unit"])}
     elif op=="raster_local_hotspots":
         from analysis.science_raster import local_stat
         out,meta,_=local_stat(stack[0],opt["statistic"],"cluster",opt["permutations"],opt["seed"],opt["alpha"])
@@ -88,6 +93,7 @@ def execute(op,stack,common,grid,cfg,opt,check):
                 "forecast_day":meta["forecast_time"],"hindcast_pairs":pairs,"hindcast_rmse":math.sqrt(sse/pairs),
                 "persistence_rmse":math.sqrt(base/pairs),"hindcast_rows":rows,"warning":meta["validation"],
                 "preview":make_preview(out,grid,"Forecast",cfg["unit"])}
+        result["figure_fields"]={"uncertainty":make_preview(sd,grid,"Forecast standard deviation",cfg["unit"])}
         if base>0:result["hindcast_skill"]=1-sse/base
     elif op=="raster_temporal_inference":
         from analysis.spacetime_modes import block_trend

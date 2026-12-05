@@ -1,0 +1,77 @@
+"""Fail-closed cross-domain figure acceptance from real scientific kernel outputs.
+
+Numerical fixtures are not independent geographic accuracy validation. The
+collector is opt-in, runs only in the test process, and never alters a sealed
+production plan. It qualifies every registered renderer separately from
+the normal approved illustrated-publication lifecycle tests.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+_ENV="GEOFATHOM_FIGURE_QUALIFICATION_PATH"
+
+
+def collect_verified_run(project,run):
+    path=os.environ.get(_ENV)
+    if not path:return
+    from intelligence import research_executor as engine
+    from intelligence.research_figure_catalog import DEFAULTS
+    from intelligence.research_figures import render
+    from jobs.reproducibility import canonical_hash
+    target=Path(path)
+    previous={r["kind"] for r in (json.loads(line) for line in target.read_text(encoding="utf-8").splitlines())} if target.exists() else set()
+    document=engine.report(project,run)
+    if not document["complete"]:return
+    specs=[]
+    for section in document["sections"]:
+        if section["status"]!="completed":continue
+        for kind in DEFAULTS[section["tool"]]:
+            if kind not in previous:
+                specs.append({"kind":kind,"source_step":section["step"]});previous.add(kind)
+    if not specs:return
+    evidence=engine.bundle_evidence(project,document)
+    # Scope to the renderer under test; the original report and run are not mutated.
+    view={**document,"plan":{**document["plan"],"figure_policy":"selected","figures":specs}}
+    files,receipts=render(view,evidence)
+    assert len(receipts)==len(specs)
+    for receipt in receipts:
+        assert receipt["status"]=="rendered"
+        assert canonical_hash(evidence[receipt["source_step"]])==receipt["source_output_sha256"]
+        png,svg=files[receipt["png"]],files[receipt["svg"]]
+        assert png.startswith(b"\x89PNG\r\n\x1a\n") and b"<svg" in svg
+        from PIL import Image
+        import io
+        with Image.open(io.BytesIO(png)) as image:
+            image.verify()
+        row={"kind":receipt["kind"],"source_step":receipt["source_step"],"run_id":run,
+             "source_output_sha256":receipt["source_output_sha256"],"png_sha256":hashlib.sha256(png).hexdigest(),
+             "svg_sha256":hashlib.sha256(svg).hexdigest(),"fixture":"actual_kernel_numerical_fixture"}
+        with target.open("a",encoding="utf-8") as stream:stream.write(json.dumps(row,sort_keys=True)+"\n")
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output",default="build/research-figure-qualification.json")
+    args=parser.parse_args()
+    from intelligence.research_figure_catalog import REGISTRY
+    output=Path(args.output).resolve();output.parent.mkdir(parents=True,exist_ok=True)
+    coverage=output.with_suffix(".jsonl");coverage.unlink(missing_ok=True)
+    env={**os.environ,_ENV:str(coverage)}
+    rc=subprocess.call([sys.executable,"-m","pytest","-q","tests/test_research_agent.py"],env=env)
+    rows=[json.loads(line) for line in coverage.read_text(encoding="utf-8").splitlines()] if coverage.exists() else []
+    seen={row["kind"] for row in rows}
+    missing=sorted(set(REGISTRY)-seen)
+    passed=rc==0 and not missing and seen<=set(REGISTRY)
+    output.write_text(json.dumps({"passed":passed,"pytest_exit_code":rc,"registered_figures":len(REGISTRY),
+                   "qualified_figures":len(seen),"missing":missing,"evidence":rows,
+                   "scope":"Numerical fixtures, not independent geographic or live LLM accuracy."},indent=2)+"\n",encoding="utf-8")
+    print(f"Figure qualification: {len(seen)}/{len(REGISTRY)}; missing={missing}; passed={passed}")
+    return 0 if passed else 1
+
+
+if __name__=="__main__":raise SystemExit(main())

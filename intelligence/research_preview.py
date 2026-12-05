@@ -4,6 +4,7 @@ import numpy as np
 
 
 def make_preview(values,grid,quantity,unit):
+    values=np.asarray(values,dtype=np.float64)
     h,w=values.shape;rows=min(h,32);cols=min(w,32)
     ys=np.linspace(0,h,rows+1,dtype=int);xs=np.linspace(0,w,cols+1,dtype=int)
     finite=values[np.isfinite(values)]

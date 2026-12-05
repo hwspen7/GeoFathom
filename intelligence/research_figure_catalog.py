@@ -73,6 +73,18 @@ RECIPES = {
     "lidar_registration_errors": ("lidar_registration","Registration residual comparison","metric",("m",("before_rmse_m","after_rmse_m","inlier_rmse_m"))),
     "lidar_covariance_support": ("lidar_covariance_change","Covariance change test support","metric",("cores",("core_count","tested_cores","unsupported_cores","fdr_significant_cores"))),
     "lidar_stream_support": ("lidar_stream_radius","Streaming neighborhood support","metric",("point visits",("input_points","halo_point_visits"))),
+    "fusion_uncertainty_map": ("sensor_fusion","Fusion standard uncertainty","field","uncertainty"),
+    "kriging_uncertainty_map": ("raster_kriging","Kriging standard uncertainty","field","uncertainty"),
+    "spatial_regression_residual_map": ("spatial_error_model","Spatial regression residual","field","residual"),
+    "forecast_uncertainty_map": ("raster_forecast","Forecast standard deviation","field","uncertainty"),
+    "distributed_runoff_depth_map": ("distributed_runoff","Effective runoff depth","field","depth"),
+    "optical_index_distribution": ("optical_profile","Optical index distribution","preview_hist",None),
+    "optical_change_distribution": ("optical_change","Optical index change distribution","preview_hist",None),
+    "sar_coherence_distribution": ("sar_coherence","SAR coherence distribution","preview_hist",None),
+    "hyperspectral_absorption_distribution": ("hyperspectral_absorption","Absorption depth distribution","preview_hist",None),
+    "fusion_estimate_distribution": ("sensor_fusion","Fused estimate distribution","preview_hist",None),
+    "kriging_prediction_distribution": ("raster_kriging","Kriging prediction distribution","preview_hist",None),
+    "forecast_distribution": ("raster_forecast","Forecast estimate distribution","preview_hist",None),
 }
 REGISTRY = {**BASE, **{k:(v[0],v[1]) for k,v in RECIPES.items()}}
 DEFAULTS = {}
