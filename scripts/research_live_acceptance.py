@@ -6,6 +6,9 @@ required source hashes, and independently established numeric metric bounds.
 No synthetic oracle is represented as independent real-region accuracy.
 """
 import argparse
+import hashlib
+import io
+import zipfile
 import json
 import math
 import os
@@ -46,6 +49,51 @@ def validate_manifest(cases):
             if digest in ownership and ownership[digest]!=case["cohort"]:
                 raise ValueError("Distinct cohorts share source bytes; independence not established.")
             ownership[digest]=case["cohort"]
+
+
+def validate_blind_five(cases):
+    """Freeze five independent region/task contracts before live execution."""
+    from shapely.geometry import shape
+    validate_manifest(cases)
+    if len(cases)!=5 or any(case.get("expect_abstention") for case in cases):
+        raise ValueError("Blind qualification requires five positive real-region cases.")
+    if len({case["cohort"] for case in cases})!=5:
+        raise ValueError("Blind cases require five separate cohorts.")
+    if len({case["project_id"] for case in cases})!=5:
+        raise ValueError("Blind cases require separate project identities.")
+    domains=[case.get("task_family") for case in cases]
+    if any(not isinstance(value,str) or not value.strip() for value in domains) or len(set(domains))!=5:
+        raise ValueError("Declare five distinct scientific task families.")
+    task_sets=[frozenset(step["tool"] for step in case["expected_steps"] if step["tool"]!="measure") for case in cases]
+    if any(not tools for tools in task_sets) or len(set(task_sets))!=5:
+        raise ValueError("Five distinct nontrivial scientific tool sets are required.")
+    areas=[]
+    for case in cases:
+        if not case["context"].get("area"):raise ValueError("Preregister each geographic AOI explicitly.")
+        g=shape(case["context"]["area"])
+        if g.geom_type not in ("Polygon","MultiPolygon") or g.is_empty or not g.is_valid or g.area<=0:
+            raise ValueError("Invalid preregistered geographic polygon.")
+        if any(g.intersection(other).area>0 for other in areas):
+            raise ValueError("Blind study areas must not overlap.")
+        areas.append(g)
+
+
+def check_publication(data,report):
+    from intelligence.research_publication import _validate
+    from intelligence.research_figure_style import PROFILE,validate_artifacts
+    receipts=_validate(data,report)
+    rendered=[r for r in receipts if r["status"]=="rendered"]
+    if not rendered or len(rendered)!=len(receipts):
+        raise ValueError("Full positive-case figure coverage required.")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        for receipt in rendered:
+            quality=validate_artifacts(archive.read(receipt["png"]),archive.read(receipt["svg"]))
+            recorded=receipt.get("render_quality",{})
+            if recorded.get("profile")!=PROFILE or any(recorded.get(k)!=v for k,v in quality.items()):
+                raise ValueError("Publication did not pass current figure profile: "+receipt["kind"])
+    return {"archive_sha256":hashlib.sha256(data).hexdigest(),"figure_count":len(rendered),
+            "render_profile":PROFILE,"automated_quality":"passed",
+            "visual_review":"required_separately"}
 
 
 def source_hashes(context):
@@ -96,11 +144,17 @@ def check_report(case,proposal,report,project,run):
     return metrics
 
 
-def run(url,cases,token,model,timeout):
-    validate_manifest(cases)
+def run(url,cases,token,model,timeout,*,blind_five=False,publication_dir=None):
+    if blind_five:
+        validate_blind_five(cases)
+        if publication_dir is None:raise ValueError("Blind qualification requires a publication output directory.")
+    else:validate_manifest(cases)
+    if publication_dir is not None:
+        publication_dir=Path(publication_dir)
+        publication_dir.mkdir(parents=True,exist_ok=False)
     rows=[];software=None
-    with httpx.Client(base_url=url,headers={"X-GeoFathom-Admin-Token":token},timeout=190,follow_redirects=False) as client:
-        for case in cases:
+    with httpx.Client(base_url=url,headers={"X-GeoFathom-Admin-Token":token},timeout=httpx.Timeout(1900,connect=30),follow_redirects=False) as client:
+        for index,case in enumerate(cases,1):
             row={"name":case["name"],"cohort":case.get("cohort"),"passed":False};start=time.monotonic();uid=None
             project=str(UUID(case["project_id"]));root="/projects/"+project+"/research"
             try:
@@ -116,6 +170,8 @@ def run(url,cases,token,model,timeout):
                     if not row["passed"]:row["reason"]="No explicit safe abstention."
                 else:
                     response.raise_for_status();plan=check_proposal(case,body)
+                    if publication_dir is not None and plan.figure_policy!="all_steps":
+                        raise ValueError("Full scientific publication required by the benchmark.")
                     response=client.post(root+"/runs",json={"question":case["question"],"context":case["context"],"plan":plan.model_dump(mode="json"),"plan_sha256":body["plan_sha256"],"autonomous":False})
                     response.raise_for_status();uid=response.json()["id"];row["run_id"]=uid
                     deadline=time.monotonic()+timeout
@@ -127,14 +183,29 @@ def run(url,cases,token,model,timeout):
                         time.sleep(.5)
                     response=client.get(root+"/runs/"+uid+"/report");response.raise_for_status();report=response.json()
                     if report["context"]["software"]!=software:raise ValueError("Executed scientific software differs from benchmark service.")
-                    row["metrics"]=check_report(case,body,report,project,uid);row["report_sha256"]=report["report_sha256"];row["planner"]=body.get("planner",{});row["passed"]=True
-            except (httpx.HTTPError,ValueError,TypeError,KeyError,TimeoutError) as error:
+                    row["metrics"]=check_report(case,body,report,project,uid);row["report_sha256"]=report["report_sha256"];row["planner"]=body.get("planner",{})
+                    if publication_dir is not None:
+                        with client.stream("GET",root+"/runs/"+uid+"/report",params={"format":"zip"}) as response:
+                            response.raise_for_status()
+                            chunks=[];length=0
+                            for chunk in response.iter_bytes():
+                                length+=len(chunk)
+                                if length>48_000_000:raise ValueError("Publication download exceeds bounded size.")
+                                chunks.append(chunk)
+                        data=b"".join(chunks)
+                        row["publication"]=check_publication(data,report)
+                        output=publication_dir/f"case-{index:02d}.zip"
+                        with output.open("xb") as stream:stream.write(data)
+                        row["publication"]["path"]=str(output)
+                    row["passed"]=True
+            except (httpx.HTTPError,ValueError,TypeError,KeyError,TimeoutError,OSError,zipfile.BadZipFile) as error:
                 row["reason"]=str(error)[:240]
                 if uid:
                     try:client.post(root+"/runs/"+uid+"/cancel")
                     except httpx.HTTPError:pass
             row["elapsed_seconds"]=time.monotonic()-start;rows.append(row)
     return {"software":software,"manifest_sha256":canonical_hash(cases),"cases":len(rows),"passed":sum(r["passed"] for r in rows),"results":rows,
+            "blind_five":blind_five,"publication_visual_review":"required" if publication_dir is not None else "not_requested",
             "scope":"Live planner and executed manifest cases. Reference independence and metric validity depend on the externally supplied reference provenance; passing does not certify all real-world scientific accuracy."}
 
 
@@ -144,10 +215,12 @@ def main():
     p.add_argument("--url",default="http://127.0.0.1:8000");p.add_argument("--model-id")
     p.add_argument("--timeout",type=int,default=600,choices=range(30,3601))
     p.add_argument("--execute-approved-manifest",action="store_true")
+    p.add_argument("--blind-five",action="store_true")
+    p.add_argument("--publication-dir",type=Path)
     args=p.parse_args();token=os.getenv("GEOFATHOM_MODEL_ADMIN_TOKEN")
     if not token or not args.execute_approved_manifest:p.error("Set operator token and explicitly authorize manifest execution.")
     cases=json.loads(args.manifest.read_text(encoding="utf-8"))
-    result=run(args.url,cases,token,args.model_id,args.timeout)
+    result=run(args.url,cases,token,args.model_id,args.timeout,blind_five=args.blind_five,publication_dir=args.publication_dir)
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(result,indent=2,allow_nan=False),encoding="utf-8")
     print(f"{result['passed']}/{result['cases']} passed")

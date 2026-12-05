@@ -86,3 +86,24 @@ def test_save_default_dpi_preserves_existing_callers():
     fig=Figure(figsize=(6,4));fig.add_subplot().plot([1,2],[2,1])
     png,svg=_save(fig)
     assert style.validate_artifacts(png,svg)["png_pixels"]==[1800,1200]
+
+
+def test_blind_five_rejects_reused_geography_and_tasks():
+    from copy import deepcopy
+    from uuid import UUID
+    from scripts.research_live_acceptance import validate_blind_five
+    tools=["terrain_summary","hydrology_flow","optical_profile","lidar_quality","building_extraction"]
+    cases=[]
+    for i,tool in enumerate(tools):
+        x=float(i*2)
+        cases.append({"name":str(i),"project_id":str(UUID(int=i+1)),"question":"Scientific study",
+                      "context":{"area":{"type":"Polygon","coordinates":[[[x,0],[x+1,0],[x+1,1],[x,1],[x,0]]]}},
+                      "task_family":tool,"cohort":str(i),"reference_source":"fixture validation only",
+                      "source_sha256":{"input":f"{i+1:064x}"},
+                      "expected_steps":[{"tool":tool,"params":{},"metrics":{"fixture":[0,1]}}]})
+    validate_blind_five(cases)
+    bad=deepcopy(cases);bad[1]["context"]=bad[0]["context"]
+    with pytest.raises(ValueError,match="overlap"):validate_blind_five(bad)
+    bad=deepcopy(cases);bad[1]["expected_steps"]=bad[0]["expected_steps"]
+    with pytest.raises(ValueError,match="tool sets"):validate_blind_five(bad)
+    with pytest.raises(ValueError,match="five"):validate_blind_five(cases[:4])
