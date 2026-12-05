@@ -57,12 +57,17 @@ def collect_verified_run(project,run):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output",default="build/research-figure-qualification.json")
+    parser.add_argument("--verify-only",action="store_true",help="Gate coverage collected by a successful CI pytest run.")
     args=parser.parse_args()
     from intelligence.research_figure_catalog import REGISTRY
     output=Path(args.output).resolve();output.parent.mkdir(parents=True,exist_ok=True)
-    coverage=output.with_suffix(".jsonl");coverage.unlink(missing_ok=True)
-    env={**os.environ,_ENV:str(coverage)}
-    rc=subprocess.call([sys.executable,"-m","pytest","-q","tests/test_research_agent.py"],env=env)
+    coverage=output.with_suffix(".jsonl")
+    if args.verify_only:
+        rc=0
+    else:
+        coverage.unlink(missing_ok=True)
+        env={**os.environ,_ENV:str(coverage)}
+        rc=subprocess.call([sys.executable,"-m","pytest","-q","tests/test_research_agent.py"],env=env)
     rows=[json.loads(line) for line in coverage.read_text(encoding="utf-8").splitlines()] if coverage.exists() else []
     seen={row["kind"] for row in rows}
     missing=sorted(set(REGISTRY)-seen)
