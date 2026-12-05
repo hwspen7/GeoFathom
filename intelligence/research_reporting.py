@@ -213,19 +213,36 @@ def illustrated_markdown(document, receipts):
                           "| Population SD | "+f"{summary['population_sd']:.6g}"+" |",
                           *["| "+key.upper()+" | "+f"{value:.6g}"+" |" for key,value in q.items()],""])
         classes=data.get("slope_classes")
-        if classes:
+        if classes and receipt["kind"]=="slope_map":
             edges=classes["edges_deg"]
+            area=classes.get("projected_area_m2",[])
             lines.extend(["Descriptive slope intervals (finite slope cells only):","",
-                          "| Slope (°) | Cells | Share (%) |","|---|---:|---:|",
-                          *[f"| {a:g}–{b:g} | {n} | {percent:.3f} |" for a,b,n,percent in
-                            zip(edges[:-1],edges[1:],classes["counts"],classes["percent"])],""])
+                          "| Slope (°) | Cells | Share (%) | Projected cell area (m²) |","|---|---:|---:|---:|",
+                          *[f"| {a:g}–{b:g} | {n} | {percent:.3f} | {m2:,.2f} |" for a,b,n,percent,m2 in
+                            zip(edges[:-1],edges[1:],classes["counts"],classes["percent"],area)],
+                          _text(classes.get("area_semantics","")),""])
         quality=receipt.get("render_quality")
         if quality:
             lines.extend(["Rendering profile: "+_text(quality["profile"])+"; "+
                           " × ".join(map(str,quality["png_pixels"]))+" px; "+
                           str(quality["dpi"])+" dpi. Full-precision evidence is retained in JSON/CSV.",""])
-    lines.extend(["## Discussion","",
-                  "Interpret each figure with associated verified metrics, input support and tool-specific qualifications. "
+    lines.extend(["## Discussion",""])
+    for section in document["sections"]:
+        if section["status"]!="completed":continue
+        m=section["metrics"]
+        if section["tool"]=="terrain_summary" and all(k in m for k in ("elevation_min_m","elevation_max_m","elevation_mean_m","mean_slope_deg","maximum_slope_deg","valid_pixels")):
+            lines.extend([f"The recorded elevation population comprises {m['valid_pixels']:,} valid cells. "
+                          f"Elevation ranges from {m['elevation_min_m']:.2f} to {m['elevation_max_m']:.2f} m "
+                          f"(range {m['elevation_max_m']-m['elevation_min_m']:.2f} m; mean {m['elevation_mean_m']:.2f} m). "
+                          f"Mean slope is {m['mean_slope_deg']:.2f}° and maximum slope is {m['maximum_slope_deg']:.2f}°. "
+                          "The maximum describes a single recorded extremum, not the typical condition.",""])
+        if section["tool"]=="terrain_morphology" and all(k in m for k in ("valid_pixels","gradient_pixels","directional_pixels","aspect_resultant")):
+            coverage=100*m["gradient_pixels"]/m["valid_pixels"] if m["valid_pixels"] else 0
+            lines.extend([f"Complete gradient neighborhoods cover {m['gradient_pixels']:,} of {m['valid_pixels']:,} valid elevation cells "
+                          f"({coverage:.2f}%). Aspect describes {m['directional_pixels']:,} directional cells; "
+                          f"the circular resultant length is {m['aspect_resultant']:.4f} (0 indicates dispersed directions; 1 indicates common direction). "
+                          "These are descriptive statistics, not independent field accuracy estimates.",""])
+    lines.extend(["Interpret each figure with associated verified metrics, input support and tool-specific qualifications. "
                   "Comparisons describe the approved data and methods; sensitivity or within-scene validation is not independent accuracy.",
                   "", "## Limitations","",_text(document["qualification"]),
                   "Source semantics, coverage, sampling, calibration and resolution constrain interpretation. "

@@ -185,17 +185,22 @@ def distribution(ax,values,counts,edges,unit,*,label,quantity="Native cell count
 def footer(fig,*,kind,step,caption,plot_data):
     """Compact, machine-derived context inside every standalone figure."""
     lines=[f"GeoFathom  /  {step}"]
+    if plot_data.get("source_hash_prefix"):lines.append("Evidence "+plot_data["source_hash_prefix"])
     cartography=plot_data.get("cartography")
     if cartography:
-        lines.append(str(cartography["crs"]))
+        crs_text=str(cartography["crs"])
+        lines.append(crs_text if len(crs_text)<=30 else "Local projected CRS (see receipt)")
         size=cartography.get("native_cell_size")
-        if size:lines.append(f"Native grid {size[0]:g} × {size[1]:g} coordinate units")
+        if size:
+            unit="m" if cartography.get("north")=="grid_north" else "coordinate units"
+            lines.append(f"Native grid {size[0]:g} × {size[1]:g} {unit}")
     if "valid_pixels" in plot_data:lines.append(f"Valid cells: {plot_data['valid_pixels']:,}")
     elif "population" in plot_data:lines.append(f"Population: {plot_data['population']:,}")
     summary=plot_data.get("summary")
     if summary:
-        lines.extend([f"n={summary['count']:,}",f"Mean {fmt(summary['mean'])}",f"Median {fmt(summary['quantiles']['median'])}",
-                      f"SD {fmt(summary['population_sd'])}"])
+        unit=plot_data.get("unit","")
+        lines.extend([f"n={summary['count']:,}",f"Mean {fmt(summary['mean'])} {unit}",f"Median {fmt(summary['quantiles']['median'])} {unit}",
+                      f"SD {fmt(summary['population_sd'])} {unit}"])
     fig.text(.025,.025,"  |  ".join(lines),fontsize=7,color=MUTED,ha="left",va="bottom",wrap=True)
     # Source captions and full numeric support are kept in receipts/report.
 

@@ -95,7 +95,7 @@ def _save(fig,dpi):
     png, svg = io.BytesIO(), io.BytesIO()
     FigureCanvasAgg(fig)
     fig.savefig(png,format="png",dpi=dpi,metadata={"Software":"GeoFathom","Description":style.PROFILE})
-    fig.savefig(svg,format="svg",metadata={"Date":None,"Description":style.PROFILE})
+    fig.savefig(svg,format="svg",dpi=dpi,metadata={"Date":None,"Description":style.PROFILE})
     fig.clear()
     return png.getvalue(), svg.getvalue()
 
@@ -179,7 +179,11 @@ def render(document, evidence):
                     cartography=style.map_context(ax,grid["crs"],grid=grid,area=document["context"].get("area"))
                     plot_data={"grid":grid,"valid_pixels":int(len(values)),
                                "minimum":float(values.min()),"maximum":float(values.max()),"cartography":cartography}
-                    if not is_elevation:plot_data["slope_classes"]=style.slope_classes(values)
+                    if not is_elevation:
+                        classes=style.slope_classes(values)
+                        classes["projected_area_m2"]=[float(n*abs(a[0]*a[4])) for n in classes["counts"]]
+                        classes["area_semantics"]="Native projected cell area; no fractional AOI clipping."
+                        plot_data["slope_classes"]=classes
                     caption=f"Native AOI cells, {grid['crs']}; masked cells have no displayed support. Units: {unit}. No spatial interpolation."
                     if not is_elevation:caption+=" Fixed descriptive slope intervals, not a hazard or regulatory classification."
                 elif kind.endswith("_distribution"):
@@ -205,6 +209,7 @@ def render(document, evidence):
                                "directional_cells":total,"population":total,
                                "aspect_reference":"Recorded kernel aspect convention; compass sectors."}
                     caption = f"Sixteen compass sectors; {sum(counts):,} directional cells. Flats excluded."
+            plot_data["source_hash_prefix"]=section["output_sha256"][:12]
             style.style_axes(ax,title)
             style.footer(fig,kind=kind,step=step,caption=caption,plot_data=plot_data)
             stem=f"figures/{index:02d}-{kind.replace('_','-')}"
