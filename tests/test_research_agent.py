@@ -2754,6 +2754,28 @@ def test_illustrated_terrain_report_real_native_evidence(client, monkeypatch, tm
         by_kind={r["kind"]:r for r in receipts}
         assert sum(by_kind["elevation_distribution"]["data"]["counts"])==by_kind["elevation_map"]["data"]["valid_pixels"]
         assert sum(by_kind["slope_distribution"]["data"]["counts"])==by_kind["slope_map"]["data"]["valid_pixels"]
+        from intelligence.research_figure_style import PROFILE
+        for receipt in receipts:
+            assert receipt["render_quality"]["profile"]==PROFILE
+        slope=by_kind["slope_map"]["data"]
+        assert sum(slope["slope_classes"]["counts"])==slope["valid_pixels"]
+        assert sum(slope["slope_classes"]["percent"])==pytest.approx(100.)
+        assert slope["cartography"]["north"]=="grid_north"
+        original_report=z.read("report.json")
+        original_evidence={name:z.read(name) for name in z.namelist() if name.startswith("evidence/")}
+    from scripts.republish_research import republish
+    updated,document,new_receipts=republish(response.content)
+    with zipfile.ZipFile(io.BytesIO(updated)) as regenerated:
+        assert regenerated.read("report.json")==original_report
+        assert all(regenerated.read(name)==data for name,data in original_evidence.items())
+        assert len(new_receipts)==6
+        assert document["report_sha256"]==json.loads(original_report)["report_sha256"]
+    damaged=io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(response.content)) as source,zipfile.ZipFile(damaged,"w") as target:
+        for name in source.namelist():
+            target.writestr(name,b"tampered" if name=="report.json" else source.read(name))
+    with pytest.raises(ValueError,match="checksum"):
+        republish(damaged.getvalue())
 
 
 @pytest.mark.parametrize("figure",[

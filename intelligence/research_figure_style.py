@@ -146,7 +146,7 @@ def slope_classes(values):
     if counts.sum()!=a.size:raise ValueError("Slope class support mismatch.")
     return {"edges_deg":list(SLOPE_EDGES),"counts":counts.tolist(),
             "percent":[float(n*100/a.size) for n in counts],
-            "qualification":"Descriptive degree intervals; not regulatory or hazard classes."}
+            "qualification":"Left-closed, right-open degree intervals except the final interval includes 90°. Descriptive classes, not regulatory or hazard classes."}
 
 
 def distribution(ax,values,counts,edges,unit,*,label,quantity="Native cell count",slope=False):
