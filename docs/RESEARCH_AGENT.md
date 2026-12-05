@@ -584,3 +584,21 @@ managed `fusion_cube` jobs. See [FUSION_ENGINE.md](FUSION_ENGINE.md) for exact
 physical semantics, resource budgets, live acquisition receipts and the
 independent-region validation command. This builds on the existing optical
 acquisition, harmonization and remote sensing science modules.
+
+## Illustrated scientific research export
+
+The language-model planner can request six registered figure kinds via the
+optional `figures` list. Each request names a compatible unconditional
+scientific source step; the list is bound by the ordinary approval seal.
+Terrain morphology records bounded native elevation/slope grids and directional
+sector counts; terrain multiscale contributes verified common-support metrics.
+The export uses completed, hash-checked job evidence, not generated values.
+The existing ZIP export includes illustrated report.md, PNG and SVG figures,
+figure receipts, JSON, CSV, evidence and a file SHA-256 manifest. The standalone
+Markdown endpoint retains the metrics-only view; use the ZIP for portable images.
+Incomplete runs remain unillustrated and are not successful figure acceptance.
+The first registry covers six terrain figures only; other domains can extend
+the typed registry and evidence contracts. The report structure is deterministic,
+not a claim of independent scientific accuracy or unconstrained LLM interpretation.
+The integration test executes native DEM algorithms and an actual export; its
+structured provider fixture is not live LLM qualification.

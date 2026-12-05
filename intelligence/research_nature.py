@@ -110,6 +110,8 @@ def execute(path,payload,check):
         slope=d["slope_map"];good=np.isfinite(slope)
         result["preview"]=make_preview(slope,grid,"Slope","degrees")
         aspect=d["aspect_map"];directional=np.isfinite(aspect)
+        from .research_figures import capture_morphology
+        result["figure_data"]=capture_morphology(z,valid,slope,aspect,grid)
         a=np.deg2rad(aspect[directional])
         resultant=float(np.hypot(np.sin(a).mean(),np.cos(a).mean())) if a.size else 0.
         result.update(gradient_pixels=int(good.sum()),directional_pixels=int(directional.sum()),

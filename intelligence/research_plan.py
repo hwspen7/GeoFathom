@@ -518,6 +518,12 @@ class OptimizationPolicy(ModelSelection):
             raise ValueError("Optimization trial budget or patience exceeds its approved candidate pool.")
         return self
 
+class FigureRequest(Strict):
+    kind: Literal["elevation_map", "slope_map", "elevation_distribution",
+                  "slope_distribution", "aspect_rose", "multiscale_comparison"]
+    source_step: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+
+
 class Plan(Strict):
     title: str = Field(min_length=1, max_length=180)
     steps: list[Step] = Field(min_length=1, max_length=24)
@@ -525,11 +531,22 @@ class Plan(Strict):
     model_selection: ModelSelection | None = None
     optimization: OptimizationPolicy | None = None
     holdout: bool = False
+    figures: list[FigureRequest] = Field(default_factory=list, max_length=12, exclude_if=lambda value: not value)
     @model_validator(mode="after")
     def graph(self):
         by_id = {s.id:s for s in self.steps}
         if len(by_id) != len(self.steps):
             raise ValueError("Duplicate step ID.")
+        if self.figures:
+            from .research_figures import REGISTRY
+            if self.optimization or self.holdout:
+                raise ValueError("Illustrated plans currently require non-adaptive research.")
+            if len({(x.kind,x.source_step) for x in self.figures}) != len(self.figures):
+                raise ValueError("Duplicate scientific figure.")
+            for figure in self.figures:
+                source=by_id.get(figure.source_step)
+                if source is None or source.tool != REGISTRY[figure.kind][0] or source.when is not None:
+                    raise ValueError("Figure requires its registered unconditional scientific source step.")
         for step in self.steps:
             if any(d not in by_id or d == step.id for d in step.depends_on):
                 raise ValueError("Unknown or self dependency.")

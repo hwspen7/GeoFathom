@@ -136,6 +136,14 @@ def evidence_bundle(document, evidence):
         files["evidence/"+step+".json"]=json.dumps(result,ensure_ascii=False,sort_keys=True,allow_nan=False).encode("utf-8")
     if sum(map(len,files.values()))>32_000_000:
         raise ValueError("Research evidence bundle exceeds 32 MB; download individual evidence.")
+    if document["plan"].get("figures") and document["complete"]:
+        from .research_figures import render
+        figures,receipts=render(document,evidence)
+        files.update(figures)
+        files["figures/receipts.json"]=json.dumps(receipts,ensure_ascii=False,sort_keys=True,indent=2,allow_nan=False).encode("utf-8")
+        files["report.md"]=illustrated_markdown(document,receipts).encode("utf-8")
+    if sum(map(len,files.values()))>48_000_000:
+        raise ValueError("Illustrated research package exceeds 48 MB.")
     manifest={path:hashlib.sha256(data).hexdigest() for path,data in sorted(files.items())}
     files["manifest.json"]=json.dumps(manifest,sort_keys=True,indent=2).encode("utf-8")
     with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED) as archive:
@@ -144,3 +152,42 @@ def evidence_bundle(document, evidence):
             info.compress_type=zipfile.ZIP_DEFLATED
             archive.writestr(info,data)
     return out.getvalue()
+
+
+def illustrated_markdown(document, receipts):
+    """Scientific structure is deterministic; measured facts are not LLM prose."""
+    title = _text(document["title"])
+    lines = ["# "+title, "", "## Abstract", "",
+             "This approved research run completed "+str(len(document["sections"]))+
+             " scientific steps and produced "+str(len(receipts))+
+             " evidence-bound figures. Numerical results and scientific scope are documented below.",
+             "", "## Methodology", "",
+             "Question: "+_text(document["context"].get("question","")), "",
+             "Study area, inputs, methods and dependencies were frozen at approval. "
+             "Terrain maps preserve native grid coordinates; distributions use finite native cells.",
+             ""]
+    for step in document["plan"]["steps"]:
+        lines.append("- "+_text(step["id"])+": "+_text(step["tool"])+"; parameters: "+_text(step["params"]))
+    lines.extend(["","## Results",""])
+    # Keep the existing report intact as the auditable metric record.
+    lines.extend(markdown_report(document).splitlines()[2:])
+    lines.extend(["","## Scientific figures",""])
+    for i, receipt in enumerate(receipts,1):
+        lines.extend([f"### Figure {i}. "+receipt["title"],"",
+                      f"![{receipt['title']}]({receipt['png']})","",
+                      receipt["caption"],"",
+                      "Source step: "+_text(receipt["source_step"])+
+                      "; output SHA-256: "+receipt["source_output_sha256"],
+                      "",f"[Vector SVG]({receipt['svg']})",""])
+    lines.extend(["## Discussion","",
+                  "Interpret the mapped native-cell values, distributions and common-support scale comparisons together. "
+                  "Differences across methods or neighborhood scales represent sensitivity, not independent accuracy.",
+                  "", "## Limitations","",_text(document["qualification"]),
+                  "The input DEM may contain source, datum, resolution and coverage uncertainty. "
+                  "No independent field reference or causal conclusion is established by this report.",
+                  "", "## Conclusion","",
+                  "The approved scientific steps completed and all listed figures were rendered from their verified source evidence.",
+                  "", "## Reproducibility","",
+                  "See report.json, metrics.csv, figures/receipts.json, evidence/ and manifest.json for the data identities, "
+                  "figure data receipts and per-file SHA-256 checksums.",""])
+    return "\n".join(lines)

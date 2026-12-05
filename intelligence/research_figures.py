@@ -1,0 +1,187 @@
+"""Bounded scientific figure registry and rendering from verified native evidence.
+
+The LLM selects kinds and source step IDs only. Rendering never executes model code,
+downloads data, reads arbitrary paths, or accepts model-supplied numeric values.
+"""
+import base64
+import io
+import math
+import threading
+import zlib
+
+import numpy as np
+
+REGISTRY = {
+    "elevation_map": ("terrain_morphology", "Elevation map"),
+    "slope_map": ("terrain_morphology", "Slope map"),
+    "elevation_distribution": ("terrain_morphology", "Elevation distribution"),
+    "slope_distribution": ("terrain_morphology", "Slope distribution"),
+    "aspect_rose": ("terrain_morphology", "Aspect rose diagram"),
+    "multiscale_comparison": ("terrain_multiscale", "Multi-scale terrain comparison"),
+}
+MAX_CELLS = 250_000
+_RENDER_LOCK = threading.Lock()
+
+
+def _pack(values):
+    a = np.asarray(values, dtype="<f8")
+    return base64.b64encode(zlib.compress(a.tobytes(order="C"), 6)).decode("ascii")
+
+
+def _unpack(encoded, shape):
+    size = math.prod(shape) * 8
+    if not 0 < size <= MAX_CELLS * 8 or not isinstance(encoded, str) or len(encoded) > 3_000_000:
+        raise ValueError("Invalid figure array budget.")
+    decoder = zlib.decompressobj()
+    try:
+        raw = decoder.decompress(base64.b64decode(encoded, validate=True), size + 1)
+    except (ValueError, zlib.error) as error:
+        raise ValueError("Invalid figure array encoding.") from error
+    if len(raw) != size or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+        raise ValueError("Invalid figure array length.")
+    a = np.frombuffer(raw, dtype="<f8").reshape(shape)
+    if np.isinf(a).any():
+        raise ValueError("Infinite figure values.")
+    return a
+
+
+def capture_morphology(z, valid, slope, aspect, grid):
+    shape = tuple(z.shape)
+    if len(shape) != 2 or not 0 < math.prod(shape) <= MAX_CELLS:
+        raise ValueError("Figure native grid exceeds the bounded terrain budget.")
+    elevation = np.where(valid, z, np.nan)
+    # Directional slopes exclude flats, as in the morphology kernel.
+    directional = aspect[np.isfinite(aspect)]
+    counts = np.histogram((directional + 11.25) % 360, bins=np.arange(17)*22.5)[0]
+    return {
+        "protocol": "native_terrain_figures_v1", "grid": grid,
+        "elevation": _pack(elevation), "slope": _pack(slope),
+        "aspect_counts": counts.tolist(),
+    }
+
+
+def _native(result, metrics):
+    data = result.get("figure_data")
+    if not isinstance(data, dict) or data.get("protocol") != "native_terrain_figures_v1":
+        raise ValueError("Native figure evidence unavailable; execute a new terrain morphology run.")
+    grid = data["grid"]
+    shape = grid["shape"]
+    if len(shape) != 2 or any(type(v) is not int or v <= 0 for v in shape):
+        raise ValueError("Invalid figure grid shape.")
+    a = grid["affine"]
+    if len(a) < 6 or not all(math.isfinite(v) for v in a) or a[1] != 0 or a[3] != 0 or a[0] <= 0 or a[4] >= 0:
+        raise ValueError("Unsupported native figure transform.")
+    from pyproj import CRS
+    crs = CRS.from_user_input(grid["crs"])
+    if not crs.is_projected or any(abs(axis.unit_conversion_factor - 1) > 1e-9 for axis in crs.axis_info[:2]):
+        raise ValueError("Figure requires a projected metre grid.")
+    elevation = _unpack(data["elevation"], shape)
+    slope = _unpack(data["slope"], shape)
+    z = elevation[np.isfinite(elevation)]
+    s = slope[np.isfinite(slope)]
+    counts = data["aspect_counts"]
+    if (len(z) != result["valid_pixels"] or len(s) != metrics["gradient_pixels"] or not len(s)
+        or not np.isfinite(z).all() or np.any(s < 0) or np.any(s > 90)
+        or not np.isclose(s.mean(), metrics["mean_slope_deg"], rtol=1e-6, atol=1e-7)
+        or not np.isclose(s.max(), metrics["maximum_slope_deg"], rtol=1e-6, atol=1e-7)
+        or len(counts) != 16 or any(type(v) is not int or v < 0 for v in counts)
+        or sum(counts) != metrics["directional_pixels"]):
+        raise ValueError("Figure data differ from verified morphology support or metrics.")
+    return elevation, slope, counts, grid
+
+
+def _save(fig):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib import rc_context
+    png, svg = io.BytesIO(), io.BytesIO()
+    FigureCanvasAgg(fig)
+    with rc_context({"svg.hashsalt": "geofathom-research-figure-v1"}):
+        fig.savefig(png, format="png", dpi=180, bbox_inches="tight",
+                    metadata={"Software":"GeoFathom"})
+        fig.savefig(svg, format="svg", bbox_inches="tight", metadata={"Date":None})
+    fig.clear()
+    return png.getvalue(), svg.getvalue()
+
+
+def render(document, evidence):
+    """Render approved, completed dependencies; fail closed on missing evidence."""
+    from matplotlib.figure import Figure
+    from jobs.reproducibility import canonical_hash
+    specs = document["plan"].get("figures", [])
+    if not specs:
+        return {}, []
+    if not document["complete"] or document["status"] != "completed":
+        raise ValueError("Illustrated research export requires a completed run.")
+    sections = {s["step"]:s for s in document["sections"]}
+    files, receipts, native = {}, [], {}
+    with _RENDER_LOCK:
+        for index, spec in enumerate(specs, 1):
+            kind, step = spec["kind"], spec["source_step"]
+            expected, title = REGISTRY[kind]
+            section = sections.get(step)
+            result = evidence.get(step)
+            if (not section or section["tool"] != expected or section["status"] != "completed"
+                or not result or canonical_hash(result) != section["output_sha256"]):
+                raise ValueError("Figure dependency missing or differs from verified evidence.")
+            metrics = section["metrics"]
+            fig = Figure(figsize=(7.2, 4.8), layout="constrained")
+            ax = fig.add_subplot(111, projection="polar" if kind == "aspect_rose" else None)
+            if kind == "multiscale_comparison":
+                rows = result["scales"]
+                if len(rows) < 2:
+                    raise ValueError("Insufficient verified scale observations.")
+                for row in rows:
+                    for key in ("tri_mean_m", "tpi_mean_m", "tpi_sd_m"):
+                        if row[key] != metrics[f"{key}_r{row['radius']}"]:
+                            raise ValueError("Scale plot differs from verified statistics.")
+                radii = [row["radius"] for row in rows]
+                ax.plot(radii, [row["tri_mean_m"] for row in rows], "o-", label="Mean TRI")
+                ax.plot(radii, [row["tpi_mean_m"] for row in rows], "s-", label="Mean TPI")
+                ax.set(xlabel="Neighborhood radius (cells)", ylabel="Elevation difference (m)", xticks=radii)
+                ax.legend()
+                ax.grid(alpha=.25)
+                plot_data = {"scales":rows, "common_pixels":result["common_pixels"]}
+                caption = "TRI and TPI on identical valid center cells; neighborhood sensitivity, not accuracy."
+            else:
+                if step not in native:
+                    native[step] = _native(result, metrics)
+                elevation, slope, counts, grid = native[step]
+                is_elevation = kind.startswith("elevation")
+                array = elevation if is_elevation else slope
+                unit = "m" if is_elevation else "degrees"
+                values = array[np.isfinite(array)]
+                if kind.endswith("_map"):
+                    a = grid["affine"]; h,w = array.shape
+                    extent = [a[2], a[2]+a[0]*w, a[5]+a[4]*h, a[5]]
+                    image = ax.imshow(np.ma.masked_invalid(array), extent=extent, origin="upper",
+                                      interpolation="nearest", cmap="terrain" if is_elevation else "viridis")
+                    fig.colorbar(image, ax=ax, label=unit)
+                    ax.set(xlabel="Easting (m)", ylabel="Northing (m)", aspect="equal")
+                    ax.ticklabel_format(style="plain", useOffset=False)
+                    plot_data = {"grid":grid, "valid_pixels":int(len(values)),
+                                 "minimum":float(values.min()), "maximum":float(values.max())}
+                    caption = f"Native AOI cells, {grid['crs']}; NoData is masked. Units: {unit}."
+                elif kind.endswith("_distribution"):
+                    n, edges = np.histogram(values, bins=30)
+                    ax.stairs(n, edges, fill=True, alpha=.8)
+                    ax.set(xlabel=f"{'Elevation' if is_elevation else 'Slope'} ({unit})", ylabel="Native cell count")
+                    ax.grid(axis="y", alpha=.25)
+                    plot_data = {"edges":edges.tolist(), "counts":n.tolist(), "unit":unit}
+                    caption = f"Distribution of {len(values):,} finite native cells; no spatial resampling."
+                else:
+                    centers = np.arange(16)*22.5
+                    ax.bar(np.deg2rad(centers), counts, width=np.deg2rad(22.5), alpha=.8)
+                    ax.set_theta_zero_location("N")
+                    ax.set_theta_direction(-1)
+                    if not sum(counts):
+                        ax.text(.5,.5,"No directional cells",transform=ax.transAxes,ha="center")
+                    plot_data = {"centers_deg":centers.tolist(), "counts":counts}
+                    caption = f"Sixteen compass sectors; {sum(counts):,} directional cells. Flats excluded."
+            ax.set_title(title)
+            stem = f"figures/{index:02d}-{kind.replace('_','-')}"
+            png, svg = _save(fig)
+            files[stem+".png"], files[stem+".svg"] = png, svg
+            receipts.append({"kind":kind,"source_step":step,"source_output_sha256":section["output_sha256"],
+                             "png":stem+".png","svg":stem+".svg","title":title,
+                             "caption":caption,"data":plot_data})
+    return files, receipts

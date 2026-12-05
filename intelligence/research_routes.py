@@ -646,7 +646,10 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                     "The plan is only a proposal requiring user approval. "
                     "If the requested research cannot be supported, return an empty steps array, "
                     "which the server will reject rather than execute unrelated research.")
+            from .research_figures import REGISTRY
+            system+=" For requested scientific figures, populate figures with a registered kind and the ID of its unconditional source step. Include the necessary scientific steps; never invent plot values. An illustrated Markdown report is exported as a ZIP with PNG and SVG. Unsupported figure types must not be invented."
             request_data={"question":body.question,"available":available,"tools":catalog(),
+                          "figure_registry":{k:{"source_tool":v[0],"title":v[1]} for k,v in REGISTRY.items()},
                           "unavailable_tool_inputs":intelligence.input_requirements(available),
                           "plan_schema":Plan.model_json_schema()}
             if parent:

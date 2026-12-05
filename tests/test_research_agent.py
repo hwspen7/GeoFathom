@@ -2667,3 +2667,68 @@ def test_research_public_acquisition_assembly_and_ndvi(client,tmp_path,monkeypat
         assert node["metrics"]["index_mean"]==pytest.approx(.5)
         assert node["metrics"]["selected_fraction"]==1.
         assert 0<node["metrics"]["valid_pixels"]<64
+
+
+def test_illustrated_terrain_report_real_native_evidence(client, monkeypatch, tmp_path):
+    import hashlib
+    import io
+    import zipfile
+    from intelligence.research_figures import REGISTRY
+    pid=project(client)
+    yy,xx=np.indices((64,64))
+    dem=(100+.25*xx+.1*yy+.002*xx*yy).astype(np.float32)[None]
+    context={"area":region(),"dem_id":raster(tmp_path,"figure-dem",dem),"dem_meters_confirmed":True}
+    proposed={"title":"Illustrated native terrain","steps":[
+        {"id":"morph","tool":"terrain_morphology"},
+        {"id":"scales","tool":"terrain_multiscale"}],
+        "figures":[{"kind":kind,"source_step":"morph" if value[0]=="terrain_morphology" else "scales"}
+                   for kind,value in REGISTRY.items()]}
+    class Provider:
+        settings=SimpleNamespace(llm_provider="ollama",llm_model="test-structured-fixture")
+        async def complete_json(self,system,message):
+            assert "figure_registry" in message
+            return proposed
+    monkeypatch.setattr("intelligence.research_routes._provider",lambda model:Provider())
+    question="Make six scientific terrain figures and a Markdown report."
+    draft=post(client,root(pid)+"/plan",{"question":question,"context":context,"model_id":"fixture"})
+    assert len(draft["plan"]["figures"])==6
+    original={"question":question,"context":context,"plan":draft["plan"],"plan_sha256":draft["plan_sha256"]}
+    changed={**original,"plan":{**draft["plan"],"figures":draft["plan"]["figures"][:-1]}}
+    assert client.post(root(pid)+"/runs",json=changed,headers=TOKEN).status_code==422
+    run=post(client,root(pid)+"/runs",original,201)
+    result=drive(client,pid,run["id"])
+    assert result["status"]=="completed",result["steps"]
+    url=root(pid)+"/runs/"+run["id"]+"/report?format=zip"
+    response=client.get(url,headers=TOKEN)
+    assert response.status_code==200,response.text
+    with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+        report=z.read("report.md").decode()
+        receipts=json.loads(z.read("figures/receipts.json"))
+        manifest=json.loads(z.read("manifest.json"))
+        assert len(receipts)==6
+        for receipt in receipts:
+            assert receipt["png"] in report
+            assert z.read(receipt["png"]).startswith(b"\x89PNG\r\n\x1a\n")
+            assert b"<svg" in z.read(receipt["svg"])
+        for name,digest in manifest.items():
+            assert hashlib.sha256(z.read(name)).hexdigest()==digest
+        for item in ("Abstract","Methodology","Discussion","Limitations","Conclusion"):
+            assert "## "+item in report
+        by_kind={r["kind"]:r for r in receipts}
+        assert sum(by_kind["elevation_distribution"]["data"]["counts"])==by_kind["elevation_map"]["data"]["valid_pixels"]
+        assert sum(by_kind["slope_distribution"]["data"]["counts"])==by_kind["slope_map"]["data"]["valid_pixels"]
+
+
+@pytest.mark.parametrize("figure",[
+    {"kind":"shell","source_step":"morph"},
+    {"kind":"slope_map","source_step":"missing"},
+    {"kind":"multiscale_comparison","source_step":"morph"},
+])
+def test_reject_unregistered_or_wrong_figure_dependency(figure):
+    with pytest.raises(ValueError):
+        Plan.model_validate({"title":"invalid","steps":[{"id":"morph","tool":"terrain_morphology"}],"figures":[figure]})
+
+
+def test_empty_figure_plan_preserves_legacy_serialization():
+    plan=Plan.model_validate({"title":"legacy","steps":[{"id":"area","tool":"measure"}]})
+    assert "figures" not in plan.model_dump(mode="json")
