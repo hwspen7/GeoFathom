@@ -2276,13 +2276,26 @@ def test_scientific_design_missing_data_then_prepare_same_graph(client,tmp_path,
         async def complete_json(self,system,prompt):
             data=json.loads(prompt);calls.append(data)
             assert "available" not in data and "context" not in data
+            if data.get("task")=="extract_scientific_requirements":
+                assert len(calls)==1
+                assert data["question"]=="Compare terrain and drainage."
+                assert "plan" not in data
+                return {"status":"supported","requirements":{"steps":[
+                    {"tool":"terrain_summary","quote":"terrain"},
+                    {"tool":"hydrology_flow","quote":"drainage"}]}}
+            assert len(calls)==2
             assert data["tool_input_requirements"]["hydrology_flow"]==["dem"]
+            assert {row["tool"] for row in data["requirements"]["steps"]}=={"terrain_summary","hydrology_flow"}
             return raw
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Provider())
     pid=project(client);endpoint=root(pid)+"/design"
     body={"question":"Compare terrain and drainage.","context":{"area":region()}}
     first=post(client,endpoint,body)
     assert first["status"]=="designed" and first["execution_authorized"] is False
+    assert len(calls)==2
+    assert first["planner"]["intent_coverage"]["status"]=="satisfied"
+    assert first["planner"]["intent_coverage"]["required_steps"]==2
+    assert {row["tool"] for row in first["plan"]["intent_requirements"]["steps"]}=={"terrain_summary","hydrology_flow"}
     assert first["proposal"] is None and "plan_sha256" not in first
     assert first["assessment"]["status"]=="needs_inputs"
     assert first["assessment"]["requirements"]==[
@@ -2293,7 +2306,7 @@ def test_scientific_design_missing_data_then_prepare_same_graph(client,tmp_path,
     updated={**body,"context":{**body["context"],"dem_id":dem,"dem_meters_confirmed":True},
              "plan":first["plan"],"prepare":True}
     ready=post(client,endpoint+"/assess",updated)
-    assert len(calls)==1 and ready["plan"]==first["plan"]
+    assert len(calls)==2 and ready["plan"]==first["plan"]
     assert ready["assessment"]["status"]=="ready_for_review",ready
     assert ready["proposal"]["plan"]==first["plan"] and ready["execution_authorized"] is False
     assert ready["design_sha256"]!=first["design_sha256"]
@@ -2301,6 +2314,8 @@ def test_scientific_design_missing_data_then_prepare_same_graph(client,tmp_path,
     approved=post(client,root(pid)+"/runs",{"question":body["question"],"context":updated["context"],
                    "plan":ready["proposal"]["plan"],"plan_sha256":ready["proposal"]["plan_sha256"]},201)
     assert approved["status"]=="ready"
+    assert approved["plan"]["intent_requirements"]==first["plan"]["intent_requirements"]
+    assert len(calls)==2
 
 
 @pytest.mark.parametrize("reply",[
