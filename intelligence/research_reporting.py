@@ -166,6 +166,17 @@ def illustrated_markdown(document, receipts):
              "Study area, inputs, methods and dependencies were frozen at approval. "
              "Terrain maps preserve native grid coordinates; distributions use finite native cells.",
              ""]
+    for section in document["sections"]:
+        if section["tool"] in ("measure","terrain_summary","terrain_morphology","terrain_sensitivity","terrain_multiscale"):
+            metrics=section["metrics"]
+            selected=[f"{k}: {v:.6g}" for k,v in metrics.items()
+                      if k in ("area_m2","perimeter_m","elevation_mean_m","mean_slope_deg","maximum_slope_deg",
+                               "absolute_mean_slope_difference_deg","tri_scale_difference_m")
+                      and isinstance(v,(int,float)) and not isinstance(v,bool)]
+            if selected:
+                lines.insert(5,"- "+_text(section["tool"])+": "+_text("; ".join(selected)))
+    for role,asset in document["context"].get("assets",{}).items():
+        lines.append("- Input "+_text(role)+": "+_text(asset.get("id",""))+"; SHA-256: "+_text(asset.get("sha256","")))
     for step in document["plan"]["steps"]:
         lines.append("- "+_text(step["id"])+": "+_text(step["tool"])+"; parameters: "+_text(step["params"]))
     lines.extend(["","## Results",""])

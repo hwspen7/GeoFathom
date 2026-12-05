@@ -77,7 +77,13 @@ def _native(result, metrics):
         raise ValueError("Figure requires a projected metre grid.")
     elevation = _unpack(data["elevation"], shape)
     slope = _unpack(data["slope"], shape)
-    z = elevation[np.isfinite(elevation)]
+    valid = np.isfinite(elevation)
+    from jobs.reproducibility import canonical_hash
+    support = canonical_hash({"shape":list(shape),"affine":a,"crs":grid["crs"],
+                              "mask":np.packbits(valid).tobytes().hex()})
+    if support != result["support_sha256"] or np.any(np.isfinite(slope) & ~valid):
+        raise ValueError("Figure native grid differs from scientific support.")
+    z = elevation[valid]
     s = slope[np.isfinite(slope)]
     counts = data["aspect_counts"]
     if (len(z) != result["valid_pixels"] or len(s) != metrics["gradient_pixels"] or not len(s)

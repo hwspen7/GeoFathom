@@ -602,3 +602,11 @@ the typed registry and evidence contracts. The report structure is deterministic
 not a claim of independent scientific accuracy or unconstrained LLM interpretation.
 The integration test executes native DEM algorithms and an actual export; its
 structured provider fixture is not live LLM qualification.
+
+Live illustrated export qualification (running local API, operator token, real provider and public USGS data access required):
+
+```powershell
+python -m scripts.illustrated_research_acceptance --model-id local-saluki --output build/illustrated-live-acceptance --execute
+```
+
+The command creates a new project, requires all five scientific tool types and all six figure kinds, executes only the bounded approved plan, and checks the exported Markdown links, both image formats, data support and manifest hashes. Use a fresh output directory per attempt. Failures are not counted as acceptance.

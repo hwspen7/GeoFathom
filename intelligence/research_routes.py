@@ -493,7 +493,8 @@ def tools(project_id:str,request:Request,token:str|None=Header(default=None,alia
     from storage.database import get_project
     try:
         get_project(project_id)
-        return {"tools":catalog(),"max_steps":24,"max_parallel_jobs":executor.MAX_PARALLEL,
+        from .research_figures import REGISTRY
+        return {"tools":catalog(),"figure_registry":{k:{"source_tool":v[0],"title":v[1]} for k,v in REGISTRY.items()},"max_steps":24,"max_parallel_jobs":executor.MAX_PARALLEL,
                 "planning_requires_approval":True}
     except (StorageError,ValueError) as error:
         raise _fail(error) from error
@@ -516,7 +517,9 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
     try:
         await run_in_threadpool(get_project,project_id)
         provider=_provider(body.model_id)
+        from .research_figures import REGISTRY
         data={"question":body.question,"tools":catalog(),
+              "figure_registry":{k:{"source_tool":v[0],"title":v[1]} for k,v in REGISTRY.items()},
               "tool_input_requirements":intelligence.input_requirements({}),
               "schema":Design.model_json_schema()}
         system=("Design a bounded geospatial experiment answering the question using only registered tools. "
@@ -527,6 +530,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 "The design is a preview, not execution approval; locked holdout is not permitted. "
                 "If one shared image or raster configuration cannot serve all required physical roles, "
                 "ask for clarification or abstain instead of inventing additional inputs.")
+        system+=" For requested plots, populate plan.figures with registered kinds and compatible unconditional source step IDs; never invent data or figure types."
         prompt=json.dumps(data,ensure_ascii=False)
         for attempt in range(2):
             raw=await provider.complete_json(system,prompt)

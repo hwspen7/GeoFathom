@@ -81,7 +81,7 @@ async function rawRequest(path: string, init?: RequestInit): Promise<Response> {
   // Local geometry and project requests must not strand the editor indefinitely.
   const exchange=/\/(vector|package)(?:\/|$)/.test(path);
   const fast=!exchange&&/^\/(measure|edit\/|health|capabilities|projects(?:\/|$))/.test(path);
-  const timeout=/^\/terrain\/(analyze|advanced)$/.test(path)?1_800_000:/\/research\/plan$|\/research\/runs$|\/research\/runs\/[^/]+\/(review|replan|approve-revision)$/.test(path)&&init?.method==='POST'?180000:fast?12000:120000;
+  const timeout=/^\/terrain\/(analyze|advanced)$/.test(path)?1_800_000:/\/research\/(plan|design|copilot\/intent)$|\/research\/runs\/[^/]+\/(review|replan)$/.test(path)&&init?.method==='POST'?1_900_000:/\/research\/runs$|\/research\/runs\/[^/]+\/approve-revision$/.test(path)&&init?.method==='POST'?180000:/\/research\/runs\/[^/]+\/report\?format=zip$/.test(path)?300000:fast?12000:120000;
   try{
     return await fetch(API_URL+path,{...init,headers:sessionHeaders(init?.headers),
       signal:init?.signal?AbortSignal.any([init.signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});
