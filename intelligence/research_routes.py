@@ -631,6 +631,9 @@ def assess_design(project_id:str,body:DesignAssessmentRequest,request:Request,
     from .research_design import Design,preview
     try:
         get_project(project_id)
+        if body.plan.intent_requirements is not None:
+            requirements.verify_quotes(body.plan.intent_requirements,body.question)
+            requirements.verify_declared_tools(body.plan.intent_requirements,body.question)
         return preview(Design(status="designed",plan=body.plan),body.context,project_id,body.question,prepare=body.prepare)
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
 
@@ -742,7 +745,9 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
 def start(project_id:str,body:ApproveRequest,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
     _operator(request,token)
     try:
-        if body.plan.intent_requirements is not None:requirements.verify_quotes(body.plan.intent_requirements,body.question)
+        if body.plan.intent_requirements is not None:
+            requirements.verify_quotes(body.plan.intent_requirements,body.question)
+            requirements.verify_declared_tools(body.plan.intent_requirements,body.question)
         return executor.create(project_id,body.plan,body.context,body.plan_sha256,body.question,body.autonomous,body.parent_run_id,body.request_id)
     except (StorageError,ValueError,TypeError,OSError) as error:
         raise _fail(error) from error

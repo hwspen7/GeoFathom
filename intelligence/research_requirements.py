@@ -7,7 +7,9 @@ checks extracted/declared requirements, not arbitrary natural-language truth.
 """
 import asyncio
 import json
+import re
 import time
+from functools import lru_cache
 from pydantic import Field,model_validator
 from typing import Literal
 
@@ -59,18 +61,18 @@ def _equal(actual,expected):
 
 def coverage_issues(plan,requirements):
     by_id={s.id:s for s in plan.steps}
-    def unconditional(step,seen=None):
-        # Plan is already a valid DAG; also reject cycles if invoked on an
-        # unvalidated object. A gated ancestor makes a descendant conditional.
-        seen=set() if seen is None else seen
-        return step.id not in seen and step.when is None and all(
-            unconditional(by_id[d],seen|{step.id}) for d in step.depends_on)
+    @lru_cache(maxsize=24)
+    def unconditional(step_id):
+        # Plan validation has already proved acyclicity. Memoization bounds
+        # traversal even for dense DAGs with many convergent dependencies.
+        step=by_id[step_id]
+        return step.when is None and all(unconditional(d) for d in step.depends_on)
     def matches(step,row):
         if step.tool!=row.tool or any(k not in step.params or not _equal(step.params[k],v) for k,v in row.params.items()):
             return False
         if not set(row.depends_on_tools)<={by_id[d].tool for d in step.depends_on}:
             return False
-        if row.unconditional and not unconditional(step):
+        if row.unconditional and not unconditional(step.id):
             return False
         if row.gate:
             gate=step.when
@@ -123,6 +125,22 @@ def proposal_schema(model):
     schema=model.model_json_schema()
     for value in [schema,*schema.get("$defs",{}).values()]:
         value.get("properties",{}).pop("intent_requirements",None)
+    # Drop unreferenced definitions after removing the server-authored field.
+    definitions=schema.get("$defs",{})
+    reachable=set()
+    def scan(value):
+        if isinstance(value,dict):
+            ref=value.get("$ref","")
+            if isinstance(ref,str) and ref.startswith("#/$defs/"):
+                name=ref.rsplit("/",1)[-1]
+                if name not in reachable and name in definitions:
+                    reachable.add(name);scan(definitions[name])
+            for key,child in value.items():
+                if key!="$defs":scan(child)
+        elif isinstance(value,list):
+            for child in value:scan(child)
+    scan(schema)
+    if "$defs" in schema:schema["$defs"]={k:v for k,v in definitions.items() if k in reachable}
     return schema
 
 
@@ -133,9 +151,34 @@ async def complete(provider,system,prompt,deadline):
     except asyncio.TimeoutError as error:raise ValueError("Research planning time budget exceeded.") from error
 
 
+def declared_tools(question):
+    """Recognize an explicit, unambiguous machine-readable affirmative list.
+
+    Natural-language mentions (including negative or optional mentions) are
+    not treated as mandatory by a keyword search. The optional declaration
+    is a standalone line: Required tools: tool_a, tool_b.
+    """
+    found=set()
+    for line in question.splitlines():
+        match=re.fullmatch(r"\s*Required tools\s*:\s*([a-z][a-z0-9_]*(?:\s*,\s*[a-z][a-z0-9_]*)*)\.?\s*",line,re.IGNORECASE)
+        if not match:continue
+        names={x.strip().lower() for x in match.group(1).split(",")}
+        if names-set(TOOLS):raise ValueError("Unregistered tool in explicit required-tools declaration.")
+        found.update(names)
+    if len(found)>24:raise ValueError("Required-tools declaration exceeds scientific step budget.")
+    return found
+
+
+def verify_declared_tools(contract,question):
+    missing=declared_tools(question)-{r.tool for r in contract.steps}
+    if missing:
+        raise CoverageError([{"type":"missing_declared_tool","message":"Explicit required tools omitted from intent contract: "+", ".join(sorted(missing))}])
+
+
 async def extract(provider,question,deadline,explicit=None):
     if explicit is not None:
         verify_quotes(explicit,question)
+        verify_declared_tools(explicit,question)
         return IntentAssessment(status="supported",requirements=explicit),"operator_declared"
     # No candidate plan and no available-data filter: missing input cannot
     # change the requested scientific objective. No project IDs or source bytes.
@@ -156,9 +199,13 @@ async def extract(provider,question,deadline,explicit=None):
             "Record a requested comprehensive illustrated report as figure_policy all_steps; record specifically requested registered figure kinds. "
             "If the question is ambiguous or requests unsupported operations, return clarification or unsupported rather than a partial contract. "
             "Do not invent data, scientific results, or claims of accuracy.")
+    declared=declared_tools(question)
+    if declared:data["explicit_required_tools"]=sorted(declared)
     raw=await complete(provider,system,json.dumps(data,ensure_ascii=False),deadline)
     assessment=IntentAssessment.model_validate(raw)
-    if assessment.requirements:verify_quotes(assessment.requirements,question,required=True)
+    if assessment.requirements:
+        verify_quotes(assessment.requirements,question,required=True)
+        verify_declared_tools(assessment.requirements,question)
     return assessment,"independent_model_extraction"
 
 

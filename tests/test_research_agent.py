@@ -3015,3 +3015,42 @@ def test_design_repairs_semantic_coverage_before_prepare(client,monkeypatch):
     response=post(client,root(pid)+"/design",{"question":question,"context":{"area":region()}})
     assert response["planner"]["intent_coverage"]["coverage_repaired"] and len(calls)==3
     assert response["proposal"] is None and not response["execution_authorized"]
+
+
+def test_requirement_gate_cannot_hide_required_descendant():
+    from intelligence.research_plan import ResearchRequirements
+    from intelligence.research_requirements import coverage_issues
+    plan=Plan.model_validate({"title":"Gated ancestors","steps":[
+        {"id":"area","tool":"measure"},
+        {"id":"select","tool":"spatial_select","depends_on":["area"],
+         "when":{"source_step":"area","metric":"area_m2","operator":"gt","threshold":100.}},
+        {"id":"stats","tool":"spatial_statistics","depends_on":["select"],"params":{"source_step":"select"}}]})
+    requirements=ResearchRequirements.model_validate({"steps":[{"tool":"spatial_statistics","unconditional":True}]})
+    assert coverage_issues(plan,requirements)[0]["type"]=="missing_requirement"
+
+
+def test_explicit_tool_declaration_is_not_a_keyword_match():
+    from intelligence.research_requirements import declared_tools,verify_declared_tools
+    from intelligence.research_plan import ResearchRequirements
+    assert declared_tools("Do not run terrain_summary.")==set()
+    assert declared_tools("Required tools: terrain_summary, terrain_morphology.")=={"terrain_summary","terrain_morphology"}
+    with pytest.raises(ValueError,match="Unregistered tool"):
+        declared_tools("Required tools: execute_shell.")
+    contract=ResearchRequirements.model_validate({"steps":[{"tool":"terrain_morphology"}]})
+    with pytest.raises(ValueError,match="terrain_summary"):
+        verify_declared_tools(contract,"Required tools: terrain_summary, terrain_morphology.")
+
+
+def test_planner_rejects_incomplete_explicit_intent_extraction(client,monkeypatch):
+    pid=project(client);calls=[]
+    class Provider:
+        settings=SimpleNamespace(llm_provider="ollama",llm_model="fixture")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt);calls.append(data)
+            assert data["explicit_required_tools"]==["measure","spatial_select"]
+            return {"status":"supported","requirements":{"steps":[{"tool":"measure","quote":"measure"}]}}
+    monkeypatch.setattr("intelligence.research_routes._provider",lambda _:Provider())
+    response=client.post(root(pid)+"/plan",json={"question":"Required tools: measure, spatial_select.",
+                        "context":{"area":region()}},headers=TOKEN)
+    assert response.status_code==422 and "spatial_select" in response.json()["detail"]
+    assert len(calls)==1 and get(client,root(pid)+"/runs")=={"runs":[]}
