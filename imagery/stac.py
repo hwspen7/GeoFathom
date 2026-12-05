@@ -5,6 +5,7 @@ is fetched, preventing the endpoint from acting as an arbitrary HTTP proxy.
 """
 
 from datetime import date
+import asyncio
 import math
 
 import httpx
@@ -44,17 +45,25 @@ async def search_stac(
         raise CatalogSearchError("End date must be after the start date.")
     payload = {"collections": [collection], "bbox": _bounds(bbox), "limit": limit}
     if start_date or end_date:
-        begin = start_date.isoformat() if start_date else ".."
-        end = end_date.isoformat() if end_date else ".."
+        begin = start_date.isoformat()+"T00:00:00Z" if start_date else ".."
+        end = end_date.isoformat()+"T23:59:59.999999Z" if end_date else ".."
         payload["datetime"] = f"{begin}/{end}"
     async with httpx.AsyncClient(timeout=25, follow_redirects=False) as client:
-        response = await client.post(
-            STAC_API,
-            json=payload,
-            headers={"Accept": "application/geo+json",
-                     "User-Agent": "GeoFathom-public-STAC-metadata-search"},
-        )
-        response.raise_for_status()
+        for attempt in range(2):
+            try:
+                response = await client.post(
+                    STAC_API,
+                    json=payload,
+                    headers={"Accept": "application/geo+json",
+                             "User-Agent": "GeoFathom-public-STAC-metadata-search"},
+                )
+                response.raise_for_status()
+                break
+            except (httpx.TransportError,httpx.HTTPStatusError) as error:
+                if attempt or (isinstance(error,httpx.HTTPStatusError) and
+                               error.response.status_code not in (429,500,502,503,504)):
+                    raise
+                await asyncio.sleep(1)
         try:
             data = response.json()
         except ValueError as error:

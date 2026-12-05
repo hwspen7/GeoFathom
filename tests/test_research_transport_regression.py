@@ -1,0 +1,52 @@
+"""Regressions for geographic acquisition and research transport budgets."""
+import asyncio
+import json
+import time
+from datetime import date
+import httpx
+import pytest
+
+def test_research_transport_inherits_deadline_and_restores_interactive_timeout(monkeypatch):
+    from core.config import Settings
+    from intelligence import llm, research_requirements
+    seen=[]
+    original=httpx.AsyncClient
+    def respond(request):
+        return httpx.Response(200,json={"message":{"content":"{}"}})
+    def client(**kw):
+        seen.append(kw["timeout"])
+        return original(transport=httpx.MockTransport(respond),**kw)
+    monkeypatch.setattr(llm.httpx,"AsyncClient",client)
+    provider=llm.OllamaProvider(Settings(llm_model="fixture"))
+    async def run():
+        await research_requirements.complete(provider,"system","question",time.monotonic()+600)
+        await provider.complete_json("system","question")
+    asyncio.run(run())
+    assert 590 < seen[0].read <= 600
+    assert seen[0].connect==30
+    assert seen[1]==40
+
+def test_stac_rfc3339_range_and_transient_retry(monkeypatch):
+    from imagery import stac
+    seen=[]
+    original=httpx.AsyncClient
+    def respond(request):
+        seen.append(json.loads(request.content))
+        if len(seen)==1:return httpx.Response(503)
+        return httpx.Response(200,json={"type":"FeatureCollection","features":[]})
+    monkeypatch.setattr(stac.httpx,"AsyncClient",lambda **kw:original(transport=httpx.MockTransport(respond),**kw))
+    result=asyncio.run(stac.search_stac((-74,40,-73.9,40.1),start_date=date(2025,5,1),end_date=date(2025,10,31)))
+    assert result["items"]==[]
+    assert len(seen)==2
+    assert seen[0]==seen[1]
+    assert seen[0]["datetime"]=="2025-05-01T00:00:00Z/2025-10-31T23:59:59.999999Z"
+
+def test_native_window_geographic_bbox():
+    from types import SimpleNamespace
+    from rasterio.transform import from_origin
+    from rasterio.crs import CRS
+    from scripts.geofathom_five_region_qualification import native_window
+    src=SimpleNamespace(crs=CRS.from_epsg(4326),transform=from_origin(-75,42,.001,.001),width=2000,height=2000)
+    win=native_window(src,[-74.8,41.2,-74.7,41.3])
+    assert 99<=win.width<=102 and 99<=win.height<=102
+    with pytest.raises(ValueError,match="cover"):native_window(src,[-76,41.2,-74.7,41.3])

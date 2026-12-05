@@ -147,8 +147,11 @@ def proposal_schema(model):
 async def complete(provider,system,prompt,deadline):
     remaining=deadline-time.monotonic()
     if remaining<=0:raise ValueError("Research planning time budget exceeded.")
+    from .llm import research_request_timeout
+    token=research_request_timeout.set(remaining)
     try:return await asyncio.wait_for(provider.complete_json(system,prompt),timeout=remaining)
     except asyncio.TimeoutError as error:raise ValueError("Research planning time budget exceeded.") from error
+    finally:research_request_timeout.reset(token)
 
 
 def declared_tools(question):

@@ -104,7 +104,7 @@ def dem_context(c, case, folder):
 
 def native_window(src, bbox):
     require(src.crs is not None and src.transform.b == 0 and src.transform.d == 0, 'Unsupported source grid')
-    bounds = transform_bounds('EPSG:4326',src.crs,bbox,densify_pts=21)
+    bounds = transform_bounds('EPSG:4326',src.crs,*bbox,densify_pts=21)
     w = from_bounds(*bounds,transform=src.transform)
     c0,r0=int(np.floor(w.col_off)),int(np.floor(w.row_off))
     c1,r1=int(np.ceil(w.col_off+w.width)),int(np.ceil(w.row_off+w.height))
@@ -210,6 +210,10 @@ def lidar(c,public,root,case,folder):
         horizontal=next((v for v in crs.sub_crs_list if v.is_projected),crs)
         epsg=horizontal.to_epsg();require(epsg and horizontal.is_projected and all(abs(a.unit_conversion_factor-1)<1e-8 for a in horizontal.axis_info[:2]),'LiDAR requires projected metre CRS')
         vertical=next((v for v in crs.sub_crs_list if v.is_vertical),None)
+        meta.update(horizontal_epsg=epsg,embedded_crs=crs.to_wkt(),point_count=int(reader.header.point_count),
+                    coordinate_scales=reader.header.scales.tolist(),coordinate_offsets=reader.header.offsets.tolist(),
+                    embedded_vertical_crs=vertical.to_wkt() if vertical else None)
+        save(folder/'lidar-acquisition.json',meta)
         if vertical:
             require(abs(vertical.axis_info[0].unit_conversion_factor-1)<1e-8,'LiDAR vertical units are not metres')
             datum=vertical.name
@@ -308,17 +312,22 @@ def run_case(c,public,case,folder,identity):
 
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--output',required=True,type=Path);args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--output',required=True,type=Path)
+    p.add_argument('--replay-known-cases',action='store_true',help='Diagnostic replay after a failed frozen candidate; not a blind acceptance.')
+    args=p.parse_args()
     head=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
     # The runner may be committed on top of the frozen scientific candidate.
     # Permit exactly one runner-only addition; no engine or renderer changes.
-    if head!=FROZEN:
+    if head!=FROZEN and not args.replay_known_cases:
         parent=subprocess.check_output(['git','rev-parse','HEAD^'],text=True).strip()
         changes=subprocess.check_output(['git','diff','--name-status',FROZEN,head],text=True).strip()
         require(parent==FROZEN and changes=='A\tscripts/geofathom_five_region_qualification.py',
                 'Wrong candidate commit or scientific source changed: '+head)
     require(not subprocess.check_output(['git','status','--porcelain','--untracked-files=no'],text=True).strip(),'Tracked source files are modified')
-    out=args.output.resolve();out.mkdir(parents=True,exist_ok=False);save(out/'challenge-definition.json',{'commit':head,'cases':CASES})
+    from intelligence.research_plan import research_software
+    expected_software=research_software()
+    mode='known_case_replay' if args.replay_known_cases else 'frozen_challenge'
+    out=args.output.resolve();out.mkdir(parents=True,exist_ok=False);save(out/'challenge-definition.json',{'commit':head,'mode':mode,'cases':CASES})
     token=os.getenv('GEOFATHOM_MODEL_ADMIN_TOKEN'); headers={'X-GeoFathom-Admin-Token':token} if token else {}
     results=[];identity=None
     with httpx.Client(base_url='http://127.0.0.1:8000',headers=headers,timeout=httpx.Timeout(1900,connect=30)) as c, httpx.Client(timeout=httpx.Timeout(180,connect=30)) as public:
@@ -326,13 +335,14 @@ def main():
         # Freeze service fingerprint before first data acquisition, even if first case fails.
         project=post(c,'/projects',{'name':'Five-region qualification identity '+str(int(time.time()))})['id']
         identity=get(c,f'/projects/{project}/research/copilot/qualification-identity')['software'];save(out/'service-identity.json',identity)
+        require(identity==expected_software,'Running API software differs from local candidate; restart the API with the same environment.')
         for case in CASES:
             folder=out/case['name'];folder.mkdir()
             print('\n===== '+case['name']+' =====',flush=True)
             try:result,_=run_case(c,public,case,folder,identity)
             except Exception as e:
                 result={'name':case['name'],'status':'FAILED_OR_BLOCKED','error':str(e)};save(folder/'result.json',result);(folder/'error.log').write_text(traceback.format_exc(),encoding='utf-8');print('FAILED_OR_BLOCKED:',str(e),flush=True)
-            results.append(result);save(out/'summary.json',{'commit':head,'results':results,'visual_review':'PENDING','independent_reference_accuracy':'NOT_TESTED'})
+            results.append(result);save(out/'summary.json',{'commit':head,'mode':mode,'results':results,'visual_review':'PENDING','independent_reference_accuracy':'NOT_TESTED'})
     executed=sum(r.get('scientific_execution')=='PASS' for r in results);ready=sum(r['status']=='READY_FOR_VISUAL_REVIEW' for r in results)
     print(f'Execution and verified publication: {executed}/5; requested outputs complete: {ready}/5; visual review pending.');print(out)
     return 0 if ready==5 else 1

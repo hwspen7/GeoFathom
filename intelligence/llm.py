@@ -2,11 +2,19 @@
 
 import json
 from dataclasses import replace
+from contextvars import ContextVar
 from typing import Literal, Protocol
 
 import httpx
 
 from core.config import Settings
+
+# Research calls inherit the remaining wall-clock budget; interactive parsing does not.
+research_request_timeout = ContextVar('research_request_timeout', default=None)
+
+def request_timeout():
+    seconds=research_request_timeout.get()
+    return 40 if seconds is None else httpx.Timeout(seconds,connect=min(30.,seconds),pool=min(30.,seconds))
 
 _SYSTEM = (
     "You are a geospatial intent parser. Respond ONLY with a JSON object with "
@@ -31,7 +39,7 @@ class OllamaProvider:
         return _decode(json.dumps(await self.complete_json(_SYSTEM,message)))
 
     async def complete_json(self, system: str, message: str) -> dict:
-        async with httpx.AsyncClient(timeout=40) as client:
+        async with httpx.AsyncClient(timeout=request_timeout()) as client:
             response = await client.post(
                 f"{self.settings.ollama_url}/api/chat",
                 json={
@@ -73,7 +81,7 @@ class OpenAICompatibleProvider:
             payload["response_format"] = {"type": "json_object"}
             payload["max_completion_tokens"] = 1024 if system==_SYSTEM else 4096
             payload["reasoning_effort"] = "low"
-        async with httpx.AsyncClient(timeout=40, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=request_timeout(), follow_redirects=False) as client:
             response = await client.post(
                 f"{self.settings.openai_base_url}/chat/completions",
                 headers=headers,

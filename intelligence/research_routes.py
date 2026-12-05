@@ -1,6 +1,7 @@
 """Operator-only research planning, approval and durable execution API."""
 from typing import Literal
 import json
+import logging
 import time
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Header, UploadFile, File, Query
@@ -17,6 +18,13 @@ from . import research_intelligence as intelligence
 from . import research_revision as revision
 
 router=APIRouter(prefix="/projects/{project_id}/research",tags=["research-agent"])
+_LOG=logging.getLogger(__name__)
+
+def _upstream_failure(operation,error):
+    # Never log response bodies, credentials, query strings or prompts.
+    status=error.response.status_code if isinstance(error,httpx.HTTPStatusError) else None
+    _LOG.warning("Research upstream failure: operation=%s error=%s upstream_status=%s",
+                 operation,type(error).__name__,status)
 
 class PlanRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)
@@ -122,6 +130,7 @@ async def discover_data(project_id:str,body:DiscoveryRequest,request:Request,
         return {**result,"source":"Element 84 Earth Search public STAC metadata",
                 "requested_limit":body.limit}
     except (httpx.HTTPError,ValueError,TypeError,KeyError,OSError) as error:
+        _upstream_failure("catalog_discovery",error)
         raise HTTPException(status_code=502,detail="Public catalog discovery unavailable or invalid.") from error
 
 
@@ -737,6 +746,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                 "plan_sha256":seal(project_id,candidate,frozen),"planner":planner,
                 "status":"requires_approval"}
     except httpx.HTTPError as error:
+        _upstream_failure("scientific_model",error)
         raise HTTPException(status_code=502,detail="Research model provider unavailable.") from error
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:
         raise _fail(error) from error
@@ -787,6 +797,7 @@ async def review(project_id:str,run_id:str,body:ReviewRequest,request:Request,to
             raise ValueError("Research evidence changed during review.")
         return intelligence.materialize_review(current,selection)
     except httpx.HTTPError as error:
+        _upstream_failure("scientific_model",error)
         raise HTTPException(status_code=502,detail="Research model provider unavailable.") from error
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:
         raise _fail(error) from error
@@ -841,6 +852,7 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
             return {"proposal":proposal,"run":run}
         return {"proposal":proposal,"run":None}
     except httpx.HTTPError as error:
+        _upstream_failure("scientific_model",error)
         raise HTTPException(status_code=502,detail="Research model provider unavailable.") from error
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:
         raise _fail(error) from error
