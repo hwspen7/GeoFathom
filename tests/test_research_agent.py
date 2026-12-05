@@ -253,6 +253,8 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
         settings=SimpleNamespace(llm_provider="test-transport",llm_model="structured-fixture")
         async def complete_json(self,system,prompt):
             data=json.loads(prompt)
+            if data.get("task")=="extract_scientific_requirements":
+                return {"status":"supported","requirements":{"steps":[{"tool":"measure","quote":"Measure the study area"},{"tool":"building_extraction","quote":"building candidates"},{"tool":"terrain_summary","quote":"terrain"}]}}
             assert "geometry" not in data["available"] and context["image_id"] not in prompt
             assert "registered tools" in system and len(data["tools"])==52
             return proposed
@@ -365,13 +367,16 @@ def test_bounded_planner_schema_repair_without_execution(client,monkeypatch):
     class Planner:
         settings=SimpleNamespace(llm_provider="fixture",llm_model="fixture")
         async def complete_json(self,system,prompt):
-            calls.append(json.loads(prompt))
+            data=json.loads(prompt)
+            if data.get("task")=="extract_scientific_requirements":
+                return {"status":"supported","requirements":{"steps":[{"tool":"measure","quote":"Measure the study area"}]}}
+            calls.append(data)
             if len(calls)==1:
                 return {"title":"Broken","steps":[{"id":"a","tool":"measure","depends_on":["a"]}]}
             assert calls[-1]["validation_issues"]
             return {"title":"Repaired","steps":[{"id":"a","tool":"measure"}]}
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
-    r=post(client,root(pid)+"/plan",{"question":QUESTION,"context":{"area":region()}})
+    r=post(client,root(pid)+"/plan",{"question":"Measure the study area.","context":{"area":region()}})
     assert r["planner"]["schema_repaired"] and len(calls)==2
     assert r["status"]=="requires_approval"
     assert get(client,root(pid)+"/runs")["runs"]==[]
@@ -466,7 +471,10 @@ def test_ai_review_uses_verified_metrics_and_binds_followup(client,monkeypatch):
     class Model:
         settings=SimpleNamespace(llm_provider="fixture",llm_model="review")
         async def complete_json(self,system,prompt):
-            data=json.loads(prompt);calls.append(data)
+            data=json.loads(prompt)
+            if data.get("task")=="extract_scientific_requirements":
+                return {"status":"supported","requirements":{"steps":[{"tool":"measure","quote":"measured area"}]}}
+            calls.append(data)
             assert pid not in prompt and run["id"] not in prompt and "coordinates" not in prompt
             if "evidence" in data:
                 return {"focus":[{"step":"area","metric":"area_m2"}],"next_questions":["How sensitive is the measured area to boundary changes?"]}
@@ -508,7 +516,10 @@ def test_planner_repairs_missing_data_before_freezing(client,monkeypatch):
     class Model:
         settings=SimpleNamespace(llm_provider="fixture",llm_model="repair")
         async def complete_json(self,system,prompt):
-            data=json.loads(prompt);calls.append(data)
+            data=json.loads(prompt)
+            if data.get("task")=="extract_scientific_requirements":
+                return {"status":"supported","requirements":{"steps":[{"tool":"measure","quote":"Measure the area"}]}}
+            calls.append(data)
             if len(calls)==1:
                 assert data["unavailable_tool_inputs"]["terrain_summary"]==["dem"]
                 return {"title":"Unavailable DEM","steps":[{"id":"terrain","tool":"terrain_summary"}]}
@@ -1942,7 +1953,10 @@ def test_guided_copilot_missing_inputs_and_real_execution(client,tmp_path,monkey
     class Provider:
         settings=SimpleNamespace(llm_provider="fixture",llm_model="guided-fixture")
         async def complete_json(self,system,prompt):
-            data=json.loads(prompt);calls.append(data)
+            data=json.loads(prompt)
+            if data.get("task")=="extract_scientific_requirements":
+                return {"status":"supported","requirements":{"steps":[{"tool":"terrain_summary","quote":"terrain"},{"tool":"hydrology_flow","quote":"drainage"}]}}
+            calls.append(data)
             assert "available" not in data and "context" not in data
             assert "question" in data and len(data["tasks"])==16
             return {"status":"recommended","task":"hydrology_research"}
@@ -2311,7 +2325,10 @@ def test_scientific_design_rejects_invalid_provider_after_one_repair(client,monk
     class Provider:
         settings=SimpleNamespace(llm_provider="fixture",llm_model="design-fixture")
         async def complete_json(self,system,prompt):
-            calls.append(json.loads(prompt))
+            data=json.loads(prompt)
+            if data.get("task")=="extract_scientific_requirements":
+                return {"status":"supported","requirements":{"steps":[{"tool":"measure","quote":"Test invalid provider"}]}}
+            calls.append(data)
             return {"status":"designed","plan":{"title":"Invalid","steps":[
                 {"id":"a","tool":"not_registered"}]}}
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Provider())
@@ -2690,6 +2707,8 @@ def test_illustrated_terrain_report_real_native_evidence(client, monkeypatch, tm
         settings=SimpleNamespace(llm_provider="ollama",llm_model="test-structured-fixture")
         async def complete_json(self,system,message):
             assert "figure_registry" in message
+            if json.loads(message).get("task")=="extract_scientific_requirements":
+                return {"status":"supported","requirements":{"steps":[{"tool":"terrain_morphology","quote":"scientific terrain figures"},{"tool":"terrain_multiscale","quote":"scientific terrain figures"}],"required_figures":[f["kind"] for f in proposed["figures"]]}}
             return proposed
     monkeypatch.setattr("intelligence.research_routes._provider",lambda model:Provider())
     question="Make six scientific terrain figures and a Markdown report."
@@ -2882,3 +2901,117 @@ def test_uncertainty_renderer_near_constant_realizations():
     assert data["actual_bins"]==1
     png,svg=_save(fig)
     assert png.startswith(bytes([137,80,78,71,13,10,26,10])) and b"<svg" in svg
+
+
+def test_live_planner_repairs_missing_scientific_requirement_before_approval(client,monkeypatch,tmp_path):
+    pid=project(client)
+    dem=raster(tmp_path,"coverage-dem",np.arange(4096,dtype=np.float32).reshape(1,64,64))
+    context={"area":region(),"dem_id":dem,"dem_meters_confirmed":True}
+    question="Calculate elevation statistics and terrain morphology. Produce a comprehensive illustrated report."
+    calls=[]
+    contract={"steps":[{"tool":"terrain_summary","quote":"elevation statistics"},
+                       {"tool":"terrain_morphology","quote":"terrain morphology"}],"figure_policy":"all_steps"}
+    first={"title":"Incomplete","steps":[{"id":"morph","tool":"terrain_morphology"}],"figure_policy":"all_steps"}
+    second={"title":"Complete","steps":[*first["steps"],{"id":"summary","tool":"terrain_summary"}],"figure_policy":"all_steps"}
+    class Provider:
+        settings=SimpleNamespace(llm_provider="ollama",llm_model="fixture")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt);calls.append(data)
+            if data.get("task")=="extract_scientific_requirements":
+                assert "plan" not in data and "available" not in data
+                return {"status":"supported","requirements":contract}
+            if len(calls)==2:return first
+            assert data["validation_issues"][0]["type"]=="missing_requirement"
+            assert data["validation_issues"][0]["required"]["tool"]=="terrain_summary"
+            assert data["original_request"]["requirements"]["steps"][0]["tool"]=="terrain_summary"
+            return second
+    monkeypatch.setattr("intelligence.research_routes._provider",lambda _:Provider())
+    proposal=post(client,root(pid)+"/plan",{"question":question,"context":context,"model_id":"fixture"})
+    assert len(calls)==3 and not proposal["planner"]["schema_repaired"]
+    assert proposal["planner"]["intent_coverage"]["coverage_repaired"]
+    assert proposal["planner"]["intent_coverage"]["required_steps"]==2
+    assert proposal["plan"]["intent_requirements"]["figure_policy"]=="all_steps"
+    assert get(client,root(pid)+"/runs")=={"runs":[]}
+    assert client.get("/projects/"+pid+"/jobs").json()["jobs"]==[]
+    tampered={**proposal["plan"],"steps":first["steps"]}
+    body={"question":question,"context":context,"plan":tampered,"plan_sha256":proposal["plan_sha256"]}
+    assert client.post(root(pid)+"/runs",json=body,headers=TOKEN).status_code==422
+    # Removing the contract does not preserve the approval seal either.
+    altered={k:v for k,v in proposal["plan"].items() if k!="intent_requirements"}
+    assert client.post(root(pid)+"/runs",json={**body,"plan":altered},headers=TOKEN).status_code==422
+    run=post(client,root(pid)+"/runs",{**body,"plan":proposal["plan"]},201)
+    assert run["plan"]["intent_requirements"]==proposal["plan"]["intent_requirements"]
+
+
+def test_planner_rejects_persistent_coverage_failure_without_jobs(client,monkeypatch):
+    pid=project(client);calls=[]
+    class Provider:
+        settings=SimpleNamespace(llm_provider="ollama",llm_model="fixture")
+        async def complete_json(self,system,prompt):
+            calls.append(json.loads(prompt))
+            return {"title":"Incomplete","steps":[{"id":"area","tool":"measure"}]}
+    monkeypatch.setattr("intelligence.research_routes._provider",lambda _:Provider())
+    body={"question":"Measure area and select features.","context":{"area":region()},
+          "requirements":{"steps":[{"tool":"measure"},{"tool":"spatial_select"}]}}
+    response=client.post(root(pid)+"/plan",json=body,headers=TOKEN)
+    assert response.status_code==422 and "spatial_select" in response.json()["detail"]
+    assert len(calls)==2
+    assert get(client,root(pid)+"/runs")=={"runs":[]}
+    assert client.get("/projects/"+pid+"/jobs").json()["jobs"]==[]
+
+
+def test_requirement_contract_distinct_variants_parameters_edges_gates_and_figures():
+    from intelligence.research_plan import ResearchRequirements
+    from intelligence.research_requirements import coverage_issues
+    plan=Plan.model_validate({"title":"Contract","steps":[
+        {"id":"area","tool":"measure"},
+        {"id":"select","tool":"spatial_select","depends_on":["area"],"params":{"limit":20}},
+        {"id":"stats","tool":"spatial_statistics","depends_on":["select"],"params":{"source_step":"select"}},
+        {"id":"qa","tool":"topology_qa","depends_on":["area"],"when":{"source_step":"area","metric":"area_m2","operator":"gt","threshold":100.}}]})
+    contract=ResearchRequirements.model_validate({"steps":[
+        {"tool":"spatial_select","params":{"limit":20},"depends_on_tools":["measure"]},
+        {"tool":"spatial_select","params":{"limit":30}},
+        {"tool":"spatial_statistics","depends_on_tools":["measure"]},
+        {"tool":"topology_qa","unconditional":True}],
+        "figure_policy":"all_steps","required_figures":["study_area_map"],"forbidden_tools":["measure"]})
+    issues=coverage_issues(plan,contract)
+    assert [i["requirement"] for i in issues if i["type"]=="missing_requirement"]==[1,2,3]
+    assert {i["type"] for i in issues}=={"missing_requirement","forbidden_tools","figure_policy","missing_figures"}
+    # A distinct variant requirement cannot be fulfilled by the same node.
+    twice=ResearchRequirements.model_validate({"steps":[{"tool":"spatial_select"},{"tool":"spatial_select"}]})
+    assert len(coverage_issues(plan,twice))==1
+    gated=ResearchRequirements.model_validate({"steps":[{"tool":"topology_qa","gate":{"source_tool":"measure","metric":"area_m2","operator":"gt","threshold":100.}}]})
+    assert coverage_issues(plan,gated)==[]
+
+
+def test_requirement_extraction_rejects_ungrounded_quote(client,monkeypatch):
+    pid=project(client);calls=[]
+    class Provider:
+        settings=SimpleNamespace(llm_provider="ollama",llm_model="fixture")
+        async def complete_json(self,system,prompt):
+            calls.append(json.loads(prompt))
+            return {"status":"supported","requirements":{"steps":[{"tool":"measure","quote":"Invented request"}]}}
+    monkeypatch.setattr("intelligence.research_routes._provider",lambda _:Provider())
+    response=client.post(root(pid)+"/plan",json={"question":"Measure area.","context":{"area":region()}},headers=TOKEN)
+    assert response.status_code==422 and "not grounded" in response.json()["detail"]
+    assert len(calls)==1 and get(client,root(pid)+"/runs")=={"runs":[]}
+
+
+def test_design_repairs_semantic_coverage_before_prepare(client,monkeypatch):
+    pid=project(client);calls=[]
+    question="Measure area and select saved features."
+    class Provider:
+        settings=SimpleNamespace(llm_provider="ollama",llm_model="fixture")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt);calls.append(data)
+            if data.get("task")=="extract_scientific_requirements":
+                return {"status":"supported","requirements":{"steps":[{"tool":"measure","quote":"Measure area"},{"tool":"spatial_select","quote":"select saved features"}]}}
+            steps=[{"id":"area","tool":"measure"}]
+            if len(calls)==3:
+                assert data["validation_issues"][0]["type"]=="missing_requirement"
+                steps.append({"id":"select","tool":"spatial_select"})
+            return {"status":"designed","plan":{"title":"Design","steps":steps}}
+    monkeypatch.setattr("intelligence.research_routes._provider",lambda _:Provider())
+    response=post(client,root(pid)+"/design",{"question":question,"context":{"area":region()}})
+    assert response["planner"]["intent_coverage"]["coverage_repaired"] and len(calls)==3
+    assert response["proposal"] is None and not response["execution_authorized"]

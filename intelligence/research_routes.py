@@ -1,6 +1,7 @@
 """Operator-only research planning, approval and durable execution API."""
 from typing import Literal
 import json
+import time
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Header, UploadFile, File, Query
 from fastapi.responses import Response
@@ -9,7 +10,8 @@ from core.config import get_settings
 from storage.database import StorageError
 from .catalog import model_spec, provider_for_spec, require_admin
 from .llm import get_provider
-from .research_plan import Strict, ResearchContext, Plan, catalog, preset, freeze_context, seal
+from .research_plan import Strict, ResearchContext, ResearchRequirements, Plan, catalog, preset, freeze_context, seal
+from . import research_requirements as requirements
 from . import research_executor as executor
 from . import research_intelligence as intelligence
 from . import research_revision as revision
@@ -24,12 +26,14 @@ class PlanRequest(Strict):
     preset: Literal["site_assessment","building_inventory","change_detection","vector_review","terrain_research","hydrology_research","natural_uncertainty","optical_ecology","landscape_research","drainage_screening","lidar_research","terrain_ecology","natural_site_diagnosis","landcover_model","raster_spatial","raster_temporal","network_review","building_optimization","building_holdout"] | None = None
 
     preset_options: dict[str, int | float]=Field(default_factory=dict,max_length=8)
+    requirements: ResearchRequirements | None = None
 
 class CopilotRequest(Strict):
     mode: Literal["provider","offline"]="provider"
     question: str=Field(min_length=2,max_length=2000)
     context: ResearchContext
     model_id: str|None=Field(default=None,max_length=63)
+    requirements: ResearchRequirements | None = None
 
 @router.post("/copilot/intent")
 async def copilot_intent(project_id:str,body:CopilotRequest,request:Request,
@@ -517,11 +521,17 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
     try:
         await run_in_threadpool(get_project,project_id)
         provider=_provider(body.model_id)
+        deadline=time.monotonic()+1800
+        intent,intent_source=await requirements.extract(provider,body.question,deadline,body.requirements)
+        if intent.status!="supported":
+            return await run_in_threadpool(preview,Design(status=intent.status,clarification=intent.clarification),body.context,project_id,body.question)
+        contract=intent.requirements
         from .research_figure_catalog import public_registry
         data={"question":body.question,"tools":catalog(),
+              "requirements":contract.model_dump(mode="json"),
               "figure_registry":public_registry(),
               "tool_input_requirements":intelligence.input_requirements({}),
-              "schema":Design.model_json_schema()}
+              "schema":requirements.proposal_schema(Design)}
         system=("Design a bounded geospatial experiment answering the question using only registered tools. "
                 "Return schema-valid JSON. Choose designed, clarification or unsupported. "
                 "Do not assume any inputs are available; the server derives missing requirements after planning. "
@@ -531,19 +541,32 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 "If one shared image or raster configuration cannot serve all required physical roles, "
                 "ask for clarification or abstain instead of inventing additional inputs.")
         system+=" For a comprehensive illustrated report set plan.figure_policy to all_steps. For specific plots use plan.figures with registered kinds and compatible source step IDs; never invent data or figure types."
+        system+=" Satisfy the unchanged requirements contract; never author intent_requirements."
         prompt=json.dumps(data,ensure_ascii=False)
+        schema_repaired=False
+        coverage_repaired=False
         for attempt in range(2):
-            raw=await provider.complete_json(system,prompt)
             try:
+                raw=await requirements.complete(provider,system,prompt,deadline)
                 proposal=Design.model_validate(raw)
+                if proposal.plan is not None:
+                    proposal=Design(status="designed",plan=requirements.attach(proposal.plan,contract))
                 break
             except ValueError as error:
-                if attempt:raise ValueError("Research design remains invalid after one repair.") from error
-                prompt=json.dumps({"original_request":data,
-                    "instruction":"Return a valid complete design, clarification, or unsupported response."},ensure_ascii=False)
+                if attempt:raise
+                if isinstance(error,requirements.CoverageError):
+                    issues=error.issues
+                    coverage_repaired=True
+                else:
+                    issues=[{"type":"invalid_design","message":str(error)[:240]}]
+                    schema_repaired=True
+                prompt=json.dumps({"original_request":data,"validation_issues":issues,
+                    "instruction":"Return a complete design satisfying every unchanged requirement, or explicitly abstain."},ensure_ascii=False)
         result=await run_in_threadpool(preview,proposal,body.context,project_id,body.question)
-        return {**result,"planner":{"mode":"data_independent_design","provider":provider.settings.llm_provider,
-                      "model":provider.settings.llm_model,"schema_repaired":bool(attempt)}}
+        planner={"mode":"data_independent_design","provider":provider.settings.llm_provider,
+                 "model":provider.settings.llm_model,"schema_repaired":schema_repaired}
+        if proposal.plan is not None:planner["intent_coverage"]=requirements.receipt(contract,intent_source,coverage_repaired)
+        return {**result,"planner":planner}
     except httpx.HTTPError as error:raise HTTPException(status_code=502,detail="Research model provider unavailable.") from error
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
 
@@ -622,6 +645,8 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
         parent=await run_in_threadpool(intelligence.prior_evidence,project_id,body.parent_run_id) if body.parent_run_id else None
         if parent and parent["plan"].get("holdout"):
             raise ValueError("Holdout results cannot be used as an automatic planning parent.")
+        if body.preset and body.requirements is not None:
+            raise ValueError("Explicit scientific requirements apply to language-model planning, not fixed presets.")
         if body.preset_options and (not body.preset or body.preset=="building_holdout" or parent):
             raise ValueError("Guided parameter overrides require an independent configurable preset.")
         if body.preset=="building_holdout":
@@ -638,6 +663,11 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
             if body.preset_options:planner["parameter_overrides"]=body.preset_options
         else:
             provider=_provider(body.model_id)
+            deadline=time.monotonic()+1800
+            intent,intent_source=await requirements.extract(provider,body.question,deadline,body.requirements)
+            if intent.status!="supported":
+                raise ValueError(intent.clarification or "Requested scientific operations are unsupported.")
+            contract=intent.requirements
             available=intelligence.capabilities(body.context)
             system=("You are a geospatial research planner. Return ONLY JSON with title and steps, "
                     "using the supplied plan schema and registered tools. Do not invent IDs, geometry, "
@@ -655,29 +685,41 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
             request_data={"question":body.question,"available":available,"tools":catalog(),
                           "figure_registry":public_registry(),
                           "unavailable_tool_inputs":intelligence.input_requirements(available),
-                          "plan_schema":Plan.model_json_schema()}
+                          "requirements":contract.model_dump(mode="json"),
+                          "plan_schema":requirements.proposal_schema(Plan)}
             if parent:
                 request_data["prior_evidence"]=intelligence.safe_evidence(parent)
                 request_data["prior_decisions"]=intelligence.safe_decisions(parent)
                 request_data["prior_optimization"]=intelligence.safe_optimization(parent)
                 system+=" Prior evidence is historical, not an executable dependency. Use it to formulate a new experiment; do not assume identical new inputs."
+            system+=" Satisfy every frozen requirement, including separate parameter variants, dependencies, gates and figures. Do not author or modify intent_requirements."
             prompt=json.dumps(request_data,ensure_ascii=False)
-            repaired=False
-            try:
-                candidate=Plan.model_validate(await provider.complete_json(system,prompt))
-                intelligence.validate_capability(candidate,available)
-            except ValueError as first_error:
-                if isinstance(first_error,ValidationError):
-                    issues=[{"path":list(e["loc"]),"type":e["type"]} for e in first_error.errors(include_input=False,include_context=False,include_url=False)][:20]
-                else:
-                    issues=[{"type":"invalid_or_unavailable_plan","message":str(first_error)[:240]}]
-                repaired=True
-                candidate=Plan.model_validate(await provider.complete_json(system,json.dumps({
-                    "original_request":request_data,"validation_issues":issues,
-                    "instruction":"Correct the schema and unavailable inputs; return a complete new plan or empty steps if unsupported."},ensure_ascii=False)))
-                intelligence.validate_capability(candidate,available)
+            schema_repaired=False
+            coverage_repaired=False
+            # Separate extraction plus at most two compiler attempts within
+            # one wall-clock budget; no job or approval exists during repair.
+            for attempt in range(2):
+                try:
+                    candidate=Plan.model_validate(await requirements.complete(provider,system,prompt,deadline))
+                    intelligence.validate_capability(candidate,available)
+                    candidate=requirements.attach(candidate,contract)
+                    break
+                except ValueError as error:
+                    if attempt:raise
+                    if isinstance(error,requirements.CoverageError):
+                        issues=error.issues
+                        coverage_repaired=True
+                    elif isinstance(error,ValidationError):
+                        issues=[{"path":list(e["loc"]),"type":e["type"]} for e in error.errors(include_input=False,include_context=False,include_url=False)][:20]
+                        schema_repaired=True
+                    else:
+                        issues=[{"type":"invalid_or_unavailable_plan","message":str(error)[:240]}]
+                        schema_repaired=True
+                    prompt=json.dumps({"original_request":request_data,"validation_issues":issues,
+                        "instruction":"Return a complete corrected DAG satisfying the unchanged requirements or empty steps if unsupported."},ensure_ascii=False)
             planner={"mode":"language_model","model_id":body.model_id,"provider":provider.settings.llm_provider,
-                     "model":provider.settings.llm_model,"schema_repaired":repaired}
+                     "model":provider.settings.llm_model,"schema_repaired":schema_repaired,
+                     "intent_coverage":requirements.receipt(contract,intent_source,coverage_repaired)}
         if candidate.holdout and body.preset!="building_holdout":
             raise ValueError("Use the explicit locked holdout workflow; a language model cannot design its parameters.")
         frozen=await run_in_threadpool(freeze_context,project_id,body.context,candidate)
@@ -700,6 +742,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
 def start(project_id:str,body:ApproveRequest,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
     _operator(request,token)
     try:
+        if body.plan.intent_requirements is not None:requirements.verify_quotes(body.plan.intent_requirements,body.question)
         return executor.create(project_id,body.plan,body.context,body.plan_sha256,body.question,body.autonomous,body.parent_run_id,body.request_id)
     except (StorageError,ValueError,TypeError,OSError) as error:
         raise _fail(error) from error

@@ -524,6 +524,54 @@ class FigureRequest(Strict):
     source_step: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
 
 
+class RequiredGate(Strict):
+    source_tool: Literal[tuple(TOOLS)]
+    metric: str = Field(min_length=1,max_length=80)
+    operator: Literal["lt","le","gt","ge","eq","ne"]
+    threshold: float = Field(ge=-1e15,le=1e15)
+    @model_validator(mode="after")
+    def registered(self):
+        if self.metric not in GATE_METRICS.get(self.source_tool,set()):
+            raise ValueError("Requirement gate must use a registered upstream metric.")
+        return self
+
+
+class ScientificRequirement(Strict):
+    tool: Literal[tuple(TOOLS)]
+    quote: str | None = Field(default=None,min_length=1,max_length=2000)
+    params: dict = Field(default_factory=dict,max_length=24)
+    depends_on_tools: list[Literal[tuple(TOOLS)]] = Field(default_factory=list,max_length=24)
+    unconditional: bool = False
+    gate: RequiredGate | None = None
+    @model_validator(mode="after")
+    def known_parameters(self):
+        if set(self.params)-set(TOOLS[self.tool][0].model_fields) or set(self.params)&{"source_step","comparison_step"}:
+            raise ValueError("Requirements must name registered non-ID parameters; use tool dependencies for edges.")
+        if len(json.dumps(self.params,allow_nan=False))>8192:
+            raise ValueError("Requirement parameter budget exceeded.")
+        if len(set(self.depends_on_tools))!=len(self.depends_on_tools):
+            raise ValueError("Duplicate required dependency.")
+        if self.unconditional and self.gate:
+            raise ValueError("A required step cannot be both unconditional and gated.")
+        return self
+
+
+class ResearchRequirements(Strict):
+    steps: list[ScientificRequirement] = Field(min_length=1,max_length=24)
+    forbidden_tools: list[Literal[tuple(TOOLS)]] = Field(default_factory=list,max_length=52)
+    allow_additional_tools: bool = True
+    figure_policy: Literal["all_steps","selected"] | None = None
+    required_figures: list[Literal[tuple(REGISTRY)]] = Field(default_factory=list,max_length=144)
+    @model_validator(mode="after")
+    def coherent(self):
+        required={r.tool for r in self.steps}
+        if required & set(self.forbidden_tools):
+            raise ValueError("Conflicting required and forbidden scientific tools.")
+        if len(set(self.forbidden_tools))!=len(self.forbidden_tools) or len(set(self.required_figures))!=len(self.required_figures):
+            raise ValueError("Duplicate forbidden tool or required figure.")
+        return self
+
+
 class Plan(Strict):
     title: str = Field(min_length=1, max_length=180)
     steps: list[Step] = Field(min_length=1, max_length=24)
@@ -533,6 +581,7 @@ class Plan(Strict):
     holdout: bool = False
     figures: list[FigureRequest] = Field(default_factory=list, max_length=144, exclude_if=lambda value: not value)
     figure_policy: Literal["selected","all_steps"] = Field(default="selected", exclude_if=lambda value: value=="selected")
+    intent_requirements: ResearchRequirements | None = Field(default=None,exclude_if=lambda value:value is None)
     @model_validator(mode="after")
     def graph(self):
         by_id = {s.id:s for s in self.steps}
@@ -600,6 +649,9 @@ class Plan(Strict):
             if not ready:
                 raise ValueError("Cyclic research plan.")
             done.update(ready)
+        if self.intent_requirements is not None:
+            from .research_requirements import require_coverage
+            require_coverage(self,self.intent_requirements)
         return self
 
 def catalog():

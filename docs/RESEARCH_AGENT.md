@@ -634,3 +634,7 @@ publication. The authenticated publication endpoint reports readiness; the
 exports panel displays actual generated PNGs. Markdown download returns the
 illustrated source, with relative image paths resolved in the ZIP. All cached
 bytes are checked against the report and archive hashes before delivery.
+
+### Independent scientific requirement coverage
+
+Language-model planning and data-independent design independently decompose the original question before drafting a DAG. The resulting typed requirements include distinct tool variants, exact explicitly requested parameters, tool dependencies, conditional gates, prohibitions and figure requirements. The compiler is checked deterministically against that frozen contract. A single bounded repair can correct a schema, capability or coverage error; unresolved coverage rejects the proposal without creating jobs. The contract is included in the approved plan and its hash. The proposal panel exposes the requirements for operator review. API clients can supply an authoritative `requirements` object instead of model extraction. Fixed presets retain their existing workflow. The semantic extractor can still misunderstand natural language; a coverage receipt is not a proof of unrestricted scientific intent correctness. Explicit contracts provide a deterministic acceptance oracle. No source data, geometry or credentials are sent to the extraction call.
