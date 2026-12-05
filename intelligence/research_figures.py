@@ -12,6 +12,7 @@ import zlib
 import numpy as np
 
 from .research_figure_catalog import REGISTRY, RECIPES, resolved_specs
+from . import research_figure_style as style
 MAX_CELLS = 250_000
 _RENDER_LOCK = threading.Lock()
 
@@ -89,15 +90,12 @@ def _native(result, metrics):
     return elevation, slope, counts, grid
 
 
-def _save(fig):
+def _save(fig,dpi):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib import rc_context
     png, svg = io.BytesIO(), io.BytesIO()
     FigureCanvasAgg(fig)
-    with rc_context({"svg.hashsalt": "geofathom-research-figure-v1"}):
-        fig.savefig(png, format="png", dpi=180, bbox_inches="tight",
-                    metadata={"Software":"GeoFathom"})
-        fig.savefig(svg, format="svg", bbox_inches="tight", metadata={"Date":None})
+    fig.savefig(png,format="png",dpi=dpi,metadata={"Software":"GeoFathom","Description":style.PROFILE})
+    fig.savefig(svg,format="svg",metadata={"Date":None,"Description":style.PROFILE})
     fig.clear()
     return png.getvalue(), svg.getvalue()
 
@@ -105,6 +103,7 @@ def _save(fig):
 def render(document, evidence):
     """Render approved, completed dependencies; fail closed on missing evidence."""
     from matplotlib.figure import Figure
+    from matplotlib import rc_context
     from jobs.reproducibility import canonical_hash
     specs = resolved_specs(document["plan"])
     if not specs:
@@ -113,7 +112,8 @@ def render(document, evidence):
         raise ValueError("Illustrated research export requires a completed run.")
     sections = {s["step"]:s for s in document["sections"]}
     files, receipts, native = {}, [], {}
-    with _RENDER_LOCK:
+    dpi=300 if len(specs)<=12 else 240 if len(specs)<=40 else 180
+    with _RENDER_LOCK, rc_context(style.rc()):
         for index, spec in enumerate(specs, 1):
             kind, step = spec["kind"], spec["source_step"]
             expected, title = REGISTRY[kind]
@@ -128,7 +128,9 @@ def render(document, evidence):
                 or not result or canonical_hash(result) != section["output_sha256"]):
                 raise ValueError("Figure dependency missing or differs from verified evidence.")
             metrics = section["metrics"]
-            fig = Figure(figsize=(7.2, 4.8), layout="constrained")
+            family=RECIPES[kind][2] if kind in RECIPES else None
+            fig=Figure(figsize=style.figure_size(kind,family),layout="constrained")
+            fig.get_layout_engine().set(rect=(.015,.065,.97,.925),w_pad=.06,h_pad=.06)
             ax = fig.add_subplot(111, projection="polar" if kind == "aspect_rose" else None)
             if kind in RECIPES:
                 from .research_figure_renderers import render_recipe
@@ -160,38 +162,58 @@ def render(document, evidence):
                 if kind.endswith("_map"):
                     a = grid["affine"]; h,w = array.shape
                     extent = [a[2], a[2]+a[0]*w, a[5]+a[4]*h, a[5]]
-                    image = ax.imshow(np.ma.masked_invalid(array), extent=extent, origin="upper",
-                                      interpolation="nearest", cmap="terrain" if is_elevation else "viridis")
-                    fig.colorbar(image, ax=ax, label=unit)
-                    ax.set(xlabel="Easting (m)", ylabel="Northing (m)", aspect="equal")
-                    ax.ticklabel_format(style="plain", useOffset=False)
-                    plot_data = {"grid":grid, "valid_pixels":int(len(values)),
-                                 "minimum":float(values.min()), "maximum":float(values.max())}
-                    caption = f"Native AOI cells, {grid['crs']}; NoData is masked. Units: {unit}."
+                    if is_elevation:
+                        image=ax.imshow(np.ma.masked_invalid(array),extent=extent,origin="upper",
+                                        interpolation="nearest",cmap=style.masked_cmap("cividis"))
+                        fig.colorbar(image,ax=ax,label="Elevation (m)",shrink=.85,pad=.03)
+                    else:
+                        from matplotlib.colors import BoundaryNorm,ListedColormap
+                        cmap=ListedColormap(style.SLOPE_COLORS);cmap.set_bad(style.MASK)
+                        edges=style.SLOPE_EDGES
+                        image=ax.imshow(np.ma.masked_invalid(array),extent=extent,origin="upper",
+                                        interpolation="nearest",cmap=cmap,norm=BoundaryNorm(edges,cmap.N,clip=True))
+                        cb=fig.colorbar(image,ax=ax,shrink=.85,pad=.03,spacing="uniform",
+                                        ticks=[(a+b)/2 for a,b in zip(edges[:-1],edges[1:])])
+                        cb.set_ticklabels([f"{a:g}–{b:g}°" for a,b in zip(edges[:-1],edges[1:])])
+                        cb.set_label("Slope class (degrees)")
+                    cartography=style.map_context(ax,grid["crs"],grid=grid,area=document["context"].get("area"))
+                    plot_data={"grid":grid,"valid_pixels":int(len(values)),
+                               "minimum":float(values.min()),"maximum":float(values.max()),"cartography":cartography}
+                    if not is_elevation:plot_data["slope_classes"]=style.slope_classes(values)
+                    caption=f"Native AOI cells, {grid['crs']}; masked cells have no displayed support. Units: {unit}. No spatial interpolation."
+                    if not is_elevation:caption+=" Fixed descriptive slope intervals, not a hazard or regulatory classification."
                 elif kind.endswith("_distribution"):
                     from .research_figure_renderers import stable_histogram
                     n, edges = stable_histogram(values, 30)
-                    ax.stairs(n, edges, fill=True, alpha=.8)
-                    ax.set(xlabel=f"{'Elevation' if is_elevation else 'Slope'} ({unit})", ylabel="Native cell count")
-                    ax.grid(axis="y", alpha=.25)
-                    plot_data = {"edges":edges.tolist(), "counts":n.tolist(), "unit":unit}
-                    caption = f"Distribution of {len(values):,} finite native cells; no spatial resampling."
+                    plot_data={"edges":edges.tolist(),"counts":n.tolist(),"unit":unit,
+                               **style.distribution(ax,values,n,edges,unit,label="Elevation" if is_elevation else "Slope",slope=not is_elevation)}
+                    caption=f"Distribution of {len(values):,} finite native cells; population statistics and cumulative bin counts, no spatial resampling."
                 else:
                     centers = np.arange(16)*22.5
-                    ax.bar(np.deg2rad(centers), counts, width=np.deg2rad(22.5), alpha=.8)
+                    total=sum(counts)
+                    percent=np.asarray(counts)*100/total if total else np.zeros(16)
+                    ax.bar(np.deg2rad(centers),percent,width=np.deg2rad(21),color=style.BLUE,edgecolor="white",linewidth=.7)
                     ax.set_theta_zero_location("N")
                     ax.set_theta_direction(-1)
+                    ax.set_thetagrids(np.arange(0,360,45),labels=["N","NE","E","SE","S","SW","W","NW"])
+                    from matplotlib.ticker import PercentFormatter
+                    ax.yaxis.set_major_formatter(PercentFormatter(100,decimals=0))
+                    ax.set_rlabel_position(67.5)
                     if not sum(counts):
                         ax.text(.5,.5,"No directional cells",transform=ax.transAxes,ha="center")
-                    plot_data = {"centers_deg":centers.tolist(), "counts":counts}
+                    plot_data={"centers_deg":centers.tolist(),"counts":counts,"percent":percent.tolist(),
+                               "directional_cells":total,"population":total,
+                               "aspect_reference":"Recorded kernel aspect convention; compass sectors."}
                     caption = f"Sixteen compass sectors; {sum(counts):,} directional cells. Flats excluded."
-            ax.set_title(title)
-            stem = f"figures/{index:02d}-{kind.replace('_','-')}"
-            png, svg = _save(fig)
+            style.style_axes(ax,title)
+            style.footer(fig,kind=kind,step=step,caption=caption,plot_data=plot_data)
+            stem=f"figures/{index:02d}-{kind.replace('_','-')}"
+            png,svg=_save(fig,dpi)
+            quality={**style.validate_artifacts(png,svg),"dpi":dpi}
             if sum(map(len,files.values()))+len(png)+len(svg)>32_000_000:
                 raise ValueError("Rendered figures exceed the bounded publication image budget.")
             files[stem+".png"], files[stem+".svg"] = png, svg
             receipts.append({"kind":kind,"source_step":step,"source_output_sha256":section["output_sha256"],
                              "status":"rendered","png":stem+".png","svg":stem+".svg","title":title,
-                             "caption":caption,"data":plot_data})
+                             "caption":caption,"data":plot_data,"render_quality":quality})
     return files, receipts

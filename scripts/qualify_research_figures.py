@@ -48,7 +48,11 @@ def collect_verified_run(project,run):
         import io
         with Image.open(io.BytesIO(png)) as image:
             image.verify()
-        row={"kind":receipt["kind"],"source_step":receipt["source_step"],"run_id":run,
+        from intelligence.research_figure_style import PROFILE,validate_artifacts
+        quality=validate_artifacts(png,svg)
+        assert receipt["render_quality"]["profile"]==PROFILE
+        assert all(receipt["render_quality"][key]==value for key,value in quality.items())
+        row={"kind":receipt["kind"],"source_step":receipt["source_step"],"run_id":run,"render_quality":quality,
              "source_output_sha256":receipt["source_output_sha256"],"png_sha256":hashlib.sha256(png).hexdigest(),
              "svg_sha256":hashlib.sha256(svg).hexdigest(),"fixture":"actual_kernel_numerical_fixture"}
         with target.open("a",encoding="utf-8") as stream:stream.write(json.dumps(row,sort_keys=True)+"\n")
@@ -71,9 +75,11 @@ def main():
     rows=[json.loads(line) for line in coverage.read_text(encoding="utf-8").splitlines()] if coverage.exists() else []
     seen={row["kind"] for row in rows}
     missing=sorted(set(REGISTRY)-seen)
-    passed=rc==0 and not missing and seen<=set(REGISTRY)
+    from intelligence.research_figure_style import PROFILE
+    stale=sorted({row["kind"] for row in rows if row.get("render_quality",{}).get("profile")!=PROFILE})
+    passed=rc==0 and not missing and not stale and seen<=set(REGISTRY)
     output.write_text(json.dumps({"passed":passed,"pytest_exit_code":rc,"registered_figures":len(REGISTRY),
-                   "qualified_figures":len(seen),"missing":missing,"evidence":rows,
+                   "qualified_figures":len(seen),"missing":missing,"stale_renderers":stale,"render_profile":PROFILE,"evidence":rows,
                    "scope":"Numerical fixtures, not independent geographic or live LLM accuracy."},indent=2)+"\n",encoding="utf-8")
     print(f"Figure qualification: {len(seen)}/{len(REGISTRY)}; missing={missing}; passed={passed}")
     return 0 if passed else 1

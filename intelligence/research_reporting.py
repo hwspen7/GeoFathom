@@ -34,7 +34,8 @@ def markdown_report(document):
             lines.extend(["Evidence job: "+evidence["job_id"],"Output SHA-256: "+section["output_sha256"],"",
                           "| Metric | Value |","|---|---:|"])
             for key,value in sorted(section["metrics"].items()):
-                lines.append("| "+_text(key)+" | "+str(value)+" |")
+                display=f"{value:.8g}" if isinstance(value,float) else str(value)
+                lines.append("| "+_text(key)+" | "+display+" |")
             lines.append("")
             for warning in section["limitations"]:lines.append("- "+_text(warning))
             if section["artifacts"]:
@@ -167,22 +168,25 @@ def illustrated_markdown(document, receipts):
              "Study area, inputs, methods and dependencies were frozen at approval. "
              "Visualizations preserve source data support and coordinate references; sampled or aggregated displays are explicitly labelled.",
              ""]
+    summary=[]
     for section in document["sections"]:
         if section["status"]=="completed":
             from .research_plan import GATE_METRICS
+            from .research_figure_style import human_label
             metrics=section["metrics"]
-            selected=[f"{k}: {v:.6g}" for k,v in sorted(metrics.items())
+            selected=[f"{human_label(k)}: {v:.6g}" for k,v in sorted(metrics.items())
                       if k in GATE_METRICS.get(section["tool"],set())
                       and isinstance(v,(int,float)) and not isinstance(v,bool)]
-            if selected:
-                lines.insert(5,"- "+_text(section["tool"])+": "+_text("; ".join(selected)))
+            if selected:summary.append("- "+_text(section["tool"].replace("_"," ").capitalize())+": "+_text("; ".join(selected)))
+    lines[6:6]=["",*summary,""]
     for role,asset in document["context"].get("assets",{}).items():
         lines.append("- Input "+_text(role)+": "+_text(asset.get("id",""))+"; SHA-256: "+_text(asset.get("sha256","")))
     for step in document["plan"]["steps"]:
         lines.append("- "+_text(step["id"])+": "+_text(step["tool"])+"; parameters: "+_text(step["params"]))
     lines.extend(["","## Results",""])
     # Keep the existing report intact as the auditable metric record.
-    lines.extend(markdown_report(document).splitlines()[2:])
+    detailed=markdown_report(document).splitlines()[2:]
+    lines.extend(("### "+line[3:] if line.startswith("## ") else line) for line in detailed)
     lines.extend(["","## Scientific figures",""])
     for i, receipt in enumerate(receipts,1):
         if receipt.get("status")=="not_applicable":
@@ -194,6 +198,32 @@ def illustrated_markdown(document, receipts):
                       "Source step: "+_text(receipt["source_step"])+
                       "; output SHA-256: "+receipt["source_output_sha256"],
                       "",f"[Vector SVG]({receipt['svg']})",""])
+        data=receipt.get("data",{})
+        cartography=data.get("cartography")
+        if cartography:
+            lines.extend(["- Coordinate reference: "+_text(cartography["crs"]),
+                          "- Native cell size: "+_text(cartography.get("native_cell_size") or "not applicable"),
+                          "- Map orientation: "+_text(cartography.get("north") or "coordinate axes only"),""])
+        summary=data.get("summary")
+        if summary:
+            q=summary["quantiles"]
+            lines.extend(["| Population statistic | Value |","|---|---:|",
+                          "| Count | "+str(summary["count"])+" |",
+                          "| Mean | "+f"{summary['mean']:.6g}"+" |",
+                          "| Population SD | "+f"{summary['population_sd']:.6g}"+" |",
+                          *["| "+key.upper()+" | "+f"{value:.6g}"+" |" for key,value in q.items()],""])
+        classes=data.get("slope_classes")
+        if classes:
+            edges=classes["edges_deg"]
+            lines.extend(["Descriptive slope intervals (finite slope cells only):","",
+                          "| Slope (°) | Cells | Share (%) |","|---|---:|---:|",
+                          *[f"| {a:g}–{b:g} | {n} | {percent:.3f} |" for a,b,n,percent in
+                            zip(edges[:-1],edges[1:],classes["counts"],classes["percent"])],""])
+        quality=receipt.get("render_quality")
+        if quality:
+            lines.extend(["Rendering profile: "+_text(quality["profile"])+"; "+
+                          " × ".join(map(str,quality["png_pixels"]))+" px; "+
+                          str(quality["dpi"])+" dpi. Full-precision evidence is retained in JSON/CSV.",""])
     lines.extend(["## Discussion","",
                   "Interpret each figure with associated verified metrics, input support and tool-specific qualifications. "
                   "Comparisons describe the approved data and methods; sensitivity or within-scene validation is not independent accuracy.",

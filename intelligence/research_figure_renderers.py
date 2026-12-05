@@ -1,6 +1,7 @@
 """Typed renderers for approved scientific evidence, not model-generated numbers."""
 import math
 import numpy as np
+from . import research_figure_style as style
 
 def _numbers(values):
     if any(isinstance(x,bool) or not isinstance(x,(int,float)) or not math.isfinite(x) for x in values):
@@ -15,11 +16,11 @@ def _bars(ax, labels, values, unit):
         ax.text(.5,.5,"No observed items",ha="center",va="center",transform=ax.transAxes)
     else:
         y=np.arange(len(labels))
-        ax.barh(y,values)
-        ax.set_yticks(y,labels=[str(x).replace("_"," ") for x in labels])
-        ax.invert_yaxis()
-        ax.axvline(0,color=".4",linewidth=.6)
-        ax.grid(axis="x",alpha=.2)
+        bars=ax.barh(y,values,color=[style.BLUE if v>=0 else style.ORANGE for v in values],height=.62)
+        ax.set_yticks(y,labels=[style.human_label(x) for x in labels])
+        ax.invert_yaxis();ax.axvline(0,color=style.MUTED,linewidth=.7)
+        ax.grid(axis="x");ax.margins(x=.18)
+        if len(values)<=16:ax.bar_label(bars,labels=[style.fmt(v) for v in values],padding=4,fontsize=8)
     ax.set_xlabel(unit)
     return {"labels":list(labels),"values":values,"unit":unit}
 
@@ -87,7 +88,8 @@ def _vector(ax,document,result,key):
     for item in rows:draw(transform(forward,shape(item["geometry"])),"#2166ac")
     ax.set(xlabel="Local easting (m)",ylabel="Local northing (m)",aspect="equal")
     ax.grid(alpha=.15)
-    return {"feature_count":len(rows),"projection":crs.to_string(),"source":key},"Approved AOI and actual returned geometries; a truncated result is not a complete inventory."
+    cartography=style.map_context(ax,crs)
+    return {"feature_count":len(rows),"projection":crs.to_string(),"source":key,"cartography":cartography},"Approved AOI and actual returned geometries; a truncated result is not a complete inventory."
 
 def render_recipe(ax,fig,recipe,document,result,metrics):
     _,_,family,arg=recipe
@@ -108,9 +110,8 @@ def render_recipe(ax,fig,recipe,document,result,metrics):
         return _bars(ax,[r["class"] for r in rows],[r[arg] for r in rows],arg),"Native class codes on verified common support."
     if family=="histogram":
         key,unit=arg;values=_numbers(result[key]);counts,edges=stable_histogram(values,30)
-        ax.stairs(counts,edges,fill=True,alpha=.8)
-        ax.set(xlabel=unit,ylabel="Realization count")
-        return {"edges":edges.tolist(),"counts":counts.tolist(),"unit":unit,"population":len(values),"requested_bins":30,"actual_bins":len(counts)},"Recorded numerical realizations under the approved error model; not observed field accuracy. Bin count is limited by representable numeric intervals for constant or near-constant data."
+        detail=style.distribution(ax,values,counts,edges,unit,label="Observed realization",quantity="Realization count")
+        return {"edges":edges.tolist(),"counts":counts.tolist(),"unit":unit,"population":len(values),"requested_bins":30,"actual_bins":len(counts),**detail},"Recorded numerical realizations under the approved error model; not observed field accuracy. Bin count is limited by representable numeric intervals for constant or near-constant data."
     if family=="vector":return _vector(ax,document,result,arg)
     if family in ("preview","field","preview_hist"):
         from .research_preview import validate_preview,native_preview_values
@@ -127,13 +128,18 @@ def render_recipe(ax,fig,recipe,document,result,metrics):
         elif family!="preview":raise ValueError("Native values unavailable; recompute the result.")
         if family=="preview_hist":
             finite=values[np.isfinite(values)];counts,edges=stable_histogram(finite,40)
-            ax.stairs(counts,edges,fill=True,alpha=.8);ax.set(xlabel=p["quantity"]+" ("+p["unit"]+")",ylabel="Native cell count")
-            return {"counts":counts.tolist(),"edges":edges.tolist(),"population":int(len(finite)),"unit":p["unit"]},"All finite native result cells; no spatial resampling."
-        im=ax.pcolormesh(xx,yy,np.ma.masked_invalid(values),shading="flat",cmap="viridis",rasterized=True)
-        fig.colorbar(im,ax=ax,label=p["unit"])
-        ax.set(xlabel="Native grid X",ylabel="Native grid Y",aspect="equal")
-        ax.ticklabel_format(style="plain",useOffset=False)
+            detail=style.distribution(ax,finite,counts,edges,p["unit"],label=p["quantity"])
+            return {"counts":counts.tolist(),"edges":edges.tolist(),"population":int(len(finite)),"unit":p["unit"],**detail},"All finite native result cells; no spatial resampling."
+        name="RdBu_r" if "residual" in p["quantity"].lower() or "change" in p["quantity"].lower() else "cividis"
+        limits={}
+        if name=="RdBu_r":
+            bound=float(np.nanmax(np.abs(values)))
+            if bound>0:limits={"vmin":-bound,"vmax":bound}
+        im=ax.pcolormesh(xx,yy,np.ma.masked_invalid(values),shading="flat",cmap=style.masked_cmap(name),rasterized=True,**limits)
+        fig.colorbar(im,ax=ax,label=p["unit"],shrink=.85,pad=.03)
+        cartography=style.map_context(ax,grid["crs"],grid=grid,area=document["context"].get("area"))
         receipt={k:v for k,v in p.items() if k!="native_values"};receipt["native_resolution"]=native
+        receipt["cartography"]=cartography;receipt["display_color_limits"]=list(map(float,im.get_clim()))
         return receipt,("Native finite result cells; NoData masked; "+grid["crs"] if native else "Block means of native finite cells; display-only, not per-pixel values; "+grid["crs"])
     if family in ("transition","matrix"):
         if family=="transition":
@@ -145,14 +151,15 @@ def render_recipe(ax,fig,recipe,document,result,metrics):
             labels=result["classes"];matrix=np.asarray(result[arg]);x,y="Predicted / comparison class","Reference class"
         if not 1<=len(labels)<=64 or matrix.shape!=(len(labels),len(labels)) or not np.isfinite(matrix).all() or np.any(matrix<0):
             raise ValueError("Invalid categorical evidence matrix.")
-        im=ax.imshow(matrix,cmap="Blues",interpolation="nearest")
+        im=ax.imshow(matrix,cmap="Blues",interpolation="nearest",vmin=0)
         fig.colorbar(im,ax=ax,label="Native cell count")
         ticks=np.arange(len(labels))
         ax.set_xticks(ticks,labels=labels,rotation=90 if len(labels)>8 else 0);ax.set_yticks(ticks,labels=labels)
         ax.set(xlabel=x,ylabel=y)
         if len(labels)<=8:
             for i in ticks:
-                for j in ticks:ax.text(j,i,str(int(matrix[i,j])),ha="center",va="center",fontsize=8)
+                for j in ticks:ax.text(j,i,str(int(matrix[i,j])),ha="center",va="center",fontsize=8,
+                                      color="white" if matrix[i,j]>.55*matrix.max() else style.INK)
         return {"classes":list(labels),"matrix":matrix.tolist(),"row_axis":y,"column_axis":x},"Exact recorded class counts; comparison or out-of-fold assessment is not independent geographic accuracy."
     if family=="hindcast":
         rows=result["hindcast_rows"]
@@ -177,13 +184,14 @@ def render_recipe(ax,fig,recipe,document,result,metrics):
         if len(edges)!=len(counts)+1 or sum(counts)!=d["population"] or any(x<0 for x in counts):raise ValueError("LiDAR histogram support mismatch.")
         expected=metrics["input_points"] if arg=="elevation" else metrics["valid_neighborhoods"]
         if expected!=d["population"]:raise ValueError("LiDAR histogram differs from verified point support.")
-        ax.stairs(counts,edges,fill=True,alpha=.8);ax.set(xlabel=arg+" (m)",ylabel="Return count")
+        ax.stairs(counts,edges,fill=True,facecolor=style.BLUE,edgecolor=style.BLUE,alpha=.82)
+        ax.set(xlabel=arg.capitalize()+" (m)",ylabel="Return count");ax.grid(axis="y")
         return d,"Full recorded finite point population, no sampled histogram."
     if family=="cloud_map":
         d=result["cloud_figure_data"]["point_map"];points=np.asarray(d["points"],float)
         if d["population"]!=metrics["input_points"] or points.ndim!=2 or points.shape[1]!=3 or not 1<=len(points)<=12000 or not np.isfinite(points).all():raise ValueError("Invalid LiDAR display point sample.")
         im=ax.scatter(points[:,0],points[:,1],c=points[:,2],s=3,cmap="terrain")
         fig.colorbar(im,ax=ax,label="Elevation (m)");ax.set(xlabel="Easting (m)",ylabel="Northing (m)",aspect="equal")
-        ax.ticklabel_format(style="plain",useOffset=False)
-        return {"population":d["population"],"displayed":len(points),"epsg":d["epsg"],"sampling":d["sampling"]},"EPSG:"+str(d["epsg"])+"; deterministic display sample, not point density or complete coverage."
+        cartography=style.map_context(ax,"EPSG:"+str(d["epsg"]))
+        return {"population":d["population"],"displayed":len(points),"epsg":d["epsg"],"sampling":d["sampling"],"cartography":cartography},"EPSG:"+str(d["epsg"])+"; deterministic display sample, not point density or complete coverage."
     raise ValueError("Unregistered scientific rendering family.")
