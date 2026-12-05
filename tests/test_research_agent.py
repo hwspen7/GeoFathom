@@ -2772,3 +2772,30 @@ def test_all_steps_figures_preserve_approved_conditional_omissions():
               "status":"completed","complete":True,"sections":[{"step":"a","tool":"measure","status":"not_applicable","reason":"Condition false."}]}
     files,receipts=render(document,{})
     assert not files and receipts[0]["status"]=="not_applicable"
+
+
+def test_illustrated_publication_is_persistent_and_authenticated(client):
+    import hashlib,io,zipfile
+    from storage.database import _connect
+    pid=project(client)
+    context={"area":region()}
+    question="Map the approved AOI and publish a complete report."
+    plan={"title":"Published AOI","figure_policy":"all_steps","steps":[{"id":"area","tool":"measure"}]}
+    draft=post(client,root(pid)+"/design/assess",{"question":question,"context":context,"plan":plan,"prepare":True})["proposal"]
+    run=post(client,root(pid)+"/runs",{"question":question,"context":context,"plan":draft["plan"],"plan_sha256":draft["plan_sha256"]},201)
+    assert drive(client,pid,run["id"])["status"]=="completed"
+    base=root(pid)+"/runs/"+run["id"]
+    receipt=get(client,base+"/publication")
+    assert receipt["status"]=="ready" and len(receipt["figures"])==1
+    figure=receipt["figures"][0]
+    png=client.get(base+"/"+figure["png"],headers=TOKEN)
+    assert png.status_code==200 and png.content.startswith(b"\x89PNG")
+    assert client.get(base+"/"+figure["png"]).status_code==403
+    assert client.get(base+"/publication").status_code==403
+    archive=client.get(base+"/report?format=zip",headers=TOKEN)
+    assert archive.status_code==200 and hashlib.sha256(archive.content).hexdigest()==receipt["bundle_sha256"]
+    with zipfile.ZipFile(io.BytesIO(archive.content)) as z:
+        assert z.read("report.md")==client.get(base+"/report?format=markdown",headers=TOKEN).content
+    with _connect() as c:
+        c.execute("UPDATE research_publications SET bundle_sha256=? WHERE run_id=?",("0"*64,run["id"]))
+    assert client.get(base+"/report?format=zip",headers=TOKEN).status_code==422

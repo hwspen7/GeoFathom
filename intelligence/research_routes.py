@@ -891,12 +891,44 @@ def report(project_id:str,run_id:str,request:Request,format:Literal["json","mark
         document=executor.report(project_id,run_id)
         if format=="json":return document
         from .research_reporting import markdown_report, csv_report, evidence_bundle
+        from .research_publication import requested,build,member
+        illustrated=requested(document["plan"]) and document["complete"]
         if format=="zip":
-            evidence=executor.bundle_evidence(project_id,document)
-            return Response(evidence_bundle(document,evidence),media_type="application/zip",headers={"Content-Disposition":f'attachment; filename="research-{run_id}.zip"',"Cache-Control":"no-store"})
-        content=markdown_report(document) if format=="markdown" else csv_report(document)
+            data=build(project_id,run_id,document) if illustrated else evidence_bundle(document,executor.bundle_evidence(project_id,document))
+            return Response(data,media_type="application/zip",headers={"Content-Disposition":f'attachment; filename="research-{run_id}.zip"',"Cache-Control":"no-store"})
+        content=(member(project_id,run_id,"report.md").decode("utf-8") if illustrated else markdown_report(document)) if format=="markdown" else csv_report(document)
         suffix="md" if format=="markdown" else "csv"
         media="text/markdown" if format=="markdown" else "text/csv"
         return Response(content,media_type=media,headers={"Content-Disposition":f'attachment; filename="research-{run_id}.{suffix}"',"Cache-Control":"no-store"})
     except (StorageError,ValueError) as error:
         raise _fail(error) from error
+
+
+@router.get("/runs/{run_id}/publication")
+def publication_status(project_id:str,run_id:str,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_publication import status
+    try:return status(project_id,run_id)
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
+@router.post("/runs/{run_id}/publication")
+def retry_publication(project_id:str,run_id:str,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_publication import build,status
+    try:
+        build(project_id,run_id)
+        return status(project_id,run_id)
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
+@router.get("/runs/{run_id}/figures/{name}")
+def publication_figure(project_id:str,run_id:str,name:str,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_publication import member
+    try:
+        data=member(project_id,run_id,"figures/"+name)
+        media="image/png" if name.endswith(".png") else "image/svg+xml"
+        return Response(data,media_type=media,headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                       "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'"})
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error

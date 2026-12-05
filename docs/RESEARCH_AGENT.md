@@ -623,3 +623,14 @@ LiDAR histograms use all recorded finite points; point maps use a labelled
 bounded row-order sample. Raster preview maps are block means, not
 full-resolution raster products. Registry coverage does not imply every
 possible scientific figure or standalone workbench operation is exposed.
+
+### Persistent publications
+
+For an approved illustrated plan, finishing the scientific DAG automatically
+builds and persists a project-scoped immutable ZIP publication. Science and
+publication readiness are separate; a rendering failure does not become a
+successful publication. The scheduler recovers completed runs missing their
+publication. The authenticated publication endpoint reports readiness; the
+exports panel displays actual generated PNGs. Markdown download returns the
+illustrated source, with relative image paths resolved in the ZIP. All cached
+bytes are checked against the report and archive hashes before delivery.

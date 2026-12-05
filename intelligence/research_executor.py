@@ -391,6 +391,9 @@ def advance(project,run):
         _publish(project,run,owner,state,status)
     finally:
         _release(project,run,owner)
+    if status=="completed":
+        from .research_publication import automatically
+        automatically(project,run,record["plan"])
     return get(project,run)
 
 def cancel(project,run):
@@ -462,7 +465,7 @@ def report(project,run):
                 raise StorageError("Recorded scientific result missing or altered; cannot issue report.")
             # Recompute metrics for decision-bearing plans from the actual output.
             # Preserve legacy report serialization for historical parent hashes.
-            if record["plan"].get("hypotheses") or record["plan"].get("model_selection") or record["plan"].get("optimization") or record["plan"].get("holdout"):
+            if record["plan"].get("hypotheses") or record["plan"].get("model_selection") or record["plan"].get("optimization") or record["plan"].get("holdout") or record["plan"].get("figures") or record["plan"].get("figure_policy")=="all_steps":
                 from .research_plan import Step
                 try:verified=verify_result(Step.model_validate(step),record["context"],job)
                 except (ValueError,TypeError,KeyError,OverflowError) as error:
@@ -563,6 +566,8 @@ def advance_autonomous(limit=8):
             advance(row["project_id"],row["id"])
         except (StorageError,RuntimeError,ValueError,OSError):
             logging.getLogger(__name__).exception("Research scheduler could not advance %s",row["id"])
+    from .research_publication import recover_pending
+    recover_pending()
     return len(rows)
 
 

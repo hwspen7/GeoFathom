@@ -81,7 +81,7 @@ async function rawRequest(path: string, init?: RequestInit): Promise<Response> {
   // Local geometry and project requests must not strand the editor indefinitely.
   const exchange=/\/(vector|package)(?:\/|$)/.test(path);
   const fast=!exchange&&/^\/(measure|edit\/|health|capabilities|projects(?:\/|$))/.test(path);
-  const timeout=/^\/terrain\/(analyze|advanced)$/.test(path)?1_800_000:/\/research\/(plan|design|copilot\/intent)$|\/research\/runs\/[^/]+\/(review|replan)$/.test(path)&&init?.method==='POST'?1_900_000:/\/research\/runs$|\/research\/runs\/[^/]+\/approve-revision$/.test(path)&&init?.method==='POST'?180000:/\/research\/runs\/[^/]+\/report\?format=zip$/.test(path)?300000:fast?12000:120000;
+  const timeout=/^\/terrain\/(analyze|advanced)$/.test(path)?1_800_000:/\/research\/(plan|design|copilot\/intent)$|\/research\/runs\/[^/]+\/(review|replan)$/.test(path)&&init?.method==='POST'?1_900_000:/\/research\/runs$|\/research\/runs\/[^/]+\/approve-revision$/.test(path)&&init?.method==='POST'?180000:/\/research\/runs\/[^/]+\/(report\?format=(zip|markdown)|publication|figures\/[^/]+)$/.test(path)?300000:fast?12000:120000;
   try{
     return await fetch(API_URL+path,{...init,headers:sessionHeaders(init?.headers),
       signal:init?.signal?AbortSignal.any([init.signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});
@@ -1709,4 +1709,15 @@ export function listFusionCalibrations(project:string,token:string):Promise<{mod
 
 export function prepareElevationSource(project:string,token:string,payload:{image_id:string;image_sha256:string;band:number;vertical_datum:string|null;confirm_elevation_metres:true}):Promise<{asset:RasterAsset;research_approval:false}>{
  return request(researchPath(project)+'/data/sources/elevation-band',{method:'POST',headers:researchHeaders(token),body:JSON.stringify(payload)});
+}
+
+export interface ScientificFigureReceipt {kind:string;source_step:string;title:string;status:'rendered'|'not_applicable';png?:string;svg?:string;caption?:string;reason?:string;source_output_sha256?:string}
+export interface ResearchPublication {status:'pending'|'ready'|'failed'|'not_requested';figures:ScientificFigureReceipt[];error?:string;report_sha256?:string;bundle_sha256?:string}
+export function getResearchPublication(projectId:string,token:string,runId:string,retry=false):Promise<ResearchPublication>{
+ return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/publication',{headers:researchHeaders(token),method:retry?'POST':'GET'});
+}
+export async function researchFigureBlob(projectId:string,token:string,runId:string,name:string):Promise<Blob>{
+ const response=await rawRequest(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/figures/'+encodeURIComponent(name.split('/').pop()!),{headers:researchHeaders(token)});
+ if(!response.ok)throw await responseError(response);
+ return response.blob();
 }
