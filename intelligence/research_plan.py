@@ -1,6 +1,7 @@
 """Typed, bounded scientific plans. Model output is data, never executable code."""
 import json
 from typing import Literal
+from .research_figure_catalog import REGISTRY, DEFAULTS, resolved_specs
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from geometry.measure import measure_geometry
 from storage.database import _connect, _required_project, StorageError
@@ -519,8 +520,7 @@ class OptimizationPolicy(ModelSelection):
         return self
 
 class FigureRequest(Strict):
-    kind: Literal["elevation_map", "slope_map", "elevation_distribution",
-                  "slope_distribution", "aspect_rose", "multiscale_comparison"]
+    kind: Literal[tuple(REGISTRY)]
     source_step: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
 
 
@@ -531,22 +531,20 @@ class Plan(Strict):
     model_selection: ModelSelection | None = None
     optimization: OptimizationPolicy | None = None
     holdout: bool = False
-    figures: list[FigureRequest] = Field(default_factory=list, max_length=12, exclude_if=lambda value: not value)
+    figures: list[FigureRequest] = Field(default_factory=list, max_length=144, exclude_if=lambda value: not value)
+    figure_policy: Literal["selected","all_steps"] = Field(default="selected", exclude_if=lambda value: value=="selected")
     @model_validator(mode="after")
     def graph(self):
         by_id = {s.id:s for s in self.steps}
         if len(by_id) != len(self.steps):
             raise ValueError("Duplicate step ID.")
         if self.figures:
-            from .research_figures import REGISTRY
-            if self.optimization or self.holdout:
-                raise ValueError("Illustrated plans currently require non-adaptive research.")
             if len({(x.kind,x.source_step) for x in self.figures}) != len(self.figures):
                 raise ValueError("Duplicate scientific figure.")
             for figure in self.figures:
                 source=by_id.get(figure.source_step)
-                if source is None or source.tool != REGISTRY[figure.kind][0] or source.when is not None:
-                    raise ValueError("Figure requires its registered unconditional scientific source step.")
+                if source is None or source.tool != REGISTRY[figure.kind][0]:
+                    raise ValueError("Figure requires its registered scientific source step.")
         for step in self.steps:
             if any(d not in by_id or d == step.id for d in step.depends_on):
                 raise ValueError("Unknown or self dependency.")
@@ -565,6 +563,9 @@ class Plan(Strict):
                         raise ValueError("Sensitivity requires two distinct building extraction dependencies.")
                     if by_id[source].params==by_id[other].params:
                         raise ValueError("Sensitivity requires a changed extraction parameter or route.")
+        if self.figure_policy=="all_steps":
+            if set(DEFAULTS)!=set(TOOLS):raise ValueError("Scientific figure registry does not cover all tools.")
+            resolved_specs(self.model_dump(mode="json"))
         if len({h.id for h in self.hypotheses})!=len(self.hypotheses):
             raise ValueError("Duplicate hypothesis identity.")
         for hypothesis in self.hypotheses:

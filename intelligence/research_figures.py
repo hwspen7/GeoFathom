@@ -11,14 +11,7 @@ import zlib
 
 import numpy as np
 
-REGISTRY = {
-    "elevation_map": ("terrain_morphology", "Elevation map"),
-    "slope_map": ("terrain_morphology", "Slope map"),
-    "elevation_distribution": ("terrain_morphology", "Elevation distribution"),
-    "slope_distribution": ("terrain_morphology", "Slope distribution"),
-    "aspect_rose": ("terrain_morphology", "Aspect rose diagram"),
-    "multiscale_comparison": ("terrain_multiscale", "Multi-scale terrain comparison"),
-}
+from .research_figure_catalog import REGISTRY, RECIPES, resolved_specs
 MAX_CELLS = 250_000
 _RENDER_LOCK = threading.Lock()
 
@@ -113,7 +106,7 @@ def render(document, evidence):
     """Render approved, completed dependencies; fail closed on missing evidence."""
     from matplotlib.figure import Figure
     from jobs.reproducibility import canonical_hash
-    specs = document["plan"].get("figures", [])
+    specs = resolved_specs(document["plan"])
     if not specs:
         return {}, []
     if not document["complete"] or document["status"] != "completed":
@@ -126,13 +119,21 @@ def render(document, evidence):
             expected, title = REGISTRY[kind]
             section = sections.get(step)
             result = evidence.get(step)
+            if section and section["tool"]==expected and section["status"]=="not_applicable":
+                receipts.append({"kind":kind,"source_step":step,"title":title,"status":"not_applicable",
+                                 "reason":section.get("reason","Approved branch not applicable.")})
+                continue
             if (not section or section["tool"] != expected or section["status"] != "completed"
+                or section.get("verification")!="contract_and_input_identity_checked"
                 or not result or canonical_hash(result) != section["output_sha256"]):
                 raise ValueError("Figure dependency missing or differs from verified evidence.")
             metrics = section["metrics"]
             fig = Figure(figsize=(7.2, 4.8), layout="constrained")
             ax = fig.add_subplot(111, projection="polar" if kind == "aspect_rose" else None)
-            if kind == "multiscale_comparison":
+            if kind in RECIPES:
+                from .research_figure_renderers import render_recipe
+                plot_data,caption=render_recipe(ax,fig,RECIPES[kind],document,result,metrics)
+            elif kind == "multiscale_comparison":
                 rows = result["scales"]
                 if len(rows) < 2:
                     raise ValueError("Insufficient verified scale observations.")
@@ -188,6 +189,6 @@ def render(document, evidence):
             png, svg = _save(fig)
             files[stem+".png"], files[stem+".svg"] = png, svg
             receipts.append({"kind":kind,"source_step":step,"source_output_sha256":section["output_sha256"],
-                             "png":stem+".png","svg":stem+".svg","title":title,
+                             "status":"rendered","png":stem+".png","svg":stem+".svg","title":title,
                              "caption":caption,"data":plot_data})
     return files, receipts

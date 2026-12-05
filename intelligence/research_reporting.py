@@ -136,7 +136,8 @@ def evidence_bundle(document, evidence):
         files["evidence/"+step+".json"]=json.dumps(result,ensure_ascii=False,sort_keys=True,allow_nan=False).encode("utf-8")
     if sum(map(len,files.values()))>32_000_000:
         raise ValueError("Research evidence bundle exceeds 32 MB; download individual evidence.")
-    if document["plan"].get("figures") and document["complete"]:
+    from .research_figure_catalog import resolved_specs
+    if resolved_specs(document["plan"]) and document["complete"]:
         from .research_figures import render
         figures,receipts=render(document,evidence)
         files.update(figures)
@@ -158,20 +159,20 @@ def illustrated_markdown(document, receipts):
     """Scientific structure is deterministic; measured facts are not LLM prose."""
     title = _text(document["title"])
     lines = ["# "+title, "", "## Abstract", "",
-             "This approved research run completed "+str(len(document["sections"]))+
-             " scientific steps and produced "+str(len(receipts))+
+             "This approved research run completed "+str(sum(s["status"]=="completed" for s in document["sections"]))+
+             " scientific steps and produced "+str(sum(r.get("status")=="rendered" for r in receipts))+
              " evidence-bound figures. Numerical results and scientific scope are documented below.",
              "", "## Methodology", "",
              "Question: "+_text(document["context"].get("question","")), "",
              "Study area, inputs, methods and dependencies were frozen at approval. "
-             "Terrain maps preserve native grid coordinates; distributions use finite native cells.",
+             "Visualizations preserve source data support and coordinate references; sampled or aggregated displays are explicitly labelled.",
              ""]
     for section in document["sections"]:
-        if section["tool"] in ("measure","terrain_summary","terrain_morphology","terrain_sensitivity","terrain_multiscale"):
+        if section["status"]=="completed":
+            from .research_plan import GATE_METRICS
             metrics=section["metrics"]
-            selected=[f"{k}: {v:.6g}" for k,v in metrics.items()
-                      if k in ("area_m2","perimeter_m","elevation_mean_m","mean_slope_deg","maximum_slope_deg",
-                               "absolute_mean_slope_difference_deg","tri_scale_difference_m")
+            selected=[f"{k}: {v:.6g}" for k,v in sorted(metrics.items())
+                      if k in GATE_METRICS.get(section["tool"],set())
                       and isinstance(v,(int,float)) and not isinstance(v,bool)]
             if selected:
                 lines.insert(5,"- "+_text(section["tool"])+": "+_text("; ".join(selected)))
@@ -184,6 +185,9 @@ def illustrated_markdown(document, receipts):
     lines.extend(markdown_report(document).splitlines()[2:])
     lines.extend(["","## Scientific figures",""])
     for i, receipt in enumerate(receipts,1):
+        if receipt.get("status")=="not_applicable":
+            lines.extend([f"### Figure {i}. "+receipt["title"],"","Not generated: "+_text(receipt["reason"]),""])
+            continue
         lines.extend([f"### Figure {i}. "+receipt["title"],"",
                       f"![{receipt['title']}]({receipt['png']})","",
                       receipt["caption"],"",
@@ -191,13 +195,13 @@ def illustrated_markdown(document, receipts):
                       "; output SHA-256: "+receipt["source_output_sha256"],
                       "",f"[Vector SVG]({receipt['svg']})",""])
     lines.extend(["## Discussion","",
-                  "Interpret the mapped native-cell values, distributions and common-support scale comparisons together. "
-                  "Differences across methods or neighborhood scales represent sensitivity, not independent accuracy.",
+                  "Interpret each figure with associated verified metrics, input support and tool-specific qualifications. "
+                  "Comparisons describe the approved data and methods; sensitivity or within-scene validation is not independent accuracy.",
                   "", "## Limitations","",_text(document["qualification"]),
-                  "The input DEM may contain source, datum, resolution and coverage uncertainty. "
-                  "No independent field reference or causal conclusion is established by this report.",
+                  "Source semantics, coverage, sampling, calibration and resolution constrain interpretation. "
+                  "No independent field reference or causal conclusion is established by engineering validation alone.",
                   "", "## Conclusion","",
-                  "The approved scientific steps completed and all listed figures were rendered from their verified source evidence.",
+                  "Applicable approved scientific steps completed. Rendered figures use verified source evidence; unexecuted branches are explicitly listed.",
                   "", "## Reproducibility","",
                   "See report.json, metrics.csv, figures/receipts.json, evidence/ and manifest.json for the data identities, "
                   "figure data receipts and per-file SHA-256 checksums.",""])

@@ -610,3 +610,16 @@ python -m scripts.illustrated_research_acceptance --model-id local-saluki --outp
 ```
 
 The command creates a new project, requires all five scientific tool types and all six figure kinds, executes only the bounded approved plan, and checks the exported Markdown links, both image formats, data support and manifest hashes. Use a fresh output directory per attempt. Failures are not counted as acceptance.
+
+### Cross-domain figure registry and full research export
+
+Each Research Agent tool has a typed figure contract, with additional maps,
+distributions, matrix plots, comparisons and validation charts where evidence
+supplies the necessary inputs. A comprehensive plan sets `figure_policy:
+all_steps`; explicit figure kinds remain supported. The policy is approved
+with the plan. Not-applicable branches are recorded without fabricated plots.
+A completed run with missing or inconsistent figure evidence fails export.
+LiDAR histograms use all recorded finite points; point maps use a labelled
+bounded row-order sample. Raster preview maps are block means, not
+full-resolution raster products. Registry coverage does not imply every
+possible scientific figure or standalone workbench operation is exposed.

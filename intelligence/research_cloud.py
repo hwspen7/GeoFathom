@@ -194,6 +194,8 @@ def execute(project,payload,check):
         if not len(q):raise ValueError("No reference points within AOI.")
         result.update(reference_sha256=reference["sha256"],reference_points=int(len(q)),reference_source_points=reference["points"])
     if op=="lidar_quality":
+        from .research_figure_renderers import capture_histogram,capture_cloud
+        result["cloud_figure_data"]={"elevation":capture_histogram(p[:,2]),"point_map":capture_cloud(p,asset["epsg"])}
         low=float(p[:,2].min());high=float(p[:,2].max())
         result.update(unique_points=int(len(np.unique(p,axis=0))),minimum_z_m=low,maximum_z_m=high,
                       median_z_m=float(np.median(p[:,2])),
@@ -203,6 +205,8 @@ def execute(project,payload,check):
         if len(p)*k>2_000_000:raise ValueError("Point neighborhood work budget exceeded.")
         geom=_local_geometry(p,k);good=np.isfinite(geom).all(axis=1)
         if not good.any():raise ValueError("No identifiable local point neighborhoods.")
+        from .research_figure_renderers import capture_histogram
+        result["cloud_figure_data"]={"roughness":capture_histogram(geom[good,3])}
         result.update(valid_neighborhoods=int(good.sum()),mean_roughness_m=float(np.mean(geom[good,3])),
                       mean_planarity=float(np.mean(geom[good,4])),
                       warning="Local PCA geometric statistics on identifiable native returns. Neighborhoods are not independent and edge support may be incomplete.")

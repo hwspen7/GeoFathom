@@ -493,8 +493,8 @@ def tools(project_id:str,request:Request,token:str|None=Header(default=None,alia
     from storage.database import get_project
     try:
         get_project(project_id)
-        from .research_figures import REGISTRY
-        return {"tools":catalog(),"figure_registry":{k:{"source_tool":v[0],"title":v[1]} for k,v in REGISTRY.items()},"max_steps":24,"max_parallel_jobs":executor.MAX_PARALLEL,
+        from .research_figure_catalog import public_registry
+        return {"tools":catalog(),"figure_registry":public_registry(),"max_steps":24,"max_parallel_jobs":executor.MAX_PARALLEL,
                 "planning_requires_approval":True}
     except (StorageError,ValueError) as error:
         raise _fail(error) from error
@@ -517,9 +517,9 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
     try:
         await run_in_threadpool(get_project,project_id)
         provider=_provider(body.model_id)
-        from .research_figures import REGISTRY
+        from .research_figure_catalog import public_registry
         data={"question":body.question,"tools":catalog(),
-              "figure_registry":{k:{"source_tool":v[0],"title":v[1]} for k,v in REGISTRY.items()},
+              "figure_registry":public_registry(),
               "tool_input_requirements":intelligence.input_requirements({}),
               "schema":Design.model_json_schema()}
         system=("Design a bounded geospatial experiment answering the question using only registered tools. "
@@ -530,7 +530,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 "The design is a preview, not execution approval; locked holdout is not permitted. "
                 "If one shared image or raster configuration cannot serve all required physical roles, "
                 "ask for clarification or abstain instead of inventing additional inputs.")
-        system+=" For requested plots, populate plan.figures with registered kinds and compatible unconditional source step IDs; never invent data or figure types."
+        system+=" For a comprehensive illustrated report set plan.figure_policy to all_steps. For specific plots use plan.figures with registered kinds and compatible source step IDs; never invent data or figure types."
         prompt=json.dumps(data,ensure_ascii=False)
         for attempt in range(2):
             raw=await provider.complete_json(system,prompt)
@@ -650,10 +650,10 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                     "The plan is only a proposal requiring user approval. "
                     "If the requested research cannot be supported, return an empty steps array, "
                     "which the server will reject rather than execute unrelated research.")
-            from .research_figures import REGISTRY
-            system+=" For requested scientific figures, populate figures with a registered kind and the ID of its unconditional source step. Include the necessary scientific steps; never invent plot values. An illustrated Markdown report is exported as a ZIP with PNG and SVG. Unsupported figure types must not be invented."
+            from .research_figure_catalog import public_registry
+            system+=" For a comprehensive illustrated report choose figure_policy all_steps; for selected figures populate figures with registered kinds and matching source step IDs. Include necessary scientific steps; never invent plot values. Conditional branches not executed are disclosed. An illustrated Markdown report is exported as a ZIP with PNG and SVG. Unsupported figure types must not be invented."
             request_data={"question":body.question,"available":available,"tools":catalog(),
-                          "figure_registry":{k:{"source_tool":v[0],"title":v[1]} for k,v in REGISTRY.items()},
+                          "figure_registry":public_registry(),
                           "unavailable_tool_inputs":intelligence.input_requirements(available),
                           "plan_schema":Plan.model_json_schema()}
             if parent:

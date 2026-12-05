@@ -1462,6 +1462,7 @@ export interface ResearchOptimizationResult {status:string;stop_reason:string|nu
 export interface ResearchHoldoutResult {status:string;reason:string|null;candidate:{precision?:number;recall?:number;f1?:number;references?:number;predictions?:number;valid_fraction?:number;size_strata?:{size:string;references:number;matched:number;recall:number|null}[]};calibration_metrics:Record<string,number>;holdout_minus_calibration:Record<string,number>;parent_report_sha256:string;qualification:string}
 export interface ResearchPlan {
   figures?:{kind:string;source_step:string}[];
+  figure_policy?:'selected'|'all_steps';
   holdout?:boolean;
   optimization?:ResearchOptimizationPolicy|null;
   hypotheses?:ResearchHypothesis[];model_selection?:ResearchModelSelection|null;

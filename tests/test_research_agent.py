@@ -2682,7 +2682,7 @@ def test_illustrated_terrain_report_real_native_evidence(client, monkeypatch, tm
         {"id":"morph","tool":"terrain_morphology"},
         {"id":"scales","tool":"terrain_multiscale"}],
         "figures":[{"kind":kind,"source_step":"morph" if value[0]=="terrain_morphology" else "scales"}
-                   for kind,value in REGISTRY.items()]}
+                   for kind,value in REGISTRY.items() if kind in ("elevation_map","slope_map","elevation_distribution","slope_distribution","aspect_rose","multiscale_comparison")]}
     class Provider:
         settings=SimpleNamespace(llm_provider="ollama",llm_model="test-structured-fixture")
         async def complete_json(self,system,message):
@@ -2732,3 +2732,43 @@ def test_reject_unregistered_or_wrong_figure_dependency(figure):
 def test_empty_figure_plan_preserves_legacy_serialization():
     plan=Plan.model_validate({"title":"legacy","steps":[{"id":"area","tool":"measure"}]})
     assert "figures" not in plan.model_dump(mode="json")
+
+
+def test_every_scientific_tool_has_registered_figure_contract():
+    from intelligence.research_plan import TOOLS
+    from intelligence.research_figure_catalog import DEFAULTS, REGISTRY, resolved_specs
+    assert set(DEFAULTS)==set(TOOLS)
+    for tool,kinds in DEFAULTS.items():
+        assert kinds and all(REGISTRY[k][0]==tool for k in kinds)
+    plan=Plan.model_validate({"title":"Full vector report","steps":[{"id":"area","tool":"measure"}],
+                              "figure_policy":"all_steps"})
+    assert resolved_specs(plan.model_dump(mode="json"))==[{"kind":"study_area_map","source_step":"area"}]
+
+def test_full_vector_report_uses_actual_selected_geometries(client):
+    import io,zipfile
+    pid=project(client)
+    add_feature(client,pid,region(12,12,20,20),"Inside")
+    context={"area":region()}
+    question="Measure and plot selected features."
+    plan={"title":"Full vector report","figure_policy":"all_steps","steps":[
+        {"id":"area","tool":"measure"},{"id":"select","tool":"spatial_select"},
+        {"id":"stats","tool":"spatial_statistics","depends_on":["select"],"params":{"source_step":"select"}}]}
+    draft=post(client,root(pid)+"/design/assess",{"question":question,"context":context,"plan":plan,"prepare":True})["proposal"]
+    assert draft
+    run=post(client,root(pid)+"/runs",{"question":question,"context":context,"plan":draft["plan"],"plan_sha256":draft["plan_sha256"]},201)
+    assert drive(client,pid,run["id"])["status"]=="completed"
+    response=client.get(root(pid)+"/runs/"+run["id"]+"/report?format=zip",headers=TOKEN)
+    assert response.status_code==200,response.text
+    with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+        receipts=json.loads(z.read("figures/receipts.json"))
+        rows={r["kind"]:r for r in receipts}
+        assert set(rows)=={"study_area_map","selected_features_map","spatial_feature_types"}
+        assert rows["selected_features_map"]["data"]["feature_count"]==1
+        assert rows["spatial_feature_types"]["data"]["values"]==[1]
+
+def test_all_steps_figures_preserve_approved_conditional_omissions():
+    from intelligence.research_figures import render
+    document={"plan":{"figure_policy":"all_steps","steps":[{"id":"a","tool":"measure"}]},
+              "status":"completed","complete":True,"sections":[{"step":"a","tool":"measure","status":"not_applicable","reason":"Condition false."}]}
+    files,receipts=render(document,{})
+    assert not files and receipts[0]["status"]=="not_applicable"
