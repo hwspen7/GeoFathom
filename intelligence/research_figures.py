@@ -187,6 +187,8 @@ def render(document, evidence):
             ax.set_title(title)
             stem = f"figures/{index:02d}-{kind.replace('_','-')}"
             png, svg = _save(fig)
+            if sum(map(len,files.values()))+len(png)+len(svg)>32_000_000:
+                raise ValueError("Rendered figures exceed the bounded publication image budget.")
             files[stem+".png"], files[stem+".svg"] = png, svg
             receipts.append({"kind":kind,"source_step":step,"source_output_sha256":section["output_sha256"],
                              "status":"rendered","png":stem+".png","svg":stem+".svg","title":title,

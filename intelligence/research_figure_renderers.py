@@ -87,19 +87,29 @@ def render_recipe(ax,fig,recipe,document,result,metrics):
         ax.set(xlabel=unit,ylabel="Realization count")
         return {"edges":edges.tolist(),"counts":counts.tolist(),"unit":unit},"Recorded numerical realizations under the approved error model; not observed field accuracy."
     if family=="vector":return _vector(ax,document,result,arg)
-    if family=="preview":
-        from .research_preview import validate_preview
-        p=result["preview"];validate_preview(p,metrics["valid_pixels"])
+    if family in ("preview","field","preview_hist"):
+        from .research_preview import validate_preview,native_preview_values
+        p=result["figure_fields"][arg] if family=="field" else result["preview"];validate_preview(p,metrics["valid_pixels"])
         grid=p["grid"];a=grid["affine"]
         if a[1]!=0 or a[3]!=0:raise ValueError("Rotated preview grid unsupported.")
         xx=a[2]+np.asarray(p["column_edges"])*a[0]
         yy=a[5]+np.asarray(p["row_edges"])*a[4]
         values=np.array([np.nan if v is None else v for v in p["means"]],float).reshape(p["rows"],p["cols"])
-        im=ax.pcolormesh(xx,yy,np.ma.masked_invalid(values),shading="flat",cmap="viridis")
+        native="native_values" in p
+        if native:
+            values=native_preview_values(p,metrics["valid_pixels"])
+            h,w=values.shape;xx=a[2]+np.arange(w+1)*a[0];yy=a[5]+np.arange(h+1)*a[4]
+        elif family!="preview":raise ValueError("Native values unavailable; recompute the result.")
+        if family=="preview_hist":
+            finite=values[np.isfinite(values)];counts,edges=np.histogram(finite,bins=40)
+            ax.stairs(counts,edges,fill=True,alpha=.8);ax.set(xlabel=p["quantity"]+" ("+p["unit"]+")",ylabel="Native cell count")
+            return {"counts":counts.tolist(),"edges":edges.tolist(),"population":int(len(finite)),"unit":p["unit"]},"All finite native result cells; no spatial resampling."
+        im=ax.pcolormesh(xx,yy,np.ma.masked_invalid(values),shading="flat",cmap="viridis",rasterized=True)
         fig.colorbar(im,ax=ax,label=p["unit"])
         ax.set(xlabel="Native grid X",ylabel="Native grid Y",aspect="equal")
         ax.ticklabel_format(style="plain",useOffset=False)
-        return p,"Block means of native finite cells in "+grid["crs"]+"; display-only, not per-pixel values or a resampled analysis layer."
+        receipt={k:v for k,v in p.items() if k!="native_values"};receipt["native_resolution"]=native
+        return receipt,("Native finite result cells; NoData masked; "+grid["crs"] if native else "Block means of native finite cells; display-only, not per-pixel values; "+grid["crs"])
     if family in ("transition","matrix"):
         if family=="transition":
             rows=result["transitions"];labels=sorted({x for r in rows for x in r[:2]})

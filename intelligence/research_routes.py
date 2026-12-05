@@ -828,6 +828,16 @@ def campaign_approve(project_id:str,run_id:str,body:CampaignApproval,request:Req
     except (StorageError,ValueError,TypeError,KeyError,OSError,OverflowError) as error:raise _fail(error) from error
 
 
+@router.post("/runs/{run_id}/publication")
+def retry_publication(project_id:str,run_id:str,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_publication import build,status
+    try:
+        build(project_id,run_id)
+        return status(project_id,run_id)
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
 @router.post("/runs/{run_id}/{action}")
 def action(project_id:str,run_id:str,action:Literal["advance","cancel","retry"],request:Request,
            token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
@@ -900,7 +910,7 @@ def report(project_id:str,run_id:str,request:Request,format:Literal["json","mark
         suffix="md" if format=="markdown" else "csv"
         media="text/markdown" if format=="markdown" else "text/csv"
         return Response(content,media_type=media,headers={"Content-Disposition":f'attachment; filename="research-{run_id}.{suffix}"',"Cache-Control":"no-store"})
-    except (StorageError,ValueError) as error:
+    except (StorageError,ValueError,KeyError,TypeError,OSError,RuntimeError,ImportError) as error:
         raise _fail(error) from error
 
 
@@ -909,16 +919,6 @@ def publication_status(project_id:str,run_id:str,request:Request,token:str|None=
     _operator(request,token)
     from .research_publication import status
     try:return status(project_id,run_id)
-    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
-
-
-@router.post("/runs/{run_id}/publication")
-def retry_publication(project_id:str,run_id:str,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
-    _operator(request,token)
-    from .research_publication import build,status
-    try:
-        build(project_id,run_id)
-        return status(project_id,run_id)
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
 
 

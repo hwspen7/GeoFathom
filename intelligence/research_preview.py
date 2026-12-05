@@ -14,7 +14,9 @@ def make_preview(values,grid,quantity,unit):
             z=values[y0:y1,x0:x1];z=z[np.isfinite(z)]
             counts.append(int(len(z)))
             means.append(min(float(z.max()),max(float(z.min()),float(z.mean()))) if len(z) else None)
-    return {"protocol":"native_block_mean_v1","quantity":quantity,"unit":unit,"grid":grid,"rows":rows,"cols":cols,
+    from .research_figures import _pack,MAX_CELLS
+    native = {"native_values":_pack(np.where(np.isfinite(values),values,np.nan))} if values.size<=MAX_CELLS else {}
+    return {**native,"protocol":"native_block_mean_v1","quantity":quantity,"unit":unit,"grid":grid,"rows":rows,"cols":cols,
             "row_edges":ys.tolist(),"column_edges":xs.tolist(),"counts":counts,"means":means,
             "minimum":lo,"maximum":hi,"valid_pixels":int(len(finite)),
             "qualification":"Each displayed tile is the mean of every finite native cell in its block; not a resampled scientific result. Empty tiles are NoData."}
@@ -86,3 +88,19 @@ def map_preview(p,area):
             "bounds":[min(b[0] for b in bounds),min(b[1] for b in bounds),max(b[2] for b in bounds),max(b[3] for b in bounds)],
             "quantity":p["quantity"],"unit":p["unit"],"minimum":lo,"maximum":hi,"valid_pixels":p["valid_pixels"],
             "qualification":"Native block means over clipped block footprints, not per-pixel values. Within-block NoData and variation are unresolved. Display-only; not an analysis layer."}
+
+def native_preview_values(p,maximum_count):
+    """Reconcile original raster cells with each recorded block receipt."""
+    from .research_figures import _unpack
+    validate_preview(p,maximum_count)
+    if "native_values" not in p:raise ValueError("Native raster evidence unavailable; recompute the result.")
+    a=_unpack(p["native_values"],p["grid"]["shape"])
+    finite=a[np.isfinite(a)]
+    if len(finite)!=p["valid_pixels"] or float(finite.min())!=p["minimum"] or float(finite.max())!=p["maximum"]:
+        raise ValueError("Native figure support or range differs from preview receipt.")
+    for j,(n,mean) in enumerate(zip(p["counts"],p["means"])):
+        y,x=divmod(j,p["cols"]);y0,y1=p["row_edges"][y:y+2];x0,x1=p["column_edges"][x:x+2]
+        b=a[y0:y1,x0:x1];b=b[np.isfinite(b)]
+        if len(b)!=n or (n and not np.isclose(b.mean(),mean,rtol=1e-7,atol=1e-10)):
+            raise ValueError("Native figure differs from recorded block statistics.")
+    return a
