@@ -199,3 +199,24 @@ It records new source collections in a separate recovery directory and
 updates the original figure coverage only after targeted execution. The
 combined result is evidence from multiple verified runs, not a claim that
 all recipes were rerun on the new software revision.
+
+
+## External cartographic layout
+
+The publication v4 profile reserves the map frame for scientific spatial
+data and essential analytical overlays. North arrows, projected scale
+bars, legends, bivariate keys and terrain detail panels are external.
+The renderer first measures the actual layout, then preserves map
+extent and physical scale while allocating an independent furniture
+column. Professional A-series sheets reserve a bottom margin without
+changing paper dimensions. Colorbars keep distinct units and color
+normalization. Repeated north arrows and scale bars are shared only
+where their direction and physical display scale permit it.
+
+Each publication receipt records map-frame and furniture bounds in
+physical inches. The full figure integration gate rejects missing
+layout evidence, overlap and clipped external furniture. Scientific
+data and original sealed reports are not mutated. Previously exported
+PNG/SVG files keep their original appearance; regenerate from verified
+source collections to obtain the new layout without reacquisition or
+reexecution of the scientific tools.

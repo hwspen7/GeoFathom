@@ -49,7 +49,8 @@ def _paired(ax,fig,a,b,grid,area,labels):
     style.raster_image(ax,np.ma.masked_invalid(out),extent=base._extent(grid),origin="upper",interpolation="nearest",
               cmap=cmap,norm=BoundaryNorm(np.arange(10)-.5,9))
     cart=style.map_context(ax,grid["crs"],grid=grid,area=area)
-    legend=ax.inset_axes([.70,.04,.25,.25]);legend.set_facecolor("white")
+    from .research_figure_layout import external_panel
+    legend=external_panel(ax,width=2.1,height=1.8,role="bivariate_legend");legend.set_facecolor("white")
     for j in range(3):
         for i in range(3):legend.add_patch(Rectangle((i,j),1,1,facecolor=colors[i+3*j],edgecolor="white"))
     legend.set(xlim=(0,3),ylim=(0,3),xticks=[.5,2.5],yticks=[.5,2.5],xticklabels=["Low","High"],yticklabels=["Low","High"],xlabel=labels[0],ylabel=labels[1],aspect="equal")
@@ -132,7 +133,8 @@ def render(ax,fig,op,document,result,metrics,step,cache):
             sub={"shape":[r1-r0,c1-c0],"affine":a,"crs":grid["crs"]}
             extent=base._extent(sub)
             ax.add_patch(Rectangle((extent[0],extent[2]),extent[1]-extent[0],extent[3]-extent[2],fill=False,edgecolor="#c14136",linewidth=1.5))
-            inset=ax.inset_axes([.64,.53,.33,.42])
+            from .research_figure_layout import external_panel
+            inset=external_panel(ax,width=2.8,height=2.3,role="scientific_detail")
             style.raster_image(inset,np.ma.masked_invalid(z[r0:r1,c0:c1]),extent=extent,origin="upper",interpolation="nearest",cmap=style.masked_cmap("terrain"),vmin=np.nanmin(z),vmax=np.nanmax(z))
             base._contours(inset,z[r0:r1,c0:c1],sub);inset.set(xlim=extent[:2],ylim=extent[2:],xticks=[],yticks=[],title="Steepest cell detail")
             meta.update(cartography=cart,detail_window=[r0,r1,c0,c1],selected_cell=[int(r),int(c)],detail_digest=base._digest(z[r0:r1,c0:c1]))

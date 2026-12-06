@@ -57,7 +57,7 @@ def collect_verified_run(project,run):
         quality=validate_artifacts(png,svg)
         assert receipt["render_quality"]["profile"]==PROFILE
         assert all(receipt["render_quality"][key]==value for key,value in quality.items())
-        row={"kind":receipt["kind"],"source_step":receipt["source_step"],"run_id":run,"render_quality":quality,
+        row={"kind":receipt["kind"],"source_step":receipt["source_step"],"run_id":run,"render_quality":receipt["render_quality"],
              "source_output_sha256":receipt["source_output_sha256"],"png_sha256":hashlib.sha256(png).hexdigest(),
              "svg_sha256":hashlib.sha256(svg).hexdigest(),"fixture":"actual_kernel_numerical_fixture"}
         with target.open("a",encoding="utf-8") as stream:stream.write(json.dumps(row,sort_keys=True)+"\n")

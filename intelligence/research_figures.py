@@ -96,6 +96,8 @@ def _save(fig,dpi=300):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     png, svg = io.BytesIO(), io.BytesIO()
     FigureCanvasAgg(fig)
+    from .research_figure_layout import finalize
+    finalize(fig)
     fig.savefig(png,format="png",dpi=dpi,metadata={"Software":"GeoFathom","Description":style.PROFILE})
     fig.savefig(svg,format="svg",dpi=dpi,metadata={"Date":None,"Description":style.PROFILE})
     fig.clear()

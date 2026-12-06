@@ -117,5 +117,61 @@ def test_geographic_legend_outside_map():
     data=style.map_context(ax,"EPSG:32617",grid={"affine":[30,0,500000,0,-30,4502000]})
     fig.canvas.draw()
     legend=ax.get_legend().get_window_extent(fig.canvas.get_renderer())
-    assert data["legend_placement"]=="outside_below_map"
+    assert data["legend_placement"]=="external_margin"
     assert legend.y1<ax.get_window_extent().y0 and legend.y0>=0
+
+
+def test_external_map_furniture_preserves_physical_scale_and_shared_orientation():
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from intelligence.research_figure_layout import finalize,_overlap
+    fig=Figure(figsize=(10,5),layout="constrained");FigureCanvasAgg(fig)
+    axes=fig.subplots(1,2)
+    for ax in axes:
+        ax.imshow(np.arange(100).reshape(10,10),extent=(500000,502000,4500000,4502000))
+        style.map_context(ax,"EPSG:32617",grid={"affine":[200,0,500000,0,-200,4502000]})
+        fig.colorbar(ax.images[0],ax=ax)
+    limits=[(a.get_xlim(),a.get_ylim()) for a in axes]
+    receipt=finalize(fig)
+    assert receipt["north_arrow_count"]==1
+    assert receipt["scale_bar_count"]==1
+    assert receipt["map_frames_inches"] and receipt["auxiliary_elements"]
+    assert all(not _overlap(e["bounds_inches"],frame)
+               for e in receipt["auxiliary_elements"] for frame in receipt["map_frames_inches"])
+    assert [(a.get_xlim(),a.get_ylim()) for a in axes]==limits
+    bars=[e for e in receipt["auxiliary_elements"] if e["role"]=="scale_bar"]
+    assert len(bars)==1
+    from intelligence.research_figures import _save
+    png,svg=_save(fig,200)
+    assert style.validate_artifacts(png,svg)["profile"]==style.PROFILE
+    assert b"GN" in svg
+
+
+def test_external_bivariate_legend_and_detail_panel():
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from intelligence.research_figure_layout import external_panel,finalize,_overlap
+    fig=Figure(figsize=(7,5),layout="constrained");FigureCanvasAgg(fig)
+    ax=fig.add_subplot()
+    ax.imshow(np.arange(100).reshape(10,10),extent=(0,1000,0,1000))
+    style.map_context(ax,"EPSG:32617")
+    for role in ("bivariate_legend","scientific_detail"):
+        panel=external_panel(ax,role=role)
+        panel.imshow(np.arange(9).reshape(3,3))
+        panel.set(xlabel="Native quantity",ylabel="Second quantity",title=role)
+    r=finalize(fig)
+    assert {"bivariate_legend","scientific_detail","north_arrow","scale_bar"}<={e["role"] for e in r["auxiliary_elements"]}
+    assert all(not _overlap(e["bounds_inches"],frame)
+               for e in r["auxiliary_elements"] for frame in r["map_frames_inches"])
+
+
+def test_external_layout_different_scales_do_not_share_bar():
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from intelligence.research_figure_layout import finalize
+    fig=Figure(figsize=(8,5),layout="constrained");FigureCanvasAgg(fig)
+    for ax,width in zip(fig.subplots(1,2),(1000,2000)):
+        ax.imshow(np.ones((5,5)),extent=(0,width,0,width))
+        style.map_context(ax,"EPSG:32617")
+    receipt=finalize(fig)
+    assert receipt["north_arrow_count"]==1 and receipt["scale_bar_count"]==2

@@ -92,8 +92,8 @@ def render_pdf(project_id:str,title:str="GeoFathom map",paper:str="a4",
     page=(landscape if orientation=="landscape" else portrait)(_SIZES[paper])
     W,H=page
     sidebar=150 if show_legend else 0
-    map_x,map_y=42,84
-    map_width=W-84-sidebar;map_height=H-156
+    map_x,map_y=42,112
+    map_width=W-84-sidebar;map_height=H-206
     scale=min(map_width/(right-left),map_height/(top-bottom))
     cx=(left+right)/2;cy=(top+bottom)/2
     def project_xy(x,y):
@@ -193,7 +193,7 @@ def render_pdf(project_id:str,title:str="GeoFathom map",paper:str="a4",
     c.setStrokeColor(_rgb("#bacbdb"));c.setLineWidth(1)
     c.rect(map_x,map_y,map_width,map_height,fill=0,stroke=1)
     # Graphic north arrow. AEQD projection has true north along the center meridian.
-    cx_arrow=map_x+map_width-28;cy_arrow=map_y+map_height-35
+    cx_arrow=map_x+map_width-16;cy_arrow=map_y-45
     c.setFillColor(_rgb("#253f62"));c.setStrokeColor(_rgb("#253f62"))
     arrow=c.beginPath()
     arrow.moveTo(cx_arrow,cy_arrow+23);arrow.lineTo(cx_arrow-6,cy_arrow+1)
@@ -204,7 +204,7 @@ def render_pdf(project_id:str,title:str="GeoFathom map",paper:str="a4",
     distance=_nice_distance((map_width*.28)/scale)
     distance=min(distance,(map_width*.3)/scale)
     width=distance*scale
-    y=map_y+16;x=map_x+18
+    y=map_y-24;x=map_x+18
     c.setFillColor(_rgb("#102946"));c.rect(x,y,width/2,6,fill=1,stroke=0)
     c.setFillColor(colors.white);c.rect(x+width/2,y,width/2,6,fill=1,stroke=1)
     _label(c,"0",x,y+10,8);_label(c,f"{distance/1000:g} km" if distance>=1000

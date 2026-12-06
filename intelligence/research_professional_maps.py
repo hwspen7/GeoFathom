@@ -161,20 +161,18 @@ def _graticule(ax,crs,extent):
 
 def _orientation(ax,crs,extent):
     from pyproj import Geod,Transformer
-    from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
+    from .research_figure_layout import map_frame,orientation
+    map_frame(ax)
     x,X,y,Y=extent;width=X-x;height=Y-y
     target=width*.18;power=10**math.floor(math.log10(target));scale=max(v*power for v in (.1,.2,.5,1,2,5) if v*power<=target)
-    bar=AnchoredSizeBar(ax.transData,scale,(f"{scale/1000:g} km" if scale>=1000 else f"{scale:g} m")+" (grid)","lower left",pad=.4,borderpad=.6,sep=3,frameon=True,color="#263746")
-    bar.patch.set(facecolor="white",edgecolor="#a9b6bd",alpha=.95);ax.add_artist(bar)
     inv=Transformer.from_crs(crs,"EPSG:4326",always_xy=True);fwd=Transformer.from_crs("EPSG:4326",crs,always_xy=True)
     px,py=x+.91*width,y+.85*height;lon,lat=inv.transform(px,py)
     lon2,lat2,_=Geod(ellps="WGS84").fwd(lon,lat,0,100);xx,yy=fwd.transform(lon2,lat2)
     d=np.array([xx-px,yy-py]);norm=np.linalg.norm(d)
     if not norm>0 or not np.isfinite(d).all():raise ValueError("True north direction unavailable")
     d=d/norm*min(width,height)*.07
-    ax.annotate("N",xy=(px+d[0],py+d[1]),xytext=(px,py),ha="center",va="center",fontsize=10,fontweight="bold",
-                arrowprops={"arrowstyle":"-|>","color":"#263746","lw":1.4},bbox={"facecolor":"white","edgecolor":"none","alpha":.9},zorder=11)
-    return {"grid_scale_bar_m":scale,"north":"true_north_at_arrow_position","north_vector_projected":d.tolist()}
+    orientation(ax,scale,tuple(d),label="N",scale_label=(f"{scale/1000:g} km" if scale>=1000 else f"{scale:g} m")+" (grid)")
+    return {"grid_scale_bar_m":scale,"north":"true_north_at_arrow_position","north_vector_projected":d.tolist(),"placement":"external_margin"}
 
 
 def _aoi(ax,area,crs):
@@ -245,7 +243,8 @@ def render_sheet(area,context,*,layer=None,features=None,cloud=None,rgb=None,rgb
     projected=project(context,crs,extent);rgb_receipt=None
     with _RENDER_LOCK,rc_context(style.rc()):
         fig=Figure(figsize=LAYOUTS[layout],facecolor="white");FigureCanvasAgg(fig)
-        ax=fig.add_axes([.075,.16,.69,.72]);ax.set_xlim(extent[:2]);ax.set_ylim(extent[2:]);ax.set_aspect("equal",adjustable="box")
+        fig._geofathom_fixed_sheet=True
+        ax=fig.add_axes([.075,.22,.69,.66]);ax.set_xlim(extent[:2]);ax.set_ylim(extent[2:]);ax.set_aspect("equal",adjustable="box")
         base_counts=_background(ax,projected,theme)
         if rgb is not None:
             rgba,rgb_receipt=rgb.display(crs,extent,rgb_roles or ("red","green","blue"))

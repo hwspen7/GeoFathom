@@ -27,7 +27,14 @@ def verify(root):
             if report.get("passed") is not True or len(ids)!=len(set(ids)) or set(ids)!=set(registry):
                 raise ValueError("Incomplete or duplicate "+label+" rendered figure evidence")
             for row in evidence:
+                from intelligence.research_figure_layout import PROFILE as LAYOUT_PROFILE,_contained,_overlap
                 kind=row["kind"]
+                layout=row.get("render_quality",{}).get("external_layout")
+                if not layout or layout.get("profile")!=LAYOUT_PROFILE:
+                    raise ValueError("Missing external layout proof: "+kind)
+                w,h=layout["canvas_inches"]
+                if any(not _contained(e["bounds_inches"],w,h) or any(_overlap(e["bounds_inches"],frame) for frame in layout["map_frames_inches"]) for e in layout["auxiliary_elements"]):
+                    raise ValueError("Overlapping or clipped map furniture: "+kind)
                 if row.get("source_tool",REGISTRY[kind][0])!=REGISTRY[kind][0]:
                     raise ValueError("Figure source mismatch: "+kind)
                 for key in ("source_output_sha256","png_sha256","svg_sha256"):

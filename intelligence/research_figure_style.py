@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
-PROFILE="geofathom-publication-v3"
+PROFILE="geofathom-publication-v4"
 INK="#263746"
 MUTED="#586b78"
 BLUE="#286d98"
@@ -80,6 +80,8 @@ def map_context(ax,crs_input,*,grid=None,area=None,compact=False):
     from matplotlib.ticker import MaxNLocator,StrMethodFormatter
     from shapely.geometry import shape
     from shapely.ops import transform
+    from .research_figure_layout import map_frame,orientation
+    map_frame(ax)
     crs=CRS.from_user_input(crs_input)
     metric=crs.is_projected and len(crs.axis_info)>=2 and all(
         abs(axis.unit_conversion_factor-1)<1e-9 for axis in crs.axis_info[:2])
@@ -121,17 +123,7 @@ def map_context(ax,crs_input,*,grid=None,area=None,compact=False):
         target=(xmax-xmin)*.23
         power=10**math.floor(math.log10(target))
         scale=max(v*power for v in (.1,.2,.5,1,2,5) if v*power<=target)
-        from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
-        label=f"{scale/1000:g} km" if scale>=1000 else f"{scale:g} m"
-        bar=AnchoredSizeBar(ax.transData,scale,label,"lower left",pad=.45,
-                            borderpad=.65,sep=3,frameon=True,color=INK,
-                            size_vertical=0,fontproperties={"size":8})
-        bar.patch.set(facecolor="white",edgecolor="#bcc7cf",alpha=.94)
-        ax.add_artist(bar)
-        ax.annotate("GN",xy=(.94,.95),xytext=(.94,.83),xycoords="axes fraction",
-                    ha="center",va="center",fontsize=8,fontweight="bold",
-                    bbox={"facecolor":"white","edgecolor":"none","alpha":.9,"pad":2},
-                    arrowprops={"arrowstyle":"-|>","color":INK,"lw":1.2},zorder=8)
+        orientation(ax,scale)
     if handles:
         existing=ax.get_legend()
         if existing is not None:
@@ -143,7 +135,8 @@ def map_context(ax,crs_input,*,grid=None,area=None,compact=False):
     return {"crs":crs.to_string(),"scale_bar_m":scale,"north":"grid_north" if scale is not None else None,
             "native_cell_size":([abs(grid["affine"][0]),abs(grid["affine"][4])] if grid is not None else None),
             "aoi_outline":area is not None,"masked_color":MASK if grid is not None else None,
-            "legend_placement":"outside_below_map" if handles else None}
+            "legend_placement":"external_margin" if handles else None,
+            "orientation_placement":"external_margin" if scale is not None else None}
 
 
 SLOPE_EDGES=(0.,2.,5.,10.,15.,25.,45.,90.)
@@ -309,4 +302,5 @@ def native_color_receipt(fig):
             "native_raster_color_pixels":sum(r["native_pixels"] for r in rows),
             "reference_scalar_color_calls":sum(r["reference_calls"] for r in rows),
             "native_raster_color_backend":rows[0]["backend"] if rows else None,
-            "final_artifact_renderer":"matplotlib_cpu"}
+            "final_artifact_renderer":"matplotlib_cpu",
+            "external_layout":getattr(fig,"_geofathom_layout_receipt",None)}
