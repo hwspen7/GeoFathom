@@ -40,3 +40,12 @@ reflectance, independent footprint reference, dated class maps and
 uncertainty layers must be acquired and reviewed before those cases
 can pass. The catalog is an execution contract, not proof that these
 assets have already been acquired.
+
+For a multiband raster role, instead of a single source file use a
+declaration with kind=raster, provenance and stack (an ordered array).
+Each entry contains source (a single local or pinned HTTPS GeoTIFF
+declaration), band (one-based), meaning, and optional date,
+wavelength_nm or component (real/imaginary). Components require
+actual complex samples. Source grids must already be identical;
+implicit resampling and repeated band identity are rejected.
+All constituents and the derived calibrated float64 output are hashed.

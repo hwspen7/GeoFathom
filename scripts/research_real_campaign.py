@@ -20,6 +20,7 @@ from intelligence.research_collection import verified_collection
 from scripts.atlas_render_runtime import atomic,digest_file
 from scripts.qualify_real_tool_coverage import audit
 from scripts.research_area_publication import Study
+from scripts.research_campaign_inputs import stack_rasters,validate_stack
 
 ROLES={
     "area":(), "dem":("dem",), "optical":("image",), "optical_pair":("image","after_image"),
@@ -86,6 +87,12 @@ def load_manifest(path):
 def validate_source(role,s):
     kind="raster" if role in RASTER else "cloud" if role in CLOUD else "vector"
     if not isinstance(s,dict) or s.get("kind")!=kind:raise ValueError("Wrong asset kind: "+role)
+    if "stack" in s:
+        if kind!="raster" or set(s)!={"kind","stack","provenance"} or not isinstance(s["provenance"],str) or not 8<=len(s["provenance"])<=2000:
+            raise ValueError("Invalid derived raster stack declaration")
+        validate_stack(s["stack"])
+        for band in s["stack"]:validate_source(role,band["source"])
+        return
     allowed={"kind","path","url","sha256","provenance","filename"}
     if kind=="cloud":allowed|={"epsg","vertical_datum"}
     if kind=="raster":allowed|={"asset_id"}
@@ -141,7 +148,13 @@ def register(study,project,role,source,base,work):
         result=study.call("GET","/imagery/"+source["asset_id"]).json()
         if result.get("sha256")!=source["sha256"]:raise ValueError("Registered raster identity differs")
         return result["id"],source["sha256"]
-    path=capture_source(source,base,work)
+    if "stack" in source:
+        path,stack_receipt=stack_rasters(source["stack"],base,work,capture_source)
+        expected=stack_receipt["output_sha256"]
+        save(study.out/("derived-"+role+".json"),stack_receipt)
+    else:
+        path=capture_source(source,base,work)
+        expected=source["sha256"]
     kind=source["kind"]
     if kind in ("raster","cloud"):
         with path.open("rb") as f:
@@ -151,8 +164,8 @@ def register(study,project,role,source,base,work):
                 response=study.call("POST",study.root+"/clouds",params={"epsg":source["epsg"],"vertical_datum":source["vertical_datum"]},
                                     files={"cloud":(path.name,f,"application/octet-stream")})
             value=response.json()
-        if value.get("sha256")!=source["sha256"]:raise ValueError("Registered source differs from approved bytes")
-        return value["id"],source["sha256"]
+        if value.get("sha256")!=expected:raise ValueError("Registered source differs from approved bytes")
+        return value["id"],expected
     doc=json.loads(path.read_bytes())
     if doc.get("type")!="FeatureCollection" or not isinstance(doc.get("features"),list) or not 1<=len(doc["features"])<=10000:
         raise ValueError("Require nonempty WGS84 GeoJSON FeatureCollection, at most 10000 features")
@@ -194,12 +207,18 @@ def execute_case(client,case,base,out,identity):
             save(out/"source-receipts.json",receipt)
             if role in ROLE_FIELDS:ctx[ROLE_FIELDS[role]]=identifier
             if role in RASTER|CLOUD:bound[role]=digest
+        if ("image" in bound and "after_image" in bound and bound["image"]==bound["after_image"] or
+            "cloud" in bound and "reference_cloud" in bound and bound["cloud"]==bound["reference_cloud"]):
+            raise ValueError("Distinct observations or references require distinct source bytes")
         study.contexts.append(ctx)
         for tool in tools:
-            plan=plan_for(tool,ctx,case.get("parameters",{}).get(tool))
-            study.run_plan("protocol-"+tool.replace("_","-"),plan.title,ctx,
-                           [s.model_dump(mode="json") for s in plan.steps],
-                           expected_sources=bound,positive_metrics=positive_metrics(plan))
+            try:
+                plan=plan_for(tool,ctx,case.get("parameters",{}).get(tool))
+                study.run_plan("protocol-"+tool.replace("_","-"),plan.title,ctx,
+                               [s.model_dump(mode="json") for s in plan.steps],
+                               expected_sources=bound,positive_metrics=positive_metrics(plan))
+            except Exception as e:
+                study.record({"tool":tool,"status":"FAILED_OR_BLOCKED","detail":str(e)})
     except Exception as e:
         attempted={r["tool"] for r in study.events}
         for tool in tools:
@@ -234,7 +253,7 @@ def archived_cases(archive,client):
     from scripts.research_atlas_export import load_collection
     from shapely.geometry import mapping,box
     from shapely.ops import transform
-    from pyproj import Transformer
+    from pyproj import CRS,Transformer
     dem=None;optical=None;area=None
     for label,report,_ in load_collection(archive):
         ctx=report["context"];area=area or ctx["area"]
@@ -256,14 +275,16 @@ def archived_cases(archive,client):
     if dem:
         geom,asset=dem
         result.append(case("archive-dem","dem",geom,{"dem":source(asset)},{"dem_meters_confirmed":True}))
-        f=Transformer.from_crs("EPSG:4326",asset["crs"],always_xy=True).transform
-        b=Transformer.from_crs(asset["crs"],"EPSG:4326",always_xy=True).transform
-        region=transform(f,shape(geom));point=region.representative_point()
-        clipped=region.intersection(box(point.x-600,point.y-600,point.x+600,point.y+600))
-        if clipped.geom_type in ("Polygon","MultiPolygon") and not clipped.is_empty:
-            result.append(case("archive-dem-spatial","continuous",mapping(transform(b,clipped)),
-                {"image":source(asset)},{"raster_config":{"mode":"continuous","bands":[1],"unit":"m","semantics_confirmed":True}},
-                parameters={"raster_local_hotspots":{"permutations":99},"raster_variogram":{"max_lag":4}}))
+        crs=CRS.from_user_input(asset["crs"])
+        if crs.is_projected and all(abs(x.unit_conversion_factor-1)<1e-10 for x in crs.axis_info[:2]):
+            f=Transformer.from_crs("EPSG:4326",crs,always_xy=True).transform
+            b=Transformer.from_crs(crs,"EPSG:4326",always_xy=True).transform
+            region=transform(f,shape(geom));point=region.representative_point()
+            clipped=region.intersection(box(point.x-600,point.y-600,point.x+600,point.y+600))
+            if clipped.geom_type in ("Polygon","MultiPolygon") and not clipped.is_empty:
+                result.append(case("archive-dem-spatial","continuous",mapping(transform(b,clipped)),
+                    {"image":source(asset)},{"raster_config":{"mode":"continuous","bands":[1],"unit":"m","semantics_confirmed":True}},
+                    parameters={"raster_local_hotspots":{"permutations":99},"raster_variogram":{"max_lag":4}}))
     if optical:
         geom,first,second,cfg=optical
         result.extend([case("archive-optical","optical",geom,{"image":source(second)},{"optical_config":cfg}),
