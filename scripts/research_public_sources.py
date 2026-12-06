@@ -3,7 +3,7 @@
 Each provider is independent. Acquisition receipts are retained even if a
 scientific tool later fails. No provider substitutes synthetic observations.
 """
-from datetime import date,datetime,timezone
+from datetime import date,datetime,timezone,timedelta
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -231,7 +231,7 @@ def lidar_cases(client,folder,identity):
         raise ValueError("No admitted metric 3DEP crop: "+str(errors)[:1500])
 
 
-def catalog_crop(collection,asset,area,interval,out,*,classes=None):
+def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scale=None,item_id=None):
     """Bounded native COG window; keep STAC item and actual window digest."""
     import rasterio
     from rasterio.windows import Window,from_bounds
@@ -245,7 +245,7 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None):
         response=document(session,API+"/search?"+q)
         options=[]
         for item in response.get("features",[]):
-            if item.get("collection")!=collection or asset not in item.get("assets",{}):continue
+            if item.get("collection")!=collection or asset not in item.get("assets",{}) or (item_id is not None and item.get("id")!=item_id):continue
             if item.get("geometry") and shape(item["geometry"]).covers(shape(area)):options.append(item)
         if not options:raise ValueError("No covering catalog item for "+collection+" "+interval)
         item=sorted(options,key=lambda x:x["id"])[0];raw=item["assets"][asset]["href"]
@@ -266,7 +266,18 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None):
             if x<0 or y<0 or X>ds.width or Y>ds.height or not 0<win.width*win.height<=250000:
                 raise ValueError("Public window outside source or over cell budget")
             raw_values=ds.read(1,window=win,masked=True).astype(np.float64).filled(np.nan)
-            values=raw_values*float(ds.scales[0])+float(ds.offsets[0])
+            scale=float(ds.scales[0]);offset=float(ds.offsets[0])
+            if expected_scale is not None:
+                declared=item["assets"][asset].get("raster:bands",[{}])[0]
+                stac_scale=declared.get("scale")
+                if offset!=0 or (stac_scale is not None and not np.isclose(float(stac_scale),expected_scale)):
+                    raise ValueError("Catalog scale differs from approved physical calibration")
+                if np.isclose(scale,expected_scale):pass
+                elif scale==1 and np.issubdtype(np.dtype(ds.dtypes[0]),np.integer):
+                    # Published MOD13Q1 encoded integer scale; apply exactly once.
+                    scale=expected_scale
+                else:raise ValueError("Unexpected raster scale or encoding")
+            values=raw_values*scale+offset
             if classes is not None:
                 valid=np.isfinite(values)
                 if np.any(valid&~np.isin(values,list(classes)+[0])):
@@ -278,7 +289,7 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None):
                 dst.write(values,1)
             receipt={"collection":collection,"item":item["id"],"asset":asset,"href":raw,
                 "observation":item.get("properties",{}),"window":[int(v) for v in (win.col_off,win.row_off,win.width,win.height)],
-                "source_crs":str(ds.crs),"source_scale":float(ds.scales[0]),"source_offset":float(ds.offsets[0]),
+                "source_crs":str(ds.crs),"source_scale":float(ds.scales[0]),"applied_scale":scale,"source_offset":offset,
                 "output_sha256":digest_file(out),"resampled":False}
     save(Path(out).with_suffix(".receipt.json"),receipt);return receipt
 
@@ -306,12 +317,104 @@ def landcover_cases(client,folder,identity):
         save(folder/"landcover-alignment.json",align(paths[1],paths[0],derived,kind="categorical",method="nearest",minimum_valid_fraction=.85))
         second=spec(derived,"raster","Impact Observatory 2021 class map explicitly nearest-neighbor aligned to 2020 grid")
     yield case("public-landcover-transition","categorical_pair",area,{"image":first,"after_image":second},config)
-    # Agreement across independent products requires an explicit common class
-    # crosswalk. Do not treat differently coded maps as if they shared a legend.
-    # Training is a within-scene comparison against a published map, not field truth.
+    # Compare only explicitly comparable class meanings. Ambiguous classes
+    # and clouds are unknown, not converted into artificial agreement.
+    world=folder/"worldcover-2021.tif"
+    catalog_crop("esa-worldcover","map",area,"2021-01-01T00:00:00Z/2021-12-31T23:59:59Z",world,
+                 classes=[10,20,30,40,50,60,70,80,90,95,100])
+    a=folder/"impact-common.tif";b=folder/"esa-common.tif"
+    impact={1:1,2:2,5:3,7:4,8:5,9:6};esa={80:1,10:2,40:3,50:4,60:5,70:6}
+    recode(paths[1],a,impact);recode(world,b,esa)
+    aligned=folder/"esa-common-aligned.tif"
+    save(folder/"agreement-alignment.json",align(b,a,aligned,kind="categorical",method="nearest",minimum_valid_fraction=.1))
+    save(folder/"agreement-crosswalk.json",{"impact":impact,"esa":esa,
+         "common":{"1":"water","2":"trees","3":"crops","4":"built","5":"bare","6":"snow"},
+         "excluded":"All other classes unknown; map-product comparison, not field accuracy",
+         "sources":[digest_file(paths[1]),digest_file(world)]})
+    common={"raster_config":{"mode":"categorical","bands":[1],"unit":"Common mapped class code","semantics_confirmed":True}}
+    yield case("public-landcover-agreement","categorical_reference",area,
+               {"image":spec(a,"raster","Impact Observatory 2021 explicit shared legend"),
+                "after_image":spec(aligned,"raster","ESA WorldCover 2021 explicit shared legend, nearest aligned")},common)
 
 
-PROVIDERS={"buildings":building_cases,"roads":road_cases,"lidar":lidar_cases,"landcover":landcover_cases}
+def recode(path,out,crosswalk):
+    import rasterio
+    with rasterio.open(path) as src:
+        values=src.read(1,masked=True).astype(np.float64).filled(np.nan)
+        result=np.full(values.shape,np.nan)
+        for source,target in crosswalk.items():result[values==source]=target
+        if not np.isfinite(result).any():raise ValueError("No comparable mapped land cover")
+        profile=src.profile.copy();profile.update(dtype="float64",nodata=np.nan)
+        with rasterio.open(out,"w",**profile) as dst:dst.write(result,1)
+    return out
+
+
+def temporal_cases(client,folder,identity):
+    """Actual MOD13Q1 16-day composites, no fabricated or compressed dates."""
+    import rasterio
+    from rasterio.transform import from_origin
+    from imagery.harmonize import align
+    from scripts.research_campaign_inputs import stack_rasters
+    from scripts.research_real_campaign import capture_source
+    folder.mkdir(parents=True,exist_ok=True)
+    center=(-110.90,32.12);epsg=32612
+    area=metric_area(center,4000,epsg)
+    x,y=Transformer.from_crs("EPSG:4326",epsg,always_xy=True).transform(*center)
+    # Explicit derived grid, nearest native composite observation, no
+    # resolution gain. The template provides coordinates only.
+    template=folder/"grid.tif"
+    with rasterio.open(template,"w",driver="GTiff",width=16,height=16,count=1,dtype="uint8",
+                       crs=f"EPSG:{epsg}",transform=from_origin(x-2000,y+2000,250,250)) as dst:
+        dst.write(np.ones((16,16),np.uint8),1)
+    dates_regular=[date(2022,1,1)+timedelta(days=i*16) for i in range(5,17)]
+    dates_seasonal=[date(year,1,1)+timedelta(days=i*16) for year in (2020,2021,2022) for i in (0,6,12,18)]
+    acquired={}
+    def get(day):
+        if day in acquired:return acquired[day]
+        key=day.isoformat();interval=key+"T00:00:00Z/"+key+"T23:59:59Z"
+        ndvi=folder/(key+"-ndvi.tif");qa=folder/(key+"-qa.tif")
+        rec=catalog_crop("modis-13Q1-061","250m_16_days_NDVI",area,interval,ndvi,expected_scale=.0001)
+        q=catalog_crop("modis-13Q1-061","250m_16_days_pixel_reliability",area,interval,qa,item_id=rec["item"])
+        when=rec["observation"].get("datetime") or rec["observation"].get("start_datetime")
+        if not when or datetime.fromisoformat(when.replace("Z","+00:00")).date()!=day:
+            raise ValueError("MODIS composite date identity differs")
+        masked=folder/(key+"-screened.tif")
+        with rasterio.open(ndvi) as src,rasterio.open(qa) as quality:
+            if src.crs!=quality.crs or src.transform!=quality.transform or src.shape!=quality.shape:
+                raise ValueError("MODIS NDVI and reliability grids differ")
+            values=src.read(1,masked=True).filled(np.nan)
+            flags=quality.read(1,masked=True).filled(np.nan)
+            values[~np.isin(flags,[0,1])|~np.isfinite(values)|(values<-.2)|(values>1)]=np.nan
+            if not np.isfinite(values).any():raise ValueError("No quality-screened MODIS composite support")
+            with rasterio.open(masked,"w",**src.profile) as dst:dst.write(values,1)
+        derived=folder/(key+"-aligned.tif")
+        receipt=align(masked,template,derived,kind="continuous",method="nearest",minimum_valid_fraction=.1)
+        save(folder/(key+"-alignment.json"),{**receipt,"ndvi_sha256":digest_file(ndvi),"qa_sha256":digest_file(qa),
+             "date":key,"quality_codes":[0,1],"catalog_item":rec["item"],"qa_item":q["item"]})
+        acquired[day]=derived;return derived
+    def assemble(name,days):
+        bands=[]
+        for day in days:
+            path=get(day)
+            bands.append({"source":spec(path,"raster","MODIS MOD13Q1 actual QA-screened NDVI composite"),"band":1,
+                          "meaning":"NDVI","date":day.isoformat()})
+        work=folder/name;work.mkdir()
+        path,r=stack_rasters(bands,folder,work,capture_source)
+        save(work/"stack-receipt.json",r)
+        cfg={"mode":"timeseries","bands":list(range(1,len(days)+1)),"unit":"NDVI",
+             "semantics_confirmed":True,"times_days":[float((d-days[0]).days) for d in days]}
+        return spec(path,"raster","QA-screened MOD13Q1 real composite time series with actual acquisition dates"),{"raster_config":cfg}
+    src,ctx=assemble("regular",dates_regular)
+    yield case("public-temporal","temporal",area,{"image":src},ctx,
+               parameters={"raster_temporal_persistence":{"threshold":.3}})
+    yield case("public-temporal-inference","seasonal",area,{"image":src},ctx,
+               tools=["raster_temporal_inference"])
+    src,ctx=assemble("seasonal",dates_seasonal)
+    yield case("public-seasonal-break","seasonal",area,{"image":src},ctx,
+               parameters={"raster_seasonal_break":{"period":365.25}},tools=["raster_seasonal_break"])
+
+
+PROVIDERS={"buildings":building_cases,"roads":road_cases,"lidar":lidar_cases,"landcover":landcover_cases,"temporal":temporal_cases}
 
 
 def prepare(client,folder,identity,groups=None):

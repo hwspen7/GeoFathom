@@ -37,3 +37,18 @@ def test_missing_vertical_datum_not_assumed():
     class Header:
         def parse_crs(self):return CRS.from_epsg(26917)
     with pytest.raises(ValueError,match="vertical datum"):p.cloud_crs(Header())
+
+
+def test_shared_landcover_legend_does_not_promote_unknown_classes(tmp_path):
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    src=tmp_path/"source.tif";out=tmp_path/"mapped.tif"
+    with rasterio.open(src,"w",driver="GTiff",height=1,width=4,count=1,dtype="uint8",
+                       crs="EPSG:26917",transform=from_origin(500000,4400000,10,10)) as ds:
+        ds.write(np.array([[1,2,10,11]],dtype=np.uint8),1)
+    p.recode(src,out,{1:1,2:2})
+    with rasterio.open(out) as ds:
+        values=ds.read(1)
+    np.testing.assert_array_equal(values[:,:2],[[1.,2.]])
+    assert np.isnan(values[:,2:]).all()
