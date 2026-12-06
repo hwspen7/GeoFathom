@@ -49,12 +49,17 @@ retain their existing transport behavior and are not assumed to support this
 grammar projection.
 
 Local Ollama research defaults to the model's advertised context length from
-`/api/show` and sends `num_predict=-1` for generation. Either setting can be
+`/api/show`. The general output setting defaults to `max`. Either setting can be
 overridden with `GEOFATHOM_RESEARCH_OLLAMA_CONTEXT` or
 `GEOFATHOM_RESEARCH_OLLAMA_OUTPUT`. Use `max` for the respective default or
 a positive token count. Set a numeric context if the model does not publish
 its context length. Use `ollama ps` during inference to check the loaded
-context and hardware allocation. A malformed,
-empty or truncated response receives one bounded retry inside the existing
-planning deadline. Provider failures and invalid final responses do not
+context and hardware allocation.
+
+For `/research/plan`, requirement extraction has a five-minute deadline.
+Plan generation and any repair share ten minutes. An Ollama call can generate
+up to 4096 tokens during extraction or 16384 during compilation; a lower
+configured output limit takes precedence. These stage limits also apply when
+the general output setting is `max`. A length stop ends the proposal, while
+an empty or malformed reply can be retried within the same stage deadline. Provider failures and invalid final responses do not
 authorize execution. Logs record safe finish metadata, not raw model text.

@@ -198,10 +198,15 @@ class PlanningDeadlineExceeded(TimeoutError):
     pass
 
 
-async def complete(provider,system,prompt,deadline,*,stage="research"):
-    from .llm import research_request_timeout, research_response_schema, ModelOutputError
+class PlanningOutputExhausted(RuntimeError):
+    pass
+
+
+async def complete(provider,system,prompt,deadline,*,stage="research",output_limit=None):
+    from .llm import research_request_timeout, research_response_schema, research_output_limit, ModelOutputError, ModelLengthError
     from .research_protocol import response_schema
     schema_token=research_response_schema.set(response_schema(prompt))
+    limit_token=research_output_limit.set(output_limit)
     try:
         for attempt in range(2):
             remaining=deadline-time.monotonic()
@@ -215,12 +220,16 @@ async def complete(provider,system,prompt,deadline,*,stage="research"):
             try:
                 retry_instruction="\nThe previous response was empty, truncated or malformed. Return one complete JSON object matching the supplied schema." if attempt else ""
                 return await asyncio.wait_for(provider.complete_json(system+retry_instruction,prompt),timeout=remaining)
-            except ModelOutputError:
+            except ModelOutputError as error:
+                if output_limit is not None and isinstance(error, ModelLengthError):
+                    raise PlanningOutputExhausted(f"Model reached a length limit during {stage} (provider attempt {attempt + 1}).") from error
                 if attempt:raise
             except asyncio.TimeoutError as error:
                 raise PlanningDeadlineExceeded(timeout_message) from error
             finally:research_request_timeout.reset(token)
-    finally:research_response_schema.reset(schema_token)
+    finally:
+        research_output_limit.reset(limit_token)
+        research_response_schema.reset(schema_token)
 
 
 def exact_tool_multiset(question):
@@ -266,7 +275,7 @@ def verify_declared_tools(contract,question):
         raise CoverageError([{"type":"missing_declared_tool","message":"Explicit required tools omitted from intent contract: "+", ".join(sorted(missing))}])
 
 
-async def extract(provider,question,deadline,explicit=None):
+async def extract(provider,question,deadline,explicit=None,*,output_limit=None):
     if explicit is not None:
         verify_quotes(explicit,question)
         verify_declared_tools(explicit,question)
@@ -299,7 +308,7 @@ async def extract(provider,question,deadline,explicit=None):
             "Do not invent data, scientific results, or claims of accuracy.")
     declared=declared_tools(question)
     if declared:data["explicit_required_tools"]=sorted(declared)
-    raw=await complete(provider,instructions(system,"requirements"),json.dumps(data,ensure_ascii=False,separators=(",",":")),deadline,stage="requirements")
+    raw=await complete(provider,instructions(system,"requirements"),json.dumps(data,ensure_ascii=False,separators=(",",":")),deadline,stage="requirements",output_limit=output_limit)
     assessment=IntentAssessment.model_validate(normalize_model_parameters(raw))
     if assessment.requirements:
         verify_quotes(assessment.requirements,question,required=True)

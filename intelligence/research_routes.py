@@ -688,8 +688,14 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
             if body.preset_options:planner["parameter_overrides"]=body.preset_options
         else:
             provider=_provider(body.model_id)
-            deadline=time.monotonic()+1800
-            intent,intent_source=await requirements.extract(provider,body.question,deadline,body.requirements)
+            started = time.monotonic()
+            selection_seconds = 300
+            compilation_seconds = 600
+            overall_deadline = started + selection_seconds + compilation_seconds
+            intent, intent_source = await requirements.extract(
+                provider, body.question, started + selection_seconds, body.requirements,
+                output_limit=4096)
+            deadline = min(overall_deadline, time.monotonic() + compilation_seconds)
             if intent.status!="supported":
                 raise ValueError(intent.clarification or "Requested scientific operations are unsupported.")
             contract=intent.requirements
@@ -733,7 +739,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
             for attempt in range(2):
                 try:
                     stage = "plan repair" if attempt else "plan generation"
-                    raw = await requirements.complete(provider, system, prompt, deadline, stage=stage)
+                    raw = await requirements.complete(provider, system, prompt, deadline, stage=stage, output_limit=16384)
                     candidate = Plan.model_validate(requirements.normalize_model_parameters(raw))
                     if exact:
                         requirements.verify_declared_tools(candidate,body.question)
@@ -769,6 +775,8 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
         return {"plan":candidate.model_dump(mode="json"),"context":frozen,
                 "plan_sha256":seal(project_id,candidate,frozen),"planner":planner,
                 "status":"requires_approval"}
+    except requirements.PlanningOutputExhausted as error:
+        raise HTTPException(status_code=502,detail=str(error)) from error
     except requirements.PlanningDeadlineExceeded as error:
         raise HTTPException(status_code=504,detail=str(error)) from error
     except httpx.HTTPError as error:

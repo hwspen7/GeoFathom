@@ -13,12 +13,17 @@ from core.config import Settings
 
 # Research calls inherit the remaining wall-clock budget; interactive parsing does not.
 research_request_timeout = ContextVar('research_request_timeout', default=None)
+research_output_limit = ContextVar('research_output_limit', default=None)
 research_response_schema = ContextVar('research_response_schema', default=None)
 _LOG=logging.getLogger(__name__)
 
 
 class ModelOutputError(ValueError):
     """Provider returned no usable structured response; safe to retry once."""
+
+
+class ModelLengthError(ModelOutputError):
+    """The model stopped because it reached a length limit."""
 
 
 def _structured_response(body, *, ollama=False):
@@ -31,7 +36,9 @@ def _structured_response(body, *, ollama=False):
             choice=body["choices"][0]
             message=choice["message"]
             reason=choice.get("finish_reason")
-        if reason=="length" or (ollama and body.get("done") is False):
+        if reason == "length":
+            raise ModelLengthError("Model response was truncated at a length limit.")
+        if ollama and body.get("done") is False:
             raise ModelOutputError("Model response was truncated or incomplete.")
         return _json_object(message.get("content"), research=ollama and research_response_schema.get() is not None)
     except (KeyError,IndexError,TypeError,AttributeError) as error:
@@ -66,6 +73,9 @@ async def _ollama_research_options(client, settings):
     output = -1 if output_setting == "max" else int(output_setting)
     if context <= 0 or (output != -1 and not 0 < output <= context):
         raise ValueError("Invalid Ollama research token budget.")
+    stage_limit = research_output_limit.get()
+    if stage_limit is not None:
+        output = min(stage_limit, context, output if output > 0 else context)
     return {"temperature": 0, "num_ctx": context, "num_predict": output}
 
 

@@ -101,3 +101,38 @@ def test_context_metadata_failure_is_actionable(monkeypatch):
             with pytest.raises(ValueError, match="Set GEOFATHOM_RESEARCH_OLLAMA_CONTEXT"):
                 await llm._ollama_research_options(client, Settings(llm_model="fixture"))
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("configured,effective", [("max", 4096), ("-1", 4096), ("2048", 2048), ("12000", 4096)])
+def test_plan_stage_caps_native_ollama_output(monkeypatch, configured, effective):
+    monkeypatch.setenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT", "32768")
+    monkeypatch.setenv("GEOFATHOM_RESEARCH_OLLAMA_OUTPUT", configured)
+    original = httpx.AsyncClient
+    def respond(request):
+        assert json.loads(request.content)["options"]["num_predict"] == effective
+        return httpx.Response(200, json={"message":{"content":"{}"}, "done":True})
+    monkeypatch.setattr(llm.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    async def run():
+        provider = llm.OllamaProvider(Settings(llm_model="fixture"))
+        result = await research_requirements.complete(provider, "system", '{"schema":{"type":"object"}}',
+                                                      time.monotonic()+10, stage="requirements", output_limit=4096)
+        assert result == {} and llm.research_output_limit.get() is None
+    asyncio.run(run())
+
+
+def test_expired_stage_cancels_pending_provider_and_restores_limits():
+    async def run():
+        cancelled = asyncio.Event()
+        class Provider:
+            async def complete_json(self, system, prompt):
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    raise
+        with pytest.raises(research_requirements.PlanningDeadlineExceeded, match="requirements"):
+            await research_requirements.complete(Provider(), "system", "{}", time.monotonic()+0.05,
+                                                 stage="requirements", output_limit=4096)
+        assert cancelled.is_set()
+        assert llm.research_output_limit.get() is None and llm.research_request_timeout.get() is None
+    asyncio.run(run())

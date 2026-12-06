@@ -3093,11 +3093,12 @@ def test_planner_rejects_incomplete_explicit_intent_extraction(client,monkeypatc
     assert len(calls)==1 and get(client,root(pid)+"/runs")=={"runs":[]}
 
 
-@pytest.mark.parametrize("failure_stage", [None, "requirements", "plan generation", "plan repair"])
+@pytest.mark.parametrize("failure_stage", [None, "requirements", "plan generation", "plan repair", "requirements length", "plan length"])
 def test_exact_tool_scope_and_deadline_at_plan_endpoint(client, monkeypatch, failure_stage):
-    from intelligence.llm import research_response_schema
+    from intelligence.llm import research_response_schema, research_output_limit, research_request_timeout, ModelLengthError
     question = "Inspect the site. Required exact tool multiset: measure, measure. Measure it twice."
     stages = []
+    deadlines = []
     class Provider:
         settings = SimpleNamespace(llm_provider="fixture", llm_model="scope")
         async def complete_json(self, system, prompt):
@@ -3107,6 +3108,14 @@ def test_exact_tool_scope_and_deadline_at_plan_endpoint(client, monkeypatch, fai
                 stage = "plan repair"
                 data = data["original_request"]
             stages.append(stage)
+            remaining = research_request_timeout.get()
+            assert 0 < remaining <= (300 if stage == "requirements" else 600)
+            assert research_output_limit.get() == (4096 if stage == "requirements" else 16384)
+            deadlines.append(time.monotonic() + remaining)
+            if stage == "plan repair":
+                assert deadlines[-1] == pytest.approx(deadlines[-2], abs=0.05, rel=0)
+            if (stage == "requirements" and failure_stage == "requirements length") or (stage == "plan generation" and failure_stage == "plan length"):
+                raise ModelLengthError("Model response was truncated at a length limit.")
             assert [row["name"] for row in data["tools"]] == ["measure"]
             assert all(entry["source_tool"] == "measure" for entry in data["figure_registry"].values())
             node = "ScientificRequirement" if stage == "requirements" else "Step"
@@ -3122,8 +3131,13 @@ def test_exact_tool_scope_and_deadline_at_plan_endpoint(client, monkeypatch, fai
             return {"title":"Two measurements","steps":[{"id":"first","tool":"measure"},{"id":"second","tool":"measure"}]}
     monkeypatch.setattr("intelligence.research_routes._provider", lambda _: Provider())
     pid = project(client)
-    result = post(client, root(pid)+"/plan", {"question":question,"context":{"area":region()}}, 504 if failure_stage else 200)
-    if failure_stage:
+    length_failure = failure_stage in ("requirements length", "plan length")
+    code = 502 if length_failure else (504 if failure_stage else 200)
+    result = post(client, root(pid)+"/plan", {"question":question,"context":{"area":region()}}, code)
+    if length_failure:
+        assert "length limit during " + stages[-1] in result["detail"]
+        assert len(stages) == (1 if failure_stage == "requirements length" else 2)
+    elif failure_stage:
         assert failure_stage in result["detail"] and stages.count(failure_stage) == 1
     else:
         assert result["status"] == "requires_approval"
