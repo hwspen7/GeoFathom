@@ -10,11 +10,12 @@ import zipfile
 
 from .research_figure_catalog import REGISTRY
 from .research_figures import render
+from .research_figure_transparency import FORMATS
 from jobs.reproducibility import canonical_hash
 
 
 def render_supplement(document,verified,kind,format):
-    if format not in ("png","svg","zip") or kind not in REGISTRY:
+    if format not in (*FORMATS,"zip") or kind not in REGISTRY:
         raise ValueError("Unknown supplemental scientific figure or format.")
     if not document.get("complete") or document.get("status")!="completed":
         raise ValueError("Supplemental figures require a completed verified run.")
@@ -28,7 +29,7 @@ def render_supplement(document,verified,kind,format):
     # or approved plan, and does not change the original scientific identity.
     view={**document,"plan":{**document["plan"],"figure_policy":"selected",
                              "figures":[{"kind":kind,"source_step":step}]}}
-    files,receipts=render(view,{step:result})
+    files,receipts=render(view,{step:result},transparent_variants=format not in ("png","svg"))
     if len(receipts)!=1 or receipts[0]["status"]!="rendered":
         raise ValueError("Supplemental figure could not be rendered from actual source evidence.")
     r=receipts[0]

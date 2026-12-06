@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {searchScientificFigures,renderScientificSupplement,type ScientificFigureKind,type ScientificFigureLibrary} from './api';
+import {searchScientificFigures,renderScientificSupplement,type ScientificFigureKind,type ScientificFigureLibrary,type ScientificFigureFormat} from './api';
 
 type Source={id:string;tool:string};
 interface Props {projectId:string;token:string;runId?:string;steps?:Source[];onRequest?:(kind:ScientificFigureKind)=>void}
@@ -26,16 +26,16 @@ export default function ResearchFigureLibrary({projectId,token,runId,steps=[],on
    if(!image){setUrl('');return;}
    const value=URL.createObjectURL(image);setUrl(value);return()=>URL.revokeObjectURL(value);
  },[image]);
- async function produce(format:'png'|'zip'){
+ async function produce(format:ScientificFigureFormat,preview=false){
    if(!selected||!runId||!source)return;
    setBusy(true);setError('');
    try{
      const value=await renderScientificSupplement(projectId,token,runId,source.id,selected.kind,format);
      setSourceHash(value.sourceHash);
-     if(format==='png')setImage(value.blob);
+     if(preview)setImage(value.blob);
      else{
        const href=URL.createObjectURL(value.blob);const link=document.createElement('a');
-       link.href=href;link.download=selected.kind+'.zip';document.body.appendChild(link);link.click();link.remove();
+       link.href=href;link.download=selected.kind+(format==='transparent_png'?'-transparent.png':format==='transparent_svg'?'-transparent.svg':'.'+format);document.body.appendChild(link);link.click();link.remove();
        window.setTimeout(()=>URL.revokeObjectURL(href),1000);
      }
    }catch(e){setError(err(e));}
@@ -66,8 +66,9 @@ export default function ResearchFigureLibrary({projectId,token,runId,steps=[],on
        {selected.definition&&<p>{selected.definition}</p>}
        {onRequest&&<button type="button" disabled={busy} onClick={()=>onRequest(selected)}>Request this figure in research plan</button>}
        {runId&&<>{source?<><p>Verified source step: {source.id}</p>
-          <button type="button" disabled={busy} onClick={()=>void produce('png')}>Generate scientific figure</button>
-          <button type="button" disabled={busy} onClick={()=>void produce('zip')}>Download PNG, SVG and evidence ZIP</button>
+          <button type="button" disabled={busy} onClick={()=>void produce('png',true)}>Generate scientific figure</button>
+          <button type="button" disabled={busy} onClick={()=>void produce('transparent_png',true)}>Preview transparent figure</button>
+          {([['png','Download PNG'],['svg','Download SVG'],['transparent_png','Download transparent PNG'],['transparent_svg','Download transparent SVG'],['zip','Download all four formats and evidence ZIP']] as const).map(([format,label])=><button type="button" key={format} disabled={busy} onClick={()=>void produce(format)}>{label}</button>)}
        </>:<p>This recipe requires a completed {selected.source_tool} source step. Run that scientific analysis first.</p>}</>}
        {url&&<img src={url} alt={selected.title} style={{display:'block',maxWidth:'100%',height:'auto'}}/>}
        {sourceHash&&<p>Source SHA-256: {sourceHash}</p>}

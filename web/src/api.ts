@@ -1733,7 +1733,8 @@ export function searchScientificFigures(projectId:string,token:string,query:stri
  if(tool)params.set('tool',tool);if(category)params.set('category',category);
  return request(researchPath(projectId)+'/figure-library?'+params,{headers:researchHeaders(token)});
 }
-export async function renderScientificSupplement(projectId:string,token:string,runId:string,stepId:string,kind:string,format:'png'|'svg'|'zip'):Promise<{blob:Blob;sourceHash:string}>{
+export type ScientificFigureFormat='png'|'svg'|'transparent_png'|'transparent_svg'|'zip';
+export async function renderScientificSupplement(projectId:string,token:string,runId:string,stepId:string,kind:string,format:ScientificFigureFormat):Promise<{blob:Blob;sourceHash:string}>{
  const path=researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/figure-library/'+encodeURIComponent(stepId)+'/'+encodeURIComponent(kind)+'?format='+format;
  const response=await rawRequest(path,{headers:researchHeaders(token)});
  if(!response.ok)throw await responseError(response);

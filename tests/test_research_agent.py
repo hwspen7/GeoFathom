@@ -3199,5 +3199,10 @@ def test_full_figure_library_project_access_and_supplement(client):
         assert receipt["source_output_sha256"]==response.headers["X-GeoFathom-Source-SHA256"]
         assert receipt["parent_report_sha256"]==before["report_sha256"]
         assert all(hashlib.sha256(z.read(n)).hexdigest()==v for n,v in manifest.items())
+    for variant,mime,ext in (("transparent_png","image/png","-transparent.png"),("transparent_svg","image/svg+xml","-transparent.svg")):
+        response=client.get(route+"?format="+variant,headers=TOKEN)
+        assert response.status_code==200,response.text[:500]
+        assert response.headers["content-type"].startswith(mime)
+        assert ext in response.headers["content-disposition"]
     assert get(client,base+"/report")==before
     assert client.get(base+"/figure-library/area/sar_coherence_map",headers=TOKEN).status_code==422

@@ -55,6 +55,9 @@ def verified_prior(output,archives,max_bytes):
             manifest=json.loads(z.read("manifest.json"))
             if set(names)!=set(manifest)|{"manifest.json"} or any(sha256(z.read(n)).hexdigest()!=h for n,h in manifest.items()):
                 raise ValueError("Prior figure member checksum differs: "+kind)
+            if previous.get("export_profile")=="four-formats":
+                from intelligence.research_figure_transparency import validate
+                validate(z.read(receipt["transparent_png"]),z.read(receipt["transparent_svg"]),receipt["render_quality"])
             identity=(row["source_archive_sha256"],receipt["run_id"],receipt["source_step"],tool,
                       receipt["source_output_sha256"],receipt["parent_report_sha256"],receipt["parent_plan_sha256"])
             if (identity not in identities or receipt["kind"]!=kind or receipt["status"]!="rendered"
@@ -72,6 +75,8 @@ def qualify(campaign,output,max_bytes,*,additional_campaigns=(),resume=False):
     archives=sorted({p.resolve() for c in (campaign,*additional_campaigns) for p in c.glob("*/research.zip")})
     if not archives:raise ValueError("No verified geographic campaign collections found")
     if resume:
+        if json.loads((output/"coverage.json").read_bytes()).get("export_profile")!="four-formats":
+            raise ValueError("Prior qualification lacks four-format evidence; choose a new output directory")
         coverage,written=verified_prior(output,archives,max_bytes)
     else:
         if output.exists():raise ValueError("Qualification output must be a new directory")
@@ -86,6 +91,7 @@ def qualify(campaign,output,max_bytes,*,additional_campaigns=(),resume=False):
         passed=sum(row["status"]=="PASS" for row in coverage.values())
         result={"schema":"geofathom-real-figure-qualification-1","registered":len(coverage),
                 "verified":passed,"complete":passed==len(coverage) and not archive_errors,
+                "export_profile":"four-formats",
                 "archive_errors":archive_errors,"output_bytes":written,
                 "scope":"Every figure independently rendered from verified real scientific results; no independent field accuracy claim.",
                 "coverage":list(coverage.values())}
@@ -107,6 +113,8 @@ def qualify(campaign,output,max_bytes,*,additional_campaigns=(),resume=False):
                                   "source_report_sha256":report["report_sha256"]}
                         try:
                             data,receipt=render_supplement(report,verified,kind,"zip")
+                            if not receipt.get("render_quality",{}).get("transparency",{}).get("png_clear_pixels"):
+                                raise ValueError("Missing transparent export evidence")
                             if receipt["source_output_sha256"]!=section["output_sha256"]:
                                 raise ValueError("Rendered source identity changed")
                             if written+len(data)>max_bytes:

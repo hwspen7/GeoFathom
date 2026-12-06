@@ -29,5 +29,9 @@ it('generates a non-core figure from a compatible completed source step',async()
    fireEvent.click(screen.getByRole('button',{name:'Generate scientific figure'}));
    await screen.findByAltText(row.title);
    expect(mocks.renderScientificSupplement).toHaveBeenCalledWith('project','token','run','morph',row.kind,'png');
+   await waitFor(()=>expect((screen.getByRole('button',{name:'Preview transparent figure'}) as HTMLButtonElement).disabled).toBe(false));
+   fireEvent.click(screen.getByRole('button',{name:'Preview transparent figure'}));
+   await waitFor(()=>expect(mocks.renderScientificSupplement).toHaveBeenCalledWith('project','token','run','morph',row.kind,'transparent_png'));
+   expect(screen.getByRole('button',{name:'Download transparent SVG'})).toBeTruthy();
  }finally{cleanup();vi.unstubAllGlobals();}
 });

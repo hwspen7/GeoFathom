@@ -41,7 +41,7 @@ def collect_verified_run(project,run):
     # Scope to the renderer under test; the original report and run are not mutated.
     view={**document,"plan":{**document["plan"],"figure_policy":"selected","figures":specs}}
     before=canonical_hash(evidence)
-    files,receipts=render(view,evidence)
+    files,receipts=render(view,evidence,transparent_variants=True)
     assert canonical_hash(evidence)==before, "Figure rendering mutated scientific evidence"
     assert len(receipts)==len(specs)
     for receipt in receipts:
@@ -59,7 +59,9 @@ def collect_verified_run(project,run):
         assert all(receipt["render_quality"][key]==value for key,value in quality.items())
         row={"kind":receipt["kind"],"source_step":receipt["source_step"],"run_id":run,"render_quality":receipt["render_quality"],
              "source_output_sha256":receipt["source_output_sha256"],"png_sha256":hashlib.sha256(png).hexdigest(),
-             "svg_sha256":hashlib.sha256(svg).hexdigest(),"fixture":"actual_kernel_numerical_fixture"}
+             "svg_sha256":hashlib.sha256(svg).hexdigest(),
+             "transparent_png_sha256":hashlib.sha256(files[receipt["transparent_png"]]).hexdigest(),
+             "transparent_svg_sha256":hashlib.sha256(files[receipt["transparent_svg"]]).hexdigest(),"fixture":"actual_kernel_numerical_fixture"}
         with target.open("a",encoding="utf-8") as stream:stream.write(json.dumps(row,sort_keys=True)+"\n")
 
 
@@ -80,13 +82,15 @@ def collect_native_run(project,run,target):
             if evidence is None:evidence=engine.bundle_evidence(project,document)
             view={**document,"plan":{**document["plan"],"figure_policy":"selected","figures":[{"kind":kind,"source_step":section["step"]}]}}
             before=canonical_hash(evidence)
-            try:files,receipts=render(view,evidence)
+            try:files,receipts=render(view,evidence,transparent_variants=True)
             except SpatialSupportError:continue
             if len(receipts)!=1 or canonical_hash(evidence)!=before:raise ValueError("Native figure receipt or evidence mismatch")
             r=receipts[0]
             if r["status"]!="rendered" or r["source_output_sha256"]!=section["output_sha256"]:raise ValueError("Native figure source mismatch")
             row={"kind":kind,"source_tool":section["tool"],"source_output_sha256":r["source_output_sha256"],
                  "png_sha256":hashlib.sha256(files[r["png"]]).hexdigest(),"svg_sha256":hashlib.sha256(files[r["svg"]]).hexdigest(),
+                 "transparent_png_sha256":hashlib.sha256(files[r["transparent_png"]]).hexdigest(),
+                 "transparent_svg_sha256":hashlib.sha256(files[r["transparent_svg"]]).hexdigest(),
                  "render_quality":r["render_quality"]}
             with target.open("a",encoding="utf-8") as stream:stream.write(json.dumps(row,allow_nan=False,sort_keys=True)+"\n")
             previous.add(kind)

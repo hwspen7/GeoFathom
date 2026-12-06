@@ -1060,7 +1060,7 @@ def publication_figure(project_id:str,run_id:str,name:str,request:Request,token:
 
 @router.get("/runs/{run_id}/figure-library/{step_id}/{kind}")
 def supplemental_figure(project_id:str,run_id:str,step_id:str,kind:str,request:Request,
-                        format:Literal["png","svg","zip"]="png",
+                        format:Literal["png","svg","transparent_png","transparent_svg","zip"]="png",
                         token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
     """Generate a separate evidence-bound product without changing the sealed report."""
     _operator(request,token)
@@ -1071,10 +1071,11 @@ def supplemental_figure(project_id:str,run_id:str,step_id:str,kind:str,request:R
         data,receipt=render_supplement(document,verified,kind,format)
         if executor.report(project_id,run_id)["report_sha256"]!=document["report_sha256"]:
             raise ValueError("Research report changed during supplemental rendering.")
-        media={"png":"image/png","svg":"image/svg+xml","zip":"application/zip"}[format]
+        media={"png":"image/png","svg":"image/svg+xml","transparent_png":"image/png","transparent_svg":"image/svg+xml","zip":"application/zip"}[format]
+        suffix={"transparent_png":"-transparent.png","transparent_svg":"-transparent.svg"}.get(format,"."+format)
         return Response(data,media_type=media,headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
             "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'",
             "X-GeoFathom-Source-SHA256":receipt["source_output_sha256"],
-            "Content-Disposition":f'attachment; filename="{kind}.{format}"'})
+            "Content-Disposition":f'attachment; filename="{kind}{suffix}"'})
     except (StorageError,ValueError,KeyError,TypeError,OSError,RuntimeError,ImportError) as error:
         raise _fail(error) from error

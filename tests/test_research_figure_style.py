@@ -175,3 +175,49 @@ def test_external_layout_different_scales_do_not_share_bar():
         style.map_context(ax,"EPSG:32617")
     receipt=finalize(fig)
     assert receipt["north_arrow_count"]==1 and receipt["scale_bar_count"]==2
+
+
+def test_transparent_publication_keeps_valid_white_and_removes_only_masked_cells():
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.colors import ListedColormap,BoundaryNorm
+    from PIL import Image
+    from intelligence.research_figures import _save
+    from intelligence.research_figure_transparency import validate
+    import base64
+    import xml.etree.ElementTree as ET
+    fig=Figure(figsize=(8,5));FigureCanvasAgg(fig)
+    ax=fig.add_axes([.25,.15,.5,.7])
+    values=np.ma.masked_invalid([[0.,np.nan],[1.,0.]])
+    cmap=ListedColormap(["white","#2468a0"]);cmap.set_bad(style.MASK)
+    im=style.raster_image(ax,values,cmap=cmap,norm=BoundaryNorm([-.5,.5,1.5],2),
+                         interpolation="nearest",extent=(0,2,0,2),origin="upper")
+    ax.set_axis_off()
+    fig.canvas.draw()
+    xy=[ax.transData.transform(p)/fig.dpi*200 for p in ((.5,1.5),(1.5,1.5),(.5,.5))]
+    png,svg,tp,ts=_save(fig,200,transparent_variants=True)
+    quality=style.validate_artifacts(png,svg)
+    result=validate(tp,ts,quality)
+    assert result["png_clear_pixels"]>0
+    with Image.open(io.BytesIO(png)) as standard,Image.open(io.BytesIO(tp)) as transparent:
+        def at(image,p):
+            x,y=map(int,p);return image.getpixel((x,image.height-1-y))
+        assert at(transparent,xy[0])==(255,255,255,255)
+        assert at(transparent,xy[1])[3]==0
+        assert at(standard,xy[1])[:3]==(227,231,234)
+        assert at(standard,xy[2])==at(transparent,xy[2])
+    assert np.ma.allequal(im.get_array(),values)
+    assert im.get_cmap() is cmap
+    root=ET.fromstring(ts);ns={"s":"http://www.w3.org/2000/svg"}
+    embedded=root.find(".//s:image",ns)
+    with Image.open(io.BytesIO(base64.b64decode(embedded.attrib["{http://www.w3.org/1999/xlink}href"].split(",",1)[1]))) as raster:
+        assert raster.convert("RGBA").getchannel("A").getextrema()==(0,255)
+    with pytest.raises(ValueError,match="opaque"):
+        validate(tp,svg,quality)
+
+
+def test_transparency_keeps_original_standard_export_contract():
+    from matplotlib.figure import Figure
+    from intelligence.research_figures import _save
+    fig=Figure(figsize=(8,5));fig.add_subplot().plot([1,2,3],[2,4,1])
+    assert len(_save(fig,200))==2

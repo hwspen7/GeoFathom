@@ -64,6 +64,9 @@ def test_supplement_preserves_sealed_report_and_source(tmp_path):
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         record=json.loads(z.read("receipt.json"));manifest=json.loads(z.read("manifest.json"))
         assert record["parent_report_sha256"]==doc["report_sha256"]
+        from intelligence.research_figure_transparency import FORMATS,validate
+        assert set(manifest)=={record[k] for k in FORMATS}|{"receipt.json"}
+        validate(z.read(record["transparent_png"]),z.read(record["transparent_svg"]),record["render_quality"])
         assert z.read(record["png"]).startswith(b"\x89PNG\r\n\x1a\n") and b"<svg" in z.read(record["svg"])
         assert all(hashlib.sha256(z.read(name)).hexdigest()==sha for name,sha in manifest.items())
     with pytest.raises(ValueError,match="incompatible"):

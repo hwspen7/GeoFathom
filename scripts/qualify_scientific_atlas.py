@@ -120,7 +120,7 @@ def qualify(output):
             def one(items):
                 doc=fixture_document(tool,area,result,metrics,items)
                 before=canonical_hash(result)
-                files,receipts=render(doc,{"atlas":result})
+                files,receipts=render(doc,{"atlas":result},transparent_variants=True)
                 if canonical_hash(result)!=before:raise ValueError("Renderer mutated scientific evidence")
                 if len(receipts)!=len(items) or {r["kind"] for r in receipts}!=set(items):
                     raise ValueError("Missing or duplicate renderer receipts")
@@ -136,7 +136,8 @@ def qualify(output):
                         raise ValueError("Invalid SVG root")
                     batch_rows.append({"kind":r["kind"],"source_tool":tool,"fixture":"deterministic_spatial_numeric_fixture",
                                  "source_output_sha256":before,"render_quality":r["render_quality"],
-                                 "png_sha256":sha256(files[r["png"]]).hexdigest(),"svg_sha256":sha256(files[r["svg"]]).hexdigest()})
+                                 "png_sha256":sha256(files[r["png"]]).hexdigest(),"svg_sha256":sha256(files[r["svg"]]).hexdigest(),
+                                 "transparent_png_sha256":sha256(files[r["transparent_png"]]).hexdigest(),"transparent_svg_sha256":sha256(files[r["transparent_svg"]]).hexdigest()})
                 rows.extend(batch_rows)
             try:one(batch)
             except Exception:

@@ -220,3 +220,23 @@ data and original sealed reports are not mutated. Previously exported
 PNG/SVG files keep their original appearance; regenerate from verified
 source collections to obtain the new layout without reacquisition or
 reexecution of the scientific tools.
+
+
+## Transparent scientific figure variants
+
+Every registered research figure supports standard PNG, standard SVG,
+transparent PNG and transparent SVG through the authenticated supplemental
+figure route and the research gallery/library. Standard publication archives
+retain their existing two-format contract and sealed report identities.
+The four-format supplemental ZIP contains the two standard images and two
+transparent images, a receipt and a per-member SHA-256 manifest.
+
+The transparent variant changes canvas and axes backgrounds and colormap
+bad values, not valid white pixels, scientific arrays, units, map extent,
+or normalization. The SVG retains vector text and geometry where supported;
+raster scientific layers may remain embedded rasters. Transparent exports
+require a new four-format qualification directory; older two-format receipts
+remain valid historical evidence but cannot satisfy the new gate.
+
+Both fixture and real geographic figure qualification validate alpha,
+transparent SVG background, unchanged canvas geometry and visible content.

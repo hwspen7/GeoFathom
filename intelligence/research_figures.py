@@ -92,7 +92,7 @@ def _native(result, metrics):
     return elevation, slope, counts, grid
 
 
-def _save(fig,dpi=300):
+def _save(fig,dpi=300,*,transparent_variants=False):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     png, svg = io.BytesIO(), io.BytesIO()
     FigureCanvasAgg(fig)
@@ -100,8 +100,18 @@ def _save(fig,dpi=300):
     finalize(fig)
     fig.savefig(png,format="png",dpi=dpi,metadata={"Software":"GeoFathom","Description":style.PROFILE})
     fig.savefig(svg,format="svg",dpi=dpi,metadata={"Date":None,"Description":style.PROFILE})
+    extra=()
+    if transparent_variants:
+        from .research_figure_transparency import transparent_artists
+        tp,ts=io.BytesIO(),io.BytesIO()
+        with transparent_artists(fig):
+            fig.savefig(tp,format="png",dpi=dpi,transparent=True,facecolor="none",edgecolor="none",
+                        metadata={"Software":"GeoFathom","Description":style.PROFILE+" / transparent"})
+            fig.savefig(ts,format="svg",dpi=dpi,transparent=True,facecolor="none",edgecolor="none",
+                        metadata={"Date":None,"Description":style.PROFILE+" / transparent"})
+        extra=(tp.getvalue(),ts.getvalue())
     fig.clear()
-    return png.getvalue(), svg.getvalue()
+    return (png.getvalue(),svg.getvalue(),*extra)
 
 
 def _json_plot_scalar(value):
@@ -117,7 +127,7 @@ def json_plot_data(value):
     return json.loads(json.dumps(value,default=_json_plot_scalar,allow_nan=False))
 
 
-def render(document, evidence):
+def render(document, evidence, *, transparent_variants=False):
     """Render approved, completed dependencies; fail closed on missing evidence."""
     from matplotlib.figure import Figure
     from matplotlib import rc_context
@@ -260,13 +270,19 @@ def render(document, evidence):
             style.footer(fig,kind=kind,step=step,caption=caption,plot_data=plot_data)
             stem=f"figures/{index:02d}-{kind.replace('_','-')}"
             render_dpi=min(dpi,240) if kind in NATIVE else min(dpi,200) if kind in ATLAS else dpi
-            png,svg=_save(fig,render_dpi)
+            png,svg,*variants=_save(fig,render_dpi,transparent_variants=transparent_variants)
             color_receipt=style.native_color_receipt(fig)
             quality={**style.validate_artifacts(png,svg),"dpi":render_dpi}
-            if sum(map(len,files.values()))+len(png)+len(svg)>32_000_000:
+            variant_paths={}
+            if transparent_variants:
+                from .research_figure_transparency import validate
+                quality["transparency"]=validate(*variants,quality)
+                variant_paths={"transparent_png":stem+"-transparent.png","transparent_svg":stem+"-transparent.svg"}
+            if sum(map(len,files.values()))+len(png)+len(svg)+sum(map(len,variants))>32_000_000:
                 raise ValueError("Rendered figures exceed the bounded publication image budget.")
             files[stem+".png"], files[stem+".svg"] = png, svg
+            files.update(zip(variant_paths.values(),variants))
             receipts.append({"kind":kind,"source_step":step,"source_output_sha256":section["output_sha256"],
-                             "status":"rendered","png":stem+".png","svg":stem+".svg","title":REGISTRY[kind][1],
+                             "status":"rendered","png":stem+".png","svg":stem+".svg",**variant_paths,"title":REGISTRY[kind][1],
                              "caption":caption,"data":json_plot_data(plot_data),"render_quality":json_plot_data({**quality,**color_receipt})})
     return files, receipts

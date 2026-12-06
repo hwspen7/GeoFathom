@@ -37,7 +37,10 @@ def verify(root):
                     raise ValueError("Overlapping or clipped map furniture: "+kind)
                 if row.get("source_tool",REGISTRY[kind][0])!=REGISTRY[kind][0]:
                     raise ValueError("Figure source mismatch: "+kind)
-                for key in ("source_output_sha256","png_sha256","svg_sha256"):
+                transparency=row.get("render_quality",{}).get("transparency",{})
+                if transparency.get("profile")!="transparent-publication-1" or not transparency.get("png_clear_pixels") or not transparency.get("png_visible_pixels"):
+                    raise ValueError("Missing transparent publication proof: "+kind)
+                for key in ("source_output_sha256","png_sha256","svg_sha256","transparent_png_sha256","transparent_svg_sha256"):
                     if not re.fullmatch(r"[0-9a-f]{64}",row.get(key,"")):
                         raise ValueError("Invalid figure digest: "+kind+"/"+key)
             qualified.update(ids);rows.extend(evidence)
