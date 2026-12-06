@@ -525,13 +525,23 @@ def paired_lidar_cases(client,folder,identity):
                     epsg=row[2],vertical_datum=row[3])
     yield case("public-lidar-pair","cloud_pair",a[1],{"cloud":cloud(b),"reference_cloud":cloud(a)},
                tools=["lidar_surface_change","lidar_registration"])
-    # Covariance requires documented survey-specific uncertainty. It is
-    # deliberately not inferred from catalogue dates or nominal point spacing.
+    # Conditional uncertainty scenario, not claimed actual survey accuracy.
+    # The explicit parameters are retained with the source and plan. A
+    # surveyed covariance calibration remains a separate qualification.
+    uncertainty={"horizontal_sigma_m":.1,"vertical_sigma_m":.1,"registration_sigma_m":.1}
+    save(folder/"covariance-scenario.json",{"parameters":uncertainty,
+         "scope":"Assumed 0.1 m component standard deviations for conditional sensitivity; not measured survey uncertainty",
+         "source_items":[a[0]["item"],b[0]["item"]]})
+    yield case("public-lidar-covariance","cloud_pair",a[1],{"cloud":cloud(b),"reference_cloud":cloud(a)},
+               tools=["lidar_covariance_change"],parameters={"lidar_covariance_change":uncertainty})
 
+
+from scripts.research_public_specialty import fusion_cases,runoff_cases,hyperspectral_cases,sar_cases
 
 PROVIDERS={"buildings":building_cases,"roads":road_cases,"lidar":lidar_cases,"landcover":landcover_cases,
            "landcover-training":landcover_training_cases,"temporal":temporal_cases,"kriging":kriging_cases,
-           "lidar-pair":paired_lidar_cases}
+           "lidar-pair":paired_lidar_cases,"runoff":runoff_cases,"fusion":fusion_cases,
+           "hyperspectral":hyperspectral_cases,"sar":sar_cases}
 
 
 def prepare(client,folder,identity,groups=None):

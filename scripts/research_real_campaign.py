@@ -388,7 +388,7 @@ def main():
     p.add_argument("--output",type=Path)
     p.add_argument("--tools",nargs="+",choices=sorted(TOOLS),help="Run only selected target tools; upstream dependencies still execute")
     p.add_argument("--public-sources",action="store_true",help="Acquire bounded real public sources for additional independent cases")
-    p.add_argument("--public-groups",nargs="+",choices=["buildings","roads","lidar","landcover","landcover-training","temporal","kriging","lidar-pair"])
+    p.add_argument("--public-groups",nargs="+",choices=["buildings","roads","lidar","landcover","landcover-training","temporal","kriging","lidar-pair","runoff","fusion","hyperspectral","sar"])
     p.add_argument("--execute",action="store_true")
     a=p.parse_args()
     if a.catalog:

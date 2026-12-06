@@ -52,3 +52,26 @@ def test_shared_landcover_legend_does_not_promote_unknown_classes(tmp_path):
         values=ds.read(1)
     np.testing.assert_array_equal(values[:,:2],[[1.,2.]])
     assert np.isnan(values[:,2:]).all()
+
+
+def test_opera_pair_requires_same_burst_and_distinct_dates():
+    from scripts.research_public_specialty import choose_opera_pair
+    def item(burst,day):
+        name=f"OPERA_L2_CSLC-S1_{burst}_{day}T123456Z_20250101T000000Z_S1A_VV_v1.1"
+        return {"producer_granule_id":name,"id":name,
+                "links":[{"href":"https://cumulus.asf.earthdatacloud.nasa.gov/data/"+name+".h5"}]}
+    a=item("T034-071121-IW2","20240711");b=item("T034-071121-IW2","20240723")
+    other=item("T035-071121-IW2","20240723")
+    with pytest.raises(ValueError,match="No same-burst"):choose_opera_pair([a,other])
+    key,pair=choose_opera_pair([a,a,other,b])
+    assert key==("T034-071121-IW2","v1.1") and len({r["date"] for r in pair})==2
+
+
+def test_erddap_grid_validates_date_and_uncertainty_units():
+    from scripts.research_public_specialty import csv_grid
+    from datetime import date
+    raw="time,latitude,longitude,sst,err\nUTC,degrees_north,degrees_east,degree_C,degree_C\n"
+    raw+="".join(f"2024-07-15T12:00:00Z,{y},{x},25,0.3\n" for y in (1.125,1.375,1.625) for x in (2.125,2.375,2.625))
+    xs,ys,a,when=csv_grid(raw.encode(),("sst","err"),date(2024,7,15))
+    assert a.shape==(2,3,3) and a[1,0,0]==.3
+    with pytest.raises(ValueError,match="observation day"):csv_grid(raw.encode(),("sst","err"),date(2024,7,16))
