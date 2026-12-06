@@ -166,6 +166,9 @@ def execute(path,payload,check):
                 order=int(np.nanmax(ordered))
                 order_map[channel]=ordered[channel]
             result["figure_fields"]={"stream_order":make_preview(order_map,grid,options["order_scheme"].capitalize()+" stream order (0 = nonchannel)","order")}
+            from .research_atlas_routing import capture
+            directions=capture(dst,valid,edges)
+            result["figure_fields"]["channel_direction"]=make_preview(directions,grid,"D8 channel receiver offset code (0 = no edge)","code")
             # The dominant terminal is chosen deterministically from the
             # actual raster, not invented by the language model.
             terminals=np.flatnonzero(terminal.ravel())

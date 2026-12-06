@@ -49,6 +49,9 @@ def collect_layers(records):
                     fields=[("basin",a,g,q,u)]
                     if "stream_order" in result.get("figure_fields",{}):
                         a,g,q,u=_preview(result,metrics,"stream_order");fields.append(("streams",a,g,q,u))
+                    if "channel_direction" in result.get("figure_fields",{}):
+                        a,g,q,u=_preview(result,metrics,"channel_direction");fields.append(("channel_direction",a,g,q,u))
+                        source={**source,"channel_edges":metrics["channel_edges"],"channel_length_m":metrics["channel_length_m"]}
                 elif tool=="hydrology_hand":
                     from intelligence.research_atlas_composition import _preview
                     a,g,q,u=_preview(result,metrics);fields=[("hand",a,g,q,u)]
@@ -103,6 +106,7 @@ def export(records,output,*,vertices_wgs84=None):
         except Exception as e:errors.append({"kind":kind,"error":str(e)})
     attempt("slope_method_plate",["slope:horn","slope:zevenbergen_thorne"],compare="gradient_method")
     attempt("routing_method_plate",["flow:d8","flow:dinf","flow:mfd"],compare="routing")
+    attempt("directed_channel_network",["basin","channel_direction"])
     hydro=[k for k in ("flow:d8","streams","basin","hand") if k in layers]
     if hydro:attempt("terrain_hydrology_plate",["elevation",*hydro[:3]])
     else:omitted.append({"kind":"terrain_hydrology_plate","reason":"No verified drainage fields"})
@@ -136,16 +140,30 @@ def export(records,output,*,vertices_wgs84=None):
             animations.append({**receipt,"gif":name,"source":source})
         except atlas.SpatialSupportError as e:omitted.append({"kind":tool+"_animation","reason":str(e)})
         except Exception as e:errors.append({"kind":tool+"_animation","error":str(e)})
+    scenes=[]
+    if "elevation" in layers:
+        try:
+            from intelligence.research_atlas_scene import render_scene
+            blob,receipt=render_scene(layers["elevation"],layers.get(optical))
+            total+=len(blob)
+            if total>MAX_COLLECTION_BYTES:raise ValueError("Composition package byte limit exceeded")
+            name="terrain-scene.html";(output/name).write_bytes(blob);manifest[name]=sha256(blob).hexdigest()
+            scenes.append({**receipt,"html":name})
+        except atlas.SpatialSupportError as e:omitted.append({"kind":"interactive_terrain_scene","reason":str(e)})
+        except Exception as e:errors.append({"kind":"interactive_terrain_scene","error":str(e)})
+    else:omitted.append({"kind":"interactive_terrain_scene","reason":"No native elevation evidence"})
     summary={"schema":"geofathom-collection-cartography-1","products":len(PRODUCTS),"rendered":len(receipts),"omitted":omitted,
-             "failed":errors,"source_blockers":blocked,"registered_products":PRODUCTS,"animations":len(animations),
+             "failed":errors,"source_blockers":blocked,"registered_products":PRODUCTS,"animations":len(animations),"interactive_scenes":len(scenes),
              "qualification":"Cross-task supplemental cartography, not an independent source-tool or field-accuracy validation."}
     lines=["# Cross-task scientific cartography","",summary["qualification"],""]
     for r in receipts:lines.extend(["## "+r["title"],"",r["caption"],"","![]("+r["png"]+")","","[SVG]("+r["svg"]+")",""])
     for r in animations:
         lines.extend(["## "+r["source"]["tool"]+" temporal animation","",r["qualification"],"","![]("+r["gif"]+")",""])
+    for scene in scenes:lines.extend(["## Interactive scientific terrain","","[Open offline scene]("+scene["html"]+")","",scene["qualification"],""])
     lines.extend(["## Unavailable products",""]+[f"- {x['kind']}: {x['reason']}" for x in omitted])
     for name,data in (("report.md","\n".join(lines).encode()),("receipts.json",json.dumps(receipts,ensure_ascii=False,indent=2,allow_nan=False).encode()),
                       ("animation-receipts.json",json.dumps(animations,ensure_ascii=False,indent=2,allow_nan=False).encode()),
+                      ("scene-receipts.json",json.dumps(scenes,ensure_ascii=False,indent=2,allow_nan=False).encode()),
                       ("summary.json",json.dumps(summary,ensure_ascii=False,indent=2,allow_nan=False).encode())):
         (output/name).write_bytes(data);manifest[name]=sha256(data).hexdigest()
     for name,digest in manifest.items():

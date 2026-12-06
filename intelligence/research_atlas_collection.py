@@ -17,6 +17,7 @@ PRODUCTS={
     "terrain_optical_drape":"Optical index draped on three-dimensional terrain",
     "terrain_optical_bivariate":"Elevation and optical index joint spatial classes",
     "native_path_profile":"Native-grid path transect",
+    "directed_channel_network":"Directed native D8 channel network and longest routed path",
 }
 
 @dataclass
@@ -249,12 +250,29 @@ def render_plate(kind,layers,area,*,vertices=None):
                 av,bv,g=a.values,b.values,a.grid
                 alignment={"method":"native_identity","grid":g}
             elif a.grid["affine"][0]>=b.grid["affine"][0] and abs(a.grid["affine"][4])>=abs(b.grid["affine"][4]):
-                bv,alignment=aggregate_nested(b,a.grid);av,g=a.values,a.grid
+                from .research_atlas_overlap import remap_intensive
+                bv,alignment=remap_intensive(b,a.grid);av,g=a.values,a.grid
             else:
-                av,alignment=aggregate_nested(a,b.grid);bv,g=b.values,b.grid
+                from .research_atlas_overlap import remap_intensive
+                av,alignment=remap_intensive(a,b.grid);bv,g=b.values,b.grid
             ax=fig.add_subplot(111);data,caption=_paired(ax,fig,av,bv,g,area,("Elevation",b.quantity))
             data["alignment"]=alignment
-            caption+=" Coarser-grid quantitative aggregation is allowed only on exact integer-nested grids with complete fine-cell support."
+            caption+=" Coarser-grid quantitative aggregation uses exact projected rectangle overlaps, a piecewise-constant source-cell model and complete target-cell support."
+        elif kind=="directed_channel_network":
+            if len(layers)!=2 or not same_grid(layers[0].grid,layers[1].grid):raise ValueError("Channel map requires aligned basin and direction fields")
+            from .research_atlas_routing import graph
+            from matplotlib.collections import LineCollection
+            basin,codes=layers
+            start,end,path,data=graph(codes.values,codes.grid,expected_edges=codes.source.get("channel_edges"),expected_length=codes.source.get("channel_length_m"))
+            if not len(start):raise atlas.SpatialSupportError("No directed channel edges")
+            ax=fig.add_subplot(111)
+            cart=_map(ax,fig,basin,area,"Dominant basin and D8 channel network")
+            ax.add_collection(LineCollection(np.stack((start,end),axis=1),colors="#326d91",linewidths=.65,zorder=7,rasterized=True))
+            if len(path)>1:ax.plot(path[:,0],path[:,1],color="#e6a13b",linewidth=1.5,zorder=8,label="Longest routed channel path")
+            stride=max(1,math.ceil(len(start)/650));p=start[::stride];delta=end[::stride]-p
+            ax.quiver(p[:,0],p[:,1],delta[:,0],delta[:,1],angles="xy",scale_units="xy",scale=1,color="#173f57",width=.002,zorder=9)
+            data.update(cartography=cart,display_arrow_stride=stride,path_digest=atlas._digest(path))
+            caption="Every line is a verified thresholded D8 receiver edge; sampled arrows indicate downstream direction. Highlighted path is the longest connected graph path, not a measured river or water velocity."
         elif kind=="native_path_profile":
             if len(layers)!=1 or vertices is None:raise ValueError("Path profile requires one layer and projected vertices")
             l=layers[0];axes=_panels(fig,2,2)

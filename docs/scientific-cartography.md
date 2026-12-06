@@ -116,3 +116,30 @@ No intermediate observations are fabricated.
 Use the existing atlas export command; composition is enabled by default.
 --no-composition disables it. All missing/unsupported products are recorded
 rather than counted as rendered. See tests/test_research_atlas_collection.py.
+
+
+## Conservative non-nested composition and interactive scenes
+
+Cross-task bivariate elevation/optical maps accept shifted and noninteger
+resolution ratios in a shared north-up projected metre CRS. Exact
+rectangle-overlap area means require complete target support, and do
+not upsample. This is a piecewise-constant intensive-variable model;
+cross-projection geodetic area overlap, extensive totals and categories
+are outside this operator's contract.
+
+New drainage-network runs retain native D8 directed channel receiver
+codes. The collection renderer checks edge count and length against
+the verified metrics, rejects cycles and highlights the longest routed
+channel path. This is graph connectivity, not hydraulic velocity.
+Old reports without the direction field require recomputation for this
+product.
+
+The collection export also writes terrain-scene.html, a self-contained
+offline interactive sampled physical-coordinate terrain mesh with rotation,
+zoom, field selection, and face-level recorded value inspection. Optical
+index coloring uses display-only nearest assignment and leaves
+unsupported faces uncolored. The scene has no remote services or
+external scripts. It retains a mesh digest and per-layer provenance.
+This is a bounded Canvas renderer, not a full WebGL GIS, true satellite
+RGB texture pipeline, verified building-height reconstruction, or a
+continuous four-dimensional physical simulator.
