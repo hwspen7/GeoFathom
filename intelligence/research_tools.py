@@ -48,8 +48,7 @@ def payload_for(step, context, state):
     if tool in OPERATIONS:
         return "research_terrain",{"operation":tool,"image_id":assets["dem"]["id"],"geometry":area,
             "source_sha256":assets["dem"]["sha256"],"full_resolution":True,"options":args,
-            "max_pixels":context["max_pixels"],
-            **({"memory_mb":context["memory_mb"]} if tool=="terrain_multiscale" else {})}
+            "max_pixels":context["max_pixels"],"memory_mb":context["memory_mb"]}
     if tool in ("terrain_sensitivity","terrain_autocorrelation"):
         return "research_terrain",{"operation":tool,"image_id":assets["dem"]["id"],"geometry":area,
             "source_sha256":assets["dem"]["sha256"],"full_resolution":True,"options":args}
@@ -336,7 +335,8 @@ def verify_result(step, context, job):
         if result.get("provenance",{}).get("source_sha256")!=expected or result.get("index")!=step.params["index"]:
             raise ValueError("Optical result source or index differs from approval.")
         n=number("valid_pixels",1);covered=number("covered_pixels",n)
-        cap=min(250000,context["max_pixels"],context["memory_mb"]*1024**2//256)
+        from geometry.research_grid import grid_cap
+        cap=grid_cap(tool,context["max_pixels"],context["memory_mb"])
         window=number("window_pixels",covered,cap);before=number("before_valid_pixels",n,covered)
         qa=number("qa_valid_pixels",before,covered);cell=number("cell_area_m2",1e-12)
         if any(type(x) is not int for x in (n,covered,window,before,qa)):raise ValueError("Optical support counts must be integers.")
@@ -381,9 +381,8 @@ def verify_result(step, context, job):
             raise ValueError("Mean slope exceeds maximum slope.")
     elif tool in OPERATIONS:
         n=number("valid_pixels",1);covered=number("covered_pixels",n)
-        from geometry.research_grid import MAX_RESEARCH_CELLS
-        cap=MAX_RESEARCH_CELLS if tool=="terrain_multiscale" else 250000
-        window=number("window_pixels",covered,min(cap,context["max_pixels"]))
+        from geometry.research_grid import grid_cap
+        window=number("window_pixels",covered,grid_cap(tool,context["max_pixels"],context["memory_mb"]))
         if any(type(x) is not int for x in (n,covered,window)):
             raise ValueError("Native support counts must be integers.")
         cell=number("cell_area_m2",1e-12)

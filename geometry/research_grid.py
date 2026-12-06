@@ -117,3 +117,49 @@ def reduce_multiscale(z,valid,core,radii):
     if not np.isfinite(out).all():
         raise ValueError("Nonfinite tile statistics")
     return n,out,"numpy"
+
+
+# The archive still has independent byte limits. Larger grids are admitted
+# by memory and algorithm semantics, not by reducing the source resolution.
+MAX_NATIVE_EVIDENCE_CELLS=1_000_000
+MAX_OPTICAL_EVIDENCE_CELLS=4_000_000
+GLOBAL_TERRAIN_TOOLS=frozenset({
+    "hydrology_conditioning","hydrology_flow","hydrology_network",
+    "hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand",
+    "hydrology_diffusive_wave","terrain_uncertainty"
+})
+
+
+def grid_cap(tool,max_pixels,memory_mb):
+    if tool=="terrain_multiscale":
+        return min(MAX_RESEARCH_CELLS,max_pixels)
+    if tool=="terrain_morphology":
+        # Full-resolution evidence buffers plus bounded tile work.
+        return min(MAX_NATIVE_EVIDENCE_CELLS,max_pixels,memory_mb*1024**2//96)
+    if tool in ("optical_profile","optical_change"):
+        # Disk-backed index fields; exact quantiles need a global numeric vector.
+        return min(MAX_OPTICAL_EVIDENCE_CELLS,max_pixels,memory_mb*1024**2//64)
+    if tool in GLOBAL_TERRAIN_TOOLS:
+        # Global graph/field algorithms must retain the full AOI topology.
+        # Conservative admission estimate, not a hard operating-system limit.
+        return min(MAX_NATIVE_EVIDENCE_CELLS,max_pixels,memory_mb*1024**2//512)
+    raise ValueError("Unknown research grid execution policy")
+
+
+def accumulate_d8(receivers,valid):
+    """Return None only when optional native acceleration is unavailable."""
+    fn=_symbol("gf_research_d8_accumulate")
+    if fn is None:return None
+    receivers=np.ascontiguousarray(receivers,dtype=np.int64)
+    valid=np.ascontiguousarray(valid,dtype=np.uint8)
+    if receivers.shape!=valid.shape or not receivers.size:
+        raise ValueError("Unaligned D8 graph inputs")
+    out=np.empty(receivers.shape,np.int64)
+    indegree=np.empty(receivers.shape,np.uint8)
+    queue=np.empty(receivers.size,np.uint32)
+    I=ct.POINTER(ct.c_int64); B=ct.POINTER(ct.c_uint8); U=ct.POINTER(ct.c_uint32)
+    fn.argtypes=[I,B,ct.c_size_t,I,B,U];fn.restype=ct.c_int
+    status=fn(receivers.ctypes.data_as(I),valid.ctypes.data_as(B),receivers.size,
+              out.ctypes.data_as(I),indegree.ctypes.data_as(B),queue.ctypes.data_as(U))
+    if status!=1:raise ValueError("Invalid or nonconservative D8 receiver graph")
+    return out

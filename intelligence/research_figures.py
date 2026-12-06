@@ -14,7 +14,8 @@ import numpy as np
 
 from .research_figure_catalog import REGISTRY, RECIPES, resolved_specs
 from . import research_figure_style as style
-MAX_CELLS = 250_000
+from geometry.research_grid import MAX_OPTICAL_EVIDENCE_CELLS
+MAX_CELLS = MAX_OPTICAL_EVIDENCE_CELLS
 _RENDER_LOCK = threading.Lock()
 
 
@@ -25,7 +26,7 @@ def _pack(values):
 
 def _unpack(encoded, shape):
     size = math.prod(shape) * 8
-    if not 0 < size <= MAX_CELLS * 8 or not isinstance(encoded, str) or len(encoded) > 3_000_000:
+    if not 0 < size <= MAX_CELLS * 8 or not isinstance(encoded, str) or len(encoded) > 32_000_000:
         raise ValueError("Invalid figure array budget.")
     decoder = zlib.decompressobj()
     try:

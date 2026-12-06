@@ -118,6 +118,13 @@ def d8_directions(z, valid, dx, dy, cancel=None):
 def d8_flow(z, valid, dx, dy, cancel=None):
     """Strict downhill D8; accumulation includes each cell itself."""
     dst,direction=d8_directions(z,valid,dx,dy,cancel)
+    from geometry.research_grid import accumulate_d8
+    checkpoint(cancel)
+    # Large D8 uses a single global receiver DAG, not independent tiles.
+    native=accumulate_d8(dst,valid) if z.size<=8_000_000 else None
+    if native is not None:
+        checkpoint(cancel)
+        return dst,direction,np.where(valid,native,np.nan)
     cells=np.flatnonzero(valid.ravel())
     order=cells[np.argsort(z.ravel()[cells],kind="stable")[::-1]]
     accum=valid.ravel().astype(np.int64)

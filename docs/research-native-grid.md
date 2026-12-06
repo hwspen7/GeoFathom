@@ -26,3 +26,17 @@ map evidence and cross-run publication aggregation also have separate limits.
 Automatic source discovery across every scientific modality is not completed
 by this change. It must not be described as full large-area Research Agent
 qualification.
+
+
+## Extended grid paths
+
+Morphology now computes exact complete 3x3 neighborhoods through halo tiles,
+writes full-resolution elevation/slope/aspect work fields to scratch, and
+binds figure evidence to the global mask. Optical profile and change use
+calibrated zero-halo tiles for larger AOIs; exact global quantiles are retained.
+D8 accumulation uses a global C++ topological graph with mass conservation,
+not isolated tile routing. Existing D-infinity/MFD remain global algorithms.
+Grid admission is operation-specific and bounded by the approved memory
+estimate. Figure byte caps and archive caps still fail closed.
+This is not an out-of-core global hydrology solver; larger graph states and
+large array packing still need independently validated memory and disk limits.

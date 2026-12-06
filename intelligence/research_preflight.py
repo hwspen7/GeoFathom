@@ -45,13 +45,23 @@ def check(plan,frozen):
             grids[0]["execution_layout"]={"mode":"native_halo","core_side":tiles.side,
                 "halo_cells":radius,"tiles":tiles.count,"max_read_cells":tiles.read_cells,
                 "resampling":"none"}
+        elif tool=="terrain_morphology":
+            from geometry.research_grid import grid_cap,plan_tiles
+            roles=["dem"];grids=[dict(grid("dem",grid_cap(tool,maximum,memory),True))]
+            h,w=grids[0]["shape"]
+            if min(h,w)<3:raise ValueError("Insufficient native morphology neighborhoods.")
+            tiles=plan_tiles(w,h,1,memory)
+            grids[0]["execution_layout"]={"mode":"native_halo","core_side":tiles.side,
+                "halo_cells":1,"tiles":tiles.count,"max_read_cells":tiles.read_cells,"resampling":"none"}
         elif tool in OPERATIONS:
-            roles=["dem"];grids=[grid("dem",min(MAX_CELLS,maximum),True,1024)]
+            from geometry.research_grid import grid_cap
+            roles=["dem"];grids=[grid("dem",grid_cap(tool,maximum,memory),True,4096)]
             cells=grids[0]["window_pixels"]
             if tool=="terrain_uncertainty" and cells*step.params["samples"]>8_000_000:raise ValueError("DEM uncertainty ensemble exceeds the approved work budget.")
             if tool=="hydrology_diffusive_wave" and cells*step.params["steps"]*3>12_000_000:raise ValueError("Diffusive-wave cell-step work budget exceeded.")
         elif tool in ("optical_profile","optical_change"):
-            cap=min(250000,maximum,memory*1024**2//256)
+            from geometry.research_grid import grid_cap
+            cap=grid_cap(tool,maximum,memory)
             roles=["image"]+(["after_image"] if tool=="optical_change" else [])
             grids=[grid(role,cap) for role in roles]
         elif tool in ("terrain_optical_association","landcover_classification"):

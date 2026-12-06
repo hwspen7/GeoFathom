@@ -48,8 +48,9 @@ def _conditioning_receipt(method,meta,cell):
 
 def _native(path,payload):
     from terrain.advanced import _window
-    cap=min(MAX_CELLS,payload["max_pixels"])
-    z,valid,covered,affine,crs,_,overlap=_window(path,payload["geometry"],1024,max_cells=cap)
+    from geometry.research_grid import grid_cap
+    cap=grid_cap(payload["operation"],payload["max_pixels"],payload.get("memory_mb",128))
+    z,valid,covered,affine,crs,_,overlap=_window(path,payload["geometry"],4096,max_cells=cap)
     n=int(valid.sum());m=int(covered.sum())
     # Bind all methods to identical actual native cells, mask and transform.
     support=canonical_hash({"shape":list(z.shape),"affine":list(affine),"crs":str(crs),
@@ -90,6 +91,9 @@ def execute(path,payload,check):
     if operation=="terrain_multiscale":
         from .research_streaming import multiscale
         return multiscale(path,payload,check)
+    if operation=="terrain_morphology":
+        from .research_streaming import morphology
+        return morphology(path,payload,check)
     z,valid,affine,result=_native(path,payload)
     dx,dy=abs(affine.a),abs(affine.e);n=result["valid_pixels"];cell=result["cell_area_m2"]
     import rasterio
