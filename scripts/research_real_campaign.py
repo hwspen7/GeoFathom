@@ -250,7 +250,8 @@ def execute_case(client,case,base,out,identity):
                 plan=plan_for(tool,ctx,case.get("parameters",{}).get(tool))
                 study.run_plan("protocol-"+tool.replace("_","-"),plan.title,ctx,
                                [s.model_dump(mode="json") for s in plan.steps],
-                               expected_sources=bound,positive_metrics=positive_metrics(plan))
+                               expected_sources=bound,positive_metrics=positive_metrics(plan),
+                               figure_policy=plan.figure_policy,figures=[f.model_dump(mode="json") for f in plan.figures])
             except Exception as e:
                 study.record({"tool":tool,"status":"FAILED_OR_BLOCKED","detail":str(e)})
     except Exception as e:

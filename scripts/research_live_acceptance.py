@@ -91,7 +91,14 @@ def check_publication(data,report):
             recorded=receipt.get("render_quality",{})
             if recorded.get("profile")!=PROFILE or any(recorded.get(k)!=v for k,v in quality.items()):
                 raise ValueError("Publication did not pass current figure profile: "+receipt["kind"])
+    from intelligence.research_figure_catalog import figure_inventory,figure_category,resolved_specs
+    inventory=figure_inventory(receipts)
+    if report["plan"].get("figure_policy")=="professional":
+        required={x["source_step"] for x in resolved_specs(report["plan"]) if figure_category(x["kind"])!="scientific_statistic"}
+        actual={x["source_step"] for x in rendered if figure_category(x["kind"])!="scientific_statistic"}
+        if required!=actual:raise ValueError("Professional spatial figure coverage differs from approved plan.")
     return {"archive_sha256":hashlib.sha256(data).hexdigest(),"figure_count":len(rendered),
+            "figure_inventory":inventory,
             "render_profile":PROFILE,"automated_quality":"passed",
             "visual_review":"required_separately"}
 
@@ -170,7 +177,7 @@ def run(url,cases,token,model,timeout,*,blind_five=False,publication_dir=None):
                     if not row["passed"]:row["reason"]="No explicit safe abstention."
                 else:
                     response.raise_for_status();plan=check_proposal(case,body)
-                    if publication_dir is not None and plan.figure_policy!="all_steps":
+                    if publication_dir is not None and plan.figure_policy not in ("all_steps","professional"):
                         raise ValueError("Full scientific publication required by the benchmark.")
                     response=client.post(root+"/runs",json={"question":case["question"],"context":case["context"],"plan":plan.model_dump(mode="json"),"plan_sha256":body["plan_sha256"],"autonomous":False})
                     response.raise_for_status();uid=response.json()["id"];row["run_id"]=uid

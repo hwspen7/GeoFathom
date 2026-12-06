@@ -1,7 +1,7 @@
 """Typed, bounded scientific plans. Model output is data, never executable code."""
 import json
 from typing import Literal
-from .research_figure_catalog import REGISTRY, DEFAULTS, resolved_specs
+from .research_figure_catalog import REGISTRY, DEFAULTS, PROFESSIONAL_DEFAULTS, resolved_specs
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from geometry.measure import measure_geometry
 from storage.database import _connect, _required_project, StorageError
@@ -583,7 +583,7 @@ class ResearchRequirements(Strict):
     steps: list[ScientificRequirement] = Field(min_length=1,max_length=24)
     forbidden_tools: list[Literal[tuple(TOOLS)]] = Field(default_factory=list,max_length=len(TOOLS))
     allow_additional_tools: bool = True
-    figure_policy: Literal["all_steps","selected"] | None = None
+    figure_policy: Literal["all_steps","selected","professional"] | None = None
     required_figures: list[Literal[tuple(REGISTRY)]] = Field(default_factory=list,max_length=144)
     @model_validator(mode="after")
     def coherent(self):
@@ -603,7 +603,7 @@ class Plan(Strict):
     optimization: OptimizationPolicy | None = None
     holdout: bool = False
     figures: list[FigureRequest] = Field(default_factory=list, max_length=144, exclude_if=lambda value: not value)
-    figure_policy: Literal["selected","all_steps"] = Field(default="selected", exclude_if=lambda value: value=="selected")
+    figure_policy: Literal["selected","all_steps","professional"] = Field(default="selected", exclude_if=lambda value: value=="selected")
     intent_requirements: ResearchRequirements | None = Field(default=None,exclude_if=lambda value:value is None)
     @model_validator(mode="after")
     def graph(self):
@@ -635,8 +635,8 @@ class Plan(Strict):
                         raise ValueError("Sensitivity requires two distinct building extraction dependencies.")
                     if by_id[source].params==by_id[other].params:
                         raise ValueError("Sensitivity requires a changed extraction parameter or route.")
-        if self.figure_policy=="all_steps":
-            if set(DEFAULTS)!=set(TOOLS):raise ValueError("Scientific figure registry does not cover all tools.")
+        if self.figure_policy in ("all_steps","professional"):
+            if set(DEFAULTS)!=set(TOOLS) or set(PROFESSIONAL_DEFAULTS)!=set(TOOLS):raise ValueError("Scientific figure registry does not cover all tools.")
             resolved_specs(self.model_dump(mode="json"))
         if len({h.id for h in self.hypotheses})!=len(self.hypotheses):
             raise ValueError("Duplicate hypothesis identity.")

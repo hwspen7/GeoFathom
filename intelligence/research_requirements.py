@@ -331,7 +331,7 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None):
             "Use unconditional only when the request requires it; encode explicit verified-metric gates when present. "
             "Distinguish required operations from optional alternatives and negated requests. "
             "Only prohibit extra tools when the user explicitly limits the scope. "
-            "Record a requested comprehensive illustrated report as figure_policy all_steps; record specifically requested registered figure kinds. "
+            "Record a requested comprehensive illustrated report as figure_policy professional (spatial-first); use all_steps only for an explicitly requested historical report; record specifically requested registered figure kinds. "
             "If the question is ambiguous or requests unsupported operations, return clarification or unsupported rather than a partial contract. "
             "Do not invent data, scientific results, or claims of accuracy.")
     declared=declared_tools(question)

@@ -569,7 +569,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 "The design is a preview, not execution approval; locked holdout is not permitted. "
                 "If one shared image or raster configuration cannot serve all required physical roles, "
                 "ask for clarification or abstain instead of inventing additional inputs.")
-        system+=" For a comprehensive illustrated report set plan.figure_policy to all_steps. For specific plots use plan.figures with registered kinds and compatible source step IDs; never invent data or figure types."
+        system+=" For a comprehensive illustrated report set plan.figure_policy to professional unless the frozen contract specifies another policy. Prefer thematic maps, spatial composites, 3D and temporal plates with real source support. For specific plots use plan.figures with registered kinds and compatible source step IDs; never invent data or figure types."
         system+=" Satisfy the unchanged requirements contract; never author intent_requirements."
         system=protocol.instructions(system,"design")
         prompt=json.dumps(data,ensure_ascii=False)
@@ -720,7 +720,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                     "If the requested research cannot be supported, return an empty steps array, "
                     "which the server will reject rather than execute unrelated research.")
             from .research_figure_catalog import planning_registry
-            system+=" For a comprehensive illustrated report choose figure_policy all_steps; for selected figures populate figures with registered kinds and matching source step IDs. Include necessary scientific steps; never invent plot values. Conditional branches not executed are disclosed. An illustrated Markdown report is exported as a ZIP with PNG and SVG. Unsupported figure types must not be invented."
+            system+=" For a comprehensive illustrated report choose figure_policy professional unless the frozen contract specifies another policy; prioritize georeferenced maps, spatial composites and verified temporal or 3D products; for selected figures populate figures with registered kinds and matching source step IDs. Include necessary scientific steps; never invent plot values. Conditional branches not executed are disclosed. An illustrated Markdown report is exported as a ZIP with PNG and SVG. Unsupported figure types must not be invented."
             exact = requirements.exact_tool_multiset(body.question)
             allowed = set(exact) if exact else None
             if allowed is None and not contract.allow_additional_tools:
@@ -738,7 +738,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                 request_data["prior_optimization"]=intelligence.safe_optimization(parent)
                 system+=" Prior evidence is historical, not an executable dependency. Use it to formulate a new experiment; do not assume identical new inputs."
             system+=" Satisfy every frozen requirement, including separate parameter variants, dependencies, gates and figures. Copy canonical enum values exactly from the registered parameter schemas. Do not author or modify intent_requirements."
-            system += " Omit optional fields when their defaults apply. For all_steps, default figures are added by the server; list only separately requested figures."
+            system += " Omit optional fields when their defaults apply. For professional or all_steps, default figures are added by the server; list only separately requested figures with distinct scientific content."
             system=protocol.instructions(system,"plan")
             prompt=json.dumps(request_data,ensure_ascii=False,separators=(",",":"))
             schema_repaired=False

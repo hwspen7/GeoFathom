@@ -42,7 +42,7 @@ def test_catalog_exact_56_tools_and_asset_profiles():
 @pytest.mark.parametrize("profile,tool",[(p,t) for p,ts in PROFILES.items() for t in ts])
 def test_every_reviewed_tool_plan_is_valid(profile,tool):
     plan=plan_for(tool,context(profile),PARAMS.get(tool))
-    assert plan.steps[-1].tool==tool and plan.figure_policy=="all_steps"
+    assert plan.steps[-1].tool==tool and plan.figure_policy=="professional"
     if tool=="building_sensitivity":
         assert len(plan.steps)==3 and len(plan.steps[-1].depends_on)==2
 

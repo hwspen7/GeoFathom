@@ -97,10 +97,109 @@ for kind,(tool,_) in LEGACY_REGISTRY.items():
     DEFAULTS.setdefault(tool, []).append(kind)
 for tool,kind in NEW_DEFAULTS.items():DEFAULTS[tool]=[kind]
 
+# Stable spatial-first report policy. Do not change historical all_steps.
+PROFESSIONAL_DEFAULTS={
+    "measure":("native_aoi_geometry",),
+    "terrain_summary":("native_terrain_elevation_range",),
+    "terrain_morphology":("atlas_terrain_geomorphology_plate","atlas_terrain_surface_mesh","atlas_terrain_relief_contours"),
+    "terrain_multiscale":("native_terrain_scale_spread",),
+    "terrain_sensitivity":("native_terrain_method_delta",),
+    "terrain_uncertainty":("atlas_slope_error_sd","native_terrain_slope_ecdf"),
+    "terrain_autocorrelation":("native_terrain_moran_null",),
+    "terrain_surface_geometry":("native_surface_ratio","native_surface_twist"),
+    "terrain_horizon":("native_horizon_sky_view","native_horizon_direction_profile"),
+    "hydrology_conditioning":("native_conditioning_signed_surface","native_terrain_conditioning_terminals"),
+    "hydrology_flow":("native_flow_log_map","native_flow_concentration"),
+    "hydrology_network":("native_channel_directed_map","atlas_basin_stream_overlay"),
+    "hydrology_sensitivity":("native_routing_pair_plate",),
+    "hydrology_hand":("relative_drainage_height_map","native_hand_exceedance"),
+    "hydrology_runoff_scenario":("atlas_runoff_contributing_volume","native_runoff_partition"),
+    "hydrology_diffusive_wave":("scenario_water_depth_map","native_inundation_footprint"),
+    "distributed_runoff":("distributed_runoff_depth_map","native_distributed_runoff_exceedance"),
+    "optical_profile":("optical_index_map","native_optical_index_zones"),
+    "optical_change":("atlas_optical_before_after_plate","native_optical_change_sign"),
+    "spectral_index":("native_spectral_threshold_partition",),
+    "spectral_change":("native_spectral_change_partition",),
+    "building_extraction":("building_footprint_map","atlas_building_footprint_area"),
+    "building_statistics":("native_building_union_partition",),
+    "building_terrain":("native_building_terrain_partition",),
+    "building_reference_validation":("native_building_match_outcomes",),
+    "building_sensitivity":("native_building_variant_delta",),
+    "spatial_select":("selected_features_map",),
+    "spatial_statistics":("native_spatial_inspection_partition",),
+    "topology_qa":("topology_issue_types",),
+    "network_topology":("native_network_geometry","native_network_edge_length"),
+    "landscape_metrics":("native_landscape_class_map","native_landscape_composition_rank"),
+    "landcover_transition":("native_landcover_before_after","native_landcover_change_footprint","native_landcover_transition_flows"),
+    "landcover_agreement":("native_landcover_agreement_footprint","native_landcover_agreement_recall"),
+    "landcover_classification":("native_landcover_validation_recall",),
+    "raster_spatial_stat":("native_raster_stat_permutation",),
+    "raster_association":("native_raster_paired_density",),
+    "raster_variogram":("native_variogram_local_mean","native_variogram_direction_curves"),
+    "raster_local_hotspots":("native_hotspot_cluster_map",),
+    "raster_trend":("native_trend_sen_map","native_trend_disagreement"),
+    "raster_forecast":("forecast_map","forecast_uncertainty_map","forecast_hindcast_series"),
+    "raster_seasonal_break":("native_seasonal_break_map",),
+    "raster_temporal_inference":("native_temporal_adjusted_q_map","native_temporal_significance_map"),
+    "raster_temporal_persistence":("native_persistence_occupancy","native_persistence_transitions","native_persistence_timeline"),
+    "sar_coherence":("sar_coherence_map","native_sar_coherence_zones"),
+    "hyperspectral_absorption":("hyperspectral_absorption_map","native_absorption_exceedance"),
+    "sensor_fusion":("fused_estimate_map","fusion_uncertainty_map","atlas_fusion_bivariate_uncertainty"),
+    "raster_kriging":("kriging_prediction_map","kriging_uncertainty_map","atlas_kriging_bivariate_uncertainty"),
+    "spatial_error_model":("spatial_regression_residual_map","native_regression_residual_sign"),
+    "terrain_optical_association":("native_terrain_optical_fold_skill",),
+    "lidar_quality":("atlas_lidar_3d","native_lidar_sample_height_sections"),
+    "lidar_geometry":("native_lidar_roughness_cumulative",),
+    "lidar_canopy":("native_lidar_canopy_partition",),
+    "lidar_surface_change":("native_lidar_surface_balance",),
+    "lidar_registration":("native_lidar_registration_delta",),
+    "lidar_covariance_change":("native_lidar_covariance_partition",),
+    "lidar_stream_radius":("native_lidar_stream_amplification",),
+}
+if set(PROFESSIONAL_DEFAULTS)!=set(DEFAULTS):
+    raise RuntimeError("Professional figure policy must cover the complete tool registry")
+if any(not kinds or len(kinds)>3 or len(set(kinds))!=len(kinds) or
+       any(REGISTRY.get(kind,(None,))[0]!=tool for kind in kinds)
+       for tool,kinds in PROFESSIONAL_DEFAULTS.items()):
+    raise RuntimeError("Invalid professional figure policy")
+
+_NATIVE_MAP={"geometry","edge_length","signed_map","channels","wet_map","zones",
+    "sign_map","log_map","support_map","cloud_hex","class_map","fixed_map","field_map"}
+def figure_category(kind):
+    if kind in ATLAS:
+        op=ATLAS[kind][3]
+        if op in ("joint","cloud_east","cloud_north","cloud3d","terrain3d","terrain_mesh",
+                  "forecast_cube","terrain_sections","geomorphology","shading","terrain_bivariate",
+                  "terrain_vectors","terrain_inset","basin_streams","estimate_uncertainty",
+                  "optical_before_after","forecast_plate","profiles","multiscale"):
+            return "spatial_composite"
+        return "thematic_map"
+    if kind in NATIVE:
+        grammar=NATIVE[kind][2]
+        if grammar in ("cloud_sections","routing_plate","terminal_map","support_pair","class_pair"):
+            return "spatial_composite"
+        if grammar in _NATIVE_MAP:return "thematic_map"
+        return "scientific_statistic"
+    if kind in ("elevation_map","slope_map") or (kind in RECIPES and RECIPES[kind][2] in ("vector","preview","field","cloud_map")):
+        return "thematic_map"
+    return "scientific_statistic"
+
+
+def figure_inventory(receipts):
+    from collections import Counter
+    rendered=[r for r in receipts if r.get("status")=="rendered"]
+    counts=Counter(figure_category(r["kind"]) for r in rendered)
+    return {"rendered":len(rendered),"thematic_map":counts["thematic_map"],
+            "spatial_composite":counts["spatial_composite"],"scientific_statistic":counts["scientific_statistic"],
+            "not_applicable":sum(r.get("status")=="not_applicable" for r in receipts)}
+
+
 def public_registry(allowed_tools=None,*,kinds=None):
-    return {kind:(description(kind) if kind in ATLAS else {**native_description(kind),"default_in_full_report":kind in NEW_DEFAULTS.values()} if kind in NATIVE else {"source_tool":tool,"title":title,
-                  "family":RECIPES[kind][2] if kind in RECIPES else "native_terrain",
-                  "default_in_full_report":True})
+    return {kind:{**(description(kind) if kind in ATLAS else native_description(kind) if kind in NATIVE else
+                  {"source_tool":tool,"title":title,"family":RECIPES[kind][2] if kind in RECIPES else "native_terrain"}),
+                  "default_in_full_report":kind in DEFAULTS[tool],
+                  "default_in_professional_report":kind in PROFESSIONAL_DEFAULTS[tool],
+                  "category":figure_category(kind)}
             for kind,(tool,title) in REGISTRY.items()
             if (allowed_tools is None or tool in allowed_tools) and (kinds is None or kind in kinds)}
 
@@ -108,6 +207,8 @@ def planning_registry(question,allowed_tools=None,required=()):
     # Keep the LLM context bounded. Full operator API and schema still expose
     # every registered recipe; explicit figure identifiers remain selectable.
     selected=set(LEGACY_REGISTRY)|set(required)
+    for tool,kinds in PROFESSIONAL_DEFAULTS.items():
+        if allowed_tools is None or tool in allowed_tools:selected.update(kinds)
     selected.update(k for k in (*ATLAS,*NATIVE) if k in question)
     for tool,kinds in BY_TOOL.items():
         if allowed_tools is None or tool in allowed_tools:selected.update(kinds[:2])
@@ -124,10 +225,12 @@ def planning_registry(question,allowed_tools=None,required=()):
 
 def resolved_specs(plan):
     specs=[dict(x) for x in plan.get("figures",[])]
-    if plan.get("figure_policy")=="all_steps":
+    policy=plan.get("figure_policy")
+    if policy in ("all_steps","professional"):
+        defaults=PROFESSIONAL_DEFAULTS if policy=="professional" else DEFAULTS
         seen={(x["kind"],x["source_step"]) for x in specs}
         for step in plan["steps"]:
-            for kind in DEFAULTS[step["tool"]]:
+            for kind in defaults[step["tool"]]:
                 key=(kind,step["id"])
                 if key not in seen:
                     specs.append({"kind":kind,"source_step":step["id"]})

@@ -56,7 +56,7 @@ if ($OperaDirectory) {
     Remove-Item Env:GEOFATHOM_OPERA_DIRECTORY -ErrorAction SilentlyContinue
 }
 if (!$SkipRegression) {
-    & $python -m pytest -q tests/test_research_public_sources.py tests/test_research_real_protocols.py tests/test_research_campaign_inputs.py tests/test_real_tool_coverage.py tests/test_spectral_complex_regions.py tests/test_tiled_raster.py tests/test_research_agent.py
+    & $python -m pytest -q tests/test_research_public_sources.py tests/test_research_real_protocols.py tests/test_research_professional_policy.py tests/test_research_campaign_inputs.py tests/test_real_tool_coverage.py tests/test_spectral_complex_regions.py tests/test_tiled_raster.py tests/test_research_agent.py
     if ($LASTEXITCODE -ne 0) { throw 'Scientific regression failed.' }
 }
 & $python -m scripts.research_real_campaign --source-catalog
@@ -76,6 +76,21 @@ $result=Get-Content (Join-Path $out 'coverage.json') -Raw | ConvertFrom-Json
 $result.coverage | Select-Object tool,status | Format-Table -AutoSize
 Write-Host "Verified: $($result.verified_tools)/$($result.registered_tools)"
 $result.status_counts | Format-List
+Write-Host '===== PROFESSIONAL PUBLICATION INVENTORY ====='
+$quality = @(Get-ChildItem $out -Recurse -File -Filter 'publication-quality.json' |
+    ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json })
+$inventory = [ordered]@{ publications = $quality.Count; rendered = 0; thematic_map = 0; spatial_composite = 0; scientific_statistic = 0 }
+foreach ($q in $quality) {
+    if (!$q.figure_inventory) { throw 'Publication figure inventory missing.' }
+    foreach ($key in @('rendered','thematic_map','spatial_composite','scientific_statistic')) {
+        $inventory[$key] += [int]$q.figure_inventory.$key
+    }
+}
+if ($inventory.rendered -ne ($inventory.thematic_map + $inventory.spatial_composite + $inventory.scientific_statistic)) {
+    throw 'Professional figure inventory totals differ.'
+}
+$inventory | ConvertTo-Json | Set-Content (Join-Path $out 'professional-figure-inventory.json') -Encoding utf8
+$inventory | Format-Table -AutoSize
 Write-Host '===== REMAINING TOOL EVIDENCE ====='
 $result.remaining | ConvertTo-Json -Depth 30
 Write-Host "Evidence directory: $out"

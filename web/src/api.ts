@@ -1461,11 +1461,11 @@ export interface ResearchOptimizationPolicy extends ResearchModelSelection {max_
 export interface ResearchOptimizationResult {status:string;stop_reason:string|null;diagnosis:string|null;trial_budget:number;reserved_trials:number;completed_trials:number;job_budget:number;incumbent:string|null;trials:{validation:string;extraction:string;round:number;reason:string}[];comparison:ResearchDecisions['model_selection'];qualification:string;model_pass_budget?:number;reserved_model_passes?:number;observed_job_latency_seconds?:number;pareto_steps?:string[];objective_history?:{step:string;deficits:Record<string,number>;maximum_deficit:number;total_deficit:number;rank_score:number;meaningful_gain:boolean;rounds_without_gain:number}[]}
 export interface ResearchHoldoutResult {status:string;reason:string|null;candidate:{precision?:number;recall?:number;f1?:number;references?:number;predictions?:number;valid_fraction?:number;size_strata?:{size:string;references:number;matched:number;recall:number|null}[]};calibration_metrics:Record<string,number>;holdout_minus_calibration:Record<string,number>;parent_report_sha256:string;qualification:string}
 export interface ResearchRequirement {tool:string;quote?:string|null;params:Record<string,unknown>;depends_on_tools:string[];unconditional:boolean;gate?:{source_tool:string;metric:string;operator:string;threshold:number}|null}
-export interface ResearchRequirements {steps:ResearchRequirement[];forbidden_tools:string[];allow_additional_tools:boolean;figure_policy?:'all_steps'|'selected'|null;required_figures:string[]}
+export interface ResearchRequirements {steps:ResearchRequirement[];forbidden_tools:string[];allow_additional_tools:boolean;figure_policy?:'all_steps'|'selected'|'professional'|null;required_figures:string[]}
 export interface ResearchPlan {
   intent_requirements?:ResearchRequirements|null;
   figures?:{kind:string;source_step:string}[];
-  figure_policy?:'selected'|'all_steps';
+  figure_policy?:'selected'|'all_steps'|'professional';
   holdout?:boolean;
   optimization?:ResearchOptimizationPolicy|null;
   hypotheses?:ResearchHypothesis[];model_selection?:ResearchModelSelection|null;

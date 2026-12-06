@@ -129,7 +129,7 @@ def plan_for(tool,context,parameters=None):
     elif tool=="spatial_statistics":
         steps=[step("select","spatial_select"),step("result",tool,{**params,"source_step":"select"},["select"])]
     else:steps=[step("result",tool,params)]
-    plan=Plan.model_validate({"title":tool.replace("_"," ").capitalize(),"steps":steps,"figure_policy":"all_steps"})
+    plan=Plan.model_validate({"title":tool.replace("_"," ").capitalize(),"steps":steps,"figure_policy":"professional"})
     ctx=ResearchContext.model_validate(context)
     validate_capability(plan,capabilities(ctx))
     return plan

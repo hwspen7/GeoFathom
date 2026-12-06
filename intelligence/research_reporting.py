@@ -188,6 +188,14 @@ def illustrated_markdown(document, receipts):
     detailed=markdown_report(document).splitlines()[2:]
     lines.extend(("### "+line[3:] if line.startswith("## ") else line) for line in detailed)
     lines.extend(["","## Scientific figures",""])
+    if document["plan"].get("figure_policy")=="professional":
+        from .research_figure_catalog import figure_inventory
+        inventory=figure_inventory(receipts)
+        lines.extend(["Professional spatial-first publication inventory: "+
+            str(inventory["thematic_map"])+" thematic maps; "+
+            str(inventory["spatial_composite"])+" spatial composites; "+
+            str(inventory["scientific_statistic"])+" scientific statistical figures. "+
+            "Only verified source fields are plotted; scalar-only tools retain non-spatial evidence.",""])
     for i, receipt in enumerate(receipts,1):
         if receipt.get("status")=="not_applicable":
             lines.extend([f"### Figure {i}. "+receipt["title"],"","Not generated: "+_text(receipt["reason"]),""])

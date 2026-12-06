@@ -111,11 +111,11 @@ class Study:
     def run(self,label,title,ctx,tool,params=None):
         return self.run_plan(label,title,ctx,[{"id":"result","tool":tool,"params":params or {}}])
 
-    def run_plan(self,label,title,ctx,steps,*,expected_sources=None,positive_metrics=None):
+    def run_plan(self,label,title,ctx,steps,*,expected_sources=None,positive_metrics=None,figure_policy="professional",figures=None):
         folder=self.out/"runs"/label;folder.mkdir(parents=True)
         expected=[{"step":step["id"],"tool":step["tool"]} for step in steps]
         try:
-            plan=Plan.model_validate({"title":title,"steps":steps,"figure_policy":"all_steps"}).model_dump(mode="json")
+            plan=Plan.model_validate({"title":title,"steps":steps,"figure_policy":figure_policy,"figures":figures or []}).model_dump(mode="json")
             question=title+". Execute this explicitly authorized scientific protocol and produce evidence-bound results."
             body={"question":question,"context":ctx,"plan":plan,"prepare":True}
             save(folder/"request.json",body)
@@ -155,7 +155,7 @@ class Study:
                         size+=len(chunk);require(size<=48_000_000,"Child archive limit exceeded");f.write(chunk)
             quality=check_publication(archive.read_bytes(),report);save(folder/"publication-quality.json",quality)
             self.rows.append({"label":label,"report":report,"archive":archive})
-            for spec in expected:self.record({**spec,"label":label,"status":"PASS","run_figures":quality["figure_count"]})
+            for spec in expected:self.record({**spec,"label":label,"status":"PASS","run_figures":quality["figure_count"],"figure_inventory":quality["figure_inventory"]})
         except Exception as e:
             (folder/"error.log").write_text(traceback.format_exc(),encoding="utf-8")
             for spec in expected:self.record({**spec,"label":label,"status":"FAILED_OR_BLOCKED","detail":str(e)[:1000]})

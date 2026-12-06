@@ -28,7 +28,7 @@ def schema(c):
 
 
 def requested(plan):
-    return bool(plan.get("figures") or plan.get("figure_policy")=="all_steps")
+    return bool(plan.get("figures") or plan.get("figure_policy") in ("all_steps","professional"))
 
 
 def _receipt(project,run):

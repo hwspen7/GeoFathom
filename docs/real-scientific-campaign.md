@@ -133,3 +133,17 @@ scenario uses 25 degrees C instead of the NDVI threshold. No frames are
 interpolated or repeated and no NDVI and SST series are mixed. OISST evidence
 qualifies generic raster temporal execution, not MODIS-specific NDVI acquisition
 or ecological validation. Provider failures and selections remain in receipts.
+
+## Professional publication policy
+
+New real-science and geographic-study runs use the explicit professional policy.
+It covers all 56 scientific tools with at most three default figures per step,
+prioritizing native thematic maps and spatial compositions. It does not change
+the historical all_steps contract or previously sealed report identities.
+Explicit figure requests remain additive and are deduplicated by kind and step.
+Scalar-only results retain appropriate scientific statistical visualizations;
+no geographic map is manufactured from unlocated aggregate values. Professional
+reports include an inventory of rendered thematic maps, spatial composites and
+statistics. The live publication gate checks exact figure receipts, source output
+hashes and rendered spatial step coverage. The LLM schema and UI expose the
+professional policy while preserving explicit selected and legacy requests.
