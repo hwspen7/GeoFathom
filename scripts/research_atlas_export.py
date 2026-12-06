@@ -60,7 +60,7 @@ def load_collection(path):
 def _export(source,output,profile="curated",kinds=None,*,composition=True,vertices_wgs84=None,unique_recipes=False,max_output_bytes=MAX_COLLECTION_BYTES,workers=1,cache_dir=None,cache_budget=8*MAX_COLLECTION_BYTES,resume=False,backend="cpu"):
     if type(max_output_bytes) is not int or not 0<max_output_bytes<=8*MAX_COLLECTION_BYTES:raise ValueError("Invalid atlas output budget")
     output=Path(output)
-    if backend not in ("cpu","cuda"):raise ValueError("Unknown figure numerical backend")
+    if backend not in ("cpu","cuda","cpp","cpp-cuda"):raise ValueError("Unknown figure numerical backend")
     if not 0<cache_budget<=64*MAX_COLLECTION_BYTES:raise ValueError("Invalid cache budget")
     workers=admitted_workers(workers,backend)
     software=software_identity(backend) if source is not None or cache_dir is not None else {"test":True}
@@ -244,7 +244,7 @@ def main():
     p.add_argument("--cache-dir",type=Path,help="Optional persistent verified figure cache")
     p.add_argument("--cache-gib",type=int,default=8,help="Maximum logical cache payload GiB (1–64)")
     p.add_argument("--resume",action="store_true",help="Resume the exact verified source and export configuration")
-    p.add_argument("--numeric-backend",choices=("cpu","cuda"),default="cpu")
+    p.add_argument("--numeric-backend",choices=("cpu","cuda","cpp","cpp-cuda"),default="cpu")
     a=p.parse_args();vertices=None
     if a.transect:
         if a.transect.stat().st_size>64_000:p.error("Transect file exceeds byte budget")

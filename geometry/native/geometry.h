@@ -169,3 +169,16 @@ GEOFATHOM_API int gf_research_multiscale_reduce(const double* z,const unsigned c
 extern "C" GEOFATHOM_API int gf_research_d8_accumulate(const std::int64_t*,const unsigned char*,std::size_t,std::int64_t*,unsigned char*,std::uint32_t*) noexcept;
 
 extern "C" GEOFATHOM_API int gf_research_morphology_tile(const double*,const unsigned char*,int,int,int,int,int,int,double,double,int,double*) noexcept;
+
+#include <cstdint>
+extern "C" {
+GEOFATHOM_API int gf_figure_abi() noexcept;
+GEOFATHOM_API int gf_figure_pairs(const double*,int,int,const int*,int,double*,std::uint64_t*) noexcept;
+GEOFATHOM_API int gf_figure_districts(const double*,int,int,int,double*) noexcept;
+GEOFATHOM_API int gf_figure_rgba(const double*,std::size_t,double,double,int,const double*,int,double*) noexcept;
+#ifdef GEOFATHOM_NATIVE_CUDA
+GEOFATHOM_API int gf_figure_cuda_info(int,int*) noexcept;
+GEOFATHOM_API int gf_figure_cuda_pairs(int,const double*,int,int,const int*,int,double*,std::uint64_t*) noexcept;
+GEOFATHOM_API int gf_figure_cuda_rgba(int,const double*,std::size_t,double,double,int,const double*,int,double*) noexcept;
+#endif
+}

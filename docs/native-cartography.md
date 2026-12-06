@@ -1,0 +1,20 @@
+# Native cartography backend
+
+The registry contains 968 recipes: 82 legacy, 774 atlas and 112 native
+recipes. The 32 removed entries are overlapping district variability and
+coordinate envelope views of secondary quantities. All 56 tools and all
+11 publication grammars remain registered.
+
+The existing CMake shared library now exports an independent versioned
+figure ABI for exact directional pair reduction, disjoint district
+statistics and linear RGBA color lookup. C++ uses double precision.
+CUDA implements directional pair reduction and raster color lookup with
+bounded device buffers; district quantiles remain C++ CPU operations.
+No fast-math or scientific downsampling is enabled. Explicit native
+backends fail if the required binary or CUDA device is unavailable.
+The actual binary digest is included in cache identities.
+
+Use cpp or cpp-cuda as the atlas numerical backend. Final SVG vector
+paths, typography, layout and PNG compression remain CPU operations.
+Native raster color mapping is a separate stage, not a replacement for
+the complete Matplotlib rendering pipeline.

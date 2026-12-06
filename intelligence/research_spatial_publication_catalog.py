@@ -40,8 +40,11 @@ def build(base):
     concentration=("slope","tri","hand","water_depth","sar_coherence","absorption",
                    "fusion_uncertainty","kriging_uncertainty","forecast_uncertainty","runoff_depth")
     transects=tuple(k for k in all_fields if k not in ("east_grade","north_grade","persistence_episodes","variogram_local_contrast"))
-    selections={"district_mean":all_fields,"district_sd":all_fields,"district_robust":base_fields,
-                "coordinate_envelopes":all_fields,"directional_variation":base_fields,"neighbor_density":base_fields,
+    # Retain representative primary quantities for the two overlapping summaries.
+    primary=("elevation","slope","contributing_area","hand","water_depth","optical_index","optical_change","runoff_depth")
+    focused=primary+tuple(EXTRA_FIELDS)
+    selections={"district_mean":all_fields,"district_sd":focused,"district_robust":base_fields,
+                "coordinate_envelopes":focused,"directional_variation":base_fields,"neighbor_density":base_fields,
                 "discontinuity_edges":all_fields,"median_regions":base_fields,"variance_scale":base_fields,
                 "value_concentration":concentration,"orthogonal_transects":transects}
     source={**base,**EXTRA_FIELDS};products={}
@@ -50,5 +53,5 @@ def build(base):
             tool,quantity,_,_=source[key]
             kind="spatial_"+key+"_"+grammar
             products[kind]=(tool,quantity+" — "+GRAMMARS[grammar][0],key,"publication:"+grammar)
-    if len(products)!=306:raise RuntimeError("Unexpected spatial publication registry size")
+    if len(products)!=274:raise RuntimeError("Unexpected spatial publication registry size")
     return products

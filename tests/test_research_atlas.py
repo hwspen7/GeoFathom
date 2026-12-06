@@ -14,8 +14,8 @@ def grid(a):
 
 def test_atlas_catalog_unique_semantic_recipes_and_legacy_contracts():
     from intelligence.research_atlas_catalog import PUBLICATION
-    assert len(PUBLICATION)==306 and len(ATLAS)==806
-    assert len(REGISTRY)==1000
+    assert len(PUBLICATION)==274 and len(ATLAS)==774
+    assert len(REGISTRY)==968
     assert len(FIELDS)==24 and len(OPERATORS)==20
     assert len(ATLAS)==len(set(ATLAS))==len(set((v[2],v[3],v[0]) for v in ATLAS.values()))
     assert not set(ATLAS)&set(LEGACY_REGISTRY)

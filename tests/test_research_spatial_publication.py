@@ -50,8 +50,8 @@ def test_publication_grammar_production_artifacts(kind):
 
 
 def test_exact_registry_target():
-    assert len(PUBLICATION)==306 and len(REGISTRY)==1000
-    assert len({(v[0],v[2],v[3]) for v in PUBLICATION.values()})==306
+    assert len(PUBLICATION)==274 and len(REGISTRY)==968
+    assert len({(v[0],v[2],v[3]) for v in PUBLICATION.values()})==274
 
 
 def test_concentration_matches_analytic_populations():

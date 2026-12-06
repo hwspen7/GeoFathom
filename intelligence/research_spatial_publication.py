@@ -27,6 +27,11 @@ def district_size(shape):
 
 
 def districts(a,size):
+    import os
+    native=None
+    if os.getenv("GEOFATHOM_ATLAS_NUMERIC_BACKEND") in ("cpp","cpp-cuda"):
+        from geometry.figure_native import district_stats
+        native=district_stats(a,size)
     h,w=a.shape
     mean=np.full_like(a,np.nan);sd=mean.copy();median=mean.copy();iqr=mean.copy()
     counts=[];means=[];variances=[]
@@ -35,8 +40,12 @@ def districts(a,size):
             sl=np.s_[y:min(y+size,h),x:min(x+size,w)]
             b=a[sl];good=np.isfinite(b);v=b[good]
             if not len(v):continue
-            m=float(v.mean());variance=float(v.var());q=np.quantile(v,[.25,.5,.75])
-            mean[sl][good]=m;sd[sl][good]=math.sqrt(variance);median[sl][good]=q[1];iqr[sl][good]=q[2]-q[0]
+            if native is not None:
+                count,m,variance,med,spread=native[y//size,x//size]
+                if count!=len(v):raise ValueError("Native district count differs")
+            else:
+                m=float(v.mean());variance=float(v.var());q=np.quantile(v,[.25,.5,.75]);med=q[1];spread=q[2]-q[0]
+            mean[sl][good]=m;sd[sl][good]=math.sqrt(variance);median[sl][good]=med;iqr[sl][good]=spread
             counts.append(len(v));means.append(m);variances.append(variance)
     return mean,sd,median,iqr,np.asarray(counts),np.asarray(means),np.asarray(variances)
 

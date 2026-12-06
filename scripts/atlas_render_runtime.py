@@ -64,14 +64,17 @@ def software_identity(backend):
         except metadata.PackageNotFoundError:versions[name]=None
     font=font_manager.findfont(FontProperties(family="DejaVu Sans"))
     from intelligence.research_figure_style import PROFILE
-    gpu=None
+    gpu=None;native=None
+    if backend in ("cpp","cpp-cuda"):
+        from geometry.figure_native import identity
+        native=identity(backend)
     if backend=="cuda":
         from intelligence.research_figure_acceleration import cuda_identity
         gpu=cuda_identity()
     return {"schema":_SCHEMA,"source_sha256":h.hexdigest(),"python":sys.version,
             "platform":platform.platform(),"machine":platform.machine(),"dependencies":versions,
             "font_sha256":digest_file(font),"freetype":ft2font.__freetype_version__,"profile":PROFILE,
-            "numerical_backend":backend,"gpu":gpu}
+            "numerical_backend":backend,"gpu":gpu,"native":native}
 
 
 class CheckpointError(ValueError):
@@ -110,7 +113,7 @@ def admitted_workers(requested,backend):
     except (AttributeError,OSError,psutil.Error):cpus=os.cpu_count() or 1
     capacity=max(1,min(8,_cgroup_cpus(cpus),int(free//(2*1024**3))))
     if type(requested) is not int or not 0<=requested<=8:raise ValueError("Worker count must be 0–8")
-    if backend=="cuda":
+    if backend in ("cuda","cpp-cuda"):
         if requested>1:raise ValueError("CUDA numerical rendering uses one process per device")
         return 1
     return min(requested or capacity,capacity)

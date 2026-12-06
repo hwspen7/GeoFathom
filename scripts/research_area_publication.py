@@ -345,7 +345,7 @@ def main():
     p.add_argument("--atlas-output-gib",type=float,default=1.,help="Supplemental atlas output budget in GiB (0.25–8)")
     p.add_argument("--atlas-workers",type=int,default=0,help="Host-aware atlas workers (0 = automatic, 1–8 requested)")
     p.add_argument("--atlas-cache-dir",type=Path,help="Verified persistent figure cache")
-    p.add_argument("--atlas-numeric-backend",choices=("cpu","cuda"),default="cpu")
+    p.add_argument("--atlas-numeric-backend",choices=("cpu","cuda","cpp","cpp-cuda"),default="cpu")
     p.add_argument("--basemap-file",type=Path,help="Reuse a previously saved OSM context snapshot instead of requesting public context")
     p.add_argument("--map-layout",choices=("a4-landscape","a3-landscape","a4-portrait"),default="a4-landscape")
     args=p.parse_args()

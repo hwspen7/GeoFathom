@@ -25,6 +25,9 @@ def directional_semivariance(a,offsets,backend=None):
     a=np.asarray(a,dtype=np.float64)
     if a.ndim!=2 or np.isinf(a).any():raise ValueError("Invalid directional field")
     backend=backend or os.environ.get("GEOFATHOM_ATLAS_NUMERIC_BACKEND","cpu")
+    if backend in ("cpp","cpp-cuda"):
+        from geometry.figure_native import pairs
+        return pairs(a,offsets,backend)
     if backend not in ("cpu","cuda"):raise ValueError("Unknown figure numerical backend")
     if backend=="cuda":return _cuda(a,offsets)
     h,w=a.shape;rows=[]
