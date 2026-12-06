@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param([string]$Archive='', [string]$Manifest='', [string[]]$PublicGroups=@(),
       [switch]$UseRunningApi, [switch]$SkipRegression, [switch]$PromptDataTokens,
-      [switch]$PromptAsfCredentials, [string]$OperaDirectory='')
+      [switch]$PromptAsfCredentials, [string]$OperaDirectory='', [switch]$QualifyAllFigures)
 $ErrorActionPreference='Stop'
 if ($PromptDataTokens) {
     foreach ($name in @('NEON_API_TOKEN','EARTHDATA_TOKEN')) {
@@ -93,5 +93,11 @@ $inventory | ConvertTo-Json | Set-Content (Join-Path $out 'professional-figure-i
 $inventory | Format-Table -AutoSize
 Write-Host '===== REMAINING TOOL EVIDENCE ====='
 $result.remaining | ConvertTo-Json -Depth 30
+if ($QualifyAllFigures) {
+    & $python -u -m scripts.qualify_real_figure_library --campaign $out --output (Join-Path $out 'complete-figure-qualification')
+    $figureCode=$LASTEXITCODE
+    if ($figureCode -notin @(0,2)) { throw "Full figure qualification failed with exit code $figureCode." }
+    if ($figureCode -ne 0) { $code=2 }
+}
 Write-Host "Evidence directory: $out"
 exit $code

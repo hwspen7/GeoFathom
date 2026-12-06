@@ -3171,3 +3171,33 @@ def test_spatial_extensions_approved_workers(client,tmp_path):
         run=_revision_root(client,pid,ctx,[{"id":"analysis","tool":tool,"params":params}])
         done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
         assert done["steps"]["analysis"]["metrics"]["total_pairs" if tool=="raster_variogram" else "total_state_transitions"]>0
+
+
+def test_full_figure_library_project_access_and_supplement(client):
+    import hashlib,io,zipfile
+    pid=project(client)
+    library=root(pid)+"/figure-library"
+    assert client.get(library).status_code==403
+    listing=get(client,library+"?limit=1000")
+    assert listing["registered"]==listing["eligible"]==listing["matched"]==968
+    assert len({row["kind"] for row in listing["items"]})==968
+    ctx={"area":region()}
+    question="Measure the study boundary."
+    plan={"title":"Measure the study boundary","steps":[{"id":"area","tool":"measure"}]}
+    draft=post(client,root(pid)+"/design/assess",{"question":question,"context":ctx,"plan":plan,"prepare":True})["proposal"]
+    run=post(client,root(pid)+"/runs",{"question":question,"context":ctx,"plan":draft["plan"],"plan_sha256":draft["plan_sha256"]},201)
+    assert drive(client,pid,run["id"])["status"]=="completed"
+    base=root(pid)+"/runs/"+run["id"]
+    before=get(client,base+"/report")
+    route=base+"/figure-library/area/native_aoi_geometry"
+    assert client.get(route).status_code==403
+    response=client.get(route+"?format=zip",headers=TOKEN)
+    assert response.status_code==200,response.text[:500]
+    with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+        receipt=json.loads(z.read("receipt.json"))
+        manifest=json.loads(z.read("manifest.json"))
+        assert receipt["source_output_sha256"]==response.headers["X-GeoFathom-Source-SHA256"]
+        assert receipt["parent_report_sha256"]==before["report_sha256"]
+        assert all(hashlib.sha256(z.read(n)).hexdigest()==v for n,v in manifest.items())
+    assert get(client,base+"/report")==before
+    assert client.get(base+"/figure-library/area/sar_coherence_map",headers=TOKEN).status_code==422

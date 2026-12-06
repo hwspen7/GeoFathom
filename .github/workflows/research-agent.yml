@@ -129,3 +129,30 @@ jobs:
           name: scientific-atlas-qualification
           path: build/scientific-atlas-qualification.json
           if-no-files-found: error
+
+  complete-figure-integration:
+    needs: [scientific-contracts, scientific-atlas]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-python-qualification
+          path: build/figure-qualification-inputs/python
+      - uses: actions/download-artifact@v4
+        with:
+          name: scientific-atlas-qualification
+          path: build/figure-qualification-inputs/atlas
+      - name: Require every registered figure and professional candidate to be qualified
+        run: python -m scripts.qualify_figure_integration --artifacts build/figure-qualification-inputs --output build/full-figure-integration.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-figure-integration
+          path: build/full-figure-integration.json
+          if-no-files-found: error

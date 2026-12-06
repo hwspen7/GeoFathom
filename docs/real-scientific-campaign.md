@@ -147,3 +147,35 @@ reports include an inventory of rendered thematic maps, spatial composites and
 statistics. The live publication gate checks exact figure receipts, source output
 hashes and rendered spatial step coverage. The LLM schema and UI expose the
 professional policy while preserving explicit selected and legacy requests.
+
+
+## Complete scientific figure integration
+
+The professional policy has a small stable core for ordinary reports, but
+the full registry is eligible for task-driven retrieval. The selection
+engine searches all registered recipes, including legacy, Native and Atlas,
+and materializes relevant distinct additional choices before plan sealing.
+The bounded prompt shortlist is a result of retrieval, not a restricted
+figure registry. Explicit recipe identifiers remain addressable.
+
+The authenticated figure library exposes all registered kinds with paging,
+category and tool filters. The research interface supports choosing a recipe
+for a new plan and rendering an additional PNG/SVG/evidence ZIP against a
+completed verified source step. The additional product does not change the
+original report, source output or plan hashes. Unsupported evidence is
+reported as an error, never replaced by an unrelated figure.
+
+The CI full-figure-integration artifact verifies the exact union of legacy,
+Native and Atlas production renderer receipts and the complete retrieval
+registry. This is numerical/kernel fixture qualification, not geographic
+accuracy certification.
+
+For real-geographic per-kind rendering, run:
+
+    python -m scripts.qualify_real_figure_library --campaign build/real-scientific-campaign-... --output build/full-real-figure-qualification
+
+Or use Qualify-RealScience.ps1 with -QualifyAllFigures. Each successful kind
+has an individual PNG/SVG ZIP with its original source and report digests.
+The gate reports missing and blocked recipes individually and exits nonzero
+unless all registered kinds pass. The total figure count is separate from
+the number of figures selected for any one scientific report.
