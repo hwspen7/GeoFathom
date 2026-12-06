@@ -339,11 +339,14 @@ def main():
     p.add_argument("--protocol-file",type=Path,help="Reviewed additional protocols with real registered imagery, point clouds and reference assets")
     p.add_argument("--project-id",help="Explicit existing project for registered reference and network layers")
     p.add_argument("--require-full-atlas",action="store_true",help="Fail unless every supplemental recipe renders at least once")
+    p.add_argument("--unique-recipes",action="store_true",help="Render each supplemental recipe once on verified supporting evidence")
+    p.add_argument("--atlas-output-gib",type=float,default=1.,help="Supplemental atlas output budget in GiB (0.25–8)")
     p.add_argument("--basemap-file",type=Path,help="Reuse a previously saved OSM context snapshot instead of requesting public context")
     p.add_argument("--map-layout",choices=("a4-landscape","a3-landscape","a4-portrait"),default="a4-landscape")
     args=p.parse_args()
     if args.basemap_file and not args.professional:p.error("--basemap-file requires --professional")
     if args.require_full_atlas and args.atlas!="all":p.error("--require-full-atlas requires --atlas all")
+    if not .25<=args.atlas_output_gib<=8:p.error("Atlas output budget must be 0.25–8 GiB")
     protocols=load_protocols(args.protocol_file) if args.protocol_file else []
     if not args.execute:p.error("Use --execute to authorize public downloads and reviewed scientific execution.")
     if not (args.place or args.bbox or args.area_file):p.error("Provide a geographic place, saved mapped area or study envelope.")
@@ -399,11 +402,15 @@ def main():
             save(args.output/"summary.json",index)
         if args.atlas!="none" and study.rows:
             from scripts.research_atlas_export import export
-            status=export(archive,args.output/"atlas",args.atlas)
+            from intelligence.research_collection import MAX_COLLECTION_BYTES
+            status=export(archive,args.output/"atlas",args.atlas,unique_recipes=args.unique_recipes,
+                          max_output_bytes=int(args.atlas_output_gib*MAX_COLLECTION_BYTES))
             extra=json.loads((args.output/"atlas"/"summary.json").read_text(encoding="utf-8"))
             index["atlas"]={"rendered":extra["rendered"],"failed":len(extra["failed"]),
                             "unsupported_or_duplicate":len(extra["unsupported_or_duplicate"]),"exit_code":status,
                             "unique_rendered":extra["unique_rendered"],"unique_missing":extra["unique_missing"],
+                            "budget_exhausted":extra["budget_exhausted"],"render_attempts":extra["render_attempts"],
+                            "skipped_repeated_recipes":extra["skipped_repeated_recipes"],"elapsed_seconds":extra["elapsed_seconds"],
                             "complete_registry_coverage":extra["complete_registry_coverage"],"composition":extra.get("composition")}
             if args.require_full_atlas and not extra["complete_registry_coverage"]:index["atlas"]["exit_code"]=2
         save(args.output/"summary.json",index)
