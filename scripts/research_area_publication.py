@@ -252,7 +252,7 @@ def load_protocols(path):
         seen.add(label)
         require(isinstance(row["title"],str) and 1<=len(row["title"])<=160 and row["title"].isascii(),"Use an English protocol title")
         require(isinstance(row["context"],dict) and not (set(row["context"])&{"area","feature_id","max_pixels","memory_mb"}),"External protocol cannot replace the approved AOI or compute budget")
-        Plan.model_validate({"title":row["title"],"steps":row["steps"],"figure_policy":"all_steps"})
+        Plan.model_validate({"title":row["title"],"steps":row["steps"],"figure_policy":"professional"})
     return runs
 
 

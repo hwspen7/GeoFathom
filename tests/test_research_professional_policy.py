@@ -48,12 +48,32 @@ def test_figure_inventory_distinguishes_maps_from_statistical_matrices():
 
 @pytest.mark.parametrize("tool",["terrain_morphology","hydrology_flow","hydrology_network",
     "optical_profile","sar_coherence","sensor_fusion","raster_kriging","lidar_quality"])
-def test_professional_real_kernel_fixture_render(tool):
+def test_professional_real_kernel_fixture_render(tool,tmp_path):
     from scripts.qualify_scientific_atlas import fixtures,fixture_document
     from intelligence.research_figures import render
     from jobs.reproducibility import canonical_hash
     area,source=fixtures()
     result,metrics=source[tool]
+    if tool=="hydrology_network":
+        # The atlas fixture's basin illustration has no actual D8 receiver
+        # graph. Execute the real DEM network kernel instead of inventing one.
+        import numpy as np
+        import rasterio
+        from rasterio.transform import Affine
+        from intelligence.research_nature import execute
+        morphology,_=source["terrain_morphology"]
+        packed=morphology["figure_data"]
+        grid=packed["grid"]
+        # Use a deterministic numerical DEM, not fabricated network edges.
+        y,x=np.indices(grid["shape"],dtype=float)
+        z=120.+.7*x+.4*y+12*np.sin(x/5)*np.cos(y/7)+.025*(x-15)**2
+        path=tmp_path/"network-dem.tif"
+        with rasterio.open(path,"w",driver="GTiff",width=z.shape[1],height=z.shape[0],
+                           count=1,dtype="float64",crs=grid["crs"],transform=Affine(*grid["affine"][:6])) as ds:
+            ds.write(z,1)
+        result=execute(path,{"operation":tool,"geometry":area,"max_pixels":10000,"memory_mb":128,
+            "options":{"conditioning":"fill","stream_cells":10,"order_scheme":"strahler"}},lambda:None)
+        metrics={k:v for k,v in result.items() if isinstance(v,(float,int))}
     doc=fixture_document(tool,area,result,metrics,[])
     doc["plan"]["figure_policy"]="professional"
     before=canonical_hash(result)
