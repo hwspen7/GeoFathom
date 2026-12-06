@@ -558,8 +558,10 @@ def _worker(uid,path):
                 _ACTIVE_JOB.reset(active_token)
             result=json.dumps(outcome,allow_nan=False)
             result_bytes=len(result.encode("utf-8"))
-            if result_bytes>5_000_000:
-                raise StorageError("GIS job output exceeded 5 MB; narrow the query.")
+            from .result_transport import result_limit
+            maximum=result_limit(kind)
+            if result_bytes>maximum:
+                raise StorageError(f"GIS job output exceeded {maximum//1_000_000} MB; narrow the query.")
             if lost.is_set():
                 return
             with _connect() as c:

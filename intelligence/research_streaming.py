@@ -102,7 +102,7 @@ def multiscale(path,payload,check):
 
 def morphology(path,payload,check):
     """Exact 3x3 derivative tiles, full-resolution scientific evidence."""
-    from terrain.professional import derivatives
+    from geometry.research_grid import morphology_tile
     from .research_figures import capture_morphology
     from .research_preview import make_preview
     from geometry.research_grid import grid_cap
@@ -133,6 +133,7 @@ def morphology(path,payload,check):
             raise RasterError("Insufficient scratch space for native morphology evidence.")
         covered_count=valid_count=grad_count=directional_count=0
         sum_tri=sum_tpi=sum_lap=0.
+        backends=set()
         with tempfile.TemporaryDirectory(prefix="morphology-",dir=scratch) as folder:
             arrays=[]
             try:
@@ -153,16 +154,15 @@ def morphology(path,payload,check):
                     elevation[target]=np.where(valid[core],z[core],np.nan)
                     slope[target]=np.nan;aspect[target]=np.nan
                     covered_count+=int(covered[core].sum());valid_count+=int(valid[core].sum())
-                    if min(z.shape)<3 or not np.lib.stride_tricks.sliding_window_view(valid,(3,3)).all(axis=(-1,-2)).any():
-                        continue
-                    d=derivatives(z,valid,dx,dy,method)
-                    s=d["slope_map"][core];a=d["aspect_map"][core]
+                    d,backend=morphology_tile(z,valid,(ox,oy,cw,ch),dx,dy,method)
+                    backends.add(backend)
+                    s=d["slope_map"];a=d["aspect_map"]
                     good=np.isfinite(s);directional=np.isfinite(a)
                     slope[target]=s;aspect[target]=a
                     grad_count+=int(good.sum());directional_count+=int(directional.sum())
-                    sum_tri+=float(d["tri"][core][good].sum(dtype=np.float64))
-                    sum_tpi+=float(d["tpi"][core][good].sum(dtype=np.float64))
-                    sum_lap+=float(d["curvature"][core][good].sum(dtype=np.float64))
+                    sum_tri+=float(d["tri"][good].sum(dtype=np.float64))
+                    sum_tpi+=float(d["tpi"][good].sum(dtype=np.float64))
+                    sum_lap+=float(d["curvature"][good].sum(dtype=np.float64))
                 check()
                 if not 0<grad_count<=valid_count<=covered_count<=cells:
                     raise RasterError("No complete valid native morphology neighborhoods.")
@@ -185,7 +185,7 @@ def morphology(path,payload,check):
                     "figure_data":capture_morphology(elevation,valid,slope,aspect,grid),
                     "streaming":{"protocol":"geofathom-halo-reduction-1","core_side":tiles.side,
                         "halo_cells":1,"tiles":tiles.count,"max_read_cells":tiles.read_cells,
-                        "tile_backend":tiles.backend,"resampling":"none","processed_core_cells":cells},
+                        "tile_backend":tiles.backend,"derivative_backends":sorted(backends),"resampling":"none","processed_core_cells":cells},
                     "warning":"Native complete 3x3 neighborhoods with halo support; circular aspect excludes flats; curvature is the elevation Laplacian, not a survey accuracy estimate."}
                 if resultant>1e-12:result["circular_mean_aspect_deg"]=float(np.degrees(np.arctan2(sine,cosine))%360)
                 check()

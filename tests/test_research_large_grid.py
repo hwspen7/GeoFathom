@@ -79,3 +79,13 @@ def test_streamed_optical_exact_native_statistics(tmp_path,monkeypatch):
     from intelligence.research_preview import native_preview_values
     native=native_preview_values(result["preview"],result["valid_pixels"])
     assert native.shape==(h,w) and np.isfinite(native).sum()==len(data)
+
+
+@pytest.mark.parametrize("method",["horn","zevenbergen_thorne"])
+def test_native_morphology_core_matches_independent_array(method):
+    rng=np.random.default_rng(123)
+    z=rng.normal(100,4,(43,51));valid=rng.random(z.shape)>.02
+    expected=derivatives(z,valid,2.,3.,method)
+    got,_=research_grid.morphology_tile(z,valid,(5,6,27,19),2.,3.,method)
+    for key,values in got.items():
+        np.testing.assert_allclose(values,expected[key][6:25,5:32],rtol=1e-12,atol=1e-11,equal_nan=True)

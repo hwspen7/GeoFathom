@@ -167,3 +167,5 @@ GEOFATHOM_API int gf_research_multiscale_reduce(const double* z,const unsigned c
 
 #include <cstdint>
 extern "C" GEOFATHOM_API int gf_research_d8_accumulate(const std::int64_t*,const unsigned char*,std::size_t,std::int64_t*,unsigned char*,std::uint32_t*) noexcept;
+
+extern "C" GEOFATHOM_API int gf_research_morphology_tile(const double*,const unsigned char*,int,int,int,int,int,int,double,double,int,double*) noexcept;

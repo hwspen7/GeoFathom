@@ -48,11 +48,8 @@ def _child_entry(send,path,uid,owner,kind,project_id,payload,scratch):
                 AND name LIKE 'compute:%'""",(owner,)).fetchone()
         configure_child(int(row[0].split(":")[1]) if row else 0)
         outcome=queue._execute(kind,project_id,payload)
-        # Use bounded JSON IPC rather than unbounded pickled application results.
-        data=json.dumps({"status":"ok","result":outcome},allow_nan=False).encode("utf-8")
-        if len(data)>5_000_100:
-            raise StorageError("GIS job output exceeded 5 MB; narrow the query.")
-        send.send_bytes(data)
+        from .result_transport import encode
+        send.send_bytes(encode(kind,outcome,scratch))
     except Exception as error:
         send.send_bytes(json.dumps({"status":"error","error":str(error)[:250]}).encode("utf-8"))
     finally:
@@ -72,7 +69,7 @@ def _terminate(process):
         process.join(timeout=3)
 
 
-def _read_result(receive):
+def _read_result(receive,scratch=None):
     try:
         message=json.loads(receive.recv_bytes(maxlength=5_000_100))
     except (EOFError,OSError,ValueError) as error:
@@ -82,6 +79,9 @@ def _read_result(receive):
         raise RuntimeError("Raster subprocess IPC returned an invalid envelope.")
     if message.get("status") == "error" and isinstance(message.get("error"), str):
         raise RuntimeError(message["error"])
+    if message.get("status")=="file":
+        from .result_transport import decode_file
+        return decode_file(message,scratch)
     if message.get("status") != "ok" or "result" not in message:
         raise RuntimeError("Raster subprocess IPC returned an invalid envelope.")
     return message["result"]
@@ -94,17 +94,17 @@ class ResultReader:
     The parent must remain able to enforce cancellation and wall-time budgets
     even when a failed child stops halfway through that message.
     """
-    def __init__(self, receive):
+    def __init__(self, receive, scratch=None):
         self.ready = Event()
         self.result = None
         self.error = None
-        self.thread = Thread(target=self._read, args=(receive,),
+        self.thread = Thread(target=self._read, args=(receive,scratch),
                              name="geofathom-ipc-reader", daemon=True)
         self.thread.start()
 
-    def _read(self, receive):
+    def _read(self, receive, scratch):
         try:
-            self.result = _read_result(receive)
+            self.result = _read_result(receive,scratch)
         except Exception as error:
             self.error = error
         finally:
@@ -167,7 +167,8 @@ def _run_isolated(path,uid,owner,kind,project_id,payload,lost,scratch):
         if limits is not None:watchdog=GPUWatchdog(limits)
         process.start()
         send.close()
-        reader=ResultReader(receive)
+        from .result_transport import LARGE_KINDS
+        reader=ResultReader(receive,scratch if kind in LARGE_KINDS else None)
         try:
             monitor=psutil.Process(process.pid)
         except psutil.NoSuchProcess as error:

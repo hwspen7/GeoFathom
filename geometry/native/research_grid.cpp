@@ -77,3 +77,52 @@ extern "C" GEOFATHOM_API int gf_research_multiscale_reduce(
     }
     return 1;
 }
+
+#include <limits>
+
+// Compute only the output core. Read a one-cell halo for every neighborhood.
+// Output is five contiguous core-sized fields: slope, aspect, TRI, TPI, Laplacian.
+extern "C" GEOFATHOM_API int gf_research_morphology_tile(
+    const double* z,const unsigned char* valid,int w,int h,
+    int x,int y,int cw,int ch,double dx,double dy,int method,double* output) noexcept {
+    if(!z || !valid || !output || w<1 || h<1 || w>4224 || h>4224 ||
+       cw<1 || ch<1 || x<0 || y<0 || x>w-cw || y>h-ch ||
+       !std::isfinite(dx) || !std::isfinite(dy) || dx<=0 || dy<=0 ||
+       (method!=0 && method!=1)) return -1;
+    const auto n=static_cast<std::size_t>(cw)*ch;
+    std::fill(output,output+5*n,std::numeric_limits<double>::quiet_NaN());
+    constexpr double degrees=180.0/3.1415926535897932384626433832795;
+    int count=0;
+    for(int row=std::max(y,1);row<std::min(y+ch,h-1);++row) {
+        for(int col=std::max(x,1);col<std::min(x+cw,w-1);++col) {
+            double a[9];bool good=true;
+            for(int r=-1;r<=1;++r) for(int c=-1;c<=1;++c) {
+                auto k=static_cast<std::size_t>(row+r)*w+col+c;
+                a[(r+1)*3+c+1]=z[k];
+                if(!valid[k] || !std::isfinite(z[k])) good=false;
+            }
+            if(!good) continue;
+            const auto i=static_cast<std::size_t>(row-y)*cw+col-x;
+            const double east=method==0?((a[2]-a[0])+2*(a[5]-a[3])+(a[8]-a[6]))/(8*dx):(a[5]-a[3])/(2*dx);
+            const double south=method==0?((a[6]-a[0])+2*(a[7]-a[1])+(a[8]-a[2]))/(8*dy):(a[7]-a[1])/(2*dy);
+            const double gradient=std::hypot(east,south);
+            double sum=0,squares=0;
+            for(double v:a){const double d=v-a[4];sum+=d;squares+=d*d;}
+            const double lap=((a[3]-a[4])+(a[5]-a[4]))/(dx*dx)+((a[1]-a[4])+(a[7]-a[4]))/(dy*dy);
+            output[i]=std::atan(gradient)*degrees;
+            if(gradient>1e-12) {
+                double bearing=std::atan2(-east,south)*degrees;
+                if(bearing<0) bearing+=360.;
+                if(bearing>=360.) bearing=0.;
+                output[n+i]=bearing;
+            }
+            output[2*n+i]=std::sqrt(squares);
+            output[3*n+i]=-sum/8;
+            output[4*n+i]=lap;
+            if(!std::isfinite(output[i])||!std::isfinite(output[2*n+i])||
+               !std::isfinite(output[3*n+i])||!std::isfinite(lap)) return -1;
+            ++count;
+        }
+    }
+    return count;
+}

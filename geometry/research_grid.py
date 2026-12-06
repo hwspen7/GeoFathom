@@ -63,7 +63,13 @@ def plan_tiles(width,height,halo,memory_mb,*,preferred=512,bytes_per_cell=2048):
         raise ValueError("Invalid tile resource parameters")
     # Half of the declared budget is reserved for Python/GDAL, mask packing,
     # reductions and small buffers. This is admission, not a hard RSS limit.
-    read_cells=min(100_000_000,(memory_mb*1024**2//2)//bytes_per_cell)
+    import psutil
+    from terrain.compute_resources import _cgroup_memory,active_limits
+    host=psutil.virtual_memory()
+    _,available=_cgroup_memory(int(host.total),int(host.available))
+    limits=active_limits()
+    budget=min(memory_mb*1024**2,available//4,limits.memory_bytes if limits else memory_mb*1024**2)
+    read_cells=min(100_000_000,(budget//2)//bytes_per_cell)
     side=math.isqrt(read_cells)-2*halo
     fn=_symbol("gf_research_tile_side")
     if fn is not None:
@@ -163,3 +169,28 @@ def accumulate_d8(receivers,valid):
               out.ctypes.data_as(I),indegree.ctypes.data_as(B),queue.ctypes.data_as(U))
     if status!=1:raise ValueError("Invalid or nonconservative D8 receiver graph")
     return out
+
+
+def morphology_tile(z,valid,core,dx,dy,method):
+    z=np.ascontiguousarray(z,dtype=np.float64);valid=np.ascontiguousarray(valid,dtype=np.uint8)
+    if z.ndim!=2 or z.shape!=valid.shape or method not in ("horn","zevenbergen_thorne"):
+        raise ValueError("Invalid native morphology tile")
+    x,y,w,h=core;H,W=z.shape
+    if not (0<=x<x+w<=W and 0<=y<y+h<=H):
+        raise ValueError("Invalid morphology core")
+    names=("slope_map","aspect_map","tri","tpi","curvature")
+    fn=_symbol("gf_research_morphology_tile")
+    if fn is None:
+        if min(z.shape)<3 or not np.lib.stride_tricks.sliding_window_view(valid.astype(bool),(3,3)).all(axis=(-1,-2)).any():
+            return {name:np.full((h,w),np.nan) for name in names},"numpy"
+        from terrain.professional import derivatives
+        result=derivatives(z,valid.astype(bool),dx,dy,method)
+        return {name:result[name][y:y+h,x:x+w] for name in names},"numpy"
+    D=ct.POINTER(ct.c_double);B=ct.POINTER(ct.c_uint8)
+    fn.argtypes=[D,B]+[ct.c_int]*6+[ct.c_double,ct.c_double,ct.c_int,D];fn.restype=ct.c_int
+    out=np.empty((5,h,w),np.float64)
+    count=fn(z.ctypes.data_as(D),valid.ctypes.data_as(B),W,H,x,y,w,h,dx,dy,
+             0 if method=="horn" else 1,out.ctypes.data_as(D))
+    if count<0 or count!=int(np.isfinite(out[0]).sum()):
+        raise ValueError("Native morphology failed or returned inconsistent support")
+    return dict(zip(names,out)),"cpp"

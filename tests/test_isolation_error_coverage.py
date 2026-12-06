@@ -158,3 +158,17 @@ def test_isolation_root_creates_and_removes_temporary_worker_directory(monkeypat
     from pathlib import Path
     assert observed and not Path(observed[0]).exists()
     assert root.is_dir()
+
+
+def test_large_scientific_result_uses_fixed_checked_scratch_file(tmp_path):
+    from jobs.result_transport import encode,NAME
+    value={"native_evidence":"x"*5_100_000}
+    envelope=encode("research_terrain",value,tmp_path)
+    assert len(envelope)<256
+    assert isolation._read_result(FakePipe(envelope),tmp_path)==value
+    with pytest.raises(RuntimeError,match="Invalid research"):
+        isolation._read_result(FakePipe(envelope))
+    p=tmp_path/NAME
+    data=bytearray(p.read_bytes());data[-2]=ord("y");p.write_bytes(data)
+    with pytest.raises(RuntimeError,match="checksum"):
+        isolation._read_result(FakePipe(envelope),tmp_path)
