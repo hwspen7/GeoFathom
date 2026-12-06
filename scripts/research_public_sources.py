@@ -425,7 +425,7 @@ def landcover_cases(client,folder,identity):
             same=a.crs==b.crs and a.transform==b.transform and a.shape==b.shape
         if not same:
             derived=folder/"impact-2021-aligned.tif"
-            alignment=align(second_path,paths[0],derived,kind="categorical",method="nearest",minimum_valid_fraction=.85)
+            alignment=align(second_path,first_path,derived,kind="categorical",method="nearest",minimum_valid_fraction=.85)
             with rasterio.open(derived,"r+") as dst:
                 dst.update_tags(SOURCE_ITEM=second_receipt["item"],SOURCE_HREF=second_receipt["href"],
                                 SOURCE_OBSERVATION=json.dumps(second_receipt["observation"],sort_keys=True))
