@@ -10,6 +10,8 @@ import json
 import re
 import time
 from functools import lru_cache
+from copy import deepcopy
+from typing import get_args, get_origin
 from pydantic import Field,model_validator
 from typing import Literal
 
@@ -32,6 +34,50 @@ class IntentAssessment(Strict):
         elif self.clarification is not None:
             raise ValueError("Unexpected clarification.")
         return self
+
+
+@lru_cache(maxsize=128)
+def parameter_literals(tool):
+    """Enumerate string Literal fields from the authoritative tool schema."""
+    return {name:tuple(get_args(field.annotation))
+            for name,field in TOOLS[tool][0].model_fields.items()
+            if get_origin(field.annotation) is Literal
+            and all(isinstance(value,str) for value in get_args(field.annotation))}
+
+
+def _enum_key(value):
+    # Only spelling/case/separator differences, not semantic aliases.
+    return re.sub(r"[ _-]+","_",value.strip().casefold())
+
+
+def normalize_model_parameters(raw):
+    """Canonicalize unambiguous string enums in untrusted model-generated steps.
+
+    Never coerce numeric fields, IDs, unknown keys, unknown methods or user
+    approval payloads. Strict typed plan and coverage validation still follow.
+    No changes to the original provider response.
+    """
+    if not isinstance(raw,dict):
+        return raw
+    result=deepcopy(raw)
+    for document in (result,result.get("plan"),result.get("requirements")):
+        if not isinstance(document,dict) or not isinstance(document.get("steps"),list):
+            continue
+        for step in document["steps"]:
+            if not isinstance(step,dict):
+                continue
+            tool=step.get("tool")
+            params=step.get("params")
+            if not isinstance(tool,str) or tool not in TOOLS or not isinstance(params,dict):
+                continue
+            for name,choices in parameter_literals(tool).items():
+                value=params.get(name)
+                if not isinstance(value,str) or value in choices:
+                    continue
+                matches=[choice for choice in choices if _enum_key(choice)==_enum_key(value)]
+                if len(matches)==1:
+                    params[name]=matches[0]
+    return result
 
 
 class CoverageError(ValueError):
@@ -187,7 +233,8 @@ async def extract(provider,question,deadline,explicit=None):
     # change the requested scientific objective. No project IDs or source bytes.
     data={"task":"extract_scientific_requirements","question":question,
           "tools":[{"name":row["name"],"description":row["description"],
-                    "parameters":list(TOOLS[row["name"]][0].model_fields)}
+                    "parameters":list(TOOLS[row["name"]][0].model_fields),
+                    "string_enums":parameter_literals(row["name"])}
                    for row in catalog()],
           "figure_registry":public_registry(),"schema":IntentAssessment.model_json_schema()}
     system=("Independently decompose the ORIGINAL question into a scientific requirements contract, not an execution plan. "
@@ -195,6 +242,7 @@ async def extract(provider,question,deadline,explicit=None):
             "do not collapse separate deliverables simply because tools overlap. Choose registered tools by their documented scopes. "
             "Each step must quote an exact nonempty substring from the question supporting it. "
             "Use params only for explicitly specified method, number or option values, never guessed defaults. "
+            "Copy canonical parameter enumeration values from string_enums exactly. "
             "Use depends_on_tools for explicit upstream tool dependencies; do not use hypothetical step IDs. "
             "Use unconditional only when the request requires it; encode explicit verified-metric gates when present. "
             "Distinguish required operations from optional alternatives and negated requests. "
@@ -205,7 +253,7 @@ async def extract(provider,question,deadline,explicit=None):
     declared=declared_tools(question)
     if declared:data["explicit_required_tools"]=sorted(declared)
     raw=await complete(provider,system,json.dumps(data,ensure_ascii=False),deadline)
-    assessment=IntentAssessment.model_validate(raw)
+    assessment=IntentAssessment.model_validate(normalize_model_parameters(raw))
     if assessment.requirements:
         verify_quotes(assessment.requirements,question,required=True)
         verify_declared_tools(assessment.requirements,question)

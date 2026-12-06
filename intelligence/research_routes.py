@@ -557,7 +557,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
         for attempt in range(2):
             try:
                 raw=await requirements.complete(provider,system,prompt,deadline)
-                proposal=Design.model_validate(raw)
+                proposal=Design.model_validate(requirements.normalize_model_parameters(raw))
                 if proposal.plan is not None:
                     proposal=Design(status="designed",plan=requirements.attach(proposal.plan,contract))
                 break
@@ -704,7 +704,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                 request_data["prior_decisions"]=intelligence.safe_decisions(parent)
                 request_data["prior_optimization"]=intelligence.safe_optimization(parent)
                 system+=" Prior evidence is historical, not an executable dependency. Use it to formulate a new experiment; do not assume identical new inputs."
-            system+=" Satisfy every frozen requirement, including separate parameter variants, dependencies, gates and figures. Do not author or modify intent_requirements."
+            system+=" Satisfy every frozen requirement, including separate parameter variants, dependencies, gates and figures. Copy canonical enum values exactly from the registered parameter schemas. Do not author or modify intent_requirements."
             prompt=json.dumps(request_data,ensure_ascii=False)
             schema_repaired=False
             coverage_repaired=False
@@ -712,7 +712,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
             # one wall-clock budget; no job or approval exists during repair.
             for attempt in range(2):
                 try:
-                    candidate=Plan.model_validate(await requirements.complete(provider,system,prompt,deadline))
+                    candidate=Plan.model_validate(requirements.normalize_model_parameters(await requirements.complete(provider,system,prompt,deadline)))
                     intelligence.validate_capability(candidate,available)
                     candidate=requirements.attach(candidate,contract)
                     break
@@ -826,7 +826,7 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
             if isinstance(raw,dict) and raw.get("steps")==[]:
                 raise ValueError("Research model abstained: no supported revision proposed.")
             try:
-                patch=revision.Patch.model_validate(raw)
+                patch=revision.Patch.model_validate(requirements.normalize_model_parameters(raw))
                 proposal,_=await run_in_threadpool(revision.prepare,project_id,run_id,body.envelope,patch,snapshot)
                 break
             except StorageError:
