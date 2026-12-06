@@ -1,0 +1,54 @@
+[CmdletBinding()]
+param([string]$Archive='', [string]$Manifest='', [string[]]$PublicGroups=@(),
+      [switch]$UseRunningApi, [switch]$SkipRegression)
+$ErrorActionPreference='Stop'
+Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..'))
+$python=(Resolve-Path '.venv\Scripts\python.exe').Path
+$env:GEOFATHOM_NATIVE_LIBRARY=(Resolve-Path 'build/native-cartography-cuda/Release/geofathom_native.dll').Path
+$env:GEOFATHOM_REQUIRE_NATIVE='1'
+$env:GEOFATHOM_LOCAL_RASTER_IMPORT='1'
+$env:GEOFATHOM_ATLAS_NUMERIC_BACKEND='cpp'
+$env:MPLBACKEND='Agg'
+$env:OMP_NUM_THREADS='1'
+$env:OPENBLAS_NUM_THREADS='1'
+$env:MKL_NUM_THREADS='1'
+if (!$env:GEOFATHOM_MODEL_ADMIN_TOKEN) {
+    if ($UseRunningApi) { throw 'Existing API requires its original administrator token.' }
+    $env:GEOFATHOM_MODEL_ADMIN_TOKEN=[Guid]::NewGuid().ToString('N')+[Guid]::NewGuid().ToString('N')
+}
+if (!$Archive) {
+    $study=Get-ChildItem build -Directory -Filter 'xiamen-island-full-*' |
+        Where-Object { Test-Path (Join-Path $_.FullName 'research.zip') } |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (!$study) { throw 'Verified Xiamen source archive not found.' }
+    $Archive=Join-Path $study.FullName 'research.zip'
+}
+$Archive=(Resolve-Path -LiteralPath $Archive).Path
+if ($Manifest) { $Manifest=(Resolve-Path -LiteralPath $Manifest).Path }
+& $python -m pip install -c requirements/windows.lock 'h5py>=3.11,<4' 'laspy[lazrs]>=2.5,<3'
+if ($LASTEXITCODE -ne 0) { throw 'Public science dependency installation failed.' }
+if (!$SkipRegression) {
+    & $python -m pytest -q tests/test_research_public_sources.py tests/test_research_real_protocols.py tests/test_research_campaign_inputs.py tests/test_real_tool_coverage.py tests/test_spectral_complex_regions.py tests/test_tiled_raster.py tests/test_research_agent.py
+    if ($LASTEXITCODE -ne 0) { throw 'Scientific regression failed.' }
+}
+& $python -m scripts.research_real_campaign --source-catalog
+if ($LASTEXITCODE -ne 0) { throw 'Public source registry validation failed.' }
+if (!$UseRunningApi) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\scripts\Local-Research.ps1' -Mode Start
+    if ($LASTEXITCODE -ne 0) { throw 'GeoFathom startup failed.' }
+}
+$out="build\real-scientific-campaign-$(Get-Date -Format yyyyMMdd-HHmmss)"
+$campaign=@('-u','-m','scripts.research_real_campaign','--archive',$Archive,'--output',$out,'--public-sources','--execute')
+if ($Manifest) { $campaign+=@('--manifest',$Manifest) }
+if ($PublicGroups.Count) { $campaign+=@('--public-groups')+$PublicGroups }
+& $python @campaign
+$code=$LASTEXITCODE
+if ($code -notin @(0,2)) { throw "Scientific campaign failed with exit code $code." }
+$result=Get-Content (Join-Path $out 'coverage.json') -Raw | ConvertFrom-Json
+$result.coverage | Select-Object tool,status | Format-Table -AutoSize
+Write-Host "Verified: $($result.verified_tools)/$($result.registered_tools)"
+$result.status_counts | Format-List
+Write-Host '===== REMAINING TOOL EVIDENCE ====='
+$result.remaining | ConvertTo-Json -Depth 30
+Write-Host "Evidence directory: $out"
+exit $code

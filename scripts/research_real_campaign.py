@@ -53,7 +53,10 @@ def load_manifest(path):
     doc=json.loads(path.read_bytes())
     if not isinstance(doc,dict) or set(doc)!={"schema","cases"} or doc["schema"]!="geofathom-real-campaign-1":
         raise ValueError("Invalid real campaign schema")
-    cases=doc["cases"]
+    return validate_cases(doc["cases"])
+
+
+def validate_cases(cases):
     if not isinstance(cases,list) or not 1<=len(cases)<=128:raise ValueError("Expected 1-128 geographic cases")
     seen=set()
     for case in cases:
@@ -262,7 +265,7 @@ def execute_case(client,case,base,out,identity):
     return result
 
 
-def aggregate(cases):
+def aggregate(cases,acquisition=()):
     rows=[]
     for tool in sorted(TOOLS):
         attempts=[{"case":name,**next(r for r in report["coverage"] if r["tool"]==tool)}
@@ -270,12 +273,14 @@ def aggregate(cases):
         attempted=[r for r in attempts if r["status"]!="NOT_EXECUTED"]
         passed=[r for r in attempted if r["status"]=="PASS"]
         status="NOT_EXECUTED" if not attempted else "PASS" if len(passed)==len(attempted) else "PARTIAL" if passed or any(r["status"]=="PARTIAL" for r in attempted) else "FAILED_OR_BLOCKED"
-        rows.append({"tool":tool,"status":status,"attempts":attempted})
+        source_events=[e for e in acquisition if tool in e.get("tools",[])]
+        rows.append({"tool":tool,"status":status,"attempts":attempted,"source_events":source_events})
     passed=sum(r["status"]=="PASS" for r in rows)
     return {"schema":"geofathom-real-campaign-result-1","complete":passed==len(TOOLS),
             "registered_tools":len(TOOLS),"verified_tools":passed,
             "status_counts":dict(Counter(r["status"] for r in rows)),
             "coverage":rows,"remaining":[r for r in rows if r["status"]!="PASS"],
+            "public_acquisition":list(acquisition),
             "scope":"Verified current-candidate execution on operator-reviewed real inputs; no independent field accuracy claim."}
 
 
@@ -383,6 +388,7 @@ def archived_cases(archive,client):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--catalog",action="store_true")
+    p.add_argument("--source-catalog",action="store_true")
     p.add_argument("--manifest",type=Path)
     p.add_argument("--archive",type=Path,help="Bootstrap current execution from verified existing DEM and optical assets")
     p.add_argument("--output",type=Path)
@@ -391,6 +397,9 @@ def main():
     p.add_argument("--public-groups",nargs="+",choices=["buildings","roads","lidar","landcover","landcover-training","temporal","kriging","lidar-pair","runoff","fusion","hyperspectral","sar"])
     p.add_argument("--execute",action="store_true")
     a=p.parse_args()
+    if a.source_catalog:
+        from scripts.research_public_sources import public_catalog
+        print(json.dumps(public_catalog(),indent=2));return 0
     if a.catalog:
         print(json.dumps([{**r,"roles":list(ROLES[r["profile"]])} for r in catalog()],indent=2))
         return 0
@@ -401,13 +410,16 @@ def main():
     if not token:p.error("Missing model administrator token")
     a.output.mkdir(parents=True,exist_ok=False)
     identity=research_software()
-    done=[]
+    done=[];events=[]
     with httpx.Client(base_url="http://127.0.0.1:8000",headers={"X-GeoFathom-Admin-Token":token},
                       timeout=httpx.Timeout(1800,connect=30)) as client:
         if a.archive:cases=archived_cases(a.archive,client)+cases
         if a.public_sources:
-            from scripts.research_public_sources import prepare
-            public,events=prepare(client,a.output/"public-sources",identity,a.public_groups)
+            from scripts.research_public_sources import prepare,public_catalog
+            groups=public_catalog()
+            chosen=a.public_groups or list(groups)
+            if a.tools:chosen=[g for g in chosen if set(groups[g]).intersection(a.tools)]
+            public,events=prepare(client,a.output/"public-sources",identity,chosen)
             cases+=public
             save(a.output/"public-acquisition.json",events)
         if a.tools:
@@ -417,7 +429,8 @@ def main():
                    for case in cases if selected.intersection(case.get("tools",PROFILES[case["profile"]]))]
             available={t for case in cases for t in case["tools"]}
             missing=selected-available
-            if missing:raise ValueError("No reviewed source case for selected tools: "+", ".join(sorted(missing)))
+            if missing and not a.public_sources:raise ValueError("No reviewed source case for selected tools: "+", ".join(sorted(missing)))
+            if missing:print("SOURCE BLOCKED:",", ".join(sorted(missing)),flush=True)
         if len({c["name"] for c in cases})!=len(cases):raise ValueError("Duplicate campaign case names")
         save(a.output/"campaign-manifest.json",{"software":identity,"manifest_sha256":digest_file(a.manifest) if a.manifest else None,
              "bootstrap_archive_sha256":digest_file(a.archive) if a.archive else None,"cases":cases})
@@ -429,8 +442,8 @@ def main():
                 result={"coverage":[{"tool":t,"status":"FAILED_OR_BLOCKED" if t in targets else "NOT_EXECUTED",
                                       "detail":str(e) if t in targets else ""} for t in TOOLS]}
             done.append((case["name"],result))
-            save(a.output/"coverage.json",aggregate(done))
-    report=aggregate(done)
+            save(a.output/"coverage.json",aggregate(done,events))
+    report=aggregate(done,events)
     save(a.output/"coverage.json",report)
     print("REAL SCIENTIFIC CAMPAIGN:",report["verified_tools"],"/",report["registered_tools"],
           "PASS" if report["complete"] else "INCOMPLETE",flush=True)

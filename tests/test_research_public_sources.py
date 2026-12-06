@@ -75,3 +75,26 @@ def test_erddap_grid_validates_date_and_uncertainty_units():
     xs,ys,a,when=csv_grid(raw.encode(),("sst","err"),date(2024,7,15))
     assert a.shape==(2,3,3) and a[1,0,0]==.3
     with pytest.raises(ValueError,match="observation day"):csv_grid(raw.encode(),("sst","err"),date(2024,7,16))
+
+
+def test_public_registry_exact_remaining_targets():
+    expected=set("""building_extraction building_reference_validation building_sensitivity
+    building_statistics building_terrain distributed_runoff hyperspectral_absorption
+    landcover_agreement landcover_classification landcover_transition landscape_metrics
+    lidar_canopy lidar_covariance_change lidar_geometry lidar_quality lidar_registration
+    lidar_stream_radius lidar_surface_change network_topology raster_forecast raster_kriging
+    raster_seasonal_break raster_temporal_inference raster_temporal_persistence raster_trend
+    sar_coherence sensor_fusion spatial_select spatial_statistics topology_qa""".split())
+    rows=p.public_catalog()
+    assert set(rows)==set(p.PROVIDERS)
+    assert {tool for tools in rows.values() for tool in tools}==expected
+    assert sum(map(len,rows.values()))==30
+
+
+def test_blocked_source_is_visible_in_coverage():
+    from scripts.research_real_campaign import aggregate
+    event={"group":"sar","status":"ACQUISITION_BLOCKED","tools":["sar_coherence"],"detail":"Authorization required"}
+    report=aggregate([], [event])
+    row=next(r for r in report["coverage"] if r["tool"]=="sar_coherence")
+    assert row["status"]=="NOT_EXECUTED" and row["source_events"]==[event]
+    assert report["verified_tools"]==0 and not report["complete"]

@@ -20,9 +20,35 @@ PUBLIC_GROUPS={
     "buildings":("building","building_dem","building_reference"),
     "roads":("vector","network"),
     "lidar":("cloud","cloud_stream","cloud_ground"),
-    "landcover":("categorical","categorical_pair","categorical_reference","landcover_training"),
+    "landcover":("categorical","categorical_pair","categorical_reference"),
+    "landcover-training":("landcover_training",),
     "temporal":("temporal","seasonal"),
+    "kriging":("kriging_observations",),
+    "lidar-pair":("cloud_pair",),
+    "runoff":("rainfall_cn",),
+    "fusion":("fusion_uncertainty",),
+    "hyperspectral":("hyperspectral",),
+    "sar":("sar_complex",),
 }
+PUBLIC_TARGETS={g:tuple(t for profile in profiles for t in PROFILES[profile])
+                for g,profiles in PUBLIC_GROUPS.items()}
+
+
+def public_catalog():
+    targets=[t for ts in PUBLIC_TARGETS.values() for t in ts]
+    if set(PUBLIC_TARGETS)!=set(PROVIDERS) or len(targets)!=30 or len(set(targets))!=30:
+        raise ValueError("Public source registry must cover exactly 30 distinct tools")
+    return {g:list(ts) for g,ts in PUBLIC_TARGETS.items()}
+
+
+def safe_error(error):
+    import os,re
+    detail=str(error)
+    for key in ("EARTHDATA_TOKEN","NEON_API_TOKEN","GEOFATHOM_MODEL_ADMIN_TOKEN"):
+        value=os.getenv(key)
+        if value:detail=detail.replace(value,"[REDACTED]")
+    return re.sub(r"(https?://[^\s?'\"<>]+)\?[^\s'\"<>]+",r"\1?[REDACTED]",detail)[:2000]
+
 # Predeclared sites, before any model predictions or numerical evaluation.
 BOSTON=(-71.118,42.375)
 OHIO=(-83.036,40.024)
@@ -253,8 +279,9 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
         if u.scheme!="https" or not u.hostname or not u.hostname.endswith(".blob.core.windows.net") or u.username or u.password or u.query or u.fragment:
             raise ValueError("Unexpected public COG source origin")
         url=signed_href(session,raw)
-    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",GDAL_HTTP_TIMEOUT="30",GDAL_HTTP_MAX_RETRY="1",GDAL_HTTP_CONNECTTIMEOUT="10",CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.tiff"):
-        with rasterio.open(url) as ds:
+    from imagery.fusion_ranges import RangeReader
+    with source_client() as session, RangeReader(session,url,Path(out).parent/"ranges",byte_budget=64*1024**2,block_bytes=1048576) as reader:
+        with rasterio.open("approved-object.tif",opener=reader.opener) as ds:
             if ds.driver!="GTiff" or not ds.crs or ds.count<1 or ds.transform.b or ds.transform.d:
                 raise ValueError("Unexpected catalog grid")
             local=transform(Transformer.from_crs("EPSG:4326",ds.crs,always_xy=True).transform,shape(area))
@@ -291,6 +318,7 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
                 "observation":item.get("properties",{}),"window":[int(v) for v in (win.col_off,win.row_off,win.width,win.height)],
                 "source_crs":str(ds.crs),"source_scale":float(ds.scales[0]),"applied_scale":scale,"source_offset":offset,
                 "output_sha256":digest_file(out),"resampled":False}
+        receipt["range_receipt"]=reader.receipt()
     save(Path(out).with_suffix(".receipt.json"),receipt);return receipt
 
 
@@ -545,15 +573,29 @@ PROVIDERS={"buildings":building_cases,"roads":road_cases,"lidar":lidar_cases,"la
 
 
 def prepare(client,folder,identity,groups=None):
+    from scripts.research_real_campaign import validate_cases
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
     cases=[];events=[]
-    for group in groups or PROVIDERS:
+    for group in PROVIDERS if groups is None else groups:
         if group not in PROVIDERS:raise ValueError("Unknown automatic source provider: "+group)
+        expected=set(PUBLIC_TARGETS.get(group,()));prepared=set()
+        print("PUBLIC SOURCE:",group,flush=True)
         try:
             for row in PROVIDERS[group](client,folder/group,identity):
-                cases.append(row);events.append({"group":group,"case":row["name"],"status":"PREPARED","profile":row["profile"]})
+                tools=set(row.get("tools",PROFILES[row["profile"]]))
+                try:
+                    validate_cases([row])
+                    if expected and not tools<=expected:raise ValueError("Provider returned unregistered targets")
+                except Exception as e:
+                    events.append({"group":group,"status":"ACQUISITION_BLOCKED","tools":sorted(tools),"detail":safe_error(e)})
+                    continue
+                cases.append(row);prepared.update(tools)
+                events.append({"group":group,"case":row["name"],"status":"PREPARED","profile":row["profile"],"tools":sorted(tools)})
                 save(folder/"prepared-manifest.json",{"schema":"geofathom-real-campaign-1","cases":cases})
         except Exception as e:
-            events.append({"group":group,"status":"ACQUISITION_BLOCKED","detail":str(e)[:2000]})
+            events.append({"group":group,"status":"ACQUISITION_BLOCKED","tools":sorted(expected-prepared),"detail":safe_error(e)})
+        missing=expected-prepared
+        if missing and not any(e["group"]==group and e["status"]=="ACQUISITION_BLOCKED" for e in events):
+            events.append({"group":group,"status":"ACQUISITION_BLOCKED","tools":sorted(missing),"detail":"Provider did not admit all required real observations"})
         save(folder/"acquisition-status.json",events)
     return cases,events
