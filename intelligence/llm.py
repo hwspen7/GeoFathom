@@ -1,6 +1,8 @@
 """Interchangeable local and OpenAI-compatible intent providers."""
 
 import json
+import logging
+import os
 from dataclasses import replace
 from contextvars import ContextVar
 from typing import Literal, Protocol
@@ -11,6 +13,49 @@ from core.config import Settings
 
 # Research calls inherit the remaining wall-clock budget; interactive parsing does not.
 research_request_timeout = ContextVar('research_request_timeout', default=None)
+research_response_schema = ContextVar('research_response_schema', default=None)
+_LOG=logging.getLogger(__name__)
+
+
+class ModelOutputError(ValueError):
+    """Provider returned no usable structured response; safe to retry once."""
+
+
+def _structured_response(body, *, ollama=False):
+    # Do not include raw provider text, prompts or credentials in logs.
+    try:
+        if ollama:
+            message=body["message"]
+            reason=body.get("done_reason")
+        else:
+            choice=body["choices"][0]
+            message=choice["message"]
+            reason=choice.get("finish_reason")
+        if reason=="length" or (ollama and body.get("done") is False):
+            raise ModelOutputError("Model response was truncated or incomplete.")
+        return _json_object(message.get("content"))
+    except (KeyError,IndexError,TypeError,AttributeError) as error:
+        raise ModelOutputError("Model response envelope is invalid.") from error
+    except ModelOutputError:
+        _LOG.warning("Structured model response rejected: provider=%s finish=%s prompt_tokens=%s output_tokens=%s",
+                     "ollama" if ollama else "compatible",
+                     reason if reason in ("stop","length","load","content_filter","tool_calls") else "other",
+                     body.get("prompt_eval_count") if ollama else None,
+                     body.get("eval_count") if ollama else None)
+        raise
+
+
+def _ollama_research_options():
+    # Configurable for local hardware. Keep a separate explicit output budget.
+    try:
+        context=int(os.getenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT","32768"))
+        output=int(os.getenv("GEOFATHOM_RESEARCH_OLLAMA_OUTPUT","8192"))
+    except ValueError as error:
+        raise ValueError("Invalid Ollama research token budget.") from error
+    if not 8192<=context<=131072 or not 1024<=output<=min(16384,context//2):
+        raise ValueError("Invalid Ollama research token budget.")
+    return {"temperature":0,"num_ctx":context,"num_predict":output}
+
 
 def request_timeout():
     seconds=research_request_timeout.get()
@@ -40,6 +85,7 @@ class OllamaProvider:
 
     async def complete_json(self, system: str, message: str) -> dict:
         async with httpx.AsyncClient(timeout=request_timeout()) as client:
+            schema=research_response_schema.get()
             response = await client.post(
                 f"{self.settings.ollama_url}/api/chat",
                 json={
@@ -49,12 +95,14 @@ class OllamaProvider:
                         {"role": "user", "content": message},
                     ],
                     "stream": False,
-                    "format": "json",
-                    "options": {"temperature": 0},
+                    "format": schema if schema is not None else "json",
+                    "options": _ollama_research_options() if schema is not None else {"temperature": 0},
                 },
             )
             response.raise_for_status()
-            return _json_object(response.json()["message"]["content"])
+            try:body=response.json()
+            except ValueError as error:raise ModelOutputError("Ollama returned an invalid JSON envelope.") from error
+            return _structured_response(body,ollama=True)
 
 
 class OpenAICompatibleProvider:
@@ -88,19 +136,26 @@ class OpenAICompatibleProvider:
                 json=payload,
             )
             response.raise_for_status()
-            return _json_object(response.json()["choices"][0]["message"]["content"])
+            try:body=response.json()
+            except ValueError as error:raise ModelOutputError("Model returned an invalid JSON envelope.") from error
+            return _structured_response(body)
 
 
 def _json_object(value: str) -> dict:
-    if not isinstance(value,str) or len(value)>64_000:
-        raise ValueError("Invalid model response size.")
+    if not isinstance(value,str) or not value.strip():
+        raise ModelOutputError("Model returned empty structured content.")
+    if len(value)>64_000:
+        raise ModelOutputError("Model response exceeds the structured output budget.")
     text = value.strip()
     fence = chr(96) * 3
     if text.startswith(fence):
         text = text.split("\n", 1)[-1].rsplit(fence, 1)[0].strip()
-    result = json.loads(text)
+    try:
+        result=json.loads(text,parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Nonfinite JSON number")))
+    except ValueError as error:
+        raise ModelOutputError("Model returned malformed structured JSON.") from error
     if not isinstance(result, dict):
-        raise ValueError("Model did not return an intent object.")
+        raise ModelOutputError("Model did not return a JSON object.")
     return result
 
 

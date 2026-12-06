@@ -193,13 +193,23 @@ def proposal_schema(model):
 
 
 async def complete(provider,system,prompt,deadline):
-    remaining=deadline-time.monotonic()
-    if remaining<=0:raise ValueError("Research planning time budget exceeded.")
-    from .llm import research_request_timeout
-    token=research_request_timeout.set(remaining)
-    try:return await asyncio.wait_for(provider.complete_json(system,prompt),timeout=remaining)
-    except asyncio.TimeoutError as error:raise ValueError("Research planning time budget exceeded.") from error
-    finally:research_request_timeout.reset(token)
+    from .llm import research_request_timeout, research_response_schema, ModelOutputError
+    from .research_protocol import response_schema
+    schema_token=research_response_schema.set(response_schema(prompt))
+    try:
+        for attempt in range(2):
+            remaining=deadline-time.monotonic()
+            if remaining<=0:raise ValueError("Research planning time budget exceeded.")
+            token=research_request_timeout.set(remaining)
+            try:
+                retry_instruction="\nThe previous response was empty, truncated or malformed. Return one complete JSON object matching the supplied schema." if attempt else ""
+                return await asyncio.wait_for(provider.complete_json(system+retry_instruction,prompt),timeout=remaining)
+            except ModelOutputError:
+                if attempt:raise
+            except asyncio.TimeoutError as error:
+                raise ValueError("Research planning time budget exceeded.") from error
+            finally:research_request_timeout.reset(token)
+    finally:research_response_schema.reset(schema_token)
 
 
 def declared_tools(question):

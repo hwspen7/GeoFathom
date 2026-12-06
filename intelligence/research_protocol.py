@@ -8,6 +8,7 @@ import argparse
 import json
 from pathlib import Path
 from functools import lru_cache
+from copy import deepcopy
 
 from .research_plan import Plan, ResearchRequirements, ResearchContext, TOOLS, catalog
 from .research_figure_catalog import public_registry
@@ -68,6 +69,49 @@ def typed_schema(model, *, proposal=True):
         node.setdefault("allOf",[]).extend(conditions)
     schema["$schema"]="https://json-schema.org/draft/2020-12/schema"
     return schema
+
+
+def native_output_schema(schema):
+    """Project registry conditionals to disjoint tool-specific anyOf branches.
+
+    Ollama accepts JSON Schema in format. Conditional allOf/if/then is not
+    assumed to be supported by every grammar backend. Preserve each branch's
+    required fields and precise tool parameter definitions; server validation
+    remains authoritative for all structural and semantic constraints.
+    """
+    result=deepcopy(schema)
+    result.pop("$schema",None)
+    for node in result.get("$defs",{}).values():
+        if not isinstance(node,dict) or not node.get("allOf"):
+            continue
+        conditions=node["allOf"]
+        if not all("if" in row and "then" in row for row in conditions):
+            continue
+        variants=[]
+        base={k:v for k,v in node.items() if k!="allOf"}
+        for row in conditions:
+            variant=deepcopy(base)
+            variant["properties"]["tool"]=row["if"]["properties"]["tool"]
+            variant["properties"].update(row["then"]["properties"])
+            variant["required"]=list(dict.fromkeys(variant.get("required",[])+row["then"].get("required",[])))
+            variants.append(variant)
+        node.clear()
+        node["anyOf"]=variants
+    return result
+
+
+def response_schema(prompt):
+    """Read server-authored schemas from the original or repair prompt."""
+    try:data=json.loads(prompt)
+    except (TypeError,ValueError):return None
+    if not isinstance(data,dict):return None
+    data=data.get("original_request",data)
+    if not isinstance(data,dict):return None
+    for key in ("plan_schema","patch_schema","schema"):
+        schema=data.get(key)
+        if isinstance(schema,dict) and schema.get("type")=="object":
+            return native_output_schema(schema)
+    return None
 
 
 def tool_descriptions(allowed=None):

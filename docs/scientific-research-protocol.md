@@ -37,3 +37,21 @@ Registry coverage is not a claim that every possible research method or
 figure is implemented. Provider-native constrained decoding, external
 metadata trust automation and independent scientific accuracy are separate
 qualification items.
+
+
+## Provider-native structured output
+
+Local Ollama scientific requests send a registry-derived JSON Schema through
+the native `format` field. The grammar projection uses disjoint tool-specific
+`anyOf` branches in place of conditional parameter schemas. The server still
+validates the complete original typed contract. Compatible cloud providers
+retain their existing transport behavior and are not assumed to support this
+grammar projection.
+
+The default local research context is 32768 tokens and the generation limit
+is 8192 tokens. Operators can configure `GEOFATHOM_RESEARCH_OLLAMA_CONTEXT`
+and `GEOFATHOM_RESEARCH_OLLAMA_OUTPUT` for their model and hardware. These
+are requested limits, not proof that a model can support them. A malformed,
+empty or truncated response receives one bounded retry inside the existing
+planning deadline. Provider failures and invalid final responses do not
+authorize execution. Logs record safe finish metadata, not raw model text.

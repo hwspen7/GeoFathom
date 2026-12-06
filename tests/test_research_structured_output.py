@@ -1,0 +1,69 @@
+"""Native schema transport and bounded model response recovery."""
+import asyncio
+import json
+import time
+import httpx
+import pytest
+from core.config import Settings
+from intelligence import llm, research_requirements, research_protocol
+from intelligence.research_plan import Plan
+
+
+def test_native_schema_projects_tool_specific_parameters():
+    schema=research_protocol.typed_schema(Plan)
+    native=research_protocol.native_output_schema(schema)
+    branches=native["$defs"]["Step"]["anyOf"]
+    horn=next(b for b in branches if b["properties"]["tool"]["const"]=="terrain_summary")
+    ref=horn["properties"]["params"]["$ref"].split("/")[-1]
+    assert native["$defs"][ref]["properties"]["gradient_method"]["enum"]==["horn","zevenbergen_thorne"]
+    assert "allOf" in schema["$defs"]["Step"]
+    assert research_protocol.response_schema(json.dumps({"original_request":{"plan_schema":schema}}))==native
+
+
+def test_native_ollama_schema_retry_and_context_reset(monkeypatch):
+    original=httpx.AsyncClient
+    payloads=[]
+    def respond(request):
+        payloads.append(json.loads(request.content))
+        content="" if len(payloads)==1 else '{"title":"Area","steps":[{"id":"area","tool":"measure"}]}'
+        return httpx.Response(200,json={"message":{"content":content},"done":True,"done_reason":"stop"})
+    monkeypatch.setattr(llm.httpx,"AsyncClient",lambda **kw:original(transport=httpx.MockTransport(respond),**kw))
+    monkeypatch.setenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT","16384")
+    monkeypatch.setenv("GEOFATHOM_RESEARCH_OLLAMA_OUTPUT","4096")
+    provider=llm.OllamaProvider(Settings(llm_model="fixture"))
+    schema=research_protocol.typed_schema(Plan)
+    async def run():
+        value=await research_requirements.complete(provider,"Scientific",json.dumps({"plan_schema":schema}),time.monotonic()+30)
+        assert Plan.model_validate(value).steps[0].tool=="measure"
+        assert llm.research_response_schema.get() is None
+        await provider.complete_json("ordinary","question")
+    asyncio.run(run())
+    assert len(payloads)==3
+    assert payloads[0]["format"]==payloads[1]["format"]==research_protocol.native_output_schema(schema)
+    assert payloads[0]["options"]["num_ctx"]==16384
+    assert payloads[0]["options"]["num_predict"]==4096
+    assert payloads[2]["format"]=="json"
+
+
+@pytest.mark.parametrize("content",[None,"","   ","not json","[]",'{"x":NaN}',"{" ])
+def test_invalid_content_is_classified_without_leaking_text(content):
+    with pytest.raises(llm.ModelOutputError):
+        llm._structured_response({"message":{"content":content},"done":True},ollama=True)
+
+
+def test_truncated_content_is_not_accepted():
+    with pytest.raises(llm.ModelOutputError,match="truncated"):
+        llm._structured_response({"message":{"content":"{}"},"done_reason":"length"},ollama=True)
+
+
+def test_persistent_output_failure_has_bounded_retry():
+    class Provider:
+        calls=0
+        async def complete_json(self,*_):
+            self.calls+=1
+            raise llm.ModelOutputError("Empty output.")
+    provider=Provider()
+    with pytest.raises(llm.ModelOutputError):
+        asyncio.run(research_requirements.complete(provider,"system","{}",time.monotonic()+30))
+    assert provider.calls==2
+    assert llm.research_response_schema.get() is None
