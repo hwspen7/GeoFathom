@@ -186,16 +186,69 @@ def _map(ax,fig,a,grid,area,title,unit,cmap="viridis",symmetric=False,compact=Fa
     return style.map_context(ax,grid["crs"],grid=grid,area=area,compact=compact)
 
 
-def _contours(ax,a,grid,color="#334155"):
+# Bounds on SVG path complexity, not on scientific contour geometry.
+_CONTOUR_VECTOR_VERTICES=120_000
+_CONTOUR_VECTOR_PATHS=2_000
+_CONTOUR_LABEL_PATHS=32
+_CONTOUR_LABEL_VERTICES=12_000
+
+
+def _contours(ax,a,grid,color="#334155",*,diagnostics=None):
+    """Interpolate all native isolines; bound only their publication encoding.
+
+    Dense contours use a rasterized LineCollection in mixed-mode SVG.
+    No input resampling, contour thinning, tolerance simplification or
+    threshold changes are performed. Avoid costly labels on fragmented
+    contours; exact level values remain in the scientific receipt.
+    """
+    from hashlib import sha256
+    from matplotlib.collections import LineCollection
+    meta={"encoding":"none","path_count":0,"vertex_count":0,
+          "inline_labels":False,"geometry_sha256":None,
+          "vector_vertex_limit":_CONTOUR_VECTOR_VERTICES,
+          "vector_path_limit":_CONTOUR_VECTOR_PATHS,
+          "scientific_resampling":False}
+    if diagnostics is not None:diagnostics.update(meta)
     v=a[np.isfinite(a)]
+    if not len(v) or min(a.shape)<2:return []
     levels=np.unique(np.quantile(v,np.linspace(.1,.9,9)))
     levels=levels[(levels>v.min())&(levels<v.max())]
-    if min(a.shape)<2 or not len(levels):return []
+    if not len(levels):return []
     if not np.lib.stride_tricks.sliding_window_view(np.isfinite(a),(2,2)).all(axis=(-1,-2)).any():return []
     affine=grid["affine"];h,w=a.shape
     x=affine[2]+(np.arange(w)+.5)*affine[0];y=affine[5]+(np.arange(h)+.5)*affine[4]
-    lines=ax.contour(x,y,np.ma.masked_invalid(a),levels=levels,colors=color,linewidths=.48,corner_mask=False)
-    if len(levels)<=9:ax.clabel(lines,fmt="%g",fontsize=6,inline=True)
+    lines=ax.contour(x,y,np.ma.masked_invalid(a),levels=levels,colors=color,
+                     linewidths=.48,corner_mask=False)
+    segments=[];vertices=0;digest=sha256()
+    for level,paths in zip(levels,lines.allsegs):
+        digest.update(np.asarray([level],dtype="<f8").tobytes())
+        for path in paths:
+            if len(path)<2:continue
+            p=np.asarray(path,dtype="<f8",order="C")
+            if not np.isfinite(p).all():raise ValueError("Nonfinite contour geometry")
+            digest.update(np.asarray([len(p)],dtype="<u8").tobytes());digest.update(p.tobytes())
+            segments.append(p);vertices+=len(p)
+    dense=vertices>_CONTOUR_VECTOR_VERTICES or len(segments)>_CONTOUR_VECTOR_PATHS
+    labeled=False
+    if dense:
+        # Use a conventional Collection with reliable mixed-mode support
+        # across Matplotlib versions. Preserve every computed polyline.
+        zorder=lines.get_zorder() if hasattr(lines,"get_zorder") else 2
+        if hasattr(lines,"remove"):
+            lines.remove()
+        else:
+            for collection in lines.collections:collection.remove()
+        layer=LineCollection(segments,colors=color,linewidths=.48,
+                             rasterized=True,zorder=zorder)
+        for path in layer.get_paths():path.should_simplify=False
+        ax.add_collection(layer,autolim=False)
+    elif len(segments)<=_CONTOUR_LABEL_PATHS and vertices<=_CONTOUR_LABEL_VERTICES:
+        # Do not cut holes into the scientific line geometry for labels.
+        ax.clabel(lines,fmt="%g",fontsize=6,inline=False);labeled=True
+    meta.update(encoding="rasterized_contour_layer" if dense else "vector_contours",
+                path_count=len(segments),vertex_count=vertices,inline_labels=False,
+                label_text_present=labeled,geometry_sha256=digest.hexdigest())
+    if diagnostics is not None:diagnostics.update(meta)
     return levels.tolist()
 
 
@@ -238,10 +291,15 @@ def _plot_field(ax,fig,a,grid,area,quantity,unit,op):
         if op=="local_structure":
             ax.images[0].set_clim(0.,1.)
             meta["display_limits"]=[0.,1.]
-        if op=="contours":meta["contour_levels"]=_contours(ax,out,grid)
+        if op=="contours":
+            meta["contour_publication"]={}
+            meta["contour_levels"]=_contours(ax,out,grid,diagnostics=meta["contour_publication"])
     meta.update(grid=grid,quantity=quantity,unit=output_unit,cartography=cart,operation=op)
     caption=OPERATORS[op][1] if op in OPERATORS else "Native deterministic terrain field"
-    if op=="contours":caption+=". Isoline geometry is interpolated between valid cell centers; no new raster observations"
+    if op=="contours":
+        caption+=". Isoline geometry is interpolated between valid cell centers; no new raster observations"
+        if meta["contour_publication"]["encoding"]=="rasterized_contour_layer":
+            caption+=". Dense isolines are rendered as a raster layer at publication DPI within the SVG; all native contour paths and levels are used, with no geometric thinning"
     return meta,caption+". No resampling of scientific fields; masked neighborhoods excluded. Derived descriptive map, not independent validation."
 
 
@@ -271,7 +329,8 @@ def _terrain_special(ax,fig,op,document,result,metrics,step,cache):
         combined=np.mean(shades,axis=0)
         if op=="relief":
             cart=_map(ax,fig,combined,grid,area,"Multi-direction relief","illumination fraction","gray")
-            meta["contour_levels_m"]=_contours(ax,z,grid,"#20688b")
+            meta["contour_publication"]={}
+            meta["contour_levels_m"]=_contours(ax,z,grid,"#20688b",diagnostics=meta["contour_publication"])
         else:
             axes=_panels(fig,(2,3))
             for axis,v,title in zip(axes,[*shades,combined],[str(x)+"° illumination" for x in azimuths]+["Mean illumination"]):
