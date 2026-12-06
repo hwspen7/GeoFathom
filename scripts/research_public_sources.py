@@ -322,8 +322,6 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
             if expected_scale is not None:
                 declared=item["assets"][asset].get("raster:bands",[{}])[0]
                 stac_scale=declared.get("scale")
-                if offset!=0 or (stac_scale is not None and not np.isclose(float(stac_scale),expected_scale)):
-                    raise ValueError("Catalog scale differs from approved physical calibration")
                 scale=modis_scale(raw_values,ds.dtypes[0],scale,offset,expected_scale,stac_scale)
             values=raw_values*scale+offset
             if classes is not None:
@@ -353,15 +351,22 @@ def modis_scale(values,dtype,scale,offset,expected,stac_scale):
     """Distinguish encoded integers from already calibrated floating COGs."""
     if offset!=0 or not np.isfinite(scale) or scale<=0:
         raise ValueError("Unexpected MODIS offset or scale")
-    if np.isclose(scale,expected,rtol=1e-6,atol=0):return float(expected)
+    declared=None if stac_scale is None else float(stac_scale)
+    if declared is not None and not (np.isclose(declared,expected,rtol=1e-6,atol=0) or declared==1):
+        raise ValueError("Catalog scale differs from approved physical calibration")
+    if np.isclose(scale,expected,rtol=1e-6,atol=0):
+        if declared==1:raise ValueError("Conflicting MODIS scale metadata")
+        return float(expected)
     if scale==1:
-        if np.issubdtype(np.dtype(dtype),np.integer):return float(expected)
+        if np.issubdtype(np.dtype(dtype),np.integer):
+            if declared==1:raise ValueError("Conflicting MODIS integer encoding")
+            return float(expected)
         finite=np.asarray(values)[np.isfinite(values)]
         if np.issubdtype(np.dtype(dtype),np.floating) and len(finite):
             if np.all((finite>=-.20001)&(finite<=1.00001)):
                 # Physical NDVI delivered as floats: never apply scale twice.
                 return 1.
-            if np.all((finite>=-2000)&(finite<=10000)&(finite==np.rint(finite))) and stac_scale is not None and np.isclose(stac_scale,expected):
+            if np.all((finite>=-2000)&(finite<=10000)&(finite==np.rint(finite))) and declared is not None and np.isclose(declared,expected):
                 return float(expected)
     raise ValueError(f"Unexpected MODIS scale or encoding: dtype={dtype}, scale={scale}, offset={offset}")
 
@@ -393,10 +398,12 @@ def landcover_cases(client,folder,identity):
         same=a.crs==b.crs and a.transform==b.transform and a.shape==b.shape
     if not same:
         derived=folder/"impact-2021-aligned.tif"
-        save(folder/"landcover-alignment.json",align(paths[1],paths[0],derived,kind="categorical",method="nearest",minimum_valid_fraction=.85))
+        alignment=align(paths[1],paths[0],derived,kind="categorical",method="nearest",minimum_valid_fraction=.85)
         with rasterio.open(derived,"r+") as dst:
             dst.update_tags(SOURCE_ITEM=receipts[1]["item"],SOURCE_HREF=receipts[1]["href"],
                             SOURCE_OBSERVATION=json.dumps(receipts[1]["observation"],sort_keys=True))
+        save(folder/"landcover-alignment.json",{"alignment":alignment,"final_output_sha256":digest_file(derived),
+             "metadata_update":"Preserved verified annual acquisition identity; pixel values unchanged"})
         second=spec(derived,"raster","Impact Observatory 2021 class map explicitly nearest-neighbor aligned to 2020 grid")
     yield case("public-landcover-transition","categorical_pair",area,{"image":first,"after_image":second},config)
     # Compare only explicitly comparable class meanings. Ambiguous classes
@@ -597,7 +604,7 @@ def paired_lidar_cases(client,folder,identity):
     errors=[];accepted=[]
     with source_client() as session:
         for site_index,center in enumerate(sites):
-            accepted=[];area=metric_area(center,40)
+            accepted=[];area=metric_area(center,40,32600+int((center[0]+180)//6)+1)
             candidates={}
             for first,last in intervals:
                 # The trusted-source search limits requests to one year.
@@ -616,7 +623,8 @@ def paired_lidar_cases(client,folder,identity):
             if not any(instant(v["start_datetime"])>instant(w["end_datetime"]) for v in ordered for w in ordered
                        if v.get("start_datetime") and w.get("end_datetime")):continue
             site_folder=folder/f"site-{site_index}";site_folder.mkdir()
-            for i,item in enumerate(ordered[:2]+ordered[-3:]):
+            trials=list({v["item"]:v for v in ordered[:2]+ordered[-3:]}.values())
+            for i,item in enumerate(trials):
                 # A separate catalog interval is necessary, not sufficient for
                 # independent accuracy. Source receipts retain actual dates.
                 if not item.get("start_datetime") or not item.get("end_datetime"):continue

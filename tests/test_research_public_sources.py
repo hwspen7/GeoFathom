@@ -103,6 +103,7 @@ def test_blocked_source_is_visible_in_coverage():
 def test_modis_already_scaled_float_not_scaled_twice():
     import numpy as np
     assert p.modis_scale(np.array([.2,.5]),"float32",1.,0.,.0001,.0001)==1.
+    assert p.modis_scale(np.array([.2,.5]),"float32",1.,0.,.0001,1.)==1.
     assert p.modis_scale(np.array([2000,5000]),"int16",1.,0.,.0001,.0001)==.0001
     assert p.modis_scale(np.array([2000,5000]),"float32",.0001,0.,.0001,.0001)==.0001
     with pytest.raises(ValueError,match="Unexpected MODIS"):p.modis_scale(np.array([2.5,3.5]),"float32",1.,0.,.0001,.0001)
