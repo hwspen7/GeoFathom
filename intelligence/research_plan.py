@@ -2,7 +2,7 @@
 import json
 from typing import Literal
 from .research_figure_catalog import REGISTRY, DEFAULTS, resolved_specs
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from geometry.measure import measure_geometry
 from storage.database import _connect, _required_project, StorageError
 from jobs.reproducibility import canonical_hash
@@ -547,6 +547,11 @@ class ScientificRequirement(Strict):
     def known_parameters(self):
         if set(self.params)-set(TOOLS[self.tool][0].model_fields) or set(self.params)&{"source_step","comparison_step"}:
             raise ValueError("Requirements must name registered non-ID parameters; use tool dependencies for edges.")
+        # Validate explicit requirement fields independently without injecting
+        # defaults or demanding unspecified cross-field dependencies.
+        for name,value in self.params.items():
+            field=TOOLS[self.tool][0].model_fields[name]
+            TypeAdapter(field.rebuild_annotation()).validate_python(value,strict=True)
         if len(json.dumps(self.params,allow_nan=False))>8192:
             raise ValueError("Requirement parameter budget exceeded.")
         if len(set(self.depends_on_tools))!=len(self.depends_on_tools):
@@ -1013,6 +1018,8 @@ def research_software():
     digest=hashlib.sha256(source_fingerprint().encode())
     for path in sorted(Path(__file__).resolve().parent.glob("*.py")):
         digest.update(path.name.encode()+b"\0"+path.read_bytes()+b"\0")
+    from .research_protocol import SKILL_PATH
+    digest.update(SKILL_PATH.name.encode()+b"\0"+SKILL_PATH.read_bytes()+b"\0")
     packages={}
     for name in ("numpy","shapely","pyproj","rasterio","onnxruntime","onnxruntime-gpu","scipy","scikit-image","pydantic"):
         try:packages[name]=version(name)

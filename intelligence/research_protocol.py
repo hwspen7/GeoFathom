@@ -1,0 +1,103 @@
+"""Versioned, registry-derived research protocol and JSON Schema export.
+
+The Python models and their semantic validators remain authoritative. JSON
+Schema captures the structural subset; graph/evidence/approval checks are
+additional mandatory server-side checks.
+"""
+import argparse
+import json
+from pathlib import Path
+from functools import lru_cache
+
+from .research_plan import Plan, ResearchRequirements, ResearchContext, TOOLS, catalog
+from .research_figure_catalog import public_registry
+from jobs.reproducibility import canonical_hash
+
+VERSION = "geofathom-scientific-research-1"
+SKILL_PATH = Path(__file__).with_name("research_skill.md")
+
+
+@lru_cache(maxsize=1)
+def skill_text():
+    text=SKILL_PATH.read_text(encoding="utf-8")
+    if not text.startswith("---\n") or ("protocol: "+VERSION) not in text:
+        raise ValueError("Research skill protocol version mismatch.")
+    return text
+
+
+def instructions(system, stage):
+    if stage not in ("requirements","design","plan","revision"):
+        raise ValueError("Unregistered scientific protocol stage.")
+    return system+"\n\nScientific protocol stage: "+stage+"\n"+skill_text()
+
+
+def typed_schema(model, *, proposal=True):
+    """Generate a tool-discriminated schema without a second parameter registry."""
+    if proposal:
+        from .research_requirements import proposal_schema
+        schema=proposal_schema(model)
+    else:
+        schema=model.model_json_schema()
+    defs=schema.setdefault("$defs",{})
+    for name,partial in (("Step",False),("ScientificRequirement",True)):
+        node=defs.get(name)
+        if node is None and schema.get("title")==name:
+            node=schema
+        if node is None:
+            continue
+        conditions=[]
+        for tool,(model_type,_) in sorted(TOOLS.items()):
+            spec=model_type.model_json_schema()
+            # Current tool parameter definitions are self-contained. Fail closed
+            # rather than emit broken references if future models add nested defs.
+            if "$defs" in spec:
+                raise ValueError("Nested tool parameter schema needs explicit reference integration: "+tool)
+            if partial:
+                spec.pop("required",None)
+                for field in ("source_step","comparison_step"):
+                    spec.get("properties",{}).pop(field,None)
+                for prop in spec.get("properties",{}).values():
+                    prop.pop("default",None)
+                spec["maxProperties"]=24
+            key=("requirement_params_" if partial else "step_params_")+tool
+            defs[key]=spec
+            then={"properties":{"params":{"$ref":"#/$defs/"+key}}}
+            if not partial and spec.get("required"):
+                then["required"]=["params"]
+            conditions.append({"if":{"properties":{"tool":{"const":tool}},"required":["tool"]},"then":then})
+        node.setdefault("allOf",[]).extend(conditions)
+    schema["$schema"]="https://json-schema.org/draft/2020-12/schema"
+    return schema
+
+
+def manifest():
+    from .research_requirements import IntentAssessment
+    from .research_design import Design
+    from .research_revision import Patch
+    document={"version":VERSION,"skill":skill_text(),
+              "schemas":{"intent":typed_schema(IntentAssessment,proposal=False),
+                         "design":typed_schema(Design),
+                         "plan":typed_schema(Plan),
+                         "revision":typed_schema(Patch),
+                         "approval_plan":typed_schema(Plan,proposal=False),
+                         "requirements":typed_schema(ResearchRequirements,proposal=False),
+                         "context":typed_schema(ResearchContext,proposal=False)},
+              "tools":catalog(),"figures":public_registry(),
+              "validation_scope":"JSON Schema structure plus mandatory Python semantic, evidence and approval validation"}
+    return {**document,"protocol_sha256":canonical_hash(document)}
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output",required=True,type=Path)
+    args=parser.parse_args()
+    args.output.parent.mkdir(parents=True,exist_ok=True)
+    document=manifest()
+    args.output.write_text(json.dumps(document,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf-8")
+    print("RESEARCH PROTOCOL:",document["version"],document["protocol_sha256"])
+    print("Tools:",len(document["tools"]),"Schema documents:",len(document["schemas"]))
+    return 0
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

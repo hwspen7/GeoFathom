@@ -214,6 +214,7 @@ def prompt_data(project,parent_id,envelope):
             row["failure_class"]="scientific_verification" if err.startswith("Scientific verification:") else "dependency" if n["status"]=="blocked" else "execution_or_input_failure"
         rows.append(row)
     from .research_plan import catalog
+    from .research_protocol import typed_schema
     data={"original_question":parent["context"]["question"],"previous_steps":rows,
           "previous_decisions":safe_decisions(document),"previous_optimization":safe_optimization(document),
           "available":available,"tools":[t for t in catalog() if t["name"] in envelope.allowed_tools],
@@ -224,7 +225,7 @@ def prompt_data(project,parent_id,envelope):
           "historical_step_ids":sorted(set(prior.get("historical_step_ids",[]))|{s.id for s in old.steps}),
           "original_reference_thresholds":prior.get("reference_thresholds") or sorted({s.params["iou_threshold"] for s in old.steps if s.tool=="building_reference_validation"}),
           "unavailable_tool_inputs":input_requirements(available),
-          "patch_schema":Patch.model_json_schema()}
+          "patch_schema":typed_schema(Patch)}
     return data,(parent,document)
 
 def create(project,parent_id,envelope,patch,approved_hash,autonomous=True):

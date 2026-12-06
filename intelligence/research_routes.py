@@ -13,6 +13,7 @@ from .catalog import model_spec, provider_for_spec, require_admin
 from .llm import get_provider
 from .research_plan import Strict, ResearchContext, ResearchRequirements, Plan, catalog, preset, freeze_context, seal
 from . import research_requirements as requirements
+from . import research_protocol as protocol
 from . import research_executor as executor
 from . import research_intelligence as intelligence
 from . import research_revision as revision
@@ -500,6 +501,17 @@ def qualification_identity(project_id:str,request:Request,token:str|None=Header(
         return {"software":research_software(),"scope":"Executable source fingerprint; not independent accuracy or a signed build attestation."}
     except (StorageError,ValueError,OSError) as error:raise _fail(error) from error
 
+@router.get("/protocol")
+def research_protocol(project_id:str,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from storage.database import get_project
+    try:
+        get_project(project_id)
+        return protocol.manifest()
+    except (StorageError,ValueError,OSError) as error:
+        raise _fail(error) from error
+
+
 @router.get("/tools")
 def tools(project_id:str,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
     _operator(request,token)
@@ -540,7 +552,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
               "requirements":contract.model_dump(mode="json"),
               "figure_registry":public_registry(),
               "tool_input_requirements":intelligence.input_requirements({}),
-              "schema":requirements.proposal_schema(Design)}
+              "schema":protocol.typed_schema(Design)}
         system=("Design a bounded geospatial experiment answering the question using only registered tools. "
                 "Return schema-valid JSON. Choose designed, clarification or unsupported. "
                 "Do not assume any inputs are available; the server derives missing requirements after planning. "
@@ -551,6 +563,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 "ask for clarification or abstain instead of inventing additional inputs.")
         system+=" For a comprehensive illustrated report set plan.figure_policy to all_steps. For specific plots use plan.figures with registered kinds and compatible source step IDs; never invent data or figure types."
         system+=" Satisfy the unchanged requirements contract; never author intent_requirements."
+        system=protocol.instructions(system,"design")
         prompt=json.dumps(data,ensure_ascii=False)
         schema_repaired=False
         coverage_repaired=False
@@ -698,13 +711,14 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                           "figure_registry":public_registry(),
                           "unavailable_tool_inputs":intelligence.input_requirements(available),
                           "requirements":contract.model_dump(mode="json"),
-                          "plan_schema":requirements.proposal_schema(Plan)}
+                          "plan_schema":protocol.typed_schema(Plan)}
             if parent:
                 request_data["prior_evidence"]=intelligence.safe_evidence(parent)
                 request_data["prior_decisions"]=intelligence.safe_decisions(parent)
                 request_data["prior_optimization"]=intelligence.safe_optimization(parent)
                 system+=" Prior evidence is historical, not an executable dependency. Use it to formulate a new experiment; do not assume identical new inputs."
             system+=" Satisfy every frozen requirement, including separate parameter variants, dependencies, gates and figures. Copy canonical enum values exactly from the registered parameter schemas. Do not author or modify intent_requirements."
+            system=protocol.instructions(system,"plan")
             prompt=json.dumps(request_data,ensure_ascii=False)
             schema_repaired=False
             coverage_repaired=False
@@ -820,9 +834,11 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
                 "Reason is an untested proposal, not a scientific finding. If no useful revision is possible, return an empty steps list.")
         # One bounded repair attempt; never submit work for an invalid patch.
         # Do not echo arbitrary provider values, paths or raw validation errors.
+        system=protocol.instructions(system,"revision")
+        deadline=time.monotonic()+1800
         prompt=json.dumps(data,ensure_ascii=False)
         for attempt in range(2):
-            raw=await provider.complete_json(system,prompt)
+            raw=await requirements.complete(provider,system,prompt,deadline)
             if isinstance(raw,dict) and raw.get("steps")==[]:
                 raise ValueError("Research model abstained: no supported revision proposed.")
             try:

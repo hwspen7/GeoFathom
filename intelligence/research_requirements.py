@@ -152,6 +152,8 @@ def coverage_issues(plan,requirements):
     if not requirements.allow_additional_tools:
         extra=actual-{r.tool for r in requirements.steps}
         if extra:issues.append({"type":"unrequested_tools","message":"Unrequested tools: "+", ".join(sorted(extra))})
+        if not extra and len(plan.steps)>len(requirements.steps):
+            issues.append({"type":"unrequested_variants","message":"The exact-scope contract does not allow extra step variants."})
     if requirements.figure_policy and plan.figure_policy!=requirements.figure_policy:
         issues.append({"type":"figure_policy","message":"Required figure policy: "+requirements.figure_policy})
     actual_figures={f["kind"] for f in resolved_specs(plan.model_dump(mode="json"))}
@@ -252,7 +254,8 @@ async def extract(provider,question,deadline,explicit=None):
             "Do not invent data, scientific results, or claims of accuracy.")
     declared=declared_tools(question)
     if declared:data["explicit_required_tools"]=sorted(declared)
-    raw=await complete(provider,system,json.dumps(data,ensure_ascii=False),deadline)
+    from .research_protocol import instructions
+    raw=await complete(provider,instructions(system,"requirements"),json.dumps(data,ensure_ascii=False),deadline)
     assessment=IntentAssessment.model_validate(normalize_model_parameters(raw))
     if assessment.requirements:
         verify_quotes(assessment.requirements,question,required=True)
