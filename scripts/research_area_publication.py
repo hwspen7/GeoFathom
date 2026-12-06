@@ -292,7 +292,11 @@ def main():
     p.add_argument("--execute",action="store_true")
     p.add_argument("--atlas",choices=("none","curated","all"),default="curated",
                    help="Render verified supplemental maps after the original study; no scientific rerun.")
+    p.add_argument("--professional",action="store_true",help="Export professional map sheets on real OSM geographic context")
+    p.add_argument("--basemap-file",type=Path,help="Reuse a previously saved OSM context snapshot instead of requesting public context")
+    p.add_argument("--map-layout",choices=("a4-landscape","a3-landscape","a4-portrait"),default="a4-landscape")
     args=p.parse_args()
+    if args.basemap_file and not args.professional:p.error("--basemap-file requires --professional")
     if not args.execute:p.error("Use --execute to authorize public downloads and reviewed scientific execution.")
     if not (args.place or args.bbox or args.area_file):p.error("Provide a geographic place, saved mapped area or study envelope.")
     if args.allow_envelope and (args.area_file or args.place_id):p.error("Exact boundary replay cannot fall back to an envelope.")
@@ -330,6 +334,17 @@ def main():
         index.update(figure_count=index["figures"],verified_tools=sum(r["status"]=="PASS" for r in coverage),
                      registered_tools=len(TOOLS),visual_review="PENDING",independent_reference_accuracy="NOT_TESTED")
         save(args.output/"summary.json",index)
+        if args.professional and study.rows:
+            from scripts.research_professional_maps import export as professional_export,assembly_rgb
+            rgb=None
+            try:rgb=assembly_rgb(args.output)
+            except Exception as e:save(args.output/"professional-rgb-error.json",{"error":str(e)})
+            rc=professional_export(archive,args.output/"professional-maps",basemap_file=args.basemap_file,
+                                   fetch_osm=args.basemap_file is None,rgb=rgb,layout=args.map_layout)
+            maps=json.loads((args.output/"professional-maps"/"summary.json").read_text(encoding="utf-8"))
+            index["professional_maps"]={"rendered":maps["rendered"],"failed":len(maps["failed"]),"exit_code":rc,
+                                       "tools_without_rendered_maps":maps.get("tools_without_rendered_maps")}
+            save(args.output/"summary.json",index)
         if args.atlas!="none" and study.rows:
             from scripts.research_atlas_export import export
             status=export(archive,args.output/"atlas",args.atlas)
@@ -340,7 +355,7 @@ def main():
         save(args.output/"summary.json",index)
         print("Verified publications:",index["runs"],"Figures:",index["figures"],"Tools:",index["verified_tools"],"/",len(TOOLS),flush=True)
         print("OUTPUT:",args.output.resolve(),flush=True)
-        return 0 if index["verified_tools"]==len(TOOLS) and not index.get("atlas",{}).get("exit_code") else 2
+        return 0 if index["verified_tools"]==len(TOOLS) and not index.get("atlas",{}).get("exit_code") and not index.get("professional_maps",{}).get("exit_code") else 2
 
 
 if __name__=="__main__":sys.exit(main())

@@ -146,7 +146,7 @@ def load(path,area):
 def project(context,crs,extent):
     """Project only context geometry; never modify scientific raster coordinates."""
     from pyproj import Transformer
-    from shapely.geometry import LineString,Polygon,box
+    from shapely.geometry import LineString,Polygon,Point,box
     tr=Transformer.from_crs("EPSG:4326",crs,always_xy=True)
     clip=box(extent[0],extent[2],extent[1],extent[3])
     lines={};polygons={};labels=[]
@@ -156,7 +156,7 @@ def project(context,crs,extent):
         if not np.isfinite(v).all():raise ValueError("Context reprojection failed")
         k=feature["category"]
         if k=="place":
-            if clip.covers(__import__("shapely").geometry.Point(*v[0])) and feature["name"]:
+            if clip.covers(Point(*v[0])) and feature["name"]:
                 labels.append({**feature,"xy":v[0].tolist()})
             continue
         if k in ("water","park") and len(v)>=4 and np.array_equal(v[0],v[-1]):

@@ -225,7 +225,7 @@ def _raster(ax,fig,layer,extent,alpha):
 
 
 def render_sheet(area,context,*,layer=None,features=None,cloud=None,rgb=None,rgb_roles=None,
-                 title="Study area reference map",layout="a4-landscape",theme=None):
+                 title="Study area reference map",layout="a4-landscape",theme=None,relief=None):
     from matplotlib.figure import Figure
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib import rc_context
@@ -253,6 +253,16 @@ def render_sheet(area,context,*,layer=None,features=None,cloud=None,rgb=None,rgb
         data={"schema":"geofathom-professional-sheet-1","layout":layout,"theme":theme,"basemap":context.receipt,"display_extent":extent,"display_crs":crs.to_string()}
         if layer is not None:
             data["scientific_layer"]=layer.receipt();data["symbology"]=_raster(ax,fig,layer,extent,.72)
+            if relief is not None:
+                if relief.shape!=layer.values.shape or np.any(np.isfinite(relief)&~np.isfinite(layer.values)) or not np.isfinite(relief).any():
+                    raise ValueError("Relief support differs from elevation grid")
+                # Native cell-center synthetic illumination, not measured radiance.
+                cm=__import__("matplotlib").colormaps["gray"].copy();cm.set_bad((0,0,0,0))
+                ax.imshow(np.ma.masked_invalid(relief),extent=atlas._extent(layer.grid),origin="upper",
+                          interpolation="nearest",cmap=cm,vmin=0,vmax=1,alpha=.40,zorder=4)
+                levels=atlas._contours(ax,layer.values,layer.grid,"#234c60")
+                data["relief"]={"derived_digest":atlas._digest(relief),"azimuths_deg":[45,135,225,315],
+                                "altitude_deg":45,"contour_levels_m":levels,"qualification":"Synthetic illumination on approved native terrain gradients."}
         elif features is not None:
             from matplotlib.collections import LineCollection
             tr=Transformer.from_crs("EPSG:4326",crs,always_xy=True).transform;lines=[];points=[]
@@ -281,6 +291,7 @@ def render_sheet(area,context,*,layer=None,features=None,cloud=None,rgb=None,rgb
         ax.set_xlim(extent[:2]);ax.set_ylim(extent[2:]);ax.set_xlabel("Projected easting (m)");ax.set_ylabel("Projected northing (m)")
         data["graticule"]=_graticule(ax,crs,extent);data["orientation"]=_orientation(ax,crs,extent)
         data["background_segments"]=base_counts;data["labels"]=_labels(ax,projected[2])
+        fig.text(.79,.14,"CRS: "+(crs.to_authority()[0]+":"+crs.to_authority()[1] if crs.to_authority() else "Local AEQD"),fontsize=7)
         from matplotlib.lines import Line2D
         legend=[Line2D([0],[0],color="#263746",linestyle="--",label="Study boundary")]
         for k in ("coastline","waterway","major_road","local_road","boundary"):
@@ -288,7 +299,7 @@ def render_sheet(area,context,*,layer=None,features=None,cloud=None,rgb=None,rgb
         if features is not None:legend.append(Line2D([0],[0],color="#a33d38",label="Returned features"))
         fig.legend(handles=legend,loc="upper left",bbox_to_anchor=(.79,.90),frameon=False,fontsize=8)
         fig.text(.075,.94,title[:150],fontsize=16,fontweight="semibold",ha="left")
-        fig.text(.075,.905,"GEO FATHOM   /   PROFESSIONAL SCIENTIFIC CARTOGRAPHY",fontsize=8,color=style.MUTED)
+        fig.text(.075,.905,"GEOFATHOM   /   PROFESSIONAL SCIENTIFIC CARTOGRAPHY",fontsize=8,color=style.MUTED)
         fig.text(.075,.085,ATTRIBUTION,fontsize=8)
         if rgb_receipt:fig.text(.075,.062,rgb_receipt["attribution"]+" · "+rgb_receipt["date"]+" · RGB display only",fontsize=7)
         fig.text(.075,.039,"Native thematic values retained; geographic background is contextual. Grid scale is projected distance.",fontsize=7,color=style.MUTED)
