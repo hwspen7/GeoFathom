@@ -154,20 +154,38 @@ def road_cases(client,folder,identity):
     bbox="("+",".join(format(v,".8f") for v in (s,w,n,e))+")"
     classes={"residential":30.,"unclassified":30.,"tertiary":40.,"secondary":50.,"primary":50.}
     query='[out:json][timeout:40][maxsize:16777216];way["highway"~"^('+"|".join(classes)+')$"]'+bbox+'; (._;>;);out body;'
-    raw=bytearray();start=monotonic()
-    with httpx.Client(timeout=httpx.Timeout(45,connect=10),follow_redirects=False,
-                     headers={"User-Agent":"GeoFathom bounded scientific road topology"}) as session:
-        with session.stream("POST","https://overpass-api.de/api/interpreter",data={"data":query}) as response:
-            response.raise_for_status()
-            for chunk in response.iter_bytes():
-                raw.extend(chunk)
-                if len(raw)>8_000_000 or monotonic()-start>90:raise ValueError("Road acquisition exceeded budget")
-    data=json.loads(raw)
-    if data.get("remark"):raise ValueError("Incomplete OSM road query")
+    errors=[];data=None
+    # Official OSM small-area map API is an independent fallback, preserving
+    # real node identities and full referenced way nodes.
+    endpoints=("https://overpass-api.de/api/interpreter",
+               "https://overpass.kumi.systems/api/interpreter",
+               "https://api.openstreetmap.org/api/0.6/map.json")
+    for endpoint in endpoints:
+        raw=bytearray();start=monotonic()
+        try:
+            with httpx.Client(timeout=httpx.Timeout(40,connect=10),follow_redirects=False,
+                             headers={"User-Agent":"GeoFathom bounded scientific road topology"}) as session:
+                method="GET" if endpoint.endswith("map.json") else "POST"
+                options={"params":{"bbox":",".join(map(str,(w,s,e,n)))}} if method=="GET" else {"data":{"data":query}}
+                with session.stream(method,endpoint,**options) as response:
+                    response.raise_for_status()
+                    for chunk in response.iter_bytes():
+                        raw.extend(chunk)
+                        if len(raw)>8_000_000 or monotonic()-start>70:raise ValueError("Road acquisition exceeded budget")
+            candidate=json.loads(raw)
+            if candidate.get("remark"):raise ValueError("Incomplete OSM road query")
+            graph=build_osm(candidate,classes)
+            if sum(shape(f["geometry"]).intersects(shape(area)) for f in graph["network"]["features"])>500:
+                raise ValueError("Road subset exceeds network topology work limit")
+            data=candidate;break
+        except Exception as error:
+            errors.append({"endpoint":endpoint,"detail":safe_error(error)})
+            save(folder/"rejected.json",errors)
+    if data is None:raise ValueError("No admitted OSM road source: "+str(errors)[:1500])
     original=folder/"osm.json";original.write_bytes(raw)
     graph=build_osm(data,classes)
     g=graph["network"];path=folder/"roads.geojson";save(path,g)
-    save(folder/"acquisition.json",{"query":query,"raw_sha256":digest_file(original),"network_sha256":digest_file(path),
+    save(folder/"acquisition.json",{"endpoint":endpoint,"query":query,"raw_sha256":digest_file(original),"network_sha256":digest_file(path),
         "retrieved_utc":datetime.now(timezone.utc).isoformat(),"attribution":"OpenStreetMap contributors, ODbL",
         "graph":graph["receipt"]})
     if sum(shape(f["geometry"]).intersects(shape(area)) for f in g["features"])>500:
@@ -272,6 +290,13 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
         options=[]
         for item in response.get("features",[]):
             if item.get("collection")!=collection or asset not in item.get("assets",{}) or (item_id is not None and item.get("id")!=item_id):continue
+            props=item.get("properties",{})
+            start=props.get("datetime") or props.get("start_datetime")
+            end=props.get("datetime") or props.get("end_datetime")
+            if not start or not end:continue
+            lo,hi=interval.split("/")
+            parse=lambda value:datetime.fromisoformat(value.replace("Z","+00:00"))
+            if parse(end)<parse(lo) or parse(start)>parse(hi):continue
             if item.get("geometry") and shape(item["geometry"]).covers(shape(area)):options.append(item)
         if not options:raise ValueError("No covering catalog item for "+collection+" "+interval)
         item=sorted(options,key=lambda x:x["id"])[0];raw=item["assets"][asset]["href"]
@@ -299,11 +324,7 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
                 stac_scale=declared.get("scale")
                 if offset!=0 or (stac_scale is not None and not np.isclose(float(stac_scale),expected_scale)):
                     raise ValueError("Catalog scale differs from approved physical calibration")
-                if np.isclose(scale,expected_scale):pass
-                elif scale==1 and np.issubdtype(np.dtype(ds.dtypes[0]),np.integer):
-                    # Published MOD13Q1 encoded integer scale; apply exactly once.
-                    scale=expected_scale
-                else:raise ValueError("Unexpected raster scale or encoding")
+                scale=modis_scale(raw_values,ds.dtypes[0],scale,offset,expected_scale,stac_scale)
             values=raw_values*scale+offset
             if classes is not None:
                 valid=np.isfinite(values)
@@ -314,6 +335,12 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
             with rasterio.open(out,"w",driver="GTiff",width=int(win.width),height=int(win.height),count=1,
                                dtype="float64",crs=ds.crs,transform=ds.window_transform(win),nodata=np.nan,compress="deflate") as dst:
                 dst.write(values,1)
+                # Authentic acquisition identity travels with the actual crop.
+                # Identical class values from different years are scientifically
+                # valid; retain distinct source metadata without altering values.
+                dst.update_tags(SOURCE_COLLECTION=collection,SOURCE_ITEM=item["id"],
+                                SOURCE_ASSET=asset,SOURCE_HREF=raw,
+                                SOURCE_OBSERVATION=json.dumps(item["properties"],sort_keys=True))
             receipt={"collection":collection,"item":item["id"],"asset":asset,"href":raw,
                 "observation":item.get("properties",{}),"window":[int(v) for v in (win.col_off,win.row_off,win.width,win.height)],
                 "source_crs":str(ds.crs),"source_scale":float(ds.scales[0]),"applied_scale":scale,"source_offset":offset,
@@ -322,16 +349,40 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
     save(Path(out).with_suffix(".receipt.json"),receipt);return receipt
 
 
+def modis_scale(values,dtype,scale,offset,expected,stac_scale):
+    """Distinguish encoded integers from already calibrated floating COGs."""
+    if offset!=0 or not np.isfinite(scale) or scale<=0:
+        raise ValueError("Unexpected MODIS offset or scale")
+    if np.isclose(scale,expected,rtol=1e-6,atol=0):return float(expected)
+    if scale==1:
+        if np.issubdtype(np.dtype(dtype),np.integer):return float(expected)
+        finite=np.asarray(values)[np.isfinite(values)]
+        if np.issubdtype(np.dtype(dtype),np.floating) and len(finite):
+            if np.all((finite>=-.20001)&(finite<=1.00001)):
+                # Physical NDVI delivered as floats: never apply scale twice.
+                return 1.
+            if np.all((finite>=-2000)&(finite<=10000)&(finite==np.rint(finite))) and stac_scale is not None and np.isclose(stac_scale,expected):
+                return float(expected)
+    raise ValueError(f"Unexpected MODIS scale or encoding: dtype={dtype}, scale={scale}, offset={offset}")
+
+
 def landcover_cases(client,folder,identity):
     from imagery.harmonize import align
     folder.mkdir(parents=True,exist_ok=True)
     area=metric_area(LAND,640)
-    paths=[]
+    paths=[];receipts=[]
     for year in (2020,2021):
         path=folder/f"impact-{year}.tif"
-        catalog_crop("io-lulc-annual-v02","data",area,f"{year}-01-01T00:00:00Z/{year}-12-31T23:59:59Z",path,
+        receipt=catalog_crop("io-lulc-annual-v02","data",area,f"{year}-01-01T00:00:00Z/{year}-12-31T23:59:59Z",path,
                      classes=[1,2,4,5,7,8,9,10,11])
-        paths.append(path)
+        paths.append(path);receipts.append(receipt)
+    if receipts[0]["item"]==receipts[1]["item"] or receipts[0]["href"]==receipts[1]["href"]:
+        raise ValueError("Annual maps resolve to the same catalog source")
+    for year,receipt in zip((2020,2021),receipts):
+        props=receipt["observation"];when=props.get("datetime") or props.get("start_datetime")
+        if not when or datetime.fromisoformat(when.replace("Z","+00:00")).year!=year:
+            raise ValueError("Annual map observation year differs")
+    save(folder/"transition-source-identity.json",{"before":receipts[0],"after":receipts[1]})
     config={"raster_config":{"mode":"categorical","bands":[1],"unit":"Impact Observatory class code","semantics_confirmed":True}}
     first=spec(paths[0],"raster","Impact Observatory annual land-cover mapped classes, 2020")
     second=spec(paths[1],"raster","Impact Observatory annual land-cover mapped classes, 2021")
@@ -343,6 +394,9 @@ def landcover_cases(client,folder,identity):
     if not same:
         derived=folder/"impact-2021-aligned.tif"
         save(folder/"landcover-alignment.json",align(paths[1],paths[0],derived,kind="categorical",method="nearest",minimum_valid_fraction=.85))
+        with rasterio.open(derived,"r+") as dst:
+            dst.update_tags(SOURCE_ITEM=receipts[1]["item"],SOURCE_HREF=receipts[1]["href"],
+                            SOURCE_OBSERVATION=json.dumps(receipts[1]["observation"],sort_keys=True))
         second=spec(derived,"raster","Impact Observatory 2021 class map explicitly nearest-neighbor aligned to 2020 grid")
     yield case("public-landcover-transition","categorical_pair",area,{"image":first,"after_image":second},config)
     # Compare only explicitly comparable class meanings. Ambiguous classes
@@ -371,7 +425,9 @@ def landcover_training_cases(client,folder,identity):
     from imagery.harmonize import align
     from imagery.store import image_file
     folder.mkdir(parents=True,exist_ok=True)
-    area=metric_area(LAND,640);bbox=list(shape(area).bounds)
+    # Predeclared mixed developed/agricultural study area, not chosen
+    # using classifier predictions. A wider AOI supplies separate blocks.
+    area=metric_area((-83.139,40.091),1920);bbox=list(shape(area).bounds)
     labels=folder/"classes.tif"
     catalog_crop("io-lulc-annual-v02","data",area,"2021-01-01T00:00:00Z/2021-12-31T23:59:59Z",labels,
                  classes=[1,2,4,5,7,8,9,10,11])
@@ -391,6 +447,17 @@ def landcover_training_cases(client,folder,identity):
             target=folder/"aligned-labels.tif"
             receipt=align(reviewed,image,target,kind="categorical",method="nearest",minimum_valid_fraction=.5)
             save(folder/"label-alignment.json",receipt)
+            import rasterio
+            from intelligence.research_fusion import splits
+            with rasterio.open(image) as a,rasterio.open(target) as b:
+                observed=a.read(list(ctx["optical_config"]["bands"].values()),masked=True).astype(float).filled(np.nan)
+                classes=b.read(1,masked=True).astype(float).filled(np.nan)
+                valid=np.isfinite(observed).all(axis=0)&np.isfinite(classes)&(classes>0)
+                codes=np.unique(classes[valid])
+                if not 2<=len(codes)<=32:raise ValueError("Real comparison labels lack at least two supported classes")
+                for _,train,test in splits(valid,8,3,1):
+                    if any(np.count_nonzero(train&(classes==code))<2 for code in codes):
+                        raise ValueError("Real labels lack per-class training support in spatial folds")
             yield case("public-landcover-training","landcover_training",area,
                 {"image":{"kind":"raster","asset_id":asset["id"],"sha256":asset["sha256"],
                           "provenance":"Calibrated QA-screened 2021 Sentinel-2 reflectance"},
