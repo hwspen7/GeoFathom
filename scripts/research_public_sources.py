@@ -275,6 +275,18 @@ def lidar_cases(client,folder,identity):
         raise ValueError("No admitted metric 3DEP crop: "+str(errors)[:1500])
 
 
+def annual_product_year(item):
+    """Impact Observatory item identity is tile-year, not a timestamp year."""
+    import re
+    if item.get("collection")!="io-lulc-annual-v02":raise ValueError("Wrong annual collection")
+    match=re.fullmatch(r"[0-9]{1,2}[A-Z]-([0-9]{4})",item.get("id",""))
+    if not match:raise ValueError("Unrecognized Impact Observatory annual item identity")
+    year=int(match[1])
+    # The published product year is in its STAC ID. A representative
+    # datetime can differ; preserve full observation interval in receipts.
+    return year
+
+
 def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scale=None,item_id=None):
     """Bounded native COG window; keep STAC item and actual window digest."""
     import rasterio
@@ -291,12 +303,17 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
         for item in response.get("features",[]):
             if item.get("collection")!=collection or asset not in item.get("assets",{}) or (item_id is not None and item.get("id")!=item_id):continue
             props=item.get("properties",{})
-            start=props.get("datetime") or props.get("start_datetime")
-            end=props.get("datetime") or props.get("end_datetime")
-            if not start or not end:continue
             lo,hi=interval.split("/")
             parse=lambda value:datetime.fromisoformat(value.replace("Z","+00:00"))
-            if parse(end)<parse(lo) or parse(start)>parse(hi):continue
+            if collection=="io-lulc-annual-v02":
+                try:
+                    if annual_product_year(item)!=parse(lo).year:continue
+                except ValueError:continue
+            else:
+                start=props.get("start_datetime") or props.get("datetime")
+                end=props.get("end_datetime") or props.get("datetime")
+                if not start or not end:continue
+                if parse(end)<parse(lo) or parse(start)>parse(hi):continue
             if item.get("geometry") and shape(item["geometry"]).covers(shape(area)):options.append(item)
         if not options:raise ValueError("No covering catalog item for "+collection+" "+interval)
         item=sorted(options,key=lambda x:x["id"])[0];raw=item["assets"][asset]["href"]
@@ -352,8 +369,17 @@ def modis_scale(values,dtype,scale,offset,expected,stac_scale):
     if offset!=0 or not np.isfinite(scale) or scale<=0:
         raise ValueError("Unexpected MODIS offset or scale")
     declared=None if stac_scale is None else float(stac_scale)
-    if declared is not None and not (np.isclose(declared,expected,rtol=1e-6,atol=0) or declared==1):
+    if declared is not None and not (np.isclose(declared,expected,rtol=1e-6,atol=0) or declared==1 or np.isclose(declared,1/expected,rtol=1e-6,atol=0)):
         raise ValueError("Catalog scale differs from approved physical calibration")
+    # MOD13Q1 integer COGs can expose the encoding divisor (10000)
+    # rather than the physical multiplier (0.0001). The product's
+    # documented int16 range and calibration are authoritative.
+    if np.isclose(scale,1/expected,rtol=1e-6,atol=0):
+        finite=np.asarray(values)[np.isfinite(values)]
+        if (np.issubdtype(np.dtype(dtype),np.integer) and len(finite)
+                and np.all((finite>=-3000)&(finite<=10000))):
+            return float(expected)
+        raise ValueError("MODIS reciprocal scale requires encoded integer values")
     if np.isclose(scale,expected,rtol=1e-6,atol=0):
         if declared==1:raise ValueError("Conflicting MODIS scale metadata")
         return float(expected)
@@ -384,9 +410,8 @@ def landcover_cases(client,folder,identity):
     if receipts[0]["item"]==receipts[1]["item"] or receipts[0]["href"]==receipts[1]["href"]:
         raise ValueError("Annual maps resolve to the same catalog source")
     for year,receipt in zip((2020,2021),receipts):
-        props=receipt["observation"];when=props.get("datetime") or props.get("start_datetime")
-        if not when or datetime.fromisoformat(when.replace("Z","+00:00")).year!=year:
-            raise ValueError("Annual map observation year differs")
+        if annual_product_year({"collection":receipt["collection"],"id":receipt["item"]})!=year:
+            raise ValueError("Annual mapped product identity differs")
     save(folder/"transition-source-identity.json",{"before":receipts[0],"after":receipts[1]})
     config={"raster_config":{"mode":"categorical","bands":[1],"unit":"Impact Observatory class code","semantics_confirmed":True}}
     first=spec(paths[0],"raster","Impact Observatory annual land-cover mapped classes, 2020")
@@ -508,7 +533,7 @@ def temporal_cases(client,folder,identity):
                        crs=f"EPSG:{epsg}",transform=from_origin(x-2000,y+2000,250,250)) as dst:
         dst.write(np.ones((16,16),np.uint8),1)
     dates_regular=[date(2022,1,1)+timedelta(days=i*16) for i in range(5,17)]
-    dates_seasonal=[date(year,1,1)+timedelta(days=i*16) for year in (2020,2021,2022) for i in (0,6,12,18)]
+    dates_seasonal=[date(year,1,1)+timedelta(days=i*16) for year in (2019,2020,2021,2022) for i in (0,6,12,18)]
     acquired={}
     def get(day):
         if day in acquired:return acquired[day]
@@ -516,7 +541,7 @@ def temporal_cases(client,folder,identity):
         ndvi=folder/(key+"-ndvi.tif");qa=folder/(key+"-qa.tif")
         rec=catalog_crop("modis-13Q1-061","250m_16_days_NDVI",area,interval,ndvi,expected_scale=.0001)
         q=catalog_crop("modis-13Q1-061","250m_16_days_pixel_reliability",area,interval,qa,item_id=rec["item"])
-        when=rec["observation"].get("datetime") or rec["observation"].get("start_datetime")
+        when=rec["observation"].get("start_datetime") or rec["observation"].get("datetime")
         if not when or datetime.fromisoformat(when.replace("Z","+00:00")).date()!=day:
             raise ValueError("MODIS composite date identity differs")
         masked=folder/(key+"-screened.tif")

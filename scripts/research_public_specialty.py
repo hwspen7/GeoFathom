@@ -194,6 +194,18 @@ def runoff_cases(client,folder,identity):
                {"raster_config":{"mode":"multiband","bands":[1,2],"unit":"mm and curve number","semantics_confirmed":True}})
 
 
+def neon_clear_weather(values,shape):
+    """NEON rev .001 RGB stoplight and rev .002 scalar quality codes.
+
+    Official NEON documentation: green (0,255,0) means <10% cloud.
+    Never reduce RGB by comparing just one channel or by averaging.
+    """
+    v=np.asarray(values)
+    if v.shape==shape:return v==1
+    if v.shape==(*shape,3):return np.all(v==[0,255,0],axis=-1)
+    raise ValueError("Unexpected NEON weather-quality grid shape")
+
+
 def hyperspectral_cases(client,folder,identity):
     from scripts.research_public_sources import case,spec,save
     import httpx
@@ -240,7 +252,7 @@ def hyperspectral_cases(client,folder,identity):
                 if scale<=0:raise ValueError("NEON calibration invalid")
                 raw=np.asarray(data[r:r+32,c:c+32,idx.tolist()],dtype=float)
                 qa=md["Ancillary_Imagery"];clear=np.asarray(qa["Haze_Cloud_Water_Map"][r:r+32,c:c+32])==5
-                weather=np.asarray(qa["Weather_Quality_Indicator"][r:r+32,c:c+32])==1
+                weather=neon_clear_weather(qa["Weather_Quality_Indicator"][r:r+32,c:c+32],clear.shape)
                 values=raw/scale;values[(raw==nodata)|(values<0)|(values>1)]=np.nan
                 values[~(clear&weather)]=np.nan
                 target=folder/"reflectance.tif";affine=from_origin(x0+c*dx,y0-r*dy,dx,dy)
@@ -250,7 +262,7 @@ def hyperspectral_cases(client,folder,identity):
             receipt=reader.receipt()
     save(folder/"neon-receipt.json",{"product":product,"name":filename,"metadata":{"size":selected["size"],"crc32c":selected.get("crc32c")},
          "range_receipt":receipt,"source_bands":idx.tolist(),"wavelengths_nm":wave[idx].tolist(),"scale":scale,
-         "quality":{"clear_land_code":5,"weather_code":1},"output_sha256":digest_file(target),"native_window":[r,c,32,32]})
+         "quality":{"clear_land_code":5,"weather_code":1,"weather_rgb":[0,255,0]},"output_sha256":digest_file(target),"native_window":[r,c,32,32]})
     yield case("public-hyperspectral","hyperspectral",area,{"image":spec(target,"raster","NEON L3 native calibrated hyperspectral reflectance, actual wavelengths and quality masks")},
                {"raster_config":{"mode":"multiband","bands":list(range(1,len(idx)+1)),"unit":"reflectance",
                 "semantics_confirmed":True,"wavelengths_nm":wave[idx].tolist()}})

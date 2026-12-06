@@ -107,3 +107,21 @@ def test_modis_already_scaled_float_not_scaled_twice():
     assert p.modis_scale(np.array([2000,5000]),"int16",1.,0.,.0001,.0001)==.0001
     assert p.modis_scale(np.array([2000,5000]),"float32",.0001,0.,.0001,.0001)==.0001
     with pytest.raises(ValueError,match="Unexpected MODIS"):p.modis_scale(np.array([2.5,3.5]),"float32",1.,0.,.0001,.0001)
+
+
+def test_modis_reciprocal_encoding_and_annual_identity():
+    import numpy as np
+    assert p.modis_scale(np.array([-3000,2000,5000]),"int16",10000.,0.,.0001,.0001)==.0001
+    assert p.modis_scale(np.array([2000,5000]),"int16",10000.,0.,.0001,10000.)==.0001
+    with pytest.raises(ValueError,match="reciprocal"):p.modis_scale(np.array([.2,.5]),"float32",10000.,0.,.0001,.0001)
+    assert p.annual_product_year({"collection":"io-lulc-annual-v02","id":"17T-2020","properties":{"datetime":"2021-01-01T00:00:00Z"}})==2020
+    with pytest.raises(ValueError):p.annual_product_year({"collection":"io-lulc-annual-v02","id":"unknown"})
+
+
+def test_neon_rgb_weather_mask():
+    import numpy as np
+    from scripts.research_public_specialty import neon_clear_weather
+    rgb=np.array([[[0,255,0],[255,255,0]],[[255,0,0],[0,0,0]]])
+    np.testing.assert_array_equal(neon_clear_weather(rgb,(2,2)),[[True,False],[False,False]])
+    np.testing.assert_array_equal(neon_clear_weather(np.array([[1,2],[3,0]]),(2,2)),[[True,False],[False,False]])
+    with pytest.raises(ValueError,match="shape"):neon_clear_weather(np.zeros((2,2,4)),(2,2))
