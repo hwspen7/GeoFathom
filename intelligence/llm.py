@@ -1,5 +1,7 @@
 """Interchangeable local and OpenAI-compatible intent providers."""
 
+import asyncio
+import time
 import json
 import logging
 import os
@@ -13,6 +15,7 @@ from core.config import Settings
 
 # Research calls inherit the remaining wall-clock budget; interactive parsing does not.
 research_request_timeout = ContextVar('research_request_timeout', default=None)
+research_progress = ContextVar('research_progress', default=None)
 research_output_limit = ContextVar('research_output_limit', default=None)
 research_response_schema = ContextVar('research_response_schema', default=None)
 _LOG=logging.getLogger(__name__)
@@ -52,17 +55,24 @@ def _structured_response(body, *, ollama=False):
         raise
 
 
-async def _ollama_research_options(client, settings):
+async def _ollama_metadata(client, settings):
+    response = await client.post(f"{settings.ollama_url}/api/show", json={"model": settings.llm_model})
+    response.raise_for_status()
+    data = response.json()
+    if not isinstance(data, dict):
+        raise ValueError("Invalid Ollama model metadata.")
+    return data
+
+
+async def _ollama_research_options(client, settings, metadata=None):
     context_setting = os.getenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT", "max").strip().lower()
     output_setting = os.getenv("GEOFATHOM_RESEARCH_OLLAMA_OUTPUT", "max").strip().lower()
     if context_setting == "max":
-        response = await client.post(
-            f"{settings.ollama_url}/api/show", json={"model": settings.llm_model}
-        )
-        response.raise_for_status()
+        if metadata is None:
+            metadata = await _ollama_metadata(client, settings)
         metadata_error = "Ollama did not report the model context length. Set GEOFATHOM_RESEARCH_OLLAMA_CONTEXT explicitly."
         try:
-            info = response.json()["model_info"]
+            info = metadata["model_info"]
             context = info[info["general.architecture"] + ".context_length"]
             if type(context) is not int or context <= 0:
                 raise ValueError(metadata_error)
@@ -98,6 +108,58 @@ class IntentProvider(Protocol):
     async def complete_json(self, system: str, message: str) -> dict: ...
 
 
+async def _stream_requirements(client, url, payload):
+    logger = logging.getLogger("uvicorn.error")
+    started = time.monotonic()
+    phase = "awaiting_first_chunk"
+    progress = research_progress.get()
+    if progress is not None:
+        progress.update(phase=phase, json_chars=0)
+    parts = []
+    chars = 0
+    options = payload["options"]
+    logger.info("Ollama requirements model=%s context=%s output_limit=%s think=%s phase=%s",
+                payload["model"], options["num_ctx"], options["num_predict"], payload.get("think", "default"), phase)
+    try:
+        async with client.stream("POST", url, json=payload) as response:
+            response.raise_for_status()
+            async for line in response.aiter_lines():
+                if not line:
+                    continue
+                try:
+                    chunk = json.loads(line)
+                    if not isinstance(chunk, dict):
+                        raise TypeError
+                    if "error" in chunk:
+                        raise httpx.RemoteProtocolError("Ollama reported a generation error.")
+                    message = chunk["message"]
+                    content = message.get("content", "")
+                    if not isinstance(content, str):
+                        raise TypeError
+                except (KeyError, AttributeError, TypeError, ValueError) as error:
+                    raise ModelOutputError("Invalid Ollama requirements stream.") from error
+                if content:
+                    parts.append(content)
+                    chars += len(content)
+                next_phase = "generating_json" if chars else ("thinking" if message.get("thinking") else "awaiting_content")
+                if progress is not None:
+                    progress.update(phase=next_phase, json_chars=chars)
+                if next_phase != phase:
+                    phase = next_phase
+                    logger.info("Ollama requirements phase=%s elapsed_s=%.1f", phase, time.monotonic()-started)
+                if chunk.get("done") is True:
+                    logger.info("Ollama requirements finished elapsed_s=%.1f load_ns=%s prompt_ns=%s generate_ns=%s prompt_tokens=%s output_tokens=%s",
+                                time.monotonic()-started, chunk.get("load_duration"), chunk.get("prompt_eval_duration"),
+                                chunk.get("eval_duration"), chunk.get("prompt_eval_count"), chunk.get("eval_count"))
+                    chunk["message"] = {"content": "".join(parts)}
+                    return _structured_response(chunk, ollama=True)
+        raise ModelOutputError("Ollama requirements stream ended before completion.")
+    except (asyncio.CancelledError, httpx.TimeoutException):
+        logger.warning("Ollama requirements interrupted phase=%s elapsed_s=%.1f json_chars=%s",
+                       phase, time.monotonic()-started, chars)
+        raise
+
+
 class OllamaProvider:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -108,19 +170,35 @@ class OllamaProvider:
     async def complete_json(self, system: str, message: str) -> dict:
         async with httpx.AsyncClient(timeout=request_timeout()) as client:
             schema=research_response_schema.get()
-            response = await client.post(
-                f"{self.settings.ollama_url}/api/chat",
-                json={
-                    "model": self.settings.llm_model,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": message},
-                    ],
-                    "stream": False,
-                    "format": schema if schema is not None else "json",
-                    "options": await _ollama_research_options(client, self.settings) if schema is not None else {"temperature": 0},
-                },
-            )
+            extraction = research_progress.get() is not None
+            metadata = None
+            if extraction:
+                logging.getLogger("uvicorn.error").info("Ollama requirements phase=reading_model_metadata")
+                try:
+                    metadata = await _ollama_metadata(client, self.settings)
+                except httpx.HTTPStatusError as error:
+                    numeric_context = os.getenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT", "max").strip().lower() != "max"
+                    if not numeric_context or error.response.status_code not in (404, 405, 501):
+                        raise
+                    metadata = {}
+            payload = {
+                "model": self.settings.llm_model,
+                "messages": [{"role":"system","content":system}, {"role":"user","content":message}],
+                "stream": extraction,
+                "format": schema if schema is not None else "json",
+                "options": await _ollama_research_options(client, self.settings, metadata) if schema is not None else {"temperature":0},
+            }
+            url = f"{self.settings.ollama_url}/api/chat"
+            if extraction:
+                thinking = metadata.get("thinking")
+                values = thinking.get("values") if isinstance(thinking, dict) else None
+                if isinstance(values, list):
+                    if any(value is False for value in values):
+                        payload["think"] = False
+                    elif "low" in values:
+                        payload["think"] = "low"
+                return await _stream_requirements(client, url, payload)
+            response = await client.post(url, json=payload)
             response.raise_for_status()
             try:body=response.json()
             except ValueError as error:raise ModelOutputError("Ollama returned an invalid JSON envelope.") from error

@@ -11,6 +11,7 @@ import logging
 from collections import Counter
 import re
 import time
+import httpx
 from functools import lru_cache
 from copy import deepcopy
 from typing import get_args, get_origin
@@ -203,9 +204,25 @@ class PlanningOutputExhausted(RuntimeError):
 
 
 async def complete(provider,system,prompt,deadline,*,stage="research",output_limit=None):
-    from .llm import research_request_timeout, research_response_schema, research_output_limit, ModelOutputError, ModelLengthError
+    from .llm import research_request_timeout, research_response_schema, research_output_limit, research_progress, ModelOutputError, ModelLengthError, OllamaProvider
     from .research_protocol import response_schema
-    schema_token=research_response_schema.set(response_schema(prompt))
+    schema = response_schema(prompt)
+    native_extraction = (stage == "requirements" and output_limit is not None
+                         and isinstance(provider, OllamaProvider) and schema is not None
+                         and schema.get("title") == "IntentAssessment")
+    if native_extraction:
+        # Ollama receives the complete grammar separately through its native format field.
+        data = json.loads(prompt)
+        source = data.pop("schema")
+        data["status_values"] = source["properties"]["status"]["enum"]
+        data["response_fields"] = {
+            name: list(row["properties"]) for name, row in
+            [(source["title"], source), *source["$defs"].items()]
+            if name in {"IntentAssessment", "ResearchRequirements", "ScientificRequirement", "RequiredGate"}
+        }
+        system += " Return the shortest complete contract. Omit optional fields at default values. Give one short verbatim supporting quote per step."
+        prompt = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    schema_token=research_response_schema.set(schema)
     limit_token=research_output_limit.set(output_limit)
     try:
         for attempt in range(2):
@@ -216,6 +233,8 @@ async def complete(provider,system,prompt,deadline,*,stage="research",output_lim
             logging.getLogger("uvicorn.error").info(
                 "Research model stage=%s attempt=%s prompt_bytes=%s remaining_seconds=%.1f",
                 stage, attempt + 1, len((system + prompt).encode()), remaining)
+            progress = {"phase":"reading_model_metadata","json_chars":0} if native_extraction else None
+            progress_token = research_progress.set(progress)
             token=research_request_timeout.set(remaining)
             try:
                 retry_instruction="\nThe previous response was empty, truncated or malformed. Return one complete JSON object matching the supplied schema." if attempt else ""
@@ -224,9 +243,15 @@ async def complete(provider,system,prompt,deadline,*,stage="research",output_lim
                 if output_limit is not None and isinstance(error, ModelLengthError):
                     raise PlanningOutputExhausted(f"Model reached a length limit during {stage} (provider attempt {attempt + 1}).") from error
                 if attempt:raise
-            except asyncio.TimeoutError as error:
+            except (asyncio.TimeoutError, httpx.TimeoutException) as error:
+                if isinstance(error, httpx.TimeoutException) and time.monotonic() < deadline:
+                    raise
+                if progress is not None:
+                    timeout_message += f" Ollama phase={progress['phase']}, json_chars={progress['json_chars']}."
                 raise PlanningDeadlineExceeded(timeout_message) from error
-            finally:research_request_timeout.reset(token)
+            finally:
+                research_progress.reset(progress_token)
+                research_request_timeout.reset(token)
     finally:
         research_output_limit.reset(limit_token)
         research_response_schema.reset(schema_token)

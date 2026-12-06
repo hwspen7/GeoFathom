@@ -136,3 +136,78 @@ def test_expired_stage_cancels_pending_provider_and_restores_limits():
         assert cancelled.is_set()
         assert llm.research_output_limit.get() is None and llm.research_request_timeout.get() is None
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("thinking,setting", [({"values":[True, False]}, False), ({"values":["low","medium"]}, "low"), ({}, None)])
+def test_ollama_extracts_contract_from_compact_prompt_and_stream(monkeypatch, thinking, setting, caplog):
+    caplog.set_level("INFO", logger="uvicorn.error")
+    monkeypatch.setenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT", "max")
+    original = httpx.AsyncClient
+    paths = []
+    def respond(request):
+        body = json.loads(request.content)
+        paths.append(request.url.path)
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"thinking":thinking,"model_info":{
+                "general.architecture":"fixture","fixture.context_length":32768}})
+        assert body["stream"] is True
+        if setting is None:
+            assert "think" not in body
+        else:
+            assert body["think"] == setting
+        assert body["options"]["num_predict"] == 4096
+        data = json.loads(body["messages"][1]["content"])
+        assert "schema" not in data and "ScientificRequirement" in data["response_fields"]
+        assert "supported" in data["status_values"] and data["exact_tool_multiset"] == ["measure"]
+        assert body["format"]["title"] == "IntentAssessment"
+        assert body["format"]["$defs"]["ScientificRequirement"]["anyOf"]
+        chunks = [
+            {"message":{"thinking":"private trace"},"done":False},
+            {"message":{"content":'{"status":"supported","requirements":{"steps":['},"done":False},
+            {"message":{"content":'{"tool":"measure","quote":"measure"}]}}'},"done":True,"done_reason":"stop"}]
+        return httpx.Response(200, text="\n".join(map(json.dumps,chunks)))
+    monkeypatch.setattr(llm.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    provider = llm.OllamaProvider(Settings(llm_model="fixture"))
+    assessment, source = asyncio.run(research_requirements.extract(
+        provider, "Required exact tool multiset: measure.", time.monotonic()+30, output_limit=4096))
+    assert source == "independent_model_extraction" and assessment.requirements.steps[0].tool == "measure"
+    assert paths == ["/api/show","/api/chat"]
+    assert "phase=thinking" in caplog.text and "phase=generating_json" in caplog.text and "private trace" not in caplog.text
+
+
+@pytest.mark.parametrize("chunks,error", [
+    ([{"message":{"content":"{}"},"done":False}], llm.ModelOutputError),
+    ([{"message":{"content":"{}"},"done":True,"done_reason":"length"}], llm.ModelLengthError),
+    ([{"error":"private upstream detail"}], httpx.RemoteProtocolError),
+])
+def test_requirements_stream_rejects_incomplete_or_failed_output(chunks, error):
+    async def run():
+        transport = httpx.MockTransport(lambda _: httpx.Response(200, text="\n".join(map(json.dumps,chunks))))
+        async with httpx.AsyncClient(transport=transport) as client:
+            with pytest.raises(error):
+                await llm._stream_requirements(client, "http://localhost/api/chat", {
+                    "model":"fixture","options":{"num_ctx":8192,"num_predict":4096}})
+    asyncio.run(run())
+
+
+def test_timeout_includes_stream_phase_without_partial_contract(monkeypatch):
+    state = {}
+    class SlowStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"message":{"content":"{"},"done":false}\n'
+            await asyncio.Event().wait()
+        async def aclose(self):
+            state["closed"] = True
+    def respond(request):
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={})
+        return httpx.Response(200, stream=SlowStream())
+    original = httpx.AsyncClient
+    monkeypatch.setattr(llm.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    monkeypatch.setenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT", "32768")
+    async def run():
+        provider = llm.OllamaProvider(Settings(llm_model="fixture"))
+        with pytest.raises(research_requirements.PlanningDeadlineExceeded, match=r"phase=generating_json, json_chars=1"):
+            await research_requirements.extract(provider, "Required exact tool multiset: measure.", time.monotonic()+0.3, output_limit=4096)
+        assert state.get("closed") and llm.research_progress.get() is None
+    asyncio.run(run())
