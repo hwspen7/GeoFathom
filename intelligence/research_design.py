@@ -87,6 +87,8 @@ def preview(design, context, project, question, *, prepare=False):
                 "plan":None,"assessment":None,"execution_authorized":False,"proposal":None}
     plan=design.plan
     assessment=requirements(plan,context)
+    from .research_source_preparation import schedule
+    assessment["source_preparation"]=schedule(plan,context)
     if assessment["conflicts"]:
         state="incompatible_design"
     elif any(r["status"]=="missing" for r in assessment["requirements"]):

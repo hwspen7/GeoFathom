@@ -14,6 +14,7 @@ import ResearchFusionCube from './ResearchFusionCube';
 import ResearchFusionPreparation from './ResearchFusionPreparation';
 import ResearchNativeOpticalStack from './ResearchNativeOpticalStack';
 import ResearchCampaignView from './ResearchCampaignView';
+import ResearchSourcePreparation from './ResearchSourcePreparation';
 import {designResearch,assessResearchDesign,prepareResearchExperiment,prepareResearchFactorial,type ResearchFactorialFamily,type ResearchExperimentFamily,type ResearchDesign} from './api';
 import {recommendResearchWorkflow,checkResearchReadiness,type CopilotIntent,type CopilotReadiness,type ResearchMapPreview,listResearchClouds,uploadResearchCloud,type ResearchCloud,proposeRevision,approveRevision,type RevisionProposal,type RevisionReceipt,reviewResearch,type ResearchReview,type ResearchDecisions,type ResearchOptimizationResult,type ResearchHoldoutResult,listImagery,getVisionModels,proposeResearch,approveResearch,researchRuns,researchRun,researchAction,researchReport,downloadResearchReport,getGISJob,downloadBuildingArtifact,type RasterAsset,type VisionModel,type ResearchContext,type ResearchProposal,type ResearchPreset,type ResearchRun} from './api';
 
@@ -60,7 +61,15 @@ export default function ResearchAgentPanel(p:Props){
  const [rasterConfirmed,setRasterConfirmed]=useState(false),[rasterMode,setRasterMode]=useState<'categorical'|'continuous'|'timeseries'|'multiband'>('categorical'),[rasterBands,setRasterBands]=useState('1'),[rasterUnit,setRasterUnit]=useState('class code'),[rasterTimes,setRasterTimes]=useState(''),[wavelengths,setWavelengths]=useState('');
  useEffect(()=>{setRasterConfirmed(false);},[image,after]);
  const [opticalConfirmed,setOpticalConfirmed]=useState(false),[opticalBands,setOpticalBands]=useState<Record<string,string>>({}),[qaBand,setQaBand]=useState(''),[qaScheme,setQaScheme]=useState<'sentinel_clear'|'landsat_clear'|'binary'>('binary'),[clearAttested,setClearAttested]=useState(false);
- useEffect(()=>{setOpticalConfirmed(false);setClearAttested(false);},[image,after]);
+ const preparedOptical=useRef<{image:string;config:NonNullable<ResearchContext['optical_config']>}|null>(null);
+ useEffect(()=>{
+   const prepared=preparedOptical.current;preparedOptical.current=null;
+   if(prepared&&prepared.image===image){const c=prepared.config;
+     setOpticalBands(Object.fromEntries(Object.entries(c.bands).map(([k,v])=>[k,String(v)])));
+     setQaBand(c.qa_band===null?'':String(c.qa_band));setQaScheme(c.qa_scheme??'binary');
+     setOpticalConfirmed(c.reflectance_confirmed);setClearAttested(c.clear_attested);
+   }else{setOpticalConfirmed(false);setClearAttested(false);}
+ },[image,after]);
  const [meter,setMeter]=useState(false),[spectral,setSpectral]=useState(false),[index,setIndex]=useState<'ndvi'|'ndwi'>('ndvi'),[first,setFirst]=useState('4'),[second,setSecond]=useState('3');
  const approvalRequest=useRef<string|null>(null);
  const [proposal,setProposal]=useState<ResearchProposal|null>(null),[approvedInput,setApprovedInput]=useState<{question:string;context:ResearchContext}|null>(null);
@@ -297,6 +306,15 @@ export default function ResearchAgentPanel(p:Props){
         {design.assessment.conflicts.map(c=><p key={c}>{c}</p>)}
         {design.assessment.diagnostic&&<p>{design.assessment.diagnostic}</p>}
         <p>{design.assessment.qualification}</p>
+        {p.projectId&&token&&design.assessment.status==='needs_inputs'&&<ResearchSourcePreparation
+          key={(design.design_sha256??design.plan.title)+":"+revision.current} projectId={p.projectId} token={token} question={question.trim()} plan={design.plan}
+          getContext={context} disabled={busy} onPrepared={async(value,input)=>{
+            if(!alive.current||question.trim()!==input.question||JSON.stringify(context())!==JSON.stringify(input.context))return;
+            const generation=revision.current;const c=value.context;const availableAssets=await listImagery();if(!alive.current||revision.current!==generation)return;setAssets(availableAssets);
+            if(c.image_id&&c.image_id!==image&&c.optical_config){preparedOptical.current={image:c.image_id,config:c.optical_config};setImage(c.image_id);}
+            if(c.dem_id&&c.dem_id!==dem){setDem(c.dem_id);setMeter(c.dem_meters_confirmed);}
+            invalidate();setInputTab('sources');
+          }}/>}
         <button type="button" disabled={busy} onClick={()=>setInputTab('sources')}>Configure required inputs</button>
         <button type="button" disabled={!ready} onClick={()=>void perform(async()=>{
           if(!design.plan)return;

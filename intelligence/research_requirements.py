@@ -207,7 +207,9 @@ async def complete(provider,system,prompt,deadline,*,stage="research",output_lim
     from .llm import research_request_timeout, research_response_schema, research_output_limit, research_progress, research_stage, ModelOutputError, ModelLengthError, OllamaProvider
     from .research_protocol import response_schema
     schema = response_schema(prompt)
-    native_provider=isinstance(provider,OllamaProvider) and schema is not None
+    native_provider=(isinstance(provider,OllamaProvider) and schema is not None and stage in
+                     ("requirements","plan generation","plan repair","design","revision","review","intent")
+                     and isinstance(schema.get("title"),str))
     if native_provider:
         from .research_runtime import compact_native_prompt, stage_output_limit
         prompt=compact_native_prompt(prompt)
@@ -237,7 +239,9 @@ async def complete(provider,system,prompt,deadline,*,stage="research",output_lim
                         system += " The previous response exceeded its generation limit. Use only required keys and concise titles and verbatim quotes; do not emit defaults or optional illustrations. Preserve all explicit scientific operations."
                         continue
                     raise PlanningOutputExhausted(f"Model reached a length limit during {stage} (provider attempt {attempt + 1}).") from error
-                if attempt:raise PlanningOutputExhausted(f"Model returned unusable structured output during {stage} after bounded recovery.") from error
+                if attempt:
+                    if stage=="research":raise
+                    raise PlanningOutputExhausted(f"Model returned unusable structured output during {stage} after bounded recovery.") from error
             except (asyncio.TimeoutError, httpx.TimeoutException) as error:
                 if isinstance(error, httpx.TimeoutException) and time.monotonic() < deadline:
                     raise

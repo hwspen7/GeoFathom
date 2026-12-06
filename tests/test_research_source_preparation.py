@@ -1,0 +1,73 @@
+"""Source preparation is task-driven, bounded and cannot approve execution."""
+import asyncio
+from datetime import date
+import pytest
+from intelligence.research_source_preparation import schedule,discover_optical,SourceRequest,SourceApproval,approved_selection,preview
+from intelligence.research_plan import Plan,ResearchContext,TOOLS
+from jobs.reproducibility import canonical_hash
+
+AREA={"type":"Polygon","coordinates":[[[-83.1,40.1],[-83.,40.1],[-83.,40.2],[-83.1,40.2],[-83.1,40.1]]]}
+def plan(*rows):
+    return Plan.model_validate({"title":"Scientific study","steps":[{"id":"s"+str(i),**r} for i,r in enumerate(rows)]})
+
+
+def test_source_schedule_derives_all_roles_without_assuming_data():
+    ctx=ResearchContext(area=AREA)
+    study=plan({"tool":"terrain_summary"},{"tool":"optical_profile","params":{"index":"ndvi"}},
+               {"tool":"terrain_optical_association","params":{"index":"mndwi"}})
+    tasks=schedule(study,ctx)
+    assert not tasks["execution_authorized"]
+    dem,optical=tasks["actions"]
+    assert dem["mode"]=="public_dem"
+    assert optical["mode"]=="single_optical_scene" and optical["band_roles"]==["green","nir","red","swir1"]
+    assert "optical_role:swir1" in optical["keys"]
+
+
+def test_does_not_substitute_incompatible_imagery_or_reference():
+    ctx=ResearchContext(area=AREA)
+    for study in (plan({"tool":"optical_change"}),plan({"tool":"sar_coherence"}),
+                  plan({"tool":"sensor_fusion"}),plan({"tool":"raster_forecast"})):
+        tasks=schedule(study,ctx)
+        assert all(a["mode"]=="requires_approved_input" for a in tasks["actions"])
+    study=plan({"tool":"optical_profile"})
+    tasks=schedule(study,ResearchContext(area=AREA,image_id="operator-image"))
+    assert not any(a["mode"]=="single_optical_scene" for a in tasks["actions"])
+
+
+def test_optical_fallback_retains_original_interval_and_roles(monkeypatch):
+    calls=[]
+    async def search(bbox,collection,limit,start,end):
+        calls.append((collection,start,end,limit))
+        if collection=="sentinel-2-c1-l2a":return {"items":[]}
+        return {"items":[{"id":"scene","collection":collection,"bbox":list(bbox),
+                          "datetime":"2025-05-10T12:00:00Z","cloud_cover":2}]}
+    async def manifests(session,item,roles):
+        assert roles==["red","nir"]
+        return {"red":{"catalog_calibration":{"scale":.0001,"offset":0}},"nir":{},"scl":{}}
+    monkeypatch.setattr("imagery.stac.search_stac",search)
+    monkeypatch.setattr("intelligence.research_source_preparation._manifests",manifests)
+    start,end=date(2025,5,1),date(2025,5,31)
+    result=asyncio.run(discover_optical((-83.1,40.1,-83.,40.2),start,end,["red","nir"]))
+    assert result["status"]=="candidates_found"
+    assert result["candidates"][0]["id"]=="scene"
+    assert calls==[("sentinel-2-c1-l2a",start,end,12),("sentinel-2-l2a",start,end,12)]
+
+
+def test_preview_binding_rejects_changed_context_and_invented_actions(monkeypatch):
+    from intelligence import research_source_preparation as source
+    study=plan({"tool":"terrain_summary"})
+    body=SourceRequest(question="Measure terrain.",plan=study,context=ResearchContext(area=AREA),dem_resolution_m=30)
+    def identity(project,request):
+        return {"project_id":project,"context":request.context.model_dump(mode="json"),"resolution":request.dem_resolution_m},AREA,[-83.1,40.1,-83.,40.2]
+    monkeypatch.setattr(source,"identity",identity)
+    monkeypatch.setattr("imagery.public_dem._grid",lambda *_:None)
+    value=asyncio.run(preview("project",body));core={k:v for k,v in value.items() if k!="preview_sha256"}
+    def approval(selection,sha,**changes):
+        return SourceApproval.model_validate({**body.model_dump(mode="json"),"selection":selection,"preview_sha256":sha,
+                    "confirm_download":True,"confirm_physical_semantics":True,**changes})
+    assert approved_selection("project",approval(core,value["preview_sha256"]))[2][0]["mode"]=="public_dem"
+    with pytest.raises(ValueError,match="changed"):
+        approved_selection("project",approval(core,value["preview_sha256"],dem_resolution_m=90))
+    altered={**core,"actions":[{**core["actions"][0],"mode":"single_optical_scene"}]}
+    with pytest.raises(ValueError,match="differs"):
+        approved_selection("project",approval(altered,canonical_hash(altered)))

@@ -1740,3 +1740,16 @@ export async function renderScientificSupplement(projectId:string,token:string,r
  if(!response.ok)throw await responseError(response);
  return {blob:await response.blob(),sourceHash:response.headers.get('X-GeoFathom-Source-SHA256')??''};
 }
+
+
+export interface ResearchSourceAction {role:string;mode:string;status:string;keys:string[];physical_choices?:string[];band_roles?:string[];reason?:string;resolution_m?:number;candidates?:{id:string;collection:string;acquisition_day_utc:string;bbox_overlap_fraction:number;reported_cloud_percent:number;manifest_sha256:string;manifests:Record<string,unknown>}[]}
+export interface ResearchSourceRequest {question:string;plan:ResearchPlan;context:ResearchContext;dem_resolution_m:number|null;optical_start:string|null;optical_end:string|null;minimum_valid_fraction:number}
+export interface ResearchSourcePreview {schema:string;identity:Record<string,unknown>;bbox:number[];actions:ResearchSourceAction[];conflicts:string[];execution_authorized:false;qualification:string;preview_sha256:string}
+export interface ResearchSourceResult {schema:string;context:ResearchContext;source_preview_sha256:string;receipts:unknown[];assessment:NonNullable<ResearchDesign['assessment']>;execution_authorized:false;receipt_sha256:string}
+export function previewResearchSources(projectId:string,token:string,value:ResearchSourceRequest):Promise<ResearchSourcePreview>{
+ return request(researchPath(projectId)+'/data/prepare-preview',{method:'POST',headers:researchHeaders(token),body:JSON.stringify(value)});
+}
+export function acquireResearchSources(projectId:string,token:string,value:ResearchSourceRequest,preview:ResearchSourcePreview,item:string|null):Promise<ResearchSourceResult>{
+ const {preview_sha256,...selection}=preview;
+ return request(researchPath(projectId)+'/data/prepare-approved',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({...value,selection,preview_sha256,optical_item:item,confirm_download:true,confirm_physical_semantics:true})});
+}

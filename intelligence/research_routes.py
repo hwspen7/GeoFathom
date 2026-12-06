@@ -1093,3 +1093,29 @@ def supplemental_figure(project_id:str,run_id:str,step_id:str,kind:str,request:R
             "Content-Disposition":f'attachment; filename="{kind}{suffix}"'})
     except (StorageError,ValueError,KeyError,TypeError,OSError,RuntimeError,ImportError) as error:
         raise _fail(error) from error
+
+
+# The source workflow is independent of LLM availability and cannot approve
+# scientific execution. The operator must confirm a plan-bound acquisition.
+from .research_source_preparation import SourceRequest,SourceApproval
+
+
+@router.post("/data/prepare-preview")
+async def prepare_source_preview(project_id:str,body:SourceRequest,request:Request,
+                                 token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_source_preparation import preview
+    try:return await preview(project_id,body)
+    except (StorageError,ValueError,TypeError,KeyError,OSError,RuntimeError) as error:raise _fail(error) from error
+
+
+@router.post("/data/prepare-approved")
+async def prepare_approved_sources(project_id:str,body:SourceApproval,request:Request,
+                                    token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_source_preparation import acquire
+    try:return await acquire(project_id,body,request,token)
+    except httpx.HTTPError as error:
+        _upstream_failure("source_preparation",error)
+        raise HTTPException(502,"Approved public source acquisition failed.") from error
+    except (StorageError,ValueError,TypeError,KeyError,OSError,RuntimeError) as error:raise _fail(error) from error

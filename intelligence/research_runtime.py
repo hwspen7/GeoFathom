@@ -21,6 +21,7 @@ def compact_native_prompt(prompt):
         schema=body.get(key)
         if not isinstance(schema,dict):continue
         body.pop(key)
+        if schema.get("title")=="IntentAssessment":body["status_values"]=schema["properties"]["status"]["enum"]
         names={"IntentAssessment","ResearchRequirements","ScientificRequirement","RequiredGate",
                "Plan","Step","FigureRequest","Condition","Design","Patch","ReviewSelection","FactRef"}
         body["response_fields"]={name:list(node["properties"])
