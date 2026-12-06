@@ -45,7 +45,9 @@ def test_mask_seams_and_scale_invariance(op):
 
 
 def test_catalog_counts_and_registered_sources():
-    assert len(ATLAS)==500
+    from intelligence.research_atlas_catalog import PUBLICATION
+    assert len(ATLAS)==806 and len(PUBLICATION)==306
+    assert len(set(ATLAS)-set(PUBLICATION))==500
     assert {f for f in FIELDS if 'atlas_'+f+'_local_structure' in ATLAS}==set(FIELDS)
     assert {f for f in FIELDS if 'atlas_'+f+'_robust_local_departure' in ATLAS}==ROBUST_FIELDS
 
