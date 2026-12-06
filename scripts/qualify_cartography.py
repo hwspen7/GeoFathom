@@ -110,10 +110,11 @@ def main():
         coverage=read("real-tool-coverage.json")
         report["verified_tools"]=coverage["verified_tools"]
         report["full_real_tool_qualification"]=coverage["complete"]
-        report["passed"]=True
+        report["passed"]=not a.require_full_real_coverage or coverage["complete"]
+        report["require_full_real_coverage"]=a.require_full_real_coverage
         save()
-        print("CARTOGRAPHY QUALIFICATION: PASS",flush=True)
-        return 2 if a.require_full_real_coverage and not coverage["complete"] else 0
+        print("CARTOGRAPHY QUALIFICATION:","PASS" if report["passed"] else "INCOMPLETE",flush=True)
+        return 0 if report["passed"] else 2
     except (OSError,ValueError,KeyError,RuntimeError) as e:
         report["error"]=str(e);save();print(str(e),file=sys.stderr);return 1
 

@@ -391,8 +391,13 @@ def main():
         with zipfile.ZipFile(archive) as z:
             for name in z.namelist():safe_member(name)
             z.extractall(args.output/"publication")
-        index.update(figure_count=index["figures"],verified_tools=sum(r["status"]=="PASS" for r in coverage),
-                     registered_tools=len(TOOLS),visual_review="PENDING",independent_reference_accuracy="NOT_TESTED")
+        from scripts.qualify_real_tool_coverage import audit as audit_real_tools
+        verified_coverage=audit_real_tools(archive)
+        save(args.output/"real-tool-coverage.json",verified_coverage)
+        index.update(figure_count=index["figures"],verified_tools=verified_coverage["verified_tools"],
+                     registered_tools=verified_coverage["registered_tools"],
+                     complete_real_tool_coverage=verified_coverage["complete"],
+                     visual_review="PENDING",independent_reference_accuracy="NOT_TESTED")
         save(args.output/"summary.json",index)
         if args.professional and study.rows:
             from scripts.research_professional_maps import export as professional_export,assembly_rgb
