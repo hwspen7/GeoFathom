@@ -143,3 +143,8 @@ external scripts. It retains a mesh digest and per-layer provenance.
 This is a bounded Canvas renderer, not a full WebGL GIS, true satellite
 RGB texture pipeline, verified building-height reconstruction, or a
 continuous four-dimensional physical simulator.
+
+The scientific-contracts CI generates the actual offline HTML scene and
+exercises layer selection, rotation, zoom, reset, absence of script errors
+and absence of remote HTTP requests in Chromium. Numerical fixtures check
+non-nested area conservation, missing support, and channel DAG length.

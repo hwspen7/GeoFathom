@@ -53,3 +53,18 @@ def test_offline_scene_payload_provenance_and_safe_markup():
     assert len(data["sources"])==2 and data["mesh_digest"]==receipt["mesh_digest"]
     from hashlib import sha256
     assert sha256(blob).hexdigest()==receipt["html_sha256"]
+
+
+def test_directed_channel_production_map():
+    from intelligence.research_atlas_collection import render_plate
+    v=np.ones((8,8),bool);dst=np.full(v.shape,-1,np.int64)
+    dst[1,1]=10;dst[1,2]=19;dst[2,3]=28
+    codes=capture(dst,v,[9,10,19])
+    basin=layer(np.ones(v.shape))
+    direction=layer(codes)
+    direction.source.update(channel_edges=3,channel_length_m=10+20*np.sqrt(2))
+    png,svg,r=render_plate("directed_channel_network",[basin,direction],None)
+    assert png.startswith(b"\x89PNG") and b"<svg" in svg
+    assert r["data"]["edges"]==3 and r["data"]["longest_path_m"]==pytest.approx(10+20*np.sqrt(2))
+    direction.source["output_sha256"]="b"*64
+    with pytest.raises(SpatialSupportError):render_plate("directed_channel_network",[basin,direction],None)

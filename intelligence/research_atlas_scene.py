@@ -19,7 +19,10 @@ def scene_payload(terrain,optical=None):
         r=np.rint((faces[:,:,1]-f[5])/f[4]-.5).astype(int);c=np.rint((faces[:,:,0]-f[2])/f[0]-.5).astype(int)
         # A face with any unsupported optical vertex is not colored with
         # an inferred value. Elevation mesh remains independent of optics.
-        a=data[r,c];finite=np.isfinite(a).all(axis=1)
+        a=data[r,c]
+        bad=np.pad((~np.isfinite(data)).astype(np.int64),((1,0),(1,0))).cumsum(0).cumsum(1)
+        y0,y1=r.min(axis=1),r.max(axis=1)+1;x0,x1=c.min(axis=1),c.max(axis=1)+1
+        finite=(bad[y1,x1]-bad[y0,x1]-bad[y1,x0]+bad[y0,x0])==0
         if finite.any():colors[optical.quantity+" ("+optical.unit+")"]=[float(v.mean()) if ok else None for v,ok in zip(a,finite)]
     return {"vertices":vertices,"colors":colors,"origin_m":center.tolist(),"normalization_m":scale,
             "grid":grid,"display_stride_cells":stride,"face_count":len(faces),"mesh_digest":_digest(faces),
@@ -55,7 +58,7 @@ function draw(){
  for(const v of vals){if(v!==null){lo=Math.min(lo,v);hi=Math.max(hi,v)}}
  const project=v=>{const x=ca*v[0]-sa*v[1],y=sa*v[0]+ca*v[1];return [width/2+x*s,height/2-(se*y+ce*v[2])*s,ce*y-se*v[2]]};
  polygons=d.vertices.map((face,i)=>{const p=face.map(project);return {p,i,z:p.reduce((n,v)=>n+v[2],0)/4}}).sort((a,b)=>b.z-a.z);
- for(const o of polygons){const v=vals[o.i];if(v===null)continue;const t=hi===lo?.5:(v-lo)/(hi-lo);ctx.fillStyle="hsl("+String(235-195*t)+",55%,"+String(32+27*t)+"%)";ctx.beginPath();ctx.moveTo(o.p[0][0],o.p[0][1]);for(let i=1;i<4;i++)ctx.lineTo(o.p[i][0],o.p[i][1]);ctx.closePath();ctx.fill()}
+ for(const o of polygons){const v=vals[o.i];if(v===null)continue;const t=hi===lo ? 0.5 : (v-lo)/(hi-lo);ctx.fillStyle="hsl("+String(235-195*t)+",55%,"+String(32+27*t)+"%)";ctx.beginPath();ctx.moveTo(o.p[0][0],o.p[0][1]);for(let i=1;i<4;i++)ctx.lineTo(o.p[i][0],o.p[i][1]);ctx.closePath();ctx.fill()}
  legend.textContent=field.value+" | blue "+lo.toPrecision(6)+" → yellow "+hi.toPrecision(6)+" | projected coordinates: "+d.grid.crs;
 }
 for(const control of [az,el,zoom,field])control.addEventListener("input",draw);

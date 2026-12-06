@@ -62,6 +62,10 @@ jobs:
         working-directory: web
       - run: npx playwright install --with-deps chromium
         working-directory: web
+      - name: Verify offline scientific scene in Chromium
+        run: |
+          python -m scripts.qualify_atlas_scene --output build/qualification-terrain-scene.html
+          node web/scripts/qualify-atlas-scene.mjs build/qualification-terrain-scene.html
       - name: Real browser approval, project-scoped execution, evidence and report
         run: npx playwright test e2e/research-agent.spec.ts --workers=1 --retries=0 --reporter=list,junit
         env:

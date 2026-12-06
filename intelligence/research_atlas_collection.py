@@ -263,6 +263,8 @@ def render_plate(kind,layers,area,*,vertices=None):
             from .research_atlas_routing import graph
             from matplotlib.collections import LineCollection
             basin,codes=layers
+            if basin.source.get("output_sha256")!=codes.source.get("output_sha256"):
+                raise atlas.SpatialSupportError("Basin and channel edges must originate from the same verified network result")
             start,end,path,data=graph(codes.values,codes.grid,expected_edges=codes.source.get("channel_edges"),expected_length=codes.source.get("channel_length_m"))
             if not len(start):raise atlas.SpatialSupportError("No directed channel edges")
             ax=fig.add_subplot(111)
