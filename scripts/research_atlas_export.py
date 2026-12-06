@@ -93,7 +93,10 @@ def _export(source,output,profile="curated",kinds=None,*,composition=True,vertic
                 if source is None and cache_dir is None:return None
                 tid=identity_for(kind);hit=checkpoint.get(tid,stem_for(kind))
                 if hit is not None:return "resumed",hit
-                hit=cache.get(tid)
+                import sqlite3
+                try:hit=cache.get(tid)
+                except sqlite3.Error as e:
+                    cache_warnings.append(str(e));hit=None
                 return ("cached",hit) if hit is not None else None
             with closing(ordered_jobs(executor,workers,report,evidence,step,choices,lookup,render,scheduling)) as jobs:
               for kind,outcome,job_error in jobs:
@@ -172,7 +175,6 @@ def _export(source,output,profile="curated",kinds=None,*,composition=True,vertic
         else:
             from scripts.research_collection_atlas import export as compose
             from tempfile import TemporaryDirectory
-            import shutil
             try:
                 # Keep composition isolated until the complete package fits.
                 previous=checkpoint.composition_get()
@@ -182,7 +184,7 @@ def _export(source,output,profile="curated",kinds=None,*,composition=True,vertic
                 elif (output/"composition").exists():
                     raise ValueError("Uncommitted composition exists; inspect it before resuming")
                 else:
-                  with TemporaryDirectory(prefix=".composition-",dir=output) as scratch:
+                  with TemporaryDirectory(prefix=".composition-",dir=checkpoint.root if checkpoint.enabled else output) as scratch:
                     temp=Path(scratch)/"products"
                     comp=compose(load_collection(source),temp,vertices_wgs84=vertices_wgs84)
                     paths=[p for p in temp.rglob("*") if p.is_file()]

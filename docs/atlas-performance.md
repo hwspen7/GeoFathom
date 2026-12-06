@@ -53,3 +53,16 @@ This reports FP64 numerical parity, cold and warm timings including host
 transfers, and measured speedup (which can be less than one). It fails
 if CUDA is absent or simulated. The CPU backend is still the recommended
 default until the target GPU workload is measured.
+
+
+For measured end-to-end CPU performance on an actual archive, run:
+
+```powershell
+python -m scripts.benchmark_atlas_export --input build/study/research.zip --output build/atlas-performance --workers 4
+```
+
+It performs serial, parallel, persistent cache and resume runs on a
+bounded selection of actual supporting scientific results. All receipts
+must match and every output checksum is verified. Cache and resume must
+submit zero completed recipes again. Wall time includes source archive
+validation and publication writes. No acceleration factor is assumed.
