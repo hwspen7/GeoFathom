@@ -167,16 +167,20 @@ def download_acquisition(project_id:str,body:AcquisitionApproval,request:Request
     from pathlib import Path
     from tempfile import TemporaryDirectory
     from storage.database import get_project
-    from imagery.store import imagery_dir,store_upload
+    from imagery.store import imagery_dir,store_upload,cached_acquisition
     from imagery.research_acquisition import client,resolve,download,MAX_BYTES
     try:
         get_project(project_id)
         if body.confirm_download is not True:raise ValueError("Explicit download approval required.")
         root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
-        if shutil.disk_usage(root).free<MAX_BYTES+32*1024**2:raise ValueError("Insufficient download disk budget.")
         with client() as session,TemporaryDirectory(prefix=".acquire-",dir=root) as directory:
             approved=resolve(session,body.item,body.role)
             if approved["manifest_sha256"]!=body.manifest_sha256:raise ValueError("Catalog manifest changed; resolve again.")
+            cached=cached_acquisition(approved)
+            if cached is not None:
+                asset,receipt=cached
+                return {"asset":asset,"acquisition":receipt,"research_approval":False,"cache_hit":True}
+            if shutil.disk_usage(root).free<MAX_BYTES+32*1024**2:raise ValueError("Insufficient download disk budget.")
             target=Path(directory)/"raw.tif"
             receipt=download(session,approved,target)
             asset=store_upload(target,body.item+"-"+body.role+".tif",

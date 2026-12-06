@@ -76,7 +76,7 @@ def export(source,output,profile="curated",kinds=None,*,composition=True,vertice
                         key=canonical_hash({"kind":kind,"grid":data["grid"],"digest":data["derived_digest"],"unit":data.get("unit"),
                                             "panels":data.get("panel_digests")})
                     if key and key in seen:
-                        omitted.append({"label":label,"kind":kind,"reason":"identical spatial product"});continue
+                        omitted.append({"label":label,"tool":tool,"step":step,"kind":kind,"category":"duplicate_verified_spatial_product","reason":"identical spatial product"});continue
                     if key:seen.add(key)
                     stem="figures/"+label+"/"+step+"/"+kind
                     for ext in ("png","svg"):
@@ -88,13 +88,16 @@ def export(source,output,profile="curated",kinds=None,*,composition=True,vertice
                     rows.append({**r,"png":stem+".png","svg":stem+".svg","source_report_sha256":report["report_sha256"],
                                  "source_plan_sha256":report["plan_sha256"],"source_run_id":report["run_id"],"source_label":label})
                 except SpatialSupportError as error:
-                    omitted.append({"label":label,"kind":kind,"reason":str(error)})
+                    omitted.append({"label":label,"tool":tool,"step":step,"kind":kind,"category":"unsupported_spatial_evidence","reason":str(error)})
                 except Exception as error:
-                    errors.append({"label":label,"kind":kind,"error":str(error)})
+                    errors.append({"label":label,"tool":tool,"step":step,"kind":kind,"error":str(error)})
         print(label,"atlas figures:",len(rows),flush=True)
     seen_kinds={r["kind"] for r in rows}
     summary={"profile":profile,"registered_atlas_recipes":len(ATLAS),"registered_native_recipes":len(NATIVE),"rendered":len(rows),
              "unique_rendered":len(seen_kinds),"native_rendered":len(seen_kinds&set(NATIVE)),
+             "unique_missing":sorted((selected or set(SUPPLEMENTAL))-seen_kinds),
+             "complete_registry_coverage":(selected or set(SUPPLEMENTAL))<=seen_kinds,
+             "omission_counts":{k:sum(r["category"]==k for r in omitted) for k in ("duplicate_verified_spatial_product","unsupported_spatial_evidence")},
              "native_coverage_by_tool":{t:{"rendered":[k for k in ks if k in seen_kinds],"not_rendered":[k for k in ks if k not in seen_kinds]} for t,ks in BY_TOOL.items()},"unsupported_or_duplicate":omitted,"failed":errors,
              "qualification":"Supplemental maps derived from original verified result evidence; no new source acquisition or independent field accuracy."}
     if composition and not selected:

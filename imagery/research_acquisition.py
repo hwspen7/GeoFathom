@@ -19,6 +19,13 @@ ROLES={"blue":("blue","B02"),"green":("green","B03"),"red":("red","B04"),
 MAX_BYTES=256*1024**2
 MAX_METADATA=1024**2
 ITEM=re.compile(r"S2[ABC]_[0-9]{2}[A-Z]{3}_[0-9]{8}_[0-9]{1,3}_L2A")
+C1_ITEM=re.compile(r"S2[ABC]_T[0-9]{2}[A-Z]{3}_[0-9]{8}T[0-9]{6}_L2A")
+C1_HOSTS={"e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com","e84-earth-search-sentinel-data.s3.amazonaws.com"}
+
+def collection_for(item):
+    if isinstance(item,str) and C1_ITEM.fullmatch(item):return "sentinel-2-c1-l2a"
+    if isinstance(item,str) and ITEM.fullmatch(item):return "sentinel-2-l2a"
+    raise ValueError("Unsupported Sentinel-2 L2A item identifier.")
 
 
 def _canonical(value):
@@ -26,17 +33,15 @@ def _canonical(value):
 
 
 def item_url(item):
-    if not isinstance(item,str) or not ITEM.fullmatch(item):
-        raise ValueError("Unsupported Sentinel-2 L2A item identifier.")
-    return CATALOG+item
+    return CATALOG.replace("/sentinel-2-l2a/","/"+collection_for(item)+"/")+item
 
 
 def manifest(item,role,document):
-    item_url(item)
+    collection=collection_for(item)
     if role not in ROLES:
         raise ValueError("Unsupported Sentinel-2 band role.")
     if (not isinstance(document,dict) or document.get("type")!="Feature" or
-        document.get("id")!=item or document.get("collection")!="sentinel-2-l2a"):
+        document.get("id")!=item or document.get("collection")!=collection):
         raise ValueError("Catalog item identity differs from the request.")
     props=document.get("properties")
     if not isinstance(props,dict):raise ValueError("Missing acquisition metadata.")
@@ -54,7 +59,10 @@ def manifest(item,role,document):
     url=urlsplit(href)
     # Exact HTTPS origin, no credentials, queries, escapes, redirects or path traversal.
     pattern=r"/sentinel-s2-l2a-cogs/[0-9]{1,2}/[A-Z]/[A-Z]{2}/[0-9]{4}/[0-9]{1,2}/"+re.escape(item)+"/"+band+r"\.tif"
-    if url.geturl()!=href or url.scheme!="https" or url.netloc not in HOSTS or url.query or url.fragment or not re.fullmatch(pattern,url.path):
+    hosts=HOSTS
+    if collection=="sentinel-2-c1-l2a":
+        hosts=C1_HOSTS;pattern=pattern.replace("/sentinel-s2-l2a-cogs/","/sentinel-2-c1-l2a/")
+    if url.geturl()!=href or url.scheme!="https" or url.netloc not in hosts or url.query or url.fragment or not re.fullmatch(pattern,url.path):
         raise ValueError("Asset is outside the approved Sentinel COG origin or item path.")
     calibration=None
     rb=asset.get("raster:bands")
@@ -63,7 +71,9 @@ def manifest(item,role,document):
         if (type(scale) in (int,float) and type(offset) in (int,float) and
                 0<scale<=1e6 and -1e6<=offset<=1e6):
             calibration={"scale":scale,"offset":offset}
-    result={"schema":"geofathom-sentinel-acquisition-1","collection":"sentinel-2-l2a","item":item,
+    if role!="scl" and collection=="sentinel-2-l2a" and calibration is not None and props.get("earthsearch:boa_offset_applied") is True and calibration["offset"]!=0:
+        raise ValueError("Legacy catalog offset conflicts with applied BOA metadata; use Collection 1 or independently verified calibration.")
+    result={"schema":"geofathom-sentinel-acquisition-1","collection":collection,"item":item,
             "role":role,"acquired_at":instant.isoformat(),"href":href,"catalog_calibration":calibration,
             "qualification":"Catalog metadata and downloaded raw bytes only; no reflectance, cloud or accuracy attestation."}
     return {**result,"manifest_sha256":_canonical(result)}
@@ -123,6 +133,10 @@ def download(client,approved,output):
                 resolution=10 if current["role"] in ("blue","green","red","nir") else 20
                 if not math.isclose(ds.transform.a,resolution,rel_tol=0,abs_tol=1e-6) or not math.isclose(-ds.transform.e,resolution,rel_tol=0,abs_tol=1e-6):
                     raise ValueError("Downloaded band does not have the registered native resolution.")
+                calibration=current["catalog_calibration"]
+                if current["role"]!="scl" and calibration is not None and (ds.scales[0],ds.offsets[0])!=(1.,0.):
+                    if not (math.isclose(ds.scales[0],calibration["scale"],rel_tol=1e-6,abs_tol=1e-12) and math.isclose(ds.offsets[0],calibration["offset"],rel_tol=1e-6,abs_tol=1e-8)):
+                        raise ValueError("GeoTIFF calibration conflicts with catalog calibration.")
                 grid={"crs":str(ds.crs),"shape":[ds.height,ds.width],"affine":list(ds.transform),
                       "dtype":ds.dtypes[0],"scale":ds.scales[0],"offset":ds.offsets[0]}
         return {**current,"source_sha256":digest,"bytes":count,"native_grid":grid,"research_approval":False}

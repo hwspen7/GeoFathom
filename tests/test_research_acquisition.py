@@ -100,3 +100,19 @@ def test_acquisition_invalid_file_cleanup(tmp_path,wrong_resolution):
     with transport(scene(),raw) as client:
         with pytest.raises(ValueError):a.download(client,a.manifest(ITEM,"red",scene()),out)
     assert not out.exists()
+
+
+def test_collection_one_identity_and_strict_host():
+    item="S2B_T50RPN_20251029T025839_L2A"
+    url="https://e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com/sentinel-2-c1-l2a/50/R/PN/2025/10/"+item+"/B04.tif"
+    d=scene();d.update(id=item,collection="sentinel-2-c1-l2a")
+    d["assets"]["red"]["href"]=url
+    assert a.item_url(item).endswith("/sentinel-2-c1-l2a/items/"+item)
+    assert a.manifest(item,"red",d)["collection"]=="sentinel-2-c1-l2a"
+    d["assets"]["red"]["href"]=url.replace("s3.us-west-2.amazonaws.com","example.com")
+    with pytest.raises(ValueError):a.manifest(item,"red",d)
+
+
+def test_legacy_conflicting_applied_offset_rejected():
+    d=scene();d["properties"]["earthsearch:boa_offset_applied"]=True
+    with pytest.raises(ValueError,match="offset conflicts"):a.manifest(ITEM,"red",d)

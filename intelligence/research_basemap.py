@@ -85,6 +85,7 @@ def parse_response(data):
         name=tags.get("name:en") or tags.get("name") or ""
         if not isinstance(name,str):raise ValueError("Invalid place name")
         name=" ".join(name.split())[:100]
+        if not name.isascii():name=""  # English display names only; raw source remains immutable.
         result.append({"id":f"{typ}:{oid}","category":kind,"coordinates":coords,"name":name,
                        "place":tags.get("place") if typ=="node" else None})
     if not result:raise ValueError("No mapped geographic context returned")

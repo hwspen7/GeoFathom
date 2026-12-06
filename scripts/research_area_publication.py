@@ -44,7 +44,7 @@ class Study:
 
     def call(self,method,path,**kwargs):
         r=self.c.request(method,path,**kwargs)
-        if r.is_error:raise RuntimeError("HTTP "+str(r.status_code)+" "+path+": "+r.text[:1000])
+        if r.is_error:raise RuntimeError("HTTP "+str(r.status_code)+" "+path+": "+r.text[:4000])
         return r
 
     def post(self,path,body):return self.call("POST",path,json=body).json()
@@ -62,16 +62,28 @@ class Study:
         self.contexts.append(ctx);return ctx
 
     def candidates(self,bbox,year):
+        import calendar
         result=[]
-        for a,b in (("05-01","07-31"),("08-01","10-31")):
-            try:
-                d=self.post(self.root+"/data/discover",{"bbox":bbox,"collection":"sentinel-2-l2a",
-                    "start_date":f"{year}-{a}","end_date":f"{year}-{b}",
-                    "max_cloud_percent":15,"min_bbox_overlap":.99,"limit":12})
-                save(self.out/f"discovery-{year}-{a}.json",d);result.extend(d["candidates"])
-            except Exception as e:self.record({"tool":"sentinel_discovery","status":"FAILED_OR_BLOCKED","detail":str(e)})
+        for collection in ("sentinel-2-c1-l2a","sentinel-2-l2a"):
+            for month in range(1,13):
+                a=f"{month:02d}-01";b=f"{month:02d}-{calendar.monthrange(year,month)[1]:02d}"
+                try:
+                    d=self.post(self.root+"/data/discover",{"bbox":bbox,"collection":collection,
+                        "start_date":f"{year}-{a}","end_date":f"{year}-{b}",
+                        "max_cloud_percent":35,"min_bbox_overlap":.99,"limit":12})
+                    save(self.out/f"discovery-{collection}-{year}-{a}.json",d);result.extend(d["candidates"])
+                except Exception as e:self.record({"tool":"sentinel_discovery","status":"FAILED_OR_BLOCKED","collection":collection,"year":year,"month":month,"detail":str(e)})
+            if result:break
         unique={r["id"]:r for r in result}
-        return sorted(unique.values(),key=lambda r:(r["reported_cloud_percent"],-date.fromisoformat(r["acquisition_day_utc"]).toordinal(),r["id"]))
+        ranked=sorted(unique.values(),key=lambda r:(r["reported_cloud_percent"],-date.fromisoformat(r["acquisition_day_utc"]).toordinal(),r["id"]))
+        # Diversify the bounded trial set by acquisition month before retrying
+        # multiple scenes from a single month. QA acceptance remains 85%.
+        first=[];rest=[];months=set()
+        for row in ranked:
+            month=row["acquisition_day_utc"][:7]
+            (rest if month in months else first).append(row);months.add(month)
+        save(self.out/f"candidate-ranking-{year}.json",first+rest)
+        return first+rest
 
     def acquire(self,scene,role):
         key=(scene["id"],role)
@@ -167,12 +179,12 @@ class Study:
             if not candidates:
                 self.record({"tool":"sentinel_discovery","status":"FAILED_OR_BLOCKED","year":year,"detail":"No eligible catalog scenes"})
             for group,roles,template in groups:
-                for scene in candidates[:6]:
+                for scene in candidates[:12]:
                     try:
                         ctx=self.optical(bbox,scene,roles,template,f"{year}-{group}")
                         chosen[(year,group)]=(ctx,scene["acquisition_day_utc"])
                         break
-                    except Exception as e:self.record({"tool":"sentinel_assembly","status":"FAILED_OR_BLOCKED","scene":scene["id"],"group":group,"detail":str(e)[:1000]})
+                    except Exception as e:self.record({"tool":"sentinel_assembly","status":"FAILED_OR_BLOCKED","scene":scene["id"],"group":group,"detail":str(e)[:4000]})
         for group,roles,_ in groups:
             names=[name for name,req in ROLES.items() if set(req)<=set(roles) and
                    (group=="10m" or not set(req)<={"blue","green","red","nir"})]

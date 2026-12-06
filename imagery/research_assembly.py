@@ -146,7 +146,9 @@ def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5,acquis
                 receipts[role]={"source_sha256":digest(spec["path"]),"source_band":b,
                                 "encoding":spec.get("encoding","metadata"),"scale":scale,"offset":offset,
                                 "native_resolution":[abs(src.transform.a),abs(src.transform.e)],
-                                "native_crs":str(src.crs),"valid_pixels":0}
+                                "native_crs":str(src.crs),"native_affine":list(src.transform),"valid_pixels":0,
+                                "qa_missing":0,"qa_below_zero":0,"qa_above_one":0,"qa_valid_pixels":0,
+                                "qa_raw_minimum":None,"qa_raw_maximum":None}
             with rasterio.open(output,"w",driver="GTiff",width=shape[1],height=shape[0],
                                count=len(roles)+1,dtype="float64",crs=target_crs,transform=grid,
                                nodata=np.nan,compress="deflate",tiled=True,
@@ -160,10 +162,19 @@ def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5,acquis
                     xs=grid.c+(cc+x+.5)*grid.a;ys=grid.f+(rr+y+.5)*grid.e
                     mask=_qa(_nearest(qds,q,crs,xs,ys),qa["scheme"])
                     if inside is not None:mask &= inside[y:y+h,x:x+w]
-                    qa_count+=int(mask.sum());data={}
+                    qa_count+=int(mask.sum());data={};qa_mask=mask.copy()
                     for role,(src,b,scale,offset) in inputs.items():
-                        values=_nearest(src,b,crs,xs,ys)*scale+offset
+                        raw=_nearest(src,b,crs,xs,ys);values=raw*scale+offset
                         valid=np.isfinite(values)&(values>=0)&(values<=1)
+                        receipt=receipts[role];finite=np.isfinite(raw)&qa_mask
+                        receipt["qa_missing"]+=int((qa_mask&~np.isfinite(raw)).sum())
+                        receipt["qa_below_zero"]+=int((finite&(values<0)).sum())
+                        receipt["qa_above_one"]+=int((finite&(values>1)).sum())
+                        receipt["qa_valid_pixels"]+=int((qa_mask&valid).sum())
+                        if finite.any():
+                            lo,hi=float(raw[finite].min()),float(raw[finite].max())
+                            receipt["qa_raw_minimum"]=lo if receipt["qa_raw_minimum"] is None else min(lo,receipt["qa_raw_minimum"])
+                            receipt["qa_raw_maximum"]=hi if receipt["qa_raw_maximum"] is None else max(hi,receipt["qa_raw_maximum"])
                         if inside is not None:valid &= inside[y:y+h,x:x+w]
                         receipts[role]["valid_pixels"]+=int(valid.sum())
                         mask &= valid
@@ -177,7 +188,8 @@ def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5,acquis
                 if count/population<minimum_valid_fraction:
                     raise ValueError(f"Common QA-valid reflectance support below approved minimum: "
                                      f"{count}/{population} ({count/population:.4f}); "
-                                     f"required {minimum_valid_fraction:.4f}; QA-valid {qa_count}.")
+                                     f"required {minimum_valid_fraction:.4f}; QA-valid {qa_count}; "+
+                                     "; ".join(f"{r}: valid={v['qa_valid_pixels']}, missing={v['qa_missing']}, negative={v['qa_below_zero']}, above_one={v['qa_above_one']}, raw=[{v['qa_raw_minimum']},{v['qa_raw_maximum']}], scale={v['scale']}, offset={v['offset']}" for r,v in receipts.items()))
                 out.update_tags(ASSEMBLY_SCHEMA="geofathom-optical-assembly-1",RESAMPLING="nearest")
                 if acquisition_date:out.update_tags(ACQUISITION_DATE=acquisition_date,ACQUISITION_DATE_STATUS="operator_declared")
         return {"schema":"geofathom-optical-assembly-1","output_sha256":digest(output),
