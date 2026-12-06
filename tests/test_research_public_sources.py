@@ -206,3 +206,18 @@ def test_cookie_only_nasa_range_never_emits_bearer():
     url="https://cumulus.asf.alaska.edu/file.h5"
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         assert resolve_range(client,url,None)==(url,{})
+
+
+def test_opera_identity_checks_internal_observation(tmp_path):
+    import h5py
+    from scripts.research_public_specialty import opera_identity
+    item={"name":"OPERA_L2_CSLC-S1_T034-071121-IW2_20240711T123456Z_20250101T000000Z_S1A_VV_v1.1",
+          "date":"20240711T123456Z"}
+    with h5py.File(tmp_path/"identity.h5","w") as h:
+        group=h.create_group("identification")
+        group["burst_id"]=b"t034_071121_iw2"
+        group["zero_doppler_start_time"]=b"2024-07-11 12:34:56.123456"
+        assert opera_identity(h,item)=={"burst":"T034-071121-IW2","date":"20240711T123456Z"}
+        del group["zero_doppler_start_time"]
+        group["zero_doppler_start_time"]=b"2024-07-12 12:34:56"
+        with pytest.raises(ValueError,match="differs"):opera_identity(h,item)

@@ -25,7 +25,8 @@ def verified_crs(value):
     params={p.name.lower().replace("_"," "):float(p.value) for p in op.params}
     if any(abs(v)>1e-8 for k,v in params.items() if k in (
             "longitude of natural origin","longitude of projection centre","longitude of origin",
-            "central meridian","false easting","false northing")):
+            "central meridian","longitude of center","longitude of centre",
+            "false easting","false northing")):
         raise ValueError("MODIS sinusoidal origin differs from the published grid")
     # Some COG WKT1 encodings use WGS84 in GEOGCS and carry explicit
     # semi_major/semi_minor projection parameters. Accept only the

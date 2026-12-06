@@ -292,6 +292,23 @@ def choose_opera_pair(entries):
     return key,[entries[0][1],entries[1][1]]
 
 
+def opera_identity(h,item):
+    """Match actual HDF5 sensing metadata to the CMR-selected granule."""
+    match=OPERA_NAME.fullmatch(item["name"])
+    if not match:raise ValueError("Invalid OPERA granule identity")
+    def read(name):
+        raw=h["identification"][name][()]
+        if isinstance(raw,(bytes,np.bytes_)):return raw.decode("utf-8").strip()
+        return str(raw).strip()
+    burst=read("burst_id").upper().replace("_","-")
+    observed=datetime.fromisoformat(read("zero_doppler_start_time").replace("Z","+00:00"))
+    if observed.tzinfo is not None:observed=observed.astimezone(timezone.utc)
+    when=observed.strftime("%Y%m%dT%H%M%SZ")
+    if burst!=match[1] or when!=match[2] or when!=item["date"]:
+        raise ValueError("OPERA internal burst or acquisition time differs from CMR selection")
+    return {"burst":burst,"date":when}
+
+
 def opera_grid(h,center):
     from rasterio.transform import from_origin
     g=h["data"];x=np.asarray(g["x_coordinates"][...],dtype=float);y=np.asarray(g["y_coordinates"][...],dtype=float)
@@ -398,10 +415,12 @@ def sar_cases(client,folder,identity):
                 if not source.is_file() or not 0<source.stat().st_size<=16*1024**3:
                     raise ValueError("Missing or oversized operator-downloaded CMR granule: "+source.name)
                 source_hash=digest_file(source)
-                with h5py.File(source,"r") as h:results.append(opera_grid(h,center))
+                with h5py.File(source,"r") as h:
+                    metadata=opera_identity(h,item);results.append(opera_grid(h,center))
                 if digest_file(source)!=source_hash:raise ValueError("Local CSLC changed during decoding")
                 receipts.append({"href":item["url"],"cmr_id":item["cmr_id"],"whole_object_sha256":source_hash,
-                                 "object_bytes":source.stat().st_size,"identity_scope":"Operator-downloaded CMR-matching file; local SHA-256, not independently verified publisher checksum."})
+                                 "object_bytes":source.stat().st_size,"observation":metadata,
+                                 "identity_scope":"Operator-downloaded CMR-matching file; local SHA-256, not independently verified publisher checksum."})
                 continue
             if not token and interactive and not cookie_login:
                 token=asf_cookie_login(http);cookie_login=True
@@ -420,9 +439,14 @@ def sar_cases(client,folder,identity):
             # Bearer is sent only to the approved ASF origin, never persisted.
             with httpx.Client(timeout=httpx.Timeout(35,connect=10),follow_redirects=False,headers=headers,cookies=http.cookies) as ranged:
                 with RangeReader(ranged,url,folder/"ranges",byte_budget=96*1024**2,block_bytes=1048576) as reader:
-                    with h5py.File(reader,"r",driver="fileobj") as h:results.append(opera_grid(h,center))
-                    receipts.append(reader.receipt())
+                    with h5py.File(reader,"r",driver="fileobj") as h:
+                        metadata=opera_identity(h,item);results.append(opera_grid(h,center))
+                    receipts.append({**reader.receipt(),"observation":metadata,"cmr_id":item["cmr_id"]})
     a,b=results
+    if receipts[0].get("whole_object_sha256") and receipts[0]["whole_object_sha256"]==receipts[1].get("whole_object_sha256"):
+        raise ValueError("Duplicate local CSLC file cannot represent distinct acquisitions")
+    if np.array_equal(a[2],b[2],equal_nan=True):
+        raise ValueError("Duplicate complex windows cannot represent distinct acquisitions")
     if a[0]!=b[0] or a[1]!=b[1]:raise ValueError("Same-burst CSLC native windows differ; no phase resampling allowed")
     valid=np.isfinite(a[2])&np.isfinite(b[2])
     if int(valid.sum())<100:raise ValueError("Insufficient common complex SAR support")
