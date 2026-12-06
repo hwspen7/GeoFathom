@@ -1024,8 +1024,11 @@ def research_software():
     for name in ("numpy","shapely","pyproj","rasterio","onnxruntime","onnxruntime-gpu","scipy","scikit-image","pydantic"):
         try:packages[name]=version(name)
         except PackageNotFoundError:packages[name]=None
+    from geometry.topology import _native
+    lib=_native()
+    binary=verified_digest(Path(lib._name)) if lib is not None else None
     return {"source_sha256":digest.hexdigest(),"python":platform.python_version(),
-            "platform":platform.system(),"packages":packages}
+            "platform":platform.system(),"packages":packages,"native_library_sha256":binary}
 
 def verified_digest(path):
     """Hash current bytes without the mutable catalog's metadata cache."""

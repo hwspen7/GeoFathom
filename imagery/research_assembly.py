@@ -12,7 +12,7 @@ from pyproj import CRS, Transformer
 from .harmonize import digest
 
 ROLES=("blue","green","red","nir","rededge","swir1","swir2")
-MAX_TARGET=1_000_000
+MAX_TARGET=4_000_000
 MAX_READ=4_000_000
 MAX_BYTES=256*1024**2
 
@@ -44,7 +44,7 @@ def _target(ds,bbox):
     x1,y1=math.ceil(win.col_off+win.width),math.ceil(win.row_off+win.height)
     # Reject clipping of the requested bounding envelope.
     if not (0<=x0<x1<=ds.width and 0<=y0<y1<=ds.height and (x1-x0)*(y1-y0)<=MAX_TARGET):
-        raise ValueError("Requested target envelope is outside the template or exceeds one million cells.")
+        raise ValueError("Requested target envelope is outside the template or exceeds four million cells.")
     window=Window(x0,y0,x1-x0,y1-y0)
     return ds.window_transform(window),(y1-y0,x1-x0)
 
@@ -101,49 +101,63 @@ def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5,acquis
     try:
         with rasterio.open(template) as dst:
             crs=_open_grid(dst,True);grid,shape=_target(dst,bbox);target_crs=dst.crs
-        rr,cc=np.indices(shape,dtype=np.float64)
-        xs=grid.c+(cc+.5)*grid.a;ys=grid.f+(rr+.5)*grid.e
-        with rasterio.open(qa["path"]) as ds:
-            q=qa["band"]
-            if type(q) is not int or not 1<=q<=ds.count or ds.scales[q-1]!=1 or ds.offsets[q-1]!=0:
-                raise ValueError("QA must be an unscaled source band.")
-            common=_qa(_nearest(ds,q,crs,xs,ys),qa["scheme"])
-        qa_count=int(common.sum())
+        from contextlib import ExitStack
+        from geometry.research_grid import plan_tiles
+        common=np.empty(shape,dtype=bool)
         roles=[r for r in ROLES if r in bindings];receipts={}
-        # Temporary file is private until the common mask and every band pass.
-        with rasterio.open(output,"w+",driver="GTiff",width=shape[1],height=shape[0],
-                           count=len(roles)+1,dtype="float64",crs=target_crs,transform=grid,
-                           nodata=np.nan,compress="deflate") as out:
-            created=True
-            for i,role in enumerate(roles,1):
+        tiles=plan_tiles(shape[1],shape[0],0,128,bytes_per_cell=512)
+        qa_count=0
+        with ExitStack() as stack:
+            qds=stack.enter_context(rasterio.open(qa["path"]));q=qa["band"]
+            if type(q) is not int or not 1<=q<=qds.count or qds.scales[q-1]!=1 or qds.offsets[q-1]!=0:
+                raise ValueError("QA must be an unscaled source band.")
+            inputs={}
+            for role in roles:
                 spec=bindings[role];b=spec["band"]
-                with rasterio.open(spec["path"]) as src:
-                    raw=_nearest(src,b,crs,xs,ys)
-                    scale,offset=src.scales[b-1],src.offsets[b-1]
-                    if spec.get("encoding","metadata")=="explicit":
-                        scale,offset=spec["scale"],spec["offset"]
-                    elif spec.get("encoding","metadata")!="metadata":
-                        raise ValueError("Unknown calibration encoding.")
-                    if not all(type(v) in (int,float) and math.isfinite(v) for v in (scale,offset)) or not 0<scale<=1e6 or abs(offset)>1e6:
-                        raise ValueError("Invalid reflectance calibration.")
-                    data=raw*scale+offset
-                    valid=np.isfinite(data)&(data>=0)&(data<=1)
-                    common &= valid
-                    out.write(np.where(valid,data,np.nan),i)
+                src=stack.enter_context(rasterio.open(spec["path"]))
+                if type(b) is not int or not 1<=b<=src.count:
+                    raise ValueError("Invalid reflectance source band.")
+                scale,offset=src.scales[b-1],src.offsets[b-1]
+                if spec.get("encoding","metadata")=="explicit":
+                    scale,offset=spec["scale"],spec["offset"]
+                elif spec.get("encoding","metadata")!="metadata":
+                    raise ValueError("Unknown calibration encoding.")
+                if not all(type(v) in (int,float) and math.isfinite(v) for v in (scale,offset)) or not 0<scale<=1e6 or abs(offset)>1e6:
+                    raise ValueError("Invalid reflectance calibration.")
+                inputs[role]=(src,b,scale,offset)
+                receipts[role]={"source_sha256":digest(spec["path"]),"source_band":b,
+                                "encoding":spec.get("encoding","metadata"),"scale":scale,"offset":offset,
+                                "native_resolution":[abs(src.transform.a),abs(src.transform.e)],
+                                "native_crs":str(src.crs),"valid_pixels":0}
+            with rasterio.open(output,"w",driver="GTiff",width=shape[1],height=shape[0],
+                               count=len(roles)+1,dtype="float64",crs=target_crs,transform=grid,
+                               nodata=np.nan,compress="deflate",tiled=True,
+                               blockxsize=256,blockysize=256) as out:
+                created=True
+                for i,role in enumerate(roles,1):
                     out.set_band_description(i,role);out.set_band_unit(i,"reflectance")
-                    receipts[role]={"source_sha256":digest(spec["path"]),"source_band":b,
-                                    "encoding":spec.get("encoding","metadata"),"scale":scale,"offset":offset,
-                                    "native_resolution":[abs(src.transform.a),abs(src.transform.e)],
-                                    "native_crs":str(src.crs),"valid_pixels":int(valid.sum())}
-            count=int(common.sum())
-            if count/ common.size<minimum_valid_fraction:
-                raise ValueError("Common QA-valid reflectance support below approved minimum.")
-            for i in range(1,len(roles)+1):
-                out.write(np.where(common,out.read(i),np.nan),i)
-            out.write(common.astype(np.float64),len(roles)+1)
-            out.set_band_description(len(roles)+1,"common_binary_qa")
-            out.update_tags(ASSEMBLY_SCHEMA="geofathom-optical-assembly-1",RESAMPLING="nearest")
-            if acquisition_date:out.update_tags(ACQUISITION_DATE=acquisition_date,ACQUISITION_DATE_STATUS="operator_declared")
+                out.set_band_description(len(roles)+1,"common_binary_qa")
+                for x,y,w,h,_,_,_,_ in tiles.windows():
+                    rr,cc=np.indices((h,w),dtype=np.float64)
+                    xs=grid.c+(cc+x+.5)*grid.a;ys=grid.f+(rr+y+.5)*grid.e
+                    mask=_qa(_nearest(qds,q,crs,xs,ys),qa["scheme"])
+                    qa_count+=int(mask.sum());data={}
+                    for role,(src,b,scale,offset) in inputs.items():
+                        values=_nearest(src,b,crs,xs,ys)*scale+offset
+                        valid=np.isfinite(values)&(values>=0)&(values<=1)
+                        receipts[role]["valid_pixels"]+=int(valid.sum())
+                        mask &= valid
+                        data[role]=values
+                    common[y:y+h,x:x+w]=mask
+                    win=Window(x,y,w,h)
+                    for i,role in enumerate(roles,1):
+                        out.write(np.where(mask,data[role],np.nan),i,window=win)
+                    out.write(mask.astype(np.float64),len(roles)+1,window=win)
+                count=int(common.sum())
+                if count/common.size<minimum_valid_fraction:
+                    raise ValueError("Common QA-valid reflectance support below approved minimum.")
+                out.update_tags(ASSEMBLY_SCHEMA="geofathom-optical-assembly-1",RESAMPLING="nearest")
+                if acquisition_date:out.update_tags(ACQUISITION_DATE=acquisition_date,ACQUISITION_DATE_STATUS="operator_declared")
         return {"schema":"geofathom-optical-assembly-1","output_sha256":digest(output),
                 "template_sha256":digest(template),"qa_source_sha256":digest(qa["path"]),
                 "qa_source_band":qa["band"],"qa_scheme":qa["scheme"],"bands":receipts,

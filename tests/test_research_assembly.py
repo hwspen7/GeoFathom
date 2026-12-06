@@ -67,3 +67,26 @@ def test_assembly_never_overwrites_input_or_output(tmp_path):
 @pytest.mark.parametrize("code",[-1,.5,65536,12])
 def test_assembly_invalid_scl_code(code):
     with pytest.raises(ValueError):_qa(np.array([code]),"sentinel_clear")
+
+
+def test_multiwindow_native_assembly_above_original_cap(tmp_path):
+    from rasterio.warp import transform_bounds
+    h,w=1051,1003
+    y,x=np.indices((h,w))
+    red=raster(tmp_path/"large-red.tif",(2000+x%300).astype(np.uint16),scale=.0001)
+    nir=raster(tmp_path/"large-nir.tif",(6000+y%300).astype(np.uint16),scale=.0001)
+    mask=np.full((h,w),4,np.uint8);mask[250:260,252:272]=9
+    qa=raster(tmp_path/"large-qa.tif",mask)
+    with rasterio.open(red) as ds:
+        left,bottom,right,top=ds.bounds
+        bbox=transform_bounds(ds.crs,"EPSG:4326",left+20,bottom+20,right-20,top-20)
+    out=tmp_path/"large-out.tif"
+    receipt=assemble(red,{"red":{"path":red,"band":1},"nir":{"path":nir,"band":1}},
+        {"path":qa,"band":1,"scheme":"sentinel_clear"},out,bbox=bbox,minimum_valid_fraction=.95)
+    assert np.prod(receipt["shape"])>1_000_000
+    with rasterio.open(out) as ds:
+        r,n,q=ds.read();valid=q==1
+        assert receipt["common_valid_pixels"]==int(valid.sum())
+        assert np.isfinite(r[valid]).all() and np.isfinite(n[valid]).all()
+        assert np.isnan(r[~valid]).all() and np.isnan(n[~valid]).all()
+        assert receipt["common_mask_sha256"]==sha256(np.packbits(valid).tobytes()).hexdigest()

@@ -183,7 +183,8 @@ def execute(path,after,payload,check):
     import shutil
     from imagery.store import imagery_dir
     from geometry.research_grid import grid_cap
-    memory=payload["memory_mb"];cap=grid_cap(payload["operation"],payload["max_pixels"],memory)
+    memory=payload["memory_mb"];operation=payload.get("operation","optical_change" if after is not None else "optical_profile")
+    cap=grid_cap(operation,payload["max_pixels"],memory)
     # Keep small requests on the established independent array implementation.
     import rasterio
     from rasterio.features import geometry_window

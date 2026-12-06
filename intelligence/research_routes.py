@@ -259,8 +259,8 @@ def assemble_data(project_id:str,body:AssemblyRequest,request:Request,
             total+=size
             with rasterio.open(p) as ds:_open_grid(ds,uid==body.template_id)
         root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
-        if total>1024**3 or shutil.disk_usage(root).free<total+128*1024**2:
-            raise ValueError("Insufficient assembly snapshot budget.")
+        if total>1024**3 or shutil.disk_usage(root).free<total+512*1024**2:
+            raise ValueError("Insufficient assembly snapshot and output budget.")
         with TemporaryDirectory(prefix=".assemble-",dir=root) as directory:
             base=Path(directory);snapshots={}
             for uid,p in paths.items():
