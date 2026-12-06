@@ -179,3 +179,23 @@ has an individual PNG/SVG ZIP with its original source and report digests.
 The gate reports missing and blocked recipes individually and exits nonzero
 unless all registered kinds pass. The total figure count is separate from
 the number of figures selected for any one scientific report.
+
+
+## SST multiscale recovery
+
+The 3x3 versus 9x9 multiscale comparison needs complete native analysis
+support. The prior 5x5 fusion and 8x8 OISST temporal subsets could not supply
+that support. The updated public providers request a larger observed ocean
+region and project to 12x12 cells at the original 28 km analysis spacing.
+Admission requires at least four common complete 9x9 windows across all
+input bands. No padding, interpolation across missing cells or finer output
+spacing is used to create artificial support.
+
+On Windows, run Repair-RealFigures.ps1 -PreviousCampaign <campaign-directory>
+after closing the earlier API and web consoles. The recovery runs only the
+required SST science tools and revalidates prior successful figure ZIPs,
+manifest member digests and their original source report/output identities.
+It records new source collections in a separate recovery directory and
+updates the original figure coverage only after targeted execution. The
+combined result is evidence from multiple verified runs, not a claim that
+all recipes were rerun on the new software revision.

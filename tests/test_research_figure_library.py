@@ -70,3 +70,46 @@ def test_supplement_preserves_sealed_report_and_source(tmp_path):
         render_supplement(doc,verified,"sar_coherence_map","png")
     with pytest.raises(ValueError,match="incompatible"):
         render_supplement(doc,{**verified,"output_sha256":"0"*64},"elevation_map","png")
+
+
+def test_resume_verifies_prior_source_and_artifact_before_skipping_render(tmp_path,monkeypatch):
+    from scripts import qualify_real_figure_library as q
+    from scripts.qualify_scientific_atlas import fixtures,fixture_document
+    from intelligence.research_figure_library import render_supplement
+    from jobs.reproducibility import canonical_hash
+    area,source=fixtures()
+    result,metrics=source["terrain_morphology"]
+    doc=fixture_document("terrain_morphology",area,result,metrics,[])
+    doc.update(run_id="run",project_id="project",report_sha256="a"*64,plan_sha256="b"*64)
+    evidence={"atlas":result}
+    campaign=tmp_path/"campaign";folder=campaign/"case";folder.mkdir(parents=True)
+    source_archive=folder/"research.zip";source_archive.write_bytes(b"test source")
+    output=tmp_path/"figures"
+    # A restricted deterministic fixture only tests the resume control flow.
+    kinds=("elevation_map","slope_map")
+    monkeypatch.setattr(q,"REGISTRY",{k:REGISTRY[k] for k in kinds})
+    monkeypatch.setattr(q,"load_collection",lambda archive:iter([("case",doc,evidence)]))
+    calls=[]
+    def first(document,verified,kind,format):
+        calls.append(kind)
+        if kind=="slope_map":raise ValueError("fixture missing support")
+        return render_supplement(document,verified,kind,format)
+    monkeypatch.setattr(q,"render_supplement",first)
+    assert q.qualify(campaign,output,50_000_000)==2
+    prior=json.loads((output/"coverage.json").read_bytes())
+    assert prior["verified"]==1
+    saved=(output/"elevation_map.zip").read_bytes()
+    calls.clear()
+    def second(document,verified,kind,format):
+        calls.append(kind)
+        return render_supplement(document,verified,kind,format)
+    monkeypatch.setattr(q,"render_supplement",second)
+    assert q.qualify(campaign,output,50_000_000,resume=True)==0
+    assert calls==["slope_map"]
+    assert (output/"elevation_map.zip").read_bytes()==saved
+    final=json.loads((output/"coverage.json").read_bytes())
+    assert final["complete"] and final["verified"]==2
+    (output/"elevation_map.zip").write_bytes(saved+b"tampered")
+    with pytest.raises(ValueError,match="checksum differs"):
+        q.qualify(campaign,output,50_000_000,resume=True)
+    assert json.loads((output/"coverage.json").read_bytes())==final
