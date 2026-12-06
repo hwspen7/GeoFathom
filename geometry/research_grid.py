@@ -145,6 +145,8 @@ def grid_cap(tool,max_pixels,memory_mb):
     if tool in ("optical_profile","optical_change"):
         # Disk-backed index fields; exact quantiles need a global numeric vector.
         return min(MAX_OPTICAL_EVIDENCE_CELLS,max_pixels,memory_mb*1024**2//64)
+    if tool in ("terrain_surface_geometry","terrain_horizon"):
+        return min(250_000,max_pixels,memory_mb*1024**2//512)
     if tool in GLOBAL_TERRAIN_TOOLS:
         # Global graph/field algorithms must retain the full AOI topology.
         # Conservative admission estimate, not a hard operating-system limit.

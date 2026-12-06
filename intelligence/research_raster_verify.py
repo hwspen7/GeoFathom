@@ -21,6 +21,9 @@ def verify(tool,params,context,result,number):
         return value
     from .research_raster_advanced import MODES,verify as advanced
     if tool in MODES:return advanced(tool,params,cfg,result,number,n,metrics)
+    if tool in ("raster_variogram","raster_temporal_persistence"):
+        from .research_spatial_extensions import verify as extensions
+        return extensions(tool,params,result,number,metrics,n,cell,cfg)
     if tool=="landscape_metrics":
         rows=result["classes"];codes=set();total=patches=largest=0;entropy=0.
         if not 1<=len(rows)<=64:raise ValueError("Invalid landscape classes.")

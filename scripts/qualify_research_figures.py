@@ -23,7 +23,7 @@ def collect_verified_run(project,run):
     if native_path:collect_native_run(project,run,Path(native_path))
     if not path:return
     from intelligence import research_executor as engine
-    from intelligence.research_figure_catalog import DEFAULTS
+    from intelligence.research_figure_catalog import DEFAULTS,LEGACY_REGISTRY
     from intelligence.research_figures import render
     from jobs.reproducibility import canonical_hash
     target=Path(path)
@@ -34,7 +34,7 @@ def collect_verified_run(project,run):
     for section in document["sections"]:
         if section["status"]!="completed":continue
         for kind in DEFAULTS[section["tool"]]:
-            if kind not in previous:
+            if kind in LEGACY_REGISTRY and kind not in previous:
                 specs.append({"kind":kind,"source_step":section["step"]});previous.add(kind)
     if not specs:return
     evidence=engine.bundle_evidence(project,document)

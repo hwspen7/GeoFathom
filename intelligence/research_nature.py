@@ -9,7 +9,8 @@ from jobs.reproducibility import canonical_hash
 
 from .research_nature_experiments import TOOLS as EXPERIMENTS
 HAZARDS={"hydrology_runoff_scenario","hydrology_hand","hydrology_diffusive_wave"}
-OPERATIONS={"terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network"}|EXPERIMENTS|HAZARDS
+from .research_spatial_extensions import TERRAIN as EXTENSIONS
+OPERATIONS={"terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network"}|EXPERIMENTS|HAZARDS|EXTENSIONS
 MAX_CELLS=250_000
 
 
@@ -101,7 +102,11 @@ def execute(path,payload,check):
     with rasterio.open(path) as src:
         grid={"shape":list(z.shape),"affine":list(affine),"crs":str(src.crs)}
     check()
-    if operation=="hydrology_diffusive_wave":
+    if operation in EXTENSIONS:
+        from .research_spatial_extensions import surface,horizon
+        if operation=="terrain_surface_geometry":result.update(surface(z,valid,dx,dy,grid,check))
+        else:result.update(horizon(z,valid,dx,dy,grid,options["radius_cells"],check))
+    elif operation=="hydrology_diffusive_wave":
         from .research_hydrodynamics import simulate
         result.update(simulate(z,valid,dx,dy,options,check,grid=grid))
     elif operation in HAZARDS:

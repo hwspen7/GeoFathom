@@ -336,7 +336,21 @@ class CloudStreamArgs(Strict):
         if self.radius_m>self.tile_width_m:raise ValueError("Radius must not exceed tile width.")
         return self
 
+class HorizonArgs(Strict):
+    radius_cells: int = Field(default=8,ge=1,le=16)
+
+class VariogramArgs(Strict):
+    max_lag: int = Field(default=12,ge=1,le=32)
+
+class PersistenceArgs(Strict):
+    threshold: float = Field(default=0.,ge=-1e12,le=1e12)
+    direction: Literal["at_or_above","at_or_below"] = "at_or_above"
+
 TOOLS = {
+    "terrain_surface_geometry": (Empty,"Estimate native four-center surface patch areas using two triangulations, including diagonal sensitivity and nonplanarity."),
+    "terrain_horizon": (HorizonArgs,"Finite-radius eight-direction terrain horizon and horizontal sky-view approximation; not solar irradiance."),
+    "raster_variogram": (VariogramArgs,"Exact empirical directional semivariograms at native physical offsets and local directional semivariance; no fitted covariance."),
+    "raster_temporal_persistence": (PersistenceArgs,"Observed threshold occupancy, state transitions and consecutive acquisition persistence; no inferred intervening states."),
     "lidar_registration": (CloudRegistrationArgs,"Trimmed rigid ICP with initial approximate alignment; diagnostic residuals, not control-point accuracy."),
     "lidar_covariance_change": (CloudCovarianceArgs,"Anisotropic normal-change covariance and BY adjustment on supported cores; explicit instrument and registration uncertainty."),
     "lidar_stream_radius": (CloudStreamArgs,"Disk-backed LAS/LAZ native AOI exact radius neighborhoods with complete tile halos; up to 10 million points."),
@@ -393,6 +407,10 @@ TOOLS = {
 
 # Only verified, tool-specific numerical metrics can control a branch.
 GATE_METRICS={
+    "terrain_surface_geometry":{"surface_area_m2","surface_to_plan_ratio","mean_diagonal_difference_m2"},
+    "terrain_horizon":{"mean_sky_view_fraction","mean_maximum_horizon_deg","horizon_pixels"},
+    "raster_variogram":{"lag_one_mean_semivariance","total_pairs"},
+    "raster_temporal_persistence":{"mean_observed_occupancy","ever_selected_pixels","persistent_pixels","total_state_transitions"},
     "lidar_registration":{"inlier_fraction","before_rmse_m","after_rmse_m","inlier_rmse_m"},
     "lidar_covariance_change":{"tested_cores","fdr_significant_cores"},
     "lidar_stream_radius":{"input_points","occupied_tiles","mean_neighbors","directed_neighbor_pairs"},
@@ -460,7 +478,7 @@ class Step(Strict):
                   "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
                   "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","optical_profile","optical_change",
                   "landscape_metrics","landcover_transition","landcover_agreement","raster_spatial_stat","raster_association","raster_trend","raster_seasonal_break",
-                  "hydrology_runoff_scenario","hydrology_hand","lidar_quality","lidar_geometry","lidar_canopy","lidar_surface_change","terrain_optical_association","landcover_classification","sar_coherence","hyperspectral_absorption","sensor_fusion","raster_kriging","spatial_error_model","raster_local_hotspots","raster_forecast","raster_temporal_inference","hydrology_diffusive_wave","distributed_runoff","lidar_registration","lidar_covariance_change","lidar_stream_radius"]
+                  "hydrology_runoff_scenario","hydrology_hand","lidar_quality","lidar_geometry","lidar_canopy","lidar_surface_change","terrain_optical_association","landcover_classification","sar_coherence","hyperspectral_absorption","sensor_fusion","raster_kriging","spatial_error_model","raster_local_hotspots","raster_forecast","raster_temporal_inference","hydrology_diffusive_wave","distributed_runoff","lidar_registration","lidar_covariance_change","lidar_stream_radius","terrain_surface_geometry","terrain_horizon","raster_variogram","raster_temporal_persistence"]
     depends_on: list[str] = Field(default_factory=list, max_length=24)
     params: dict = Field(default_factory=dict)
     when: Condition | None = None
@@ -563,7 +581,7 @@ class ScientificRequirement(Strict):
 
 class ResearchRequirements(Strict):
     steps: list[ScientificRequirement] = Field(min_length=1,max_length=24)
-    forbidden_tools: list[Literal[tuple(TOOLS)]] = Field(default_factory=list,max_length=52)
+    forbidden_tools: list[Literal[tuple(TOOLS)]] = Field(default_factory=list,max_length=len(TOOLS))
     allow_additional_tools: bool = True
     figure_policy: Literal["all_steps","selected"] | None = None
     required_figures: list[Literal[tuple(REGISTRY)]] = Field(default_factory=list,max_length=144)
@@ -725,7 +743,7 @@ def freeze_context(project_id, supplied, plan):
         needed["image"] = supplied.image_id
     if used & {"terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation",
                "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
-               "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand","terrain_optical_association","hydrology_diffusive_wave"}:
+               "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand","terrain_optical_association","hydrology_diffusive_wave","terrain_surface_geometry","terrain_horizon"}:
         if not supplied.dem_meters_confirmed:
             raise ValueError("Explicitly confirm DEM elevations in meters.")
         needed["dem"] = supplied.dem_id
@@ -796,7 +814,7 @@ def freeze_context(project_id, supplied, plan):
             if step.tool=="raster_forecast" and len(cfg.bands)<step.params["minimum_observations"]+2:raise ValueError("Forecast validation needs at least two future holdout dates.")
             if step.tool=="raster_temporal_inference" and (len(cfg.bands)<12 or step.params["block_length"]>len(cfg.bands)//3):raise ValueError("Block inference needs 12+ dates and valid block length.")
             if step.tool=="raster_association" and len(cfg.bands)!=2:raise ValueError("Association requires exactly two continuous bands.")
-            if step.tool=="raster_spatial_stat" and len(cfg.bands)!=1:raise ValueError("Spatial statistic requires exactly one continuous band.")
+            if step.tool in ("raster_spatial_stat","raster_variogram") and len(cfg.bands)!=1:raise ValueError("Spatial statistic requires exactly one continuous band.")
             if step.tool=="raster_seasonal_break" and (len(cfg.bands)<2*step.params["min_segment"] or cfg.times_days[-1]-cfg.times_days[0]<2*step.params["period"]):
                 raise ValueError("Seasonal break needs two complete periods and two minimum-length segments.")
             for role in ("image","after_image") if step.tool in PAIRED else ("image",):

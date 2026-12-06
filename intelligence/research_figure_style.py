@@ -132,11 +132,18 @@ def map_context(ax,crs_input,*,grid=None,area=None,compact=False):
                     ha="center",va="center",fontsize=8,fontweight="bold",
                     bbox={"facecolor":"white","edgecolor":"none","alpha":.9,"pad":2},
                     arrowprops={"arrowstyle":"-|>","color":INK,"lw":1.2},zorder=8)
-    if handles:ax.legend(handles=handles,loc="upper left",frameon=True,facecolor="white",framealpha=.94,
-                         fontsize=6.5 if compact else 8)
+    if handles:
+        existing=ax.get_legend()
+        if existing is not None:
+            for h,t in zip(existing.legend_handles,existing.get_texts()):
+                h.set_label(t.get_text());handles.append(h)
+            existing.remove()
+        ax.legend(handles=handles,loc="upper center",bbox_to_anchor=(.5,-.20),
+                  ncol=min(2,len(handles)),frameon=False,fontsize=6.5 if compact else 8,borderaxespad=0.)
     return {"crs":crs.to_string(),"scale_bar_m":scale,"north":"grid_north" if scale is not None else None,
             "native_cell_size":([abs(grid["affine"][0]),abs(grid["affine"][4])] if grid is not None else None),
-            "aoi_outline":area is not None,"masked_color":MASK if grid is not None else None}
+            "aoi_outline":area is not None,"masked_color":MASK if grid is not None else None,
+            "legend_placement":"outside_below_map" if handles else None}
 
 
 SLOPE_EDGES=(0.,2.,5.,10.,15.,25.,45.,90.)

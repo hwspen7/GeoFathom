@@ -150,7 +150,7 @@ def execute_internal(kind, project_id, payload, check):
                 elif payload.get("operation") in ("terrain_sensitivity","terrain_autocorrelation"):
                     from .research_science import terrain_analysis
                     result=terrain_analysis(image_file(payload["image_id"]),payload,check)
-                elif payload.get("operation") in ("terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network","terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand","hydrology_diffusive_wave"):
+                elif payload.get("operation") in ("terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network","terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand","hydrology_diffusive_wave","terrain_surface_geometry","terrain_horizon"):
                     from .research_nature import execute
                     result=execute(image_file(payload["image_id"]),payload,check)
                 else:
@@ -392,7 +392,10 @@ def verify_result(step, context, job):
         if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
             raise ValueError("Missing native spatial support identity.")
         if abs(metrics["valid_fraction"]-n/covered)>1e-12:raise ValueError("Native support arithmetic mismatch.")
-        if tool=="hydrology_diffusive_wave":
+        if tool in ("terrain_surface_geometry","terrain_horizon"):
+            from .research_spatial_extensions import verify
+            metrics=verify(tool,step.params,result,number,metrics,n,cell)
+        elif tool=="hydrology_diffusive_wave":
             from .research_hazards import curve_number_depth
             expected=curve_number_depth(step.params["rainfall_mm"],step.params["curve_number"])/1000*n*cell
             for k in ("generated_volume_m3","stored_volume_m3"):

@@ -107,3 +107,15 @@ def test_blind_five_rejects_reused_geography_and_tasks():
     bad=deepcopy(cases);bad[1]["expected_steps"]=bad[0]["expected_steps"]
     with pytest.raises(ValueError,match="tool sets"):validate_blind_five(bad)
     with pytest.raises(ValueError,match="five"):validate_blind_five(cases[:4])
+
+
+def test_geographic_legend_outside_map():
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    fig=Figure(figsize=(8,6),layout="constrained");FigureCanvasAgg(fig);ax=fig.add_subplot()
+    ax.set(xlim=(500000,502000),ylim=(4500000,4502000))
+    data=style.map_context(ax,"EPSG:32617",grid={"affine":[30,0,500000,0,-30,4502000]})
+    fig.canvas.draw()
+    legend=ax.get_legend().get_window_extent(fig.canvas.get_renderer())
+    assert data["legend_placement"]=="outside_below_map"
+    assert legend.y1<ax.get_window_extent().y0 and legend.y0>=0

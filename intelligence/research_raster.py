@@ -8,6 +8,7 @@ MODES={"landscape_metrics":"categorical","landcover_transition":"categorical",
        "raster_association":"continuous","raster_trend":"timeseries","raster_seasonal_break":"timeseries"}
 from .research_raster_advanced import MODES as ADVANCED
 MODES.update(ADVANCED)
+MODES.update(raster_variogram="continuous",raster_temporal_persistence="timeseries")
 PAIRED={"landcover_transition","landcover_agreement"}
 
 
@@ -105,7 +106,14 @@ def execute(path,after,payload,check):
     if not common.any():raise ValueError("No common valid raster support.")
     n=int(common.sum());result={"valid_pixels":n,"covered_pixels":int(covered.sum()),"window_pixels":int(covered.size),
         "cell_area_m2":cell,"valid_fraction":n/int(covered.sum()),"support_sha256":canonical_hash({**grid,"mask":np.packbits(common).tobytes().hex()})}
-    if op in ADVANCED:
+    if op=="raster_variogram":
+        from .research_spatial_extensions import variogram
+        if bands!=1:raise ValueError("Variogram requires one continuous band")
+        result.update(variogram(stack[0],common,dx,dy,grid,cfg["unit"],options["max_lag"],check))
+    elif op=="raster_temporal_persistence":
+        from .research_spatial_extensions import persistence
+        result.update(persistence(stack,common,grid,cfg["times_days"],options["threshold"],options["direction"],check))
+    elif op in ADVANCED:
         from .research_raster_advanced import execute as advanced
         result.update(advanced(op,stack,common,grid,cfg,options,check))
     elif op=="landscape_metrics":

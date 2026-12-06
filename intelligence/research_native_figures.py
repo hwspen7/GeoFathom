@@ -11,7 +11,7 @@ def need(ok,message):
 
 
 def field(key,doc,result,m,step,cache):
-    if key in result.get("figure_fields",{}) or key in ("conditioning_delta","landscape_class","landcover_before","landcover_after","landcover_changed","association_x","association_y","trend_sen","trend_ols","trend_difference","seasonal_break","hotspot_cluster","temporal_q","temporal_significant"):
+    if key.startswith(("surface_","horizon_","variogram_","persistence_")) or key in result.get("figure_fields",{}) or key in ("conditioning_delta","landscape_class","landcover_before","landcover_after","landcover_changed","association_x","association_y","trend_sen","trend_ols","trend_difference","seasonal_break","hotspot_cluster","temporal_q","temporal_significant"):
         from .research_preview import native_preview_values
         p=result.get("figure_fields",{}).get(key)
         need(p is not None,"Native field evidence unavailable; rerun the updated source tool")
@@ -111,6 +111,30 @@ def vector(ax,fig,doc,result,key,mode):
 def render(ax,fig,kind,doc,result,m,step,cache):
     tool,title,f,arg=NATIVE[kind];area=doc["context"].get("area")
     cap="Derived from verified source evidence; not independent geographic accuracy."
+    if f in ("horizon_polar","variogram_curve","variogram_pairs","persistence_timeline","persistence_matrix"):
+        if f=="horizon_polar":
+            rows=result["horizon_directions"];angles=np.radians([r["azimuth_grid_deg"] for r in rows]);v=[r["mean_horizon_deg"] for r in rows]
+            fig.clear();axis=fig.add_subplot(111,projection="polar");axis.set_theta_zero_location("N");axis.set_theta_direction(-1)
+            axis.plot(np.r_[angles,angles[0]],v+[v[0]],"o-",color=style.BLUE);axis.set_ylim(0,90);axis.set_title("Mean sampled horizon elevation (degrees)")
+            return {"directions":rows},cap+" Discrete grid rays; connecting lines are visual guides only."
+        if f in ("variogram_curve","variogram_pairs"):
+            rows=result["variogram_rows"];key="semivariance" if f=="variogram_curve" else "pairs"
+            for name in ("east","north","northeast","northwest"):
+                rr=[r for r in rows if r["direction"]==name]
+                if rr:ax.plot([r["distance_m"] for r in rr],[r[key] for r in rr],"o-",label=name.capitalize())
+            ax.set(xlabel="Physical lag distance (m)",ylabel=result["variogram_unit"] if f=="variogram_curve" else "Finite native pairs");ax.grid(alpha=.25)
+            ax.legend(loc="upper center",bbox_to_anchor=(.5,-.20),ncol=2)
+            return {"rows":rows,"ordinate":key},cap+" No fitted covariance or independent-pair confidence interval."
+        if f=="persistence_timeline":
+            rows=result["state_timeline"];frac=[r["selected_pixels"]/m["valid_pixels"] for r in rows]
+            ax.scatter([r["day"] for r in rows],frac,color=style.BLUE);ax.set(xlabel="Approved acquisition day",ylabel="Selected native-cell fraction",ylim=(-.02,1.02));ax.grid(alpha=.25)
+            return {"timeline":rows,"fraction":frac},cap+" Observed acquisition states only."
+        mat=np.asarray(result["state_transition_matrix"],float)
+        im=ax.imshow(mat,cmap=style.masked_cmap("Blues"));fig.colorbar(im,ax=ax,label="Adjacent observed state pairs")
+        for i in range(2):
+            for j in range(2):ax.text(j,i,f"{int(mat[i,j]):,}",ha="center",va="center",color="white" if mat[i,j]>mat.max()*.55 else style.INK)
+        ax.set_xticks([0,1],labels=["Not selected","Selected"]);ax.set_yticks([0,1],labels=["Not selected","Selected"]);ax.set(xlabel="Next acquisition",ylabel="Previous acquisition")
+        return {"state_transition_matrix":result["state_transition_matrix"]},cap+" Counts conserve adjacent state pairs."
     if f in ("geometry","geometry_area","edge_length"):
         return vector(ax,fig,doc,result,arg,f),cap+" Local equal-area projection; returned features may be incomplete."
     if f in ("range","paired","balance","signed_axis"):
@@ -258,6 +282,10 @@ def render(ax,fig,kind,doc,result,m,step,cache):
             category(ax1,fig,c,g,area,[str(int(k)) for k in codes],colors);ax1.set_title(label);boundaries(ax1,c,g)
         return {"grid":g,"valid_pixels":int(np.isfinite(a).sum()),"classes":codes.tolist(),"panel_digests":[atlas._digest(a),atlas._digest(b)]},cap+" Identical class colors and common native support."
     a,g,q,u=field(arg,doc,result,m,step,cache);finite=np.isfinite(a);v=a[finite];dx,dy=atlas._grid(g,a)
+    if f=="field_map":
+        cart=atlas._map(ax,fig,a,g,area,q,u,"cividis");return meta(a,g,cartography=cart),cap
+    if f=="field_ecdf":
+        return {**curve(ax,v,q+" ("+u+")"),"grid":g,"valid_pixels":len(v)},cap
     if f=="fixed_map":
         if not np.all((v>=0)&(v<=1)):raise ValueError("Adjusted probabilities must lie in [0,1]")
         im=ax.imshow(np.ma.masked_invalid(a),extent=atlas._extent(g),origin="upper",interpolation="nearest",cmap=style.masked_cmap("cividis"),vmin=0,vmax=1)

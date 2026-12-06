@@ -10,7 +10,7 @@ from scripts.qualify_scientific_atlas import fixtures,fixture_document
 
 def test_every_tool_has_native_contract():
     assert set(BY_TOOL)==set(TOOLS)
-    assert len(NATIVE)==76
+    assert len(NATIVE)==112
     assert all(REGISTRY[k][0]==t for t,ks in BY_TOOL.items() for k in ks)
     assert len({v[2] for v in NATIVE.values()})>=20
 

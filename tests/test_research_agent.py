@@ -256,7 +256,7 @@ def test_real_multidomain_dag_with_reference_and_model_ensemble(client,monkeypat
             if data.get("task")=="extract_scientific_requirements":
                 return {"status":"supported","requirements":{"steps":[{"tool":"measure","quote":"Measure the study area"},{"tool":"building_extraction","quote":"building candidates"},{"tool":"terrain_summary","quote":"terrain"}]}}
             assert "geometry" not in data["available"] and context["image_id"] not in prompt
-            assert "registered tools" in system and len(data["tools"])==52
+            assert "registered tools" in system and len(data["tools"])==56
             return proposed
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Planner())
     draft=post(client,root(pid)+"/plan",{"question":QUESTION,"context":context})
@@ -3153,3 +3153,21 @@ def test_exact_tool_declaration_preserves_multiplicity_and_open_scope():
     question = "Required exact tool multiset: measure, measure."
     with pytest.raises(CoverageError, match="counts"):
         verify_declared_tools(ResearchRequirements(steps=[{"tool":"measure"}]), question)
+
+
+def test_spatial_extensions_approved_workers(client,tmp_path):
+    pid=project(client);yy,xx=np.indices((64,64),dtype=float);z=100.+.25*xx+.1*yy+.001*xx*yy
+    dem=raster(tmp_path,"surface-horizon",z.astype(np.float32)[None])
+    ctx={"area":region(),"dem_id":dem,"dem_meters_confirmed":True,"memory_mb":128}
+    run=_revision_root(client,pid,ctx,[{"id":"surface","tool":"terrain_surface_geometry"},{"id":"horizon","tool":"terrain_horizon","params":{"radius_cells":2}}])
+    done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+    assert done["steps"]["surface"]["metrics"]["surface_to_plan_ratio"]>1
+    assert 0<done["steps"]["horizon"]["metrics"]["mean_sky_view_fraction"]<1
+    for tool,stack,mode,params,extra in (
+        ("raster_variogram",z[None],"continuous",{"max_lag":3},{}),
+        ("raster_temporal_persistence",np.stack([xx-10,xx-5,xx-12,xx-4]),"timeseries",{"threshold":0.},{"times_days":[0.,5.,12.,30.]})):
+        ctx={"area":region(),"image_id":raster(tmp_path,tool,stack.astype(np.float32)),
+             "raster_config":{"mode":mode,"bands":list(range(1,len(stack)+1)),"unit":"m","semantics_confirmed":True,**extra}}
+        run=_revision_root(client,pid,ctx,[{"id":"analysis","tool":tool,"params":params}])
+        done=drive(client,pid,run["id"]);assert done["status"]=="completed",json.dumps(done["steps"],indent=2)
+        assert done["steps"]["analysis"]["metrics"]["total_pairs" if tool=="raster_variogram" else "total_state_transitions"]>0

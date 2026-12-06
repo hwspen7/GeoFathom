@@ -87,7 +87,7 @@ RECIPES = {
     "forecast_distribution": ("raster_forecast","Forecast estimate distribution","preview_hist",None),
 }
 from .research_atlas_catalog import ATLAS, description, CURATED
-from .research_native_catalog import NATIVE,BY_TOOL,description as native_description
+from .research_native_catalog import NATIVE,BY_TOOL,NEW_DEFAULTS,description as native_description
 LEGACY_REGISTRY = {**BASE, **{k:(v[0],v[1]) for k,v in RECIPES.items()}}
 if set(LEGACY_REGISTRY)&set(ATLAS):raise RuntimeError("Duplicate scientific figure kind")
 if set(NATIVE)&(set(LEGACY_REGISTRY)|set(ATLAS)):raise RuntimeError('Duplicate module-native figure kind')
@@ -95,9 +95,10 @@ REGISTRY = {**LEGACY_REGISTRY, **{k:(v[0],v[1]) for k,v in ATLAS.items()}, **{k:
 DEFAULTS = {}
 for kind,(tool,_) in LEGACY_REGISTRY.items():
     DEFAULTS.setdefault(tool, []).append(kind)
+for tool,kind in NEW_DEFAULTS.items():DEFAULTS[tool]=[kind]
 
 def public_registry(allowed_tools=None,*,kinds=None):
-    return {kind:(description(kind) if kind in ATLAS else native_description(kind) if kind in NATIVE else {"source_tool":tool,"title":title,
+    return {kind:(description(kind) if kind in ATLAS else {**native_description(kind),"default_in_full_report":kind in NEW_DEFAULTS.values()} if kind in NATIVE else {"source_tool":tool,"title":title,
                   "family":RECIPES[kind][2] if kind in RECIPES else "native_terrain",
                   "default_in_full_report":True})
             for kind,(tool,title) in REGISTRY.items()

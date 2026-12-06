@@ -157,6 +157,8 @@ class Study:
     def terrain(self,ctx):
         jobs=[
             ("summary","Elevation and slope statistics","terrain_summary",{"gradient_method":"horn"}),
+            ("surface-geometry","Native triangulated surface geometry","terrain_surface_geometry",{}),
+            ("terrain-horizon","Finite-radius terrain horizon","terrain_horizon",{"radius_cells":8}),
             ("morphology","Horn native-grid geomorphology","terrain_morphology",{"gradient_method":"horn"}),
             ("zt-morphology","Zevenbergen-Thorne geomorphology","terrain_morphology",{"gradient_method":"zevenbergen_thorne"}),
             ("slope-methods","Slope method comparison","terrain_sensitivity",{}),
