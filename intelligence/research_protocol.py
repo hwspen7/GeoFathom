@@ -70,6 +70,12 @@ def typed_schema(model, *, proposal=True):
     return schema
 
 
+def tool_descriptions(allowed=None):
+    """Avoid duplicating full parameter schemas in the model context."""
+    return [{k:v for k,v in row.items() if k!="parameters"}
+            for row in catalog() if allowed is None or row["name"] in allowed]
+
+
 def manifest():
     from .research_requirements import IntentAssessment
     from .research_design import Design

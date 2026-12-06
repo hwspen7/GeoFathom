@@ -213,11 +213,10 @@ def prompt_data(project,parent_id,envelope):
             err=n.get("error","")
             row["failure_class"]="scientific_verification" if err.startswith("Scientific verification:") else "dependency" if n["status"]=="blocked" else "execution_or_input_failure"
         rows.append(row)
-    from .research_plan import catalog
-    from .research_protocol import typed_schema
+    from .research_protocol import typed_schema, tool_descriptions
     data={"original_question":parent["context"]["question"],"previous_steps":rows,
           "previous_decisions":safe_decisions(document),"previous_optimization":safe_optimization(document),
-          "available":available,"tools":[t for t in catalog() if t["name"] in envelope.allowed_tools],
+          "available":available,"tools":tool_descriptions(envelope.allowed_tools),
           "envelope":envelope.model_dump(mode="json"),"remaining_lineage_jobs":remaining_jobs,
           "remaining_lineage_model_passes":remaining_passes,
           "effective_new_job_limit":min(remaining_jobs,envelope.max_new_jobs),

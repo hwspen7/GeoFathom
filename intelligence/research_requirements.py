@@ -231,6 +231,7 @@ async def extract(provider,question,deadline,explicit=None):
         verify_quotes(explicit,question)
         verify_declared_tools(explicit,question)
         return IntentAssessment(status="supported",requirements=explicit),"operator_declared"
+    from .research_protocol import instructions, typed_schema
     # No candidate plan and no available-data filter: missing input cannot
     # change the requested scientific objective. No project IDs or source bytes.
     data={"task":"extract_scientific_requirements","question":question,
@@ -238,7 +239,7 @@ async def extract(provider,question,deadline,explicit=None):
                     "parameters":list(TOOLS[row["name"]][0].model_fields),
                     "string_enums":parameter_literals(row["name"])}
                    for row in catalog()],
-          "figure_registry":public_registry(),"schema":IntentAssessment.model_json_schema()}
+          "figure_registry":public_registry(),"schema":typed_schema(IntentAssessment,proposal=False)}
     system=("Independently decompose the ORIGINAL question into a scientific requirements contract, not an execution plan. "
             "Return ONLY schema-valid JSON. Enumerate every explicitly requested distinct scientific operation; "
             "do not collapse separate deliverables simply because tools overlap. Choose registered tools by their documented scopes. "
@@ -254,7 +255,6 @@ async def extract(provider,question,deadline,explicit=None):
             "Do not invent data, scientific results, or claims of accuracy.")
     declared=declared_tools(question)
     if declared:data["explicit_required_tools"]=sorted(declared)
-    from .research_protocol import instructions
     raw=await complete(provider,instructions(system,"requirements"),json.dumps(data,ensure_ascii=False),deadline)
     assessment=IntentAssessment.model_validate(normalize_model_parameters(raw))
     if assessment.requirements:

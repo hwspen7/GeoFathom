@@ -46,3 +46,15 @@ def test_exact_scope_rejects_extra_variants():
     plan=Plan.model_validate({"title":"Area","steps":[{"id":"one","tool":"measure"},{"id":"two","tool":"measure"}]})
     req=ResearchRequirements.model_validate({"steps":[{"tool":"measure"}],"allow_additional_tools":False})
     assert any(x["type"]=="unrequested_variants" for x in coverage_issues(plan,req))
+
+
+def test_intent_schema_keeps_explicit_fields_partial():
+    from intelligence.research_requirements import IntentAssessment
+    from intelligence.research_protocol import tool_descriptions
+    schema=typed_schema(IntentAssessment,proposal=False)
+    defs=schema["$defs"]
+    assert len(defs["ScientificRequirement"]["allOf"])==len(TOOLS)
+    assert "required" not in defs["requirement_params_hydrology_runoff_scenario"]
+    assert defs["requirement_params_hydrology_runoff_scenario"]["properties"]["rainfall_mm"]["minimum"]==0
+    assert {t["name"] for t in tool_descriptions()}==set(TOOLS)
+    assert all("parameters" not in t for t in tool_descriptions())

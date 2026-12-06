@@ -548,7 +548,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
             return await run_in_threadpool(preview,Design(status=intent.status,clarification=intent.clarification),body.context,project_id,body.question)
         contract=intent.requirements
         from .research_figure_catalog import public_registry
-        data={"question":body.question,"tools":catalog(),
+        data={"question":body.question,"tools":protocol.tool_descriptions(),
               "requirements":contract.model_dump(mode="json"),
               "figure_registry":public_registry(),
               "tool_input_requirements":intelligence.input_requirements({}),
@@ -707,7 +707,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                     "which the server will reject rather than execute unrelated research.")
             from .research_figure_catalog import public_registry
             system+=" For a comprehensive illustrated report choose figure_policy all_steps; for selected figures populate figures with registered kinds and matching source step IDs. Include necessary scientific steps; never invent plot values. Conditional branches not executed are disclosed. An illustrated Markdown report is exported as a ZIP with PNG and SVG. Unsupported figure types must not be invented."
-            request_data={"question":body.question,"available":available,"tools":catalog(),
+            request_data={"question":body.question,"available":available,"tools":protocol.tool_descriptions(),
                           "figure_registry":public_registry(),
                           "unavailable_tool_inputs":intelligence.input_requirements(available),
                           "requirements":contract.model_dump(mode="json"),
