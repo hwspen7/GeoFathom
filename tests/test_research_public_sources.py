@@ -232,7 +232,7 @@ def test_metadata_retry_and_safe_http_diagnostics(monkeypatch):
     calls=[]
     def handler(req):
         calls.append(req)
-        return httpx.Response(503 if len(calls)<3 else 200,json={"ok":True})
+        return httpx.Response(503 if len(calls)<3 else 200,stream=httpx.ByteStream(b'{"ok":true}'))
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         assert document(client,"https://example.test/api/search?token=secret")=={"ok":True}
     assert len(calls)==3
