@@ -85,3 +85,27 @@ overlay and mixed-resolution alignment remain separate capabilities.
 
 Every new recipe participates in the existing exhaustive atlas
 qualification, as well as targeted mesh, bivariate and evidence tests.
+
+
+## Collection-level composition
+
+Seven independently named cross-task products supplement the 553
+single-step recipes. They automatically compose verified archived evidence
+into slope-method and routing-method comparison plates, native-grid
+terrain/hydrology and terrain/optical overviews, optical-index 3D terrain
+drapes, same-grid elevation/optical bivariate maps and optional arbitrary
+path profiles. They are produced in atlas/composition with separate
+per-layer report, run, output, asset, grid and array hashes.
+
+Method comparisons require the same DEM fingerprint, scientific software,
+and non-method parameters, identical native grids and common valid cells.
+Overview panels retain separate grids. Mixed-resolution drapes explicitly
+assign nearest source cells for display only; mixed-resolution statistical
+bivariate maps are rejected. No invented textures, building heights, or
+subsurface data. Optional --transect accepts a WGS84 GeoJSON LineString
+and computes exact projected grid-edge path intervals; no hidden spatial
+interpolation. Invalid intervals remain gaps.
+
+Use the existing atlas export command; composition is enabled by default.
+--no-composition disables it. All missing/unsupported products are recorded
+rather than counted as rendered. See tests/test_research_atlas_collection.py.

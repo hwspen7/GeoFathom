@@ -51,7 +51,7 @@ def load_collection(path):
             yield prefix.split("/")[1],report,evidence
 
 
-def export(source,output,profile="curated",kinds=None):
+def export(source,output,profile="curated",kinds=None,*,composition=True,vertices_wgs84=None):
     output=Path(output);output.mkdir(parents=True,exist_ok=False)
     rows=[];errors=[];omitted=[];manifest={};seen=set();total=0
     selected=set(kinds or ())
@@ -92,7 +92,17 @@ def export(source,output,profile="curated",kinds=None):
         print(label,"atlas figures:",len(rows),flush=True)
     summary={"profile":profile,"registered_atlas_recipes":len(ATLAS),"rendered":len(rows),"unsupported_or_duplicate":omitted,"failed":errors,
              "qualification":"Supplemental maps derived from original verified result evidence; no new source acquisition or independent field accuracy."}
+    if composition and not selected:
+        from scripts.research_collection_atlas import export as compose
+        summary["composition"]=compose(load_collection(source),output/"composition",vertices_wgs84=vertices_wgs84)
+        for path in (output/"composition").rglob("*"):
+            if path.is_file():
+                blob=path.read_bytes();total+=len(blob)
+                if total>MAX_COLLECTION_BYTES:raise RuntimeError("Supplemental atlas exceeds 1 GiB budget")
+                manifest[path.relative_to(output).as_posix()]=sha256(blob).hexdigest()
     lines=["# Supplemental scientific atlas","",summary["qualification"],""]
+    if "composition" in summary:
+        lines.extend(["[Cross-task scientific composition](composition/report.md)",""])
     for r in rows:
         lines.extend(["## "+r["title"],"",r["caption"],"","![]("+r["png"]+")","",
                       "[SVG]("+r["svg"]+")",""])
@@ -101,7 +111,7 @@ def export(source,output,profile="curated",kinds=None):
         (output/name).write_bytes(data);manifest[name]=sha256(data).hexdigest()
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2,sort_keys=True),encoding="utf-8")
     print("Atlas figures:",len(rows),"failed:",len(errors),"omitted:",len(omitted),flush=True)
-    return 0 if rows and not errors else 2
+    return 0 if (rows or summary.get("composition",{}).get("rendered")) and not errors and not summary.get("composition",{}).get("failed") else 2
 
 
 def main():
@@ -110,6 +120,14 @@ def main():
     p.add_argument("--output",required=True,type=Path)
     p.add_argument("--profile",choices=("curated","all"),default="curated")
     p.add_argument("--kind",action="append")
-    a=p.parse_args();return export(a.input,a.output,a.profile,a.kind)
+    p.add_argument("--no-composition",action="store_true")
+    p.add_argument("--transect",type=Path,help="WGS84 GeoJSON LineString, optional")
+    a=p.parse_args();vertices=None
+    if a.transect:
+        if a.transect.stat().st_size>64_000:p.error("Transect file exceeds byte budget")
+        geom=json.loads(a.transect.read_text(encoding="utf-8"))
+        if geom.get("type")!="LineString":p.error("Transect must be a WGS84 GeoJSON LineString")
+        vertices=geom["coordinates"]
+    return export(a.input,a.output,a.profile,a.kind,composition=not a.no_composition,vertices_wgs84=vertices)
 
 if __name__=="__main__":sys.exit(main())

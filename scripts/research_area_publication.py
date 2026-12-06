@@ -274,7 +274,8 @@ def main():
             status=export(archive,args.output/"atlas",args.atlas)
             extra=json.loads((args.output/"atlas"/"summary.json").read_text(encoding="utf-8"))
             index["atlas"]={"rendered":extra["rendered"],"failed":len(extra["failed"]),
-                            "unsupported_or_duplicate":len(extra["unsupported_or_duplicate"]),"exit_code":status}
+                            "unsupported_or_duplicate":len(extra["unsupported_or_duplicate"]),"exit_code":status,
+                            "composition":extra.get("composition")}
         save(args.output/"summary.json",index)
         print("Verified publications:",index["runs"],"Figures:",index["figures"],"Tools:",index["verified_tools"],"/",len(TOOLS),flush=True)
         print("OUTPUT:",args.output.resolve(),flush=True)
