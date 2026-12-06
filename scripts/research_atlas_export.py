@@ -10,6 +10,9 @@ from pathlib import Path
 import sys
 import zipfile
 import time
+import os
+from contextlib import closing
+from scripts.atlas_render_runtime import (Cache,Checkpoint,admitted_workers,atomic,digest_file,software_identity,task_identity,pool,ordered_jobs)
 
 from jobs.reproducibility import canonical_hash
 from intelligence.research_collection import safe_member,MAX_COLLECTION_BYTES
@@ -54,26 +57,53 @@ def load_collection(path):
             yield prefix.split("/")[1],report,evidence
 
 
-def export(source,output,profile="curated",kinds=None,*,composition=True,vertices_wgs84=None,unique_recipes=False,max_output_bytes=MAX_COLLECTION_BYTES):
+def _export(source,output,profile="curated",kinds=None,*,composition=True,vertices_wgs84=None,unique_recipes=False,max_output_bytes=MAX_COLLECTION_BYTES,workers=1,cache_dir=None,cache_budget=8*MAX_COLLECTION_BYTES,resume=False,backend="cpu"):
     if type(max_output_bytes) is not int or not 0<max_output_bytes<=8*MAX_COLLECTION_BYTES:raise ValueError("Invalid atlas output budget")
-    output=Path(output);output.mkdir(parents=True,exist_ok=False)
+    output=Path(output)
+    if backend not in ("cpu","cuda"):raise ValueError("Unknown figure numerical backend")
+    if not 0<cache_budget<=64*MAX_COLLECTION_BYTES:raise ValueError("Invalid cache budget")
+    workers=admitted_workers(workers,backend)
+    software=software_identity(backend) if source is not None or cache_dir is not None else {"test":True}
+    identity={"source_sha256":digest_file(source),"software":software,"profile":profile,
+              "kinds":sorted(kinds or ()),"unique_recipes":unique_recipes,"composition":composition,
+              "vertices_wgs84":vertices_wgs84} if source is not None else None
+    checkpoint=Checkpoint(output,identity,resume)
+    if not resume:output.mkdir(parents=True,exist_ok=False)
+    cache=Cache(cache_dir,cache_budget)
+    cache_hits=0;resumed_figures=0;cache_writes=0;worker_results=0
     rows=[];errors=[];omitted=[];manifest={};seen=set();total=0;attempted=set();source_tools=set()
     completed_kinds=set();budget_exhausted=False;skipped_repeats=0;render_attempts=0;started=time.monotonic()
     selected=set(kinds or ())
     if not selected<=set(SUPPLEMENTAL):raise ValueError("Unknown atlas recipe")
-    for label,report,evidence in load_collection(source):
+    with closing(cache),pool(workers,backend) as executor:
+      for label,report,evidence in load_collection(source):
         for section in report["sections"]:
             tool=section["tool"];step=section["step"];source_tools.add(tool)
             choices=[k for k,v in SUPPLEMENTAL.items() if v[0]==tool] if profile=="all" or selected else list(CURATED.get(tool,()))+list(BY_TOOL.get(tool,())[:1])
             if selected:choices=[k for k in choices if k in selected]
-            for kind in choices:
-                if unique_recipes and kind in completed_kinds:
-                    skipped_repeats+=1;continue
-                if budget_exhausted:continue
-                attempted.add(kind);render_attempts+=1
-                view={**report,"plan":{**report["plan"],"figure_policy":"selected","figures":[{"kind":kind,"source_step":step}]}}
+            if unique_recipes:
+                skipped_repeats+=sum(k in completed_kinds for k in choices)
+                choices=[k for k in choices if k not in completed_kinds]
+            if budget_exhausted:continue
+            def stem_for(kind):return "figures/"+label+"/"+step+"/"+kind
+            def identity_for(kind):return task_identity(label,report,step,kind,software)
+            def lookup(kind):
+                if source is None and cache_dir is None:return None
+                tid=identity_for(kind);hit=checkpoint.get(tid,stem_for(kind))
+                if hit is not None:return "resumed",hit
+                hit=cache.get(tid)
+                return ("cached",hit) if hit is not None else None
+            with closing(ordered_jobs(executor,workers,report,evidence,step,choices,lookup,render)) as jobs:
+              for kind,outcome,job_error in jobs:
+                attempted.add(kind)
                 try:
-                    files,receipts=render(view,evidence);r=receipts[0]
+                    if job_error is not None:
+                        render_attempts+=1
+                        raise job_error
+                    origin,(files,receipts)=outcome;r=receipts[0]
+                    if origin=="rendered":render_attempts+=1;worker_results+=1
+                    elif origin=="cached":cache_hits+=1
+                    else:resumed_figures+=1
                     data=r["data"]
                     # Do not collapse distinct methods merely because their
                     # source DEM is the same. Only field-level products with
@@ -90,12 +120,17 @@ def export(source,output,profile="curated",kinds=None,*,composition=True,vertice
                         budget_exhausted=True
                         errors.append({"label":label,"tool":tool,"step":step,"kind":kind,"error":"Atlas output byte budget reached; remaining rendering stopped","required_bytes":required,"remaining_bytes":max_output_bytes-total})
                         print("ATLAS OUTPUT BUDGET REACHED:",total,"/",max_output_bytes,flush=True)
-                        continue
-                    stem="figures/"+label+"/"+step+"/"+kind
+                        break
+                    stem=stem_for(kind)
                     for ext,blob in blobs.items():
                         name=stem+"."+ext;safe_member(name)
                         path=output/name;path.parent.mkdir(parents=True,exist_ok=True)
-                        path.write_bytes(blob);manifest[name]=sha256(blob).hexdigest()
+                        if origin!="resumed":atomic(path,blob)
+                        manifest[name]=sha256(blob).hexdigest()
+                    if source is not None or cache_dir is not None:
+                        tid=identity_for(kind)
+                        if origin!="resumed":checkpoint.put(tid,stem,r,blobs["png"],blobs["svg"])
+                        if origin=="rendered" and cache.put(tid,r,blobs["png"],blobs["svg"]):cache_writes+=1
                     total+=required
                     if key:seen.add(key)
                     completed_kinds.add(kind)
@@ -105,10 +140,12 @@ def export(source,output,profile="curated",kinds=None,*,composition=True,vertice
                     omitted.append({"label":label,"tool":tool,"step":step,"kind":kind,"category":"unsupported_spatial_evidence","reason":str(error)})
                 except Exception as error:
                     errors.append({"label":label,"tool":tool,"step":step,"kind":kind,"error":str(error)})
-        print(label,"atlas figures:",len(rows),flush=True)
+        print(label,"atlas figures:",len(rows),"cache hits:",cache_hits,"resumed:",resumed_figures,flush=True)
     seen_kinds={r["kind"] for r in rows}
     summary={"profile":profile,"unique_recipes":unique_recipes,"render_attempts":render_attempts,"skipped_repeated_recipes":skipped_repeats,
              "output_byte_budget":max_output_bytes,"figure_output_bytes":total,"budget_exhausted":budget_exhausted,
+             "workers":workers,"numeric_backend":backend,"cache_hits":cache_hits,"cache_writes":cache_writes,
+             "resumed_figures":resumed_figures,"new_rendered_figures":worker_results,"renderer_identity":software,
              "registered_atlas_recipes":len(ATLAS),"registered_native_recipes":len(NATIVE),"rendered":len(rows),
              "unique_rendered":len(seen_kinds),"native_rendered":len(seen_kinds&set(NATIVE)),
              "unique_missing":sorted((selected or set(SUPPLEMENTAL))-seen_kinds),
@@ -128,7 +165,14 @@ def export(source,output,profile="curated",kinds=None,*,composition=True,vertice
             import shutil
             try:
                 # Keep composition isolated until the complete package fits.
-                with TemporaryDirectory(prefix=".composition-",dir=output) as scratch:
+                previous=checkpoint.composition_get()
+                if previous is not None:
+                    if total+previous["size"]>max_output_bytes:raise RuntimeError("Composition exceeds remaining atlas byte budget")
+                    manifest.update(previous["manifest"]);total+=previous["size"];summary["composition"]=previous["summary"]
+                elif (output/"composition").exists():
+                    raise ValueError("Uncommitted composition exists; inspect it before resuming")
+                else:
+                  with TemporaryDirectory(prefix=".composition-",dir=output) as scratch:
                     temp=Path(scratch)/"products"
                     comp=compose(load_collection(source),temp,vertices_wgs84=vertices_wgs84)
                     paths=[p for p in temp.rglob("*") if p.is_file()]
@@ -138,6 +182,7 @@ def export(source,output,profile="curated",kinds=None,*,composition=True,vertice
                     shutil.move(str(temp),str(output/"composition"))
                     manifest.update(digests);total+=size
                     summary["composition"]=comp
+                    checkpoint.composition_put(comp,digests,size)
             except Exception as error:
                 summary["composition"]={"rendered":0,"failed":[{"error":str(error)}]}
     summary["output_bytes_before_metadata"]=total
@@ -150,10 +195,20 @@ def export(source,output,profile="curated",kinds=None,*,composition=True,vertice
                       "[SVG]("+r["svg"]+")",""])
     for name,data in (("report.md","\n".join(lines).encode()),("receipts.json",json.dumps(rows,indent=2,allow_nan=False).encode()),
                       ("summary.json",json.dumps(summary,indent=2,allow_nan=False).encode())):
-        (output/name).write_bytes(data);manifest[name]=sha256(data).hexdigest()
-    (output/"manifest.json").write_text(json.dumps(manifest,indent=2,sort_keys=True),encoding="utf-8")
+        atomic(output/name,data);manifest[name]=sha256(data).hexdigest()
+    atomic(output/"manifest.json",json.dumps(manifest,indent=2,sort_keys=True).encode())
     print("Atlas figures:",len(rows),"failed:",len(errors),"omitted:",len(omitted),flush=True)
     return 0 if (rows or summary.get("composition",{}).get("rendered")) and not errors and not summary.get("composition",{}).get("failed") else 2
+
+
+def export(*args,backend="cpu",**kwargs):
+    # Restore the caller environment even after an interrupted serial run.
+    key="GEOFATHOM_ATLAS_NUMERIC_BACKEND";previous=os.environ.get(key)
+    os.environ[key]=backend
+    try:return _export(*args,backend=backend,**kwargs)
+    finally:
+        if previous is None:os.environ.pop(key,None)
+        else:os.environ[key]=previous
 
 
 def main():
@@ -166,6 +221,11 @@ def main():
     p.add_argument("--unique-recipes",action="store_true",help="Render each recipe once on the first verified supporting run; retry on later runs when unsupported")
     p.add_argument("--max-output-gib",type=float,default=1.,help="Bound supplemental output to 0.25–8 GiB")
     p.add_argument("--transect",type=Path,help="WGS84 GeoJSON LineString, optional")
+    p.add_argument("--workers",type=int,default=0,help="0 = host-aware admission, 1–8 requested CPU workers")
+    p.add_argument("--cache-dir",type=Path,help="Optional persistent verified figure cache")
+    p.add_argument("--cache-gib",type=int,default=8,help="Maximum logical cache payload GiB (1–64)")
+    p.add_argument("--resume",action="store_true",help="Resume the exact verified source and export configuration")
+    p.add_argument("--numeric-backend",choices=("cpu","cuda"),default="cpu")
     a=p.parse_args();vertices=None
     if a.transect:
         if a.transect.stat().st_size>64_000:p.error("Transect file exceeds byte budget")
@@ -174,6 +234,7 @@ def main():
         vertices=geom["coordinates"]
     if not .25<=a.max_output_gib<=8:p.error("Atlas output budget must be 0.25–8 GiB")
     return export(a.input,a.output,a.profile,a.kind,composition=not a.no_composition,vertices_wgs84=vertices,
-                  unique_recipes=a.unique_recipes,max_output_bytes=int(a.max_output_gib*MAX_COLLECTION_BYTES))
+                  unique_recipes=a.unique_recipes,max_output_bytes=int(a.max_output_gib*MAX_COLLECTION_BYTES),
+                  workers=a.workers,cache_dir=a.cache_dir,cache_budget=a.cache_gib*MAX_COLLECTION_BYTES,resume=a.resume,backend=a.numeric_backend)
 
 if __name__=="__main__":sys.exit(main())

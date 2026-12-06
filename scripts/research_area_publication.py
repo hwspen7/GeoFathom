@@ -343,6 +343,9 @@ def main():
     p.add_argument("--require-full-atlas",action="store_true",help="Fail unless every supplemental recipe renders at least once")
     p.add_argument("--unique-recipes",action="store_true",help="Render each supplemental recipe once on verified supporting evidence")
     p.add_argument("--atlas-output-gib",type=float,default=1.,help="Supplemental atlas output budget in GiB (0.25–8)")
+    p.add_argument("--atlas-workers",type=int,default=0,help="Host-aware atlas workers (0 = automatic, 1–8 requested)")
+    p.add_argument("--atlas-cache-dir",type=Path,help="Verified persistent figure cache")
+    p.add_argument("--atlas-numeric-backend",choices=("cpu","cuda"),default="cpu")
     p.add_argument("--basemap-file",type=Path,help="Reuse a previously saved OSM context snapshot instead of requesting public context")
     p.add_argument("--map-layout",choices=("a4-landscape","a3-landscape","a4-portrait"),default="a4-landscape")
     args=p.parse_args()
@@ -406,13 +409,15 @@ def main():
             from scripts.research_atlas_export import export
             from intelligence.research_collection import MAX_COLLECTION_BYTES
             status=export(archive,args.output/"atlas",args.atlas,unique_recipes=args.unique_recipes,
-                          max_output_bytes=int(args.atlas_output_gib*MAX_COLLECTION_BYTES))
+                          max_output_bytes=int(args.atlas_output_gib*MAX_COLLECTION_BYTES),workers=args.atlas_workers,
+                          cache_dir=args.atlas_cache_dir,backend=args.atlas_numeric_backend)
             extra=json.loads((args.output/"atlas"/"summary.json").read_text(encoding="utf-8"))
             index["atlas"]={"rendered":extra["rendered"],"failed":len(extra["failed"]),
                             "unsupported_or_duplicate":len(extra["unsupported_or_duplicate"]),"exit_code":status,
                             "unique_rendered":extra["unique_rendered"],"unique_missing":extra["unique_missing"],
                             "budget_exhausted":extra["budget_exhausted"],"render_attempts":extra["render_attempts"],
                             "skipped_repeated_recipes":extra["skipped_repeated_recipes"],"elapsed_seconds":extra["elapsed_seconds"],
+                            "workers":extra["workers"],"cache_hits":extra["cache_hits"],"numeric_backend":extra["numeric_backend"],
                             "complete_registry_coverage":extra["complete_registry_coverage"],"composition":extra.get("composition")}
             if args.require_full_atlas and not extra["complete_registry_coverage"]:index["atlas"]["exit_code"]=2
         save(args.output/"summary.json",index)

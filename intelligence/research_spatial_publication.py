@@ -131,19 +131,17 @@ def render(ax,fig,field,grammar,document,result,metrics,step,cache):
             series.append({"coordinates_m":coord.tolist(),"quantiles":_json_array(z),"finite_cells":count})
         return _receipt(a,g,series=series),"Orthogonal finite-cell quantile envelopes; empty rows or columns remain gaps. Not confidence intervals."
     if grammar=="directional_variation":
+        from .research_figure_acceleration import directional_semivariance
+        definitions=[(name,dr,dc,lag) for name,dr,dc in (("East",0,1),("North",-1,0),("Northeast",-1,1),("Northwest",-1,-1)) for lag in range(1,9)]
+        values,backend=directional_semivariance(a,[(dr*lag,dc*lag) for name,dr,dc,lag in definitions])
         rows=[]
-        for name,dr,dc in (("East",0,1),("North",-1,0),("Northeast",-1,1),("Northwest",-1,-1)):
-            rr=[]
-            for lag in range(1,9):
-                x,y=pair(a,dr*lag,dc*lag)
-                if not len(x):continue
-                value=float(.5*np.mean((x-y)**2))
-                if not math.isfinite(value):raise ValueError("Nonfinite empirical semivariance")
-                rr.append({"direction":name,"distance_m":lag*math.hypot(dr*dy,dc*dx),"pairs":len(x),"semivariance":value})
+        for (name,dr,dc,lag),(count,value) in zip(definitions,values):
+            if count:rows.append({"direction":name,"distance_m":lag*math.hypot(dr*dy,dc*dx),"pairs":count,"semivariance":value})
+        for name in ("East","North","Northeast","Northwest"):
+            rr=[r for r in rows if r["direction"]==name]
             if rr:ax.plot([r["distance_m"] for r in rr],[r["semivariance"] for r in rr],"o-",label=name)
-            rows.extend(rr)
         _need(len(rows)>0,"No finite directional pairs");ax.set(xlabel="Native physical offset (m)",ylabel=u+" squared");ax.grid(alpha=.2);ax.legend(loc="upper center",bbox_to_anchor=(.5,-.19),ncol=2)
-        return _receipt(a,g,pairs=rows),"Descriptive semivariance at native offsets; no fitted covariance, independent-pair confidence intervals or extrapolation."
+        return _receipt(a,g,pairs=rows,numeric_backend=backend),"Descriptive semivariance at native offsets; no fitted covariance, independent-pair confidence intervals or extrapolation."
     if grammar=="neighbor_density":
         fig.clear();axes=fig.subplots(1,2);details=[]
         for axis,(name,dr,dc) in zip(axes,(("Eastward",0,1),("Northward",-1,0))):
