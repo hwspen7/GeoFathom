@@ -707,26 +707,36 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                     "which the server will reject rather than execute unrelated research.")
             from .research_figure_catalog import public_registry
             system+=" For a comprehensive illustrated report choose figure_policy all_steps; for selected figures populate figures with registered kinds and matching source step IDs. Include necessary scientific steps; never invent plot values. Conditional branches not executed are disclosed. An illustrated Markdown report is exported as a ZIP with PNG and SVG. Unsupported figure types must not be invented."
-            request_data={"question":body.question,"available":available,"tools":protocol.tool_descriptions(),
-                          "figure_registry":public_registry(),
-                          "unavailable_tool_inputs":intelligence.input_requirements(available),
+            exact = requirements.exact_tool_multiset(body.question)
+            allowed = set(exact) if exact else None
+            if allowed is None and not contract.allow_additional_tools:
+                allowed = {row.tool for row in contract.steps}
+            missing_inputs = intelligence.input_requirements(available)
+            request_data={"question":body.question,"available":available,"tools":protocol.tool_descriptions(allowed),
+                          "figure_registry":public_registry(allowed),
+                          "unavailable_tool_inputs":{k:v for k,v in missing_inputs.items() if allowed is None or k in allowed},
                           "requirements":contract.model_dump(mode="json"),
-                          "plan_schema":protocol.typed_schema(Plan)}
+                          "plan_schema":protocol.typed_schema(Plan,allowed_tools=allowed)}
             if parent:
                 request_data["prior_evidence"]=intelligence.safe_evidence(parent)
                 request_data["prior_decisions"]=intelligence.safe_decisions(parent)
                 request_data["prior_optimization"]=intelligence.safe_optimization(parent)
                 system+=" Prior evidence is historical, not an executable dependency. Use it to formulate a new experiment; do not assume identical new inputs."
             system+=" Satisfy every frozen requirement, including separate parameter variants, dependencies, gates and figures. Copy canonical enum values exactly from the registered parameter schemas. Do not author or modify intent_requirements."
+            system += " Omit optional fields when their defaults apply. For all_steps, default figures are added by the server; list only separately requested figures."
             system=protocol.instructions(system,"plan")
-            prompt=json.dumps(request_data,ensure_ascii=False)
+            prompt=json.dumps(request_data,ensure_ascii=False,separators=(",",":"))
             schema_repaired=False
             coverage_repaired=False
             # Separate extraction plus at most two compiler attempts within
             # one wall-clock budget; no job or approval exists during repair.
             for attempt in range(2):
                 try:
-                    candidate=Plan.model_validate(requirements.normalize_model_parameters(await requirements.complete(provider,system,prompt,deadline)))
+                    stage = "plan repair" if attempt else "plan generation"
+                    raw = await requirements.complete(provider, system, prompt, deadline, stage=stage)
+                    candidate = Plan.model_validate(requirements.normalize_model_parameters(raw))
+                    if exact:
+                        requirements.verify_declared_tools(candidate,body.question)
                     intelligence.validate_capability(candidate,available)
                     candidate=requirements.attach(candidate,contract)
                     break
@@ -759,6 +769,8 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
         return {"plan":candidate.model_dump(mode="json"),"context":frozen,
                 "plan_sha256":seal(project_id,candidate,frozen),"planner":planner,
                 "status":"requires_approval"}
+    except requirements.PlanningDeadlineExceeded as error:
+        raise HTTPException(status_code=504,detail=str(error)) from error
     except httpx.HTTPError as error:
         _upstream_failure("scientific_model",error)
         raise HTTPException(status_code=502,detail="Research model provider unavailable.") from error

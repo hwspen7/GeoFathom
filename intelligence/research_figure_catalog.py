@@ -91,11 +91,11 @@ DEFAULTS = {}
 for kind,(tool,_) in REGISTRY.items():
     DEFAULTS.setdefault(tool, []).append(kind)
 
-def public_registry():
+def public_registry(allowed_tools=None):
     return {kind:{"source_tool":tool,"title":title,
                   "family":RECIPES[kind][2] if kind in RECIPES else "native_terrain",
                   "default_in_full_report":True}
-            for kind,(tool,title) in REGISTRY.items()}
+            for kind,(tool,title) in REGISTRY.items() if allowed_tools is None or tool in allowed_tools}
 
 def resolved_specs(plan):
     specs=[dict(x) for x in plan.get("figures",[])]

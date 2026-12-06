@@ -7,6 +7,8 @@ checks extracted/declared requirements, not arbitrary natural-language truth.
 """
 import asyncio
 import json
+import logging
+from collections import Counter
 import re
 import time
 from functools import lru_cache
@@ -192,14 +194,23 @@ def proposal_schema(model):
     return schema
 
 
-async def complete(provider,system,prompt,deadline):
+class PlanningDeadlineExceeded(TimeoutError):
+    pass
+
+
+async def complete(provider,system,prompt,deadline,*,stage="research"):
     from .llm import research_request_timeout, research_response_schema, ModelOutputError
     from .research_protocol import response_schema
     schema_token=research_response_schema.set(response_schema(prompt))
     try:
         for attempt in range(2):
             remaining=deadline-time.monotonic()
-            if remaining<=0:raise ValueError("Research planning time budget exceeded.")
+            timeout_message = f"Research planning time budget exceeded during {stage} (provider attempt {attempt + 1})."
+            if remaining <= 0:
+                raise PlanningDeadlineExceeded(timeout_message)
+            logging.getLogger("uvicorn.error").info(
+                "Research model stage=%s attempt=%s prompt_bytes=%s remaining_seconds=%.1f",
+                stage, attempt + 1, len((system + prompt).encode()), remaining)
             token=research_request_timeout.set(remaining)
             try:
                 retry_instruction="\nThe previous response was empty, truncated or malformed. Return one complete JSON object matching the supplied schema." if attempt else ""
@@ -207,9 +218,25 @@ async def complete(provider,system,prompt,deadline):
             except ModelOutputError:
                 if attempt:raise
             except asyncio.TimeoutError as error:
-                raise ValueError("Research planning time budget exceeded.") from error
+                raise PlanningDeadlineExceeded(timeout_message) from error
             finally:research_request_timeout.reset(token)
     finally:research_response_schema.reset(schema_token)
+
+
+def exact_tool_multiset(question):
+    """Read an affirmative, sentence-delimited declaration, including repeated tools."""
+    matches = re.findall(
+        r"(?:^|(?<=[.!?]))[ \t]*Required exact tool multiset:[ \t]*"
+        r"([a-z][a-z0-9_]*(?:[ \t]*,[ \t]*[a-z][a-z0-9_]*)*)[ \t]*(?=\.(?:\s|$)|$)",
+        question, re.IGNORECASE | re.MULTILINE)
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise ValueError("Specify one exact tool multiset per question.")
+    names = [name.strip().lower() for name in matches[0].split(",")]
+    if len(names) > 24 or set(names).difference(TOOLS):
+        raise ValueError("Invalid exact tool multiset: use at most 24 registered tools.")
+    return names
 
 
 def declared_tools(question):
@@ -231,6 +258,9 @@ def declared_tools(question):
 
 
 def verify_declared_tools(contract,question):
+    exact = exact_tool_multiset(question)
+    if exact is not None and Counter(exact) != Counter(row.tool for row in contract.steps):
+        raise CoverageError([{"type":"exact_tool_multiset","message":"Requirement tools and counts differ from the explicit exact tool multiset."}])
     missing=declared_tools(question)-{r.tool for r in contract.steps}
     if missing:
         raise CoverageError([{"type":"missing_declared_tool","message":"Explicit required tools omitted from intent contract: "+", ".join(sorted(missing))}])
@@ -244,12 +274,16 @@ async def extract(provider,question,deadline,explicit=None):
     from .research_protocol import instructions, typed_schema
     # No candidate plan and no available-data filter: missing input cannot
     # change the requested scientific objective. No project IDs or source bytes.
+    exact = exact_tool_multiset(question)
+    allowed = set(exact) if exact else None
     data={"task":"extract_scientific_requirements","question":question,
           "tools":[{"name":row["name"],"description":row["description"],
                     "parameters":list(TOOLS[row["name"]][0].model_fields),
                     "string_enums":parameter_literals(row["name"])}
-                   for row in catalog()],
-          "figure_registry":public_registry(),"schema":typed_schema(IntentAssessment,proposal=False)}
+                   for row in catalog() if allowed is None or row["name"] in allowed],
+          "figure_registry":public_registry(allowed),"schema":typed_schema(IntentAssessment,proposal=False,allowed_tools=allowed)}
+    if exact:
+        data["exact_tool_multiset"] = exact
     system=("Independently decompose the ORIGINAL question into a scientific requirements contract, not an execution plan. "
             "Return ONLY schema-valid JSON. Enumerate every explicitly requested distinct scientific operation; "
             "do not collapse separate deliverables simply because tools overlap. Choose registered tools by their documented scopes. "
@@ -265,7 +299,7 @@ async def extract(provider,question,deadline,explicit=None):
             "Do not invent data, scientific results, or claims of accuracy.")
     declared=declared_tools(question)
     if declared:data["explicit_required_tools"]=sorted(declared)
-    raw=await complete(provider,instructions(system,"requirements"),json.dumps(data,ensure_ascii=False),deadline)
+    raw=await complete(provider,instructions(system,"requirements"),json.dumps(data,ensure_ascii=False,separators=(",",":")),deadline,stage="requirements")
     assessment=IntentAssessment.model_validate(normalize_model_parameters(raw))
     if assessment.requirements:
         verify_quotes(assessment.requirements,question,required=True)

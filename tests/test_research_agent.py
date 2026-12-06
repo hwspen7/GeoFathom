@@ -3091,3 +3091,51 @@ def test_planner_rejects_incomplete_explicit_intent_extraction(client,monkeypatc
                         "context":{"area":region()}},headers=TOKEN)
     assert response.status_code==422 and "spatial_select" in response.json()["detail"]
     assert len(calls)==1 and get(client,root(pid)+"/runs")=={"runs":[]}
+
+
+@pytest.mark.parametrize("failure_stage", [None, "requirements", "plan generation", "plan repair"])
+def test_exact_tool_scope_and_deadline_at_plan_endpoint(client, monkeypatch, failure_stage):
+    from intelligence.llm import research_response_schema
+    question = "Inspect the site. Required exact tool multiset: measure, measure. Measure it twice."
+    stages = []
+    class Provider:
+        settings = SimpleNamespace(llm_provider="fixture", llm_model="scope")
+        async def complete_json(self, system, prompt):
+            data = json.loads(prompt)
+            stage = "requirements" if "task" in data else "plan generation"
+            if "original_request" in data:
+                stage = "plan repair"
+                data = data["original_request"]
+            stages.append(stage)
+            assert [row["name"] for row in data["tools"]] == ["measure"]
+            assert all(entry["source_tool"] == "measure" for entry in data["figure_registry"].values())
+            node = "ScientificRequirement" if stage == "requirements" else "Step"
+            variants = research_response_schema.get()["$defs"][node]["anyOf"]
+            assert [v["properties"]["tool"]["const"] for v in variants] == ["measure"]
+            if stage == failure_stage:
+                raise TimeoutError()
+            if stage == "requirements":
+                assert data["exact_tool_multiset"] == ["measure", "measure"]
+                return {"status":"supported","requirements":{"steps":[{"tool":"measure","quote":"Measure it twice"}] * 2}}
+            if failure_stage == "plan repair":
+                return {"title":"Incomplete","steps":[{"id":"first","tool":"measure"}]}
+            return {"title":"Two measurements","steps":[{"id":"first","tool":"measure"},{"id":"second","tool":"measure"}]}
+    monkeypatch.setattr("intelligence.research_routes._provider", lambda _: Provider())
+    pid = project(client)
+    result = post(client, root(pid)+"/plan", {"question":question,"context":{"area":region()}}, 504 if failure_stage else 200)
+    if failure_stage:
+        assert failure_stage in result["detail"] and stages.count(failure_stage) == 1
+    else:
+        assert result["status"] == "requires_approval"
+        assert [s["tool"] for s in result["plan"]["steps"]] == ["measure", "measure"]
+    assert get(client, root(pid)+"/runs") == {"runs":[]}
+
+
+def test_exact_tool_declaration_preserves_multiplicity_and_open_scope():
+    from intelligence.research_requirements import exact_tool_multiset, verify_declared_tools, CoverageError
+    from intelligence.research_plan import ResearchRequirements
+    assert exact_tool_multiset("Required tools: measure.") is None
+    assert exact_tool_multiset("Do not use Required exact tool multiset: measure.") is None
+    question = "Required exact tool multiset: measure, measure."
+    with pytest.raises(CoverageError, match="counts"):
+        verify_declared_tools(ResearchRequirements(steps=[{"tool":"measure"}]), question)

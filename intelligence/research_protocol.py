@@ -32,7 +32,7 @@ def instructions(system, stage):
     return system+"\n\nScientific protocol stage: "+stage+"\n"+skill_text()
 
 
-def typed_schema(model, *, proposal=True):
+def typed_schema(model, *, proposal=True, allowed_tools=None):
     """Generate a tool-discriminated schema without a second parameter registry."""
     if proposal:
         from .research_requirements import proposal_schema
@@ -46,8 +46,12 @@ def typed_schema(model, *, proposal=True):
             node=schema
         if node is None:
             continue
+        if allowed_tools is not None:
+            node["properties"]["tool"]["enum"] = sorted(allowed_tools)
         conditions=[]
         for tool,(model_type,_) in sorted(TOOLS.items()):
+            if allowed_tools is not None and tool not in allowed_tools:
+                continue
             spec=model_type.model_json_schema()
             # Current tool parameter definitions are self-contained. Fail closed
             # rather than emit broken references if future models add nested defs.
