@@ -33,7 +33,7 @@ def _structured_response(body, *, ollama=False):
             reason=choice.get("finish_reason")
         if reason=="length" or (ollama and body.get("done") is False):
             raise ModelOutputError("Model response was truncated or incomplete.")
-        return _json_object(message.get("content"))
+        return _json_object(message.get("content"), research=ollama and research_response_schema.get() is not None)
     except (KeyError,IndexError,TypeError,AttributeError) as error:
         raise ModelOutputError("Model response envelope is invalid.") from error
     except ModelOutputError:
@@ -45,16 +45,28 @@ def _structured_response(body, *, ollama=False):
         raise
 
 
-def _ollama_research_options():
-    # Configurable for local hardware. Keep a separate explicit output budget.
-    try:
-        context=int(os.getenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT","32768"))
-        output=int(os.getenv("GEOFATHOM_RESEARCH_OLLAMA_OUTPUT","8192"))
-    except ValueError as error:
-        raise ValueError("Invalid Ollama research token budget.") from error
-    if not 8192<=context<=131072 or not 1024<=output<=min(16384,context//2):
+async def _ollama_research_options(client, settings):
+    context_setting = os.getenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT", "max").strip().lower()
+    output_setting = os.getenv("GEOFATHOM_RESEARCH_OLLAMA_OUTPUT", "max").strip().lower()
+    if context_setting == "max":
+        response = await client.post(
+            f"{settings.ollama_url}/api/show", json={"model": settings.llm_model}
+        )
+        response.raise_for_status()
+        metadata_error = "Ollama did not report the model context length. Set GEOFATHOM_RESEARCH_OLLAMA_CONTEXT explicitly."
+        try:
+            info = response.json()["model_info"]
+            context = info[info["general.architecture"] + ".context_length"]
+            if type(context) is not int or context <= 0:
+                raise ValueError(metadata_error)
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(metadata_error) from error
+    else:
+        context = int(context_setting)
+    output = -1 if output_setting == "max" else int(output_setting)
+    if context <= 0 or (output != -1 and not 0 < output <= context):
         raise ValueError("Invalid Ollama research token budget.")
-    return {"temperature":0,"num_ctx":context,"num_predict":output}
+    return {"temperature": 0, "num_ctx": context, "num_predict": output}
 
 
 def request_timeout():
@@ -96,7 +108,7 @@ class OllamaProvider:
                     ],
                     "stream": False,
                     "format": schema if schema is not None else "json",
-                    "options": _ollama_research_options() if schema is not None else {"temperature": 0},
+                    "options": await _ollama_research_options(client, self.settings) if schema is not None else {"temperature": 0},
                 },
             )
             response.raise_for_status()
@@ -141,10 +153,10 @@ class OpenAICompatibleProvider:
             return _structured_response(body)
 
 
-def _json_object(value: str) -> dict:
+def _json_object(value: str, *, research: bool = False) -> dict:
     if not isinstance(value,str) or not value.strip():
         raise ModelOutputError("Model returned empty structured content.")
-    if len(value)>64_000:
+    if not research and len(value)>64_000:
         raise ModelOutputError("Model response exceeds the structured output budget.")
     text = value.strip()
     fence = chr(96) * 3

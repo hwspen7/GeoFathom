@@ -67,3 +67,37 @@ def test_persistent_output_failure_has_bounded_retry():
         asyncio.run(research_requirements.complete(provider,"system","{}",time.monotonic()+30))
     assert provider.calls==2
     assert llm.research_response_schema.get() is None
+
+
+def test_maximum_budget_uses_selected_model_metadata(monkeypatch):
+    monkeypatch.delenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT", raising=False)
+    monkeypatch.delenv("GEOFATHOM_RESEARCH_OLLAMA_OUTPUT", raising=False)
+    # An ordinary request still has its short response limit.
+    content = json.dumps({"value": "x" * 65_000})
+    with pytest.raises(llm.ModelOutputError, match="budget"):
+        llm._json_object(content)
+    paths = []
+    original = httpx.AsyncClient
+    def respond(request):
+        body = json.loads(request.content)
+        paths.append(request.url.path)
+        assert body["model"] == "fixture"
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"model_info": {
+                "general.architecture": "example", "example.context_length": 262144}})
+        assert body["options"] == {"temperature": 0, "num_ctx": 262144, "num_predict": -1}
+        return httpx.Response(200, json={"message": {"content": content}, "done": True})
+    monkeypatch.setattr(llm.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    provider = llm.OllamaProvider(Settings(llm_model="fixture"))
+    result = asyncio.run(research_requirements.complete(provider, "system", '{"schema":{"type":"object"}}', time.monotonic()+30))
+    assert result == json.loads(content)
+    assert paths == ["/api/show", "/api/chat"]
+
+
+def test_context_metadata_failure_is_actionable(monkeypatch):
+    monkeypatch.setenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT", "max")
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={}))) as client:
+            with pytest.raises(ValueError, match="Set GEOFATHOM_RESEARCH_OLLAMA_CONTEXT"):
+                await llm._ollama_research_options(client, Settings(llm_model="fixture"))
+    asyncio.run(run())
