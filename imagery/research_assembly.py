@@ -15,6 +15,7 @@ ROLES=("blue","green","red","nir","rededge","swir1","swir2")
 MAX_TARGET=4_000_000
 MAX_READ=4_000_000
 MAX_BYTES=256*1024**2
+MAX_SNAPSHOT_BYTES=8*MAX_BYTES
 
 
 def _open_grid(ds,metric=False):
@@ -80,7 +81,7 @@ def _qa(raw,scheme):
     raise ValueError("Unsupported QA scheme.")
 
 
-def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5,acquisition_date=None):
+def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5,acquisition_date=None,area=None):
     """Nearest center sampling only; no mixing cloud-contaminated neighbors."""
     if acquisition_date is not None and (not isinstance(acquisition_date,str) or date.fromisoformat(acquisition_date).isoformat()!=acquisition_date):
         raise ValueError("Declare a valid ISO acquisition day.")
@@ -92,7 +93,7 @@ def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5,acquis
         raise ValueError("Invalid common support threshold.")
     paths={template,Path(qa["path"]),*(Path(v["path"]) for v in bindings.values())}
     if output.resolve() in {p.resolve() for p in paths}:raise ValueError("Output aliases an input.")
-    if any(not 0<p.stat().st_size<=MAX_BYTES for p in paths) or sum(p.stat().st_size for p in paths)>1024**3:
+    if any(not 0<p.stat().st_size<=MAX_BYTES for p in paths) or sum(p.stat().st_size for p in paths)>MAX_SNAPSHOT_BYTES:
         raise ValueError("Optical assembly snapshot byte budget exceeded.")
     identities=[(Path(v["path"]).resolve(),v["band"]) for v in bindings.values()]
     if len(set(identities))!=len(identities) or (Path(qa["path"]).resolve(),qa["band"]) in identities:
@@ -104,6 +105,23 @@ def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5,acquis
         from contextlib import ExitStack
         from geometry.research_grid import plan_tiles
         common=np.empty(shape,dtype=bool)
+        inside=None
+        if area is not None:
+            from shapely.geometry import shape as geometry_shape,box
+            from rasterio.features import geometry_mask
+            from rasterio.warp import transform_geom
+            from jobs.reproducibility import canonical_hash
+            from geometry.measure import measure_geometry
+            if not isinstance(area,dict) or area.get("type") not in ("Polygon","MultiPolygon"):
+                raise ValueError("Assembly AOI must be a WGS84 polygon.")
+            measure_geometry(area)
+            polygon=geometry_shape(area)
+            if not polygon.is_valid or polygon.is_empty or not box(*bbox).buffer(1e-9).covers(polygon):
+                raise ValueError("Assembly AOI must be valid and contained in the requested envelope.")
+            local=transform_geom("EPSG:4326",target_crs,area)
+            inside=geometry_mask([local],out_shape=shape,transform=grid,invert=True)
+            if not inside.any():raise ValueError("Assembly AOI has no native cell centers.")
+        population=int(inside.sum()) if inside is not None else int(np.prod(shape))
         roles=[r for r in ROLES if r in bindings];receipts={}
         tiles=plan_tiles(shape[1],shape[0],0,128,bytes_per_cell=512)
         qa_count=0
@@ -141,10 +159,12 @@ def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5,acquis
                     rr,cc=np.indices((h,w),dtype=np.float64)
                     xs=grid.c+(cc+x+.5)*grid.a;ys=grid.f+(rr+y+.5)*grid.e
                     mask=_qa(_nearest(qds,q,crs,xs,ys),qa["scheme"])
+                    if inside is not None:mask &= inside[y:y+h,x:x+w]
                     qa_count+=int(mask.sum());data={}
                     for role,(src,b,scale,offset) in inputs.items():
                         values=_nearest(src,b,crs,xs,ys)*scale+offset
                         valid=np.isfinite(values)&(values>=0)&(values<=1)
+                        if inside is not None:valid &= inside[y:y+h,x:x+w]
                         receipts[role]["valid_pixels"]+=int(valid.sum())
                         mask &= valid
                         data[role]=values
@@ -154,8 +174,10 @@ def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5,acquis
                         out.write(np.where(mask,data[role],np.nan),i,window=win)
                     out.write(mask.astype(np.float64),len(roles)+1,window=win)
                 count=int(common.sum())
-                if count/common.size<minimum_valid_fraction:
-                    raise ValueError("Common QA-valid reflectance support below approved minimum.")
+                if count/population<minimum_valid_fraction:
+                    raise ValueError(f"Common QA-valid reflectance support below approved minimum: "
+                                     f"{count}/{population} ({count/population:.4f}); "
+                                     f"required {minimum_valid_fraction:.4f}; QA-valid {qa_count}.")
                 out.update_tags(ASSEMBLY_SCHEMA="geofathom-optical-assembly-1",RESAMPLING="nearest")
                 if acquisition_date:out.update_tags(ACQUISITION_DATE=acquisition_date,ACQUISITION_DATE_STATUS="operator_declared")
         return {"schema":"geofathom-optical-assembly-1","output_sha256":digest(output),
@@ -164,7 +186,9 @@ def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5,acquis
                 "acquisition_date":acquisition_date,
                 "band_roles":{r:i for i,r in enumerate(roles,1)},"qa_band":len(roles)+1,
                 "shape":list(shape),"target_crs":str(target_crs),"target_affine":list(grid),
-                "qa_valid_pixels":qa_count,"common_valid_pixels":count,"common_valid_fraction":count/common.size,
+                "qa_valid_pixels":qa_count,"common_valid_pixels":count,"common_valid_fraction":count/population,
+                "support_population_pixels":population,"support_scope":"aoi_cell_centers" if inside is not None else "target_envelope",
+                "aoi_sha256":canonical_hash(area) if inside is not None else None,
                 "common_mask_sha256":sha256(np.packbits(common).tobytes()).hexdigest(),
                 "qualification":"Nearest target-center sampling, common support across selected bands. No cloud-free guarantee, independent calibration, temporal co-registration, anti-aliasing or increased native resolution."}
     except BaseException:

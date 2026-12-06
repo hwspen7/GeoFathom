@@ -206,6 +206,7 @@ class AssemblyRequest(Strict):
     template_id: str = Field(min_length=36,max_length=36)
     template_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     bbox: list[float] = Field(min_length=4,max_length=4)
+    area: dict | None = None
     bindings: dict[Literal["blue","green","red","nir","rededge","swir1","swir2"],AssemblyBand] = Field(min_length=2,max_length=7)
     qa: AssemblyQA
     minimum_valid_fraction: float = Field(default=.5,gt=0,le=1)
@@ -225,7 +226,7 @@ def assemble_data(project_id:str,body:AssemblyRequest,request:Request,
     from storage.database import get_project
     from storage.snapshots import copy_verified
     from imagery.store import image_file,imagery_dir,store_upload,describe
-    from imagery.research_assembly import assemble,_open_grid,MAX_BYTES
+    from imagery.research_assembly import assemble,_open_grid,MAX_BYTES,MAX_SNAPSHOT_BYTES
     from datetime import date,datetime,timezone
     from terrain.projection import grid_scale_error_percent
     try:
@@ -259,8 +260,10 @@ def assemble_data(project_id:str,body:AssemblyRequest,request:Request,
             total+=size
             with rasterio.open(p) as ds:_open_grid(ds,uid==body.template_id)
         root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
-        if total>1024**3 or shutil.disk_usage(root).free<total+512*1024**2:
-            raise ValueError("Insufficient assembly snapshot and output budget.")
+        free=shutil.disk_usage(root).free
+        if total>MAX_SNAPSHOT_BYTES or free<total+512*1024**2:
+            raise ValueError(f"Insufficient assembly snapshot and output budget: source={total}, "
+                             f"maximum={MAX_SNAPSHOT_BYTES}, free={free}, required_free={total+512*1024**2} bytes.")
         with TemporaryDirectory(prefix=".assemble-",dir=root) as directory:
             base=Path(directory);snapshots={}
             for uid,p in paths.items():
@@ -279,7 +282,7 @@ def assemble_data(project_id:str,body:AssemblyRequest,request:Request,
             target=base/"assembly.tif"
             receipt=assemble(snapshots[body.template_id],{r:spec(b) for r,b in body.bindings.items()},
                              spec(body.qa),target,bbox=body.bbox,minimum_valid_fraction=body.minimum_valid_fraction,
-                             acquisition_date=body.acquisition_date)
+                             acquisition_date=body.acquisition_date,area=body.area)
             receipt.update(template_id=body.template_id,qa_source_id=body.qa.image_id,
                            source_ids={r:b.image_id for r,b in body.bindings.items()},
                            catalog_items=sorted(known_items),same_acquisition_attested=True,

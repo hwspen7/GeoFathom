@@ -123,6 +123,7 @@ def qualify(output):
                 for r in receipts:
                     if r["status"]!="rendered" or r["source_output_sha256"]!=before:
                         raise ValueError("Figure is not rendered from verified source evidence")
+                    json.dumps(r,allow_nan=False)
                     with Image.open(io.BytesIO(files[r["png"]])) as image:
                         if image.format!="PNG" or min(image.size)<=0:raise ValueError("Invalid PNG")
                         image.load()

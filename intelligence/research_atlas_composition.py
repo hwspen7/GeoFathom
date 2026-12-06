@@ -126,7 +126,7 @@ def render(ax,fig,op,document,result,metrics,step,cache):
             cart=base._map(ax,fig,z,grid,area,"Elevation / steepest neighborhood detail","m","terrain")
             finite=np.isfinite(slope)
             if not finite.any():raise base.SpatialSupportError("No slope support for detail")
-            r,c=np.unravel_index(np.nanargmax(slope),slope.shape);rad=max(2,min(48,min(h,w)//6))
+            r,c=map(int,np.unravel_index(np.nanargmax(slope),slope.shape));rad=max(2,min(48,min(h,w)//6))
             r0,r1=max(0,r-rad),min(h,r+rad+1);c0,c1=max(0,c-rad),min(w,c+rad+1)
             a=list(f);a[2]+=c0*dx;a[5]-=r0*dy
             sub={"shape":[r1-r0,c1-c0],"affine":a,"crs":grid["crs"]}

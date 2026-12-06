@@ -74,10 +74,11 @@ def adjacency(z,neighborhood='rook'):
         mask=(first>=0)&(second>=0);a.append(first[mask]);b.append(second[mask])
     return z[valid],np.concatenate(a),np.concatenate(b)
 
-def permutation_stat(z,kind,permutations,seed,neighborhood='rook',return_null=False):
+def permutation_stat(z,kind,permutations,seed,neighborhood='rook',return_null=False,*,work_budget=30_000_000,check=None):
     values,a,b=adjacency(z,neighborhood);n=len(values);edges=len(a)
     require(n>=3 and edges>0,'Spatial statistics require at least three valid observations and neighboring pairs.')
-    require((n+edges)*(permutations+1)<=30_000_000,'Permutation population and edge work budget exceeded.')
+    require(type(work_budget) is int and 0<work_budget<=125_000_000,'Invalid permutation work budget.')
+    require((n+edges)*(permutations+1)<=work_budget,'Permutation population and edge work budget exceeded.')
     if kind=='join_count':
         require(np.isin(values,[0,1]).all(),'Join counts require binary 0/1 values.')
         def stat(v):return float(np.count_nonzero(v[a]!=v[b]))
@@ -91,7 +92,10 @@ def permutation_stat(z,kind,permutations,seed,neighborhood='rook',return_null=Fa
             def stat(v):return float((n-1)*np.sum((v[a]-v[b])**2)/(2*edges*ss))
             expected=1.
     observed=stat(values);rng=np.random.default_rng(seed)
-    null=np.array([stat(rng.permutation(values)) for _ in range(permutations)])
+    null=np.empty(permutations,dtype=np.float64)
+    for i in range(permutations):
+        if check is not None:check()
+        null[i]=stat(rng.permutation(values))
     p=(1+np.count_nonzero(np.abs(null-expected)>=abs(observed-expected)-1e-14))/(permutations+1)
     meta={'observed':observed,'expected':float(expected),'p_two_sided':float(p),'null_mean':float(null.mean()),
             'null_sd':float(null.std(ddof=1)),'valid_cells':n,'undirected_edges':edges,'permutations':permutations,'neighborhood':neighborhood,'minimum_p':1/(permutations+1)}

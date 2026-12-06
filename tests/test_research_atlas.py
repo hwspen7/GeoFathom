@@ -167,3 +167,23 @@ def test_density_grid_uses_bounded_standard_scale(width,height):
     assert nx*ny<=100000 and nx<=40 and ny<=40
     assert nx*size>=width and ny*size>=height
     assert size>=1
+
+
+def test_receipt_metadata_is_strict_json():
+    import json
+    from intelligence.research_figures import json_plot_data
+    raw={"window":[np.int64(1),np.int64(2)],"value":np.float64(.5),"flag":np.bool_(True)}
+    assert json.loads(json.dumps(json_plot_data(raw),allow_nan=False))=={"window":[1,2],"value":.5,"flag":True}
+    with pytest.raises(ValueError):json_plot_data({"bad":np.float64(np.nan)})
+    with pytest.raises(TypeError):json_plot_data({"bad":np.ones(2)})
+
+
+def test_terrain_permutation_budget_is_explicit_and_cancellable():
+    from analysis.science_raster import permutation_stat
+    a=np.arange(100.,dtype=float).reshape(10,10)
+    calls=[]
+    r=permutation_stat(a,"global_moran",9,42,work_budget=125_000_000,check=lambda:calls.append(1))
+    assert len(calls)==9 and r["valid_cells"]==100 and r["permutations"]==9
+    assert r==permutation_stat(a,"global_moran",9,42)
+    with pytest.raises(ValueError,match="budget"):
+        permutation_stat(a,"global_moran",9,42,work_budget=1)

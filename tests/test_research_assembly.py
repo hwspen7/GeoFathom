@@ -90,3 +90,24 @@ def test_multiwindow_native_assembly_above_original_cap(tmp_path):
         assert np.isfinite(r[valid]).all() and np.isfinite(n[valid]).all()
         assert np.isnan(r[~valid]).all() and np.isnan(n[~valid]).all()
         assert receipt["common_mask_sha256"]==sha256(np.packbits(valid).tobytes()).hexdigest()
+
+
+def test_assembly_aoi_denominator_preserves_quality_threshold(tmp_path):
+    from shapely.geometry import box,mapping
+    from shapely.ops import transform
+    from pyproj import Transformer
+    template,bands,qa,bbox=inputs(tmp_path)
+    # Select an entirely clear portion of the target, while cloudy cells
+    # elsewhere in the envelope must remain excluded rather than lower QA.
+    t=Transformer.from_crs("EPSG:32617","EPSG:4326",always_xy=True)
+    area=mapping(transform(t.transform,box(500085,4499875,500125,4499965)))
+    out=tmp_path/"aoi.tif"
+    r=assemble(template,bands,qa,out,bbox=bbox,area=area,minimum_valid_fraction=.85)
+    assert r["support_scope"]=="aoi_cell_centers"
+    assert r["common_valid_fraction"]==1.
+    assert r["support_population_pixels"]<np.prod(r["shape"])
+    assert r["common_valid_pixels"]==r["support_population_pixels"]
+    assert len(r["aoi_sha256"])==64
+    with rasterio.open(out) as ds:
+        values=ds.read();assert np.isfinite(values[0]).sum()==r["common_valid_pixels"]
+        assert np.isnan(values[0][values[-1]==0]).all()

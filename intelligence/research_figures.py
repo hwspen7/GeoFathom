@@ -102,6 +102,19 @@ def _save(fig,dpi=300):
     return png.getvalue(), svg.getvalue()
 
 
+def _json_plot_scalar(value):
+    """Convert numerical scalar metadata without stringifying evidence."""
+    if isinstance(value,np.generic):
+        item=value.item()
+        if type(item) in (int,float,bool,str):return item
+    raise TypeError("Unsupported figure receipt value: "+type(value).__name__)
+
+
+def json_plot_data(value):
+    import json
+    return json.loads(json.dumps(value,default=_json_plot_scalar,allow_nan=False))
+
+
 def render(document, evidence):
     """Render approved, completed dependencies; fail closed on missing evidence."""
     from matplotlib.figure import Figure
@@ -248,5 +261,5 @@ def render(document, evidence):
             files[stem+".png"], files[stem+".svg"] = png, svg
             receipts.append({"kind":kind,"source_step":step,"source_output_sha256":section["output_sha256"],
                              "status":"rendered","png":stem+".png","svg":stem+".svg","title":REGISTRY[kind][1],
-                             "caption":caption,"data":plot_data,"render_quality":quality})
+                             "caption":caption,"data":json_plot_data(plot_data),"render_quality":json_plot_data(quality)})
     return files, receipts

@@ -90,7 +90,7 @@ class Study:
         bindings={r:self.acquire(scene,r) for r in roles}
         qa={**self.acquire(scene,"scl"),"scheme":"sentinel_clear"};t=bindings[template]
         a=self.post(self.root+"/data/assemble",{"template_id":t["image_id"],"template_sha256":t["sha256"],
-                    "bbox":bbox,"bindings":bindings,"qa":qa,"minimum_valid_fraction":.85,
+                    "bbox":bbox,"area":self.area,"bindings":bindings,"qa":qa,"minimum_valid_fraction":.85,
                     "acquisition_date":scene["acquisition_day_utc"],"confirm_same_acquisition_and_calibration":True})
         save(self.out/("assembly-"+label+".json"),a)
         ctx={**self.base,"image_id":a["asset"]["id"],"optical_config":{**a["suggested_optical_config"],"reflectance_confirmed":True}}
@@ -164,8 +164,10 @@ class Study:
         chosen={}
         for year in years:
             candidates=self.candidates(bbox,year)
+            if not candidates:
+                self.record({"tool":"sentinel_discovery","status":"FAILED_OR_BLOCKED","year":year,"detail":"No eligible catalog scenes"})
             for group,roles,template in groups:
-                for scene in candidates[:3]:
+                for scene in candidates[:6]:
                     try:
                         ctx=self.optical(bbox,scene,roles,template,f"{year}-{group}")
                         chosen[(year,group)]=(ctx,scene["acquisition_day_utc"])
@@ -327,6 +329,7 @@ def main():
             z.extractall(args.output/"publication")
         index.update(figure_count=index["figures"],verified_tools=sum(r["status"]=="PASS" for r in coverage),
                      registered_tools=len(TOOLS),visual_review="PENDING",independent_reference_accuracy="NOT_TESTED")
+        save(args.output/"summary.json",index)
         if args.atlas!="none" and study.rows:
             from scripts.research_atlas_export import export
             status=export(archive,args.output/"atlas",args.atlas)
