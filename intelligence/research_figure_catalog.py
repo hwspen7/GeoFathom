@@ -86,16 +86,29 @@ RECIPES = {
     "kriging_prediction_distribution": ("raster_kriging","Kriging prediction distribution","preview_hist",None),
     "forecast_distribution": ("raster_forecast","Forecast estimate distribution","preview_hist",None),
 }
-REGISTRY = {**BASE, **{k:(v[0],v[1]) for k,v in RECIPES.items()}}
+from .research_atlas_catalog import ATLAS, description, CURATED
+LEGACY_REGISTRY = {**BASE, **{k:(v[0],v[1]) for k,v in RECIPES.items()}}
+if set(LEGACY_REGISTRY)&set(ATLAS):raise RuntimeError("Duplicate scientific figure kind")
+REGISTRY = {**LEGACY_REGISTRY, **{k:(v[0],v[1]) for k,v in ATLAS.items()}}
 DEFAULTS = {}
-for kind,(tool,_) in REGISTRY.items():
+for kind,(tool,_) in LEGACY_REGISTRY.items():
     DEFAULTS.setdefault(tool, []).append(kind)
 
-def public_registry(allowed_tools=None):
-    return {kind:{"source_tool":tool,"title":title,
+def public_registry(allowed_tools=None,*,kinds=None):
+    return {kind:(description(kind) if kind in ATLAS else {"source_tool":tool,"title":title,
                   "family":RECIPES[kind][2] if kind in RECIPES else "native_terrain",
-                  "default_in_full_report":True}
-            for kind,(tool,title) in REGISTRY.items() if allowed_tools is None or tool in allowed_tools}
+                  "default_in_full_report":True})
+            for kind,(tool,title) in REGISTRY.items()
+            if (allowed_tools is None or tool in allowed_tools) and (kinds is None or kind in kinds)}
+
+def planning_registry(question,allowed_tools=None,required=()):
+    # Keep the LLM context bounded. Full operator API and schema still expose
+    # every registered recipe; explicit figure identifiers remain selectable.
+    selected=set(LEGACY_REGISTRY)|set(required)
+    selected.update(k for k in ATLAS if k in question)
+    for tool,kinds in CURATED.items():
+        if allowed_tools is None or tool in allowed_tools:selected.update(kinds[:2])
+    return public_registry(allowed_tools,kinds=selected)
 
 def resolved_specs(plan):
     specs=[dict(x) for x in plan.get("figures",[])]

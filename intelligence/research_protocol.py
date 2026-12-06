@@ -32,7 +32,7 @@ def instructions(system, stage):
     return system+"\n\nScientific protocol stage: "+stage+"\n"+skill_text()
 
 
-def typed_schema(model, *, proposal=True, allowed_tools=None):
+def typed_schema(model, *, proposal=True, allowed_tools=None, figure_kinds=None):
     """Generate a tool-discriminated schema without a second parameter registry."""
     if proposal:
         from .research_requirements import proposal_schema
@@ -40,6 +40,16 @@ def typed_schema(model, *, proposal=True, allowed_tools=None):
     else:
         schema=model.model_json_schema()
     defs=schema.setdefault("$defs",{})
+    if figure_kinds is not None:
+        from .research_figure_catalog import REGISTRY
+        allowed=set(figure_kinds)
+        if not allowed<=set(REGISTRY):raise ValueError("Unknown scientific figure schema subset")
+        for node in [schema,*defs.values()]:
+            props=node.get("properties",{})
+            if node.get("title")=="FigureRequest" and "kind" in props:
+                props["kind"]["enum"]=sorted(allowed)
+            if "required_figures" in props:
+                props["required_figures"]["items"]["enum"]=sorted(allowed)
     for name,partial in (("Step",False),("ScientificRequirement",True)):
         node=defs.get(name)
         if node is None and schema.get("title")==name:

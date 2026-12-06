@@ -547,12 +547,13 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
         if intent.status!="supported":
             return await run_in_threadpool(preview,Design(status=intent.status,clarification=intent.clarification),body.context,project_id,body.question)
         contract=intent.requirements
-        from .research_figure_catalog import public_registry
+        from .research_figure_catalog import planning_registry
+        figures=planning_registry(body.question,required=contract.required_figures)
         data={"question":body.question,"tools":protocol.tool_descriptions(),
               "requirements":contract.model_dump(mode="json"),
-              "figure_registry":public_registry(),
+              "figure_registry":figures,
               "tool_input_requirements":intelligence.input_requirements({}),
-              "schema":protocol.typed_schema(Design)}
+              "schema":protocol.typed_schema(Design,figure_kinds=figures)}
         system=("Design a bounded geospatial experiment answering the question using only registered tools. "
                 "Return schema-valid JSON. Choose designed, clarification or unsupported. "
                 "Do not assume any inputs are available; the server derives missing requirements after planning. "
@@ -711,18 +712,19 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                     "The plan is only a proposal requiring user approval. "
                     "If the requested research cannot be supported, return an empty steps array, "
                     "which the server will reject rather than execute unrelated research.")
-            from .research_figure_catalog import public_registry
+            from .research_figure_catalog import planning_registry
             system+=" For a comprehensive illustrated report choose figure_policy all_steps; for selected figures populate figures with registered kinds and matching source step IDs. Include necessary scientific steps; never invent plot values. Conditional branches not executed are disclosed. An illustrated Markdown report is exported as a ZIP with PNG and SVG. Unsupported figure types must not be invented."
             exact = requirements.exact_tool_multiset(body.question)
             allowed = set(exact) if exact else None
             if allowed is None and not contract.allow_additional_tools:
                 allowed = {row.tool for row in contract.steps}
             missing_inputs = intelligence.input_requirements(available)
+            figures=planning_registry(body.question,allowed,contract.required_figures)
             request_data={"question":body.question,"available":available,"tools":protocol.tool_descriptions(allowed),
-                          "figure_registry":public_registry(allowed),
+                          "figure_registry":figures,
                           "unavailable_tool_inputs":{k:v for k,v in missing_inputs.items() if allowed is None or k in allowed},
                           "requirements":contract.model_dump(mode="json"),
-                          "plan_schema":protocol.typed_schema(Plan,allowed_tools=allowed)}
+                          "plan_schema":protocol.typed_schema(Plan,allowed_tools=allowed,figure_kinds=figures)}
             if parent:
                 request_data["prior_evidence"]=intelligence.safe_evidence(parent)
                 request_data["prior_decisions"]=intelligence.safe_decisions(parent)

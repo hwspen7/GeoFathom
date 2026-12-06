@@ -19,7 +19,7 @@ from pydantic import Field,model_validator
 from typing import Literal
 
 from .research_plan import Strict, ResearchRequirements, TOOLS, catalog
-from .research_figure_catalog import public_registry, resolved_specs
+from .research_figure_catalog import planning_registry, resolved_specs
 from jobs.reproducibility import canonical_hash
 
 
@@ -312,12 +312,13 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None):
     # change the requested scientific objective. No project IDs or source bytes.
     exact = exact_tool_multiset(question)
     allowed = set(exact) if exact else None
+    figures=planning_registry(question,allowed)
     data={"task":"extract_scientific_requirements","question":question,
           "tools":[{"name":row["name"],"description":row["description"],
                     "parameters":list(TOOLS[row["name"]][0].model_fields),
                     "string_enums":parameter_literals(row["name"])}
                    for row in catalog() if allowed is None or row["name"] in allowed],
-          "figure_registry":public_registry(allowed),"schema":typed_schema(IntentAssessment,proposal=False,allowed_tools=allowed)}
+          "figure_registry":figures,"schema":typed_schema(IntentAssessment,proposal=False,allowed_tools=allowed,figure_kinds=figures)}
     if exact:
         data["exact_tool_multiset"] = exact
     system=("Independently decompose the ORIGINAL question into a scientific requirements contract, not an execution plan. "
