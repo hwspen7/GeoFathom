@@ -293,10 +293,34 @@ def render(ax,fig,kind,doc,result,m,step,cache):
         extra={}
         if f=="zones":
             breaks=np.unique(np.quantile(v,[.2,.4,.6,.8]));breaks=breaks[(breaks>v.min())&(breaks<v.max())]
-            need(len(breaks)>0,"No distinct quantile boundaries")
-            c=np.where(finite,np.searchsorted(breaks,a,side="right"),np.nan)
-            labels=[f"Below {breaks[0]:.5g}"]+[f"{lo:.5g} to < {hi:.5g}" for lo,hi in zip(breaks[:-1],breaks[1:])]+[f"At least {breaks[-1]:.5g}"]
-            colors=["#edf1d1","#b6d7a8","#70b7a3","#3c819d","#374a82"][:len(labels)];extra["breaks"]=breaks.tolist();cap+=" Empirical classes, not physical thresholds."
+            if len(breaks)==0:
+                # Quantiles may coincide with extrema, including constant
+                # fields. Show observed categories, never fabricate breaks.
+                codes=np.unique(v)
+                if len(codes)==1:
+                    c=np.where(finite,0.,np.nan);labels=[f"Constant: {codes[0]:.8g}"]
+                    extra["class_values"]=codes.tolist();cap+=" Constant field: one observed class."
+                elif len(codes)<=5:
+                    c=np.where(finite,np.searchsorted(codes,a),np.nan)
+                    labels=[format(x,".8g") for x in codes];extra["class_values"]=codes.tolist()
+                    cap+=" Discrete observed values; quantile cut points coincide with extrema."
+                else:
+                    # A coincident quantile is a valid observed cut point;
+                    # separate the minimum population from all higher values.
+                    cuts=np.unique(np.quantile(v,[.2,.4,.6,.8]))
+                    cuts=cuts[cuts>v.min()]
+                    if len(cuts):
+                        breaks=cuts;c=np.where(finite,np.searchsorted(breaks,a,side="right"),np.nan)
+                        labels=[f"Below {breaks[0]:.8g}"]+[f"{lo:.8g} to < {hi:.8g}" for lo,hi in zip(breaks[:-1],breaks[1:])]+[f"At least {breaks[-1]:.8g}"]
+                    else:
+                        c=np.where(finite,(a>v.min()).astype(float),np.nan)
+                        labels=[f"Equal to {v.min():.8g}",f"Above {v.min():.8g}"]
+                        extra["minimum_separation"]=float(v.min())
+                    cap+=" Tied quantiles; only supported observed separations are shown."
+            else:
+                c=np.where(finite,np.searchsorted(breaks,a,side="right"),np.nan)
+                labels=[f"Below {breaks[0]:.8g}"]+[f"{lo:.8g} to < {hi:.8g}" for lo,hi in zip(breaks[:-1],breaks[1:])]+[f"At least {breaks[-1]:.8g}"]
+            colors=["#edf1d1","#b6d7a8","#70b7a3","#3c819d","#374a82"][:len(labels)];extra["breaks"]=breaks.tolist();extra["unit"]=u;cap+=" Empirical classes, not physical thresholds."
         else:
             c=np.where(finite,np.sign(a)+1 if f=="sign_map" else (a>0).astype(float),np.nan)
             labels=["Negative","Zero","Positive"] if f=="sign_map" else ["Zero depth","Positive depth"];colors=["#bd6c45","#e3e9e8","#277d98"] if f=="sign_map" else ["#eee9d8","#176e89"]

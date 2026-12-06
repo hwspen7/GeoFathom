@@ -22,16 +22,16 @@ from .catalog import model_spec, provider_for_spec
 logger = logging.getLogger("geofathom.agent")
 
 _FEATURE_CLASSES = {
-    "building": ("建筑", "楼", "building", "roof", "warehouse", "厂房"),
-    "water": ("水域", "湖", "池塘", "water", "lake", "pond"),
-    "landuse": ("地块", "绿地", "土地", "区域", "land", "parcel", "field", "park"),
+    "building": ("\u5efa\u7b51", "\u697c", "building", "roof", "warehouse", "\u5382\u623f"),
+    "water": ("\u6c34\u57df", "\u6e56", "\u6c60\u5858", "water", "lake", "pond"),
+    "landuse": ("\u5730\u5757", "\u7eff\u5730", "\u571f\u5730", "\u533a\u57df", "land", "parcel", "field", "park"),
 }
 _UNIT_FACTORS = {
-    "平方米": 1, "平米": 1, "m²": 1, "m2": 1, "square meters": 1,
-    "公顷": 10_000, "ha": 10_000,
-    "平方公里": 1_000_000, "km²": 1_000_000, "km2": 1_000_000,
+    "\u5e73\u65b9\u7c73": 1, "\u5e73\u7c73": 1, "m²": 1, "m2": 1, "square meters": 1,
+    "\u516c\u9877": 10_000, "ha": 10_000,
+    "\u5e73\u65b9\u516c\u91cc": 1_000_000, "km²": 1_000_000, "km2": 1_000_000,
 }
-_UNIT = r"(平方米|平方公里|平米|公顷|m²|m2|km²|km2|ha|square meters)"
+_UNIT = r"(\u5e73\u65b9\u7c73|\u5e73\u65b9\u516c\u91cc|\u5e73\u7c73|\u516c\u9877|m²|m2|km²|km2|ha|square meters)"
 _VALUE = r"([0-9]+(?:\.[0-9]+)?)"
 
 
@@ -48,11 +48,11 @@ def _area_filters(message: str) -> tuple[float, float | None]:
     lower = message.casefold()
     minimum = 0.0
     maximum = None
-    expression = rf"(超过|大于|至少|不少于|小于|低于|最多|不超过|over|under|at least|at most|larger than|smaller than)\s*{_VALUE}\s*{_UNIT}"
+    expression = rf"(\u8d85\u8fc7|\u5927\u4e8e|\u81f3\u5c11|\u4e0d\u5c11\u4e8e|\u5c0f\u4e8e|\u4f4e\u4e8e|\u6700\u591a|\u4e0d\u8d85\u8fc7|over|under|at least|at most|larger than|smaller than)\s*{_VALUE}\s*{_UNIT}"
     for match in re.finditer(expression, lower, flags=re.IGNORECASE):
         operator, value, unit = match.groups()
         area = float(value) * _UNIT_FACTORS[unit]
-        if operator in {"超过", "大于", "至少", "不少于", "over", "at least", "larger than"}:
+        if operator in {"\u8d85\u8fc7", "\u5927\u4e8e", "\u81f3\u5c11", "\u4e0d\u5c11\u4e8e", "over", "at least", "larger than"}:
             minimum = max(minimum, area)
         else:
             maximum = min(maximum, area) if maximum is not None else area
@@ -62,7 +62,7 @@ def _area_filters(message: str) -> tuple[float, float | None]:
 def _unsupported_filter(message: str) -> bool:
     """Require an indexed road/distance dataset for proximity predicates."""
     return bool(re.search(
-        r"(?:公里以内|米以内|距离.{0,20}(?:米|公里)|within\s+\d+(?:\s*)(?:km|meters?|m)\b|附近|nearby)",
+        r"(?:\u516c\u91cc\u4ee5\u5185|\u7c73\u4ee5\u5185|\u8ddd\u79bb.{0,20}(?:\u7c73|\u516c\u91cc)|within\s+\d+(?:\s*)(?:km|meters?|m)\b|\u9644\u8fd1|nearby)",
         message, re.IGNORECASE,
     ))
 

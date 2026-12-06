@@ -111,3 +111,12 @@ def test_assembly_aoi_denominator_preserves_quality_threshold(tmp_path):
     with rasterio.open(out) as ds:
         values=ds.read();assert np.isfinite(values[0]).sum()==r["common_valid_pixels"]
         assert np.isnan(values[0][values[-1]==0]).all()
+
+
+def test_failed_assembly_diagnoses_each_band_without_relaxing_gate(tmp_path):
+    template,bands,qa,bbox=inputs(tmp_path);out=tmp_path/"diagnostic.tif"
+    bands["nir"]["offset"]=-.8
+    with pytest.raises(ValueError) as e:assemble(template,bands,qa,out,bbox=bbox,minimum_valid_fraction=.85)
+    message=str(e.value)
+    assert "required 0.8500" in message and "nir: valid=0" in message and "negative=" in message and "raw=[" in message
+    assert not out.exists()

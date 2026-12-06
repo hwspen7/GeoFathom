@@ -109,9 +109,13 @@ class Study:
         self.contexts.append(ctx);return ctx
 
     def run(self,label,title,ctx,tool,params=None):
+        return self.run_plan(label,title,ctx,[{"id":"result","tool":tool,"params":params or {}}])
+
+    def run_plan(self,label,title,ctx,steps):
         folder=self.out/"runs"/label;folder.mkdir(parents=True)
+        expected=[{"step":step["id"],"tool":step["tool"]} for step in steps]
         try:
-            plan=Plan.model_validate({"title":title,"steps":[{"id":"result","tool":tool,"params":params or {}}],"figure_policy":"all_steps"}).model_dump(mode="json")
+            plan=Plan.model_validate({"title":title,"steps":steps,"figure_policy":"all_steps"}).model_dump(mode="json")
             question=title+". Execute this explicitly authorized scientific protocol and produce evidence-bound results."
             body={"question":question,"context":ctx,"plan":plan,"prepare":True}
             save(folder/"request.json",body)
@@ -134,7 +138,7 @@ class Study:
             require(report["plan_sha256"]==proposal["plan_sha256"],"Plan identity differs")
             require(report["context"]["software"]==self.identity and source_hashes(report["context"])==source_hashes(proposal["context"]),"Source/software identity differs")
             require(canonical_hash({k:v for k,v in report.items() if k!="report_sha256"})==report["report_sha256"],"Report checksum differs")
-            require(len(report["sections"])==1 and report["sections"][0]["tool"]==tool,"Unexpected scientific scope")
+            require(sorted((v["step"],v["tool"]) for v in report["sections"])==sorted((v["step"],v["tool"]) for v in expected),"Unexpected scientific scope")
             for s in report["sections"]:
                 require(s["status"]=="completed" and s["verification"]=="contract_and_input_identity_checked" and s["evidence"]["execution_receipt"],"Unverified scientific step")
             archive=folder/"research.zip"
@@ -145,10 +149,10 @@ class Study:
                         size+=len(chunk);require(size<=48_000_000,"Child archive limit exceeded");f.write(chunk)
             quality=check_publication(archive.read_bytes(),report);save(folder/"publication-quality.json",quality)
             self.rows.append({"label":label,"report":report,"archive":archive})
-            self.record({"tool":tool,"label":label,"status":"PASS","figures":quality["figure_count"]})
+            for spec in expected:self.record({**spec,"label":label,"status":"PASS","run_figures":quality["figure_count"]})
         except Exception as e:
             (folder/"error.log").write_text(traceback.format_exc(),encoding="utf-8")
-            self.record({"tool":tool,"label":label,"status":"FAILED_OR_BLOCKED","detail":str(e)[:1000]})
+            for spec in expected:self.record({**spec,"label":label,"status":"FAILED_OR_BLOCKED","detail":str(e)[:1000]})
 
     def terrain(self,ctx):
         jobs=[
@@ -200,6 +204,13 @@ class Study:
                     self.contexts.append(pair)
                     self.run("change-"+name,name.upper()+" change "+earlier[1]+" to "+latest[1],pair,"optical_change",{"index":name,"change_threshold":.1})
 
+    def additional_protocols(self,runs):
+        """Execute explicit operator-authored protocols against registered assets."""
+        for row in runs:
+            ctx={**self.base,**row["context"]}
+            self.contexts.append(ctx)
+            self.run_plan(row["label"],row["title"],ctx,row["steps"])
+
     def coverage(self):
         rows=[]
         for tool in sorted(TOOLS):
@@ -215,6 +226,26 @@ class Study:
                     ("Missing verified input capabilities: "+", ".join(required)) if required else
                     "Inputs may exist but no qualified automatic protocol is registered."})
         return rows
+
+
+def load_protocols(path):
+    import re
+    with Path(path).open("rb") as stream:raw=stream.read(1_000_001)
+    require(len(raw)<=1_000_000,"Protocol file exceeds byte budget")
+    data=json.loads(raw)
+    require(isinstance(data,dict) and set(data)=={"schema","runs"} and data["schema"]=="geofathom-real-input-protocols-1","Invalid real-input protocol schema")
+    runs=data["runs"]
+    require(isinstance(runs,list) and 1<=len(runs)<=128,"Expected 1–128 reviewed protocols")
+    seen=set()
+    for row in runs:
+        require(isinstance(row,dict) and set(row)=={"label","title","context","steps"},"Invalid real-input protocol")
+        label=row["label"]
+        require(isinstance(label,str) and re.fullmatch(r"external-[a-z0-9][a-z0-9_-]{0,79}",label) and label not in seen,"Use unique external- protocol labels")
+        seen.add(label)
+        require(isinstance(row["title"],str) and 1<=len(row["title"])<=160 and row["title"].isascii(),"Use an English protocol title")
+        require(isinstance(row["context"],dict) and not (set(row["context"])&{"area","feature_id","max_pixels","memory_mb"}),"External protocol cannot replace the approved AOI or compute budget")
+        Plan.model_validate({"title":row["title"],"steps":row["steps"],"figure_policy":"all_steps"})
+    return runs
 
 
 def select_area(c,place,bbox,allow_envelope,out,*,area_file=None,place_id=None):
@@ -305,10 +336,15 @@ def main():
     p.add_argument("--atlas",choices=("none","curated","all"),default="curated",
                    help="Render verified supplemental maps after the original study; no scientific rerun.")
     p.add_argument("--professional",action="store_true",help="Export professional map sheets on real OSM geographic context")
+    p.add_argument("--protocol-file",type=Path,help="Reviewed additional protocols with real registered imagery, point clouds and reference assets")
+    p.add_argument("--project-id",help="Explicit existing project for registered reference and network layers")
+    p.add_argument("--require-full-atlas",action="store_true",help="Fail unless every supplemental recipe renders at least once")
     p.add_argument("--basemap-file",type=Path,help="Reuse a previously saved OSM context snapshot instead of requesting public context")
     p.add_argument("--map-layout",choices=("a4-landscape","a3-landscape","a4-portrait"),default="a4-landscape")
     args=p.parse_args()
     if args.basemap_file and not args.professional:p.error("--basemap-file requires --professional")
+    if args.require_full_atlas and args.atlas!="all":p.error("--require-full-atlas requires --atlas all")
+    protocols=load_protocols(args.protocol_file) if args.protocol_file else []
     if not args.execute:p.error("Use --execute to authorize public downloads and reviewed scientific execution.")
     if not (args.place or args.bbox or args.area_file):p.error("Provide a geographic place, saved mapped area or study envelope.")
     if args.allow_envelope and (args.area_file or args.place_id):p.error("Exact boundary replay cannot fall back to an envelope.")
@@ -327,7 +363,10 @@ def main():
         area,origin=select_area(c,args.place,args.bbox,args.allow_envelope,args.output,area_file=args.area_file,place_id=args.place_id)
         bbox=list(shape(area).bounds);save(args.output/"study-area.json",{"geometry":area,"origin":origin})
         title=(args.place or "Geographic study")+(" — study envelope" if origin["mode"]=="explicit_envelope" else "")
-        r=c.post("/projects",json={"name":title[:160]});r.raise_for_status();project=r.json()["id"]
+        if args.project_id:
+            project=str(uuid.UUID(args.project_id));require(project==args.project_id,"Use canonical project ID")
+        else:
+            r=c.post("/projects",json={"name":title[:160]});r.raise_for_status();project=r.json()["id"]
         r=c.get("/projects/"+project+"/research/copilot/qualification-identity");r.raise_for_status();identity=r.json()["software"]
         require(identity==research_software(),"Running API differs from local scientific candidate")
         study=Study(c,project,area,args.output,int(memory),identity)
@@ -337,6 +376,7 @@ def main():
         except Exception as e:study.record({"tool":"dem_acquisition","status":"FAILED_OR_BLOCKED","detail":str(e)})
         else:study.terrain(dem)
         study.optics(bbox,args.years)
+        if protocols:study.additional_protocols(protocols)
         coverage=study.coverage()
         archive=args.output/"research.zip"
         index=verified_collection(archive,title,area,study.rows,coverage,identity=identity)
@@ -363,7 +403,9 @@ def main():
             extra=json.loads((args.output/"atlas"/"summary.json").read_text(encoding="utf-8"))
             index["atlas"]={"rendered":extra["rendered"],"failed":len(extra["failed"]),
                             "unsupported_or_duplicate":len(extra["unsupported_or_duplicate"]),"exit_code":status,
-                            "composition":extra.get("composition")}
+                            "unique_rendered":extra["unique_rendered"],"unique_missing":extra["unique_missing"],
+                            "complete_registry_coverage":extra["complete_registry_coverage"],"composition":extra.get("composition")}
+            if args.require_full_atlas and not extra["complete_registry_coverage"]:index["atlas"]["exit_code"]=2
         save(args.output/"summary.json",index)
         print("Verified publications:",index["runs"],"Figures:",index["figures"],"Tools:",index["verified_tools"],"/",len(TOOLS),flush=True)
         print("OUTPUT:",args.output.resolve(),flush=True)

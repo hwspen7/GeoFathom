@@ -129,15 +129,15 @@ def test_creating_annotation_saves_point_and_export_roundtrip():
     layer=first_layer(root)
     assert patch(root,layer,{"labels":{"enabled":True}}).status_code==200
     response=client.post(root+"/annotations",json={
-        "text":"Survey monument — 北角","position":[-83.05,40.04],
+        "text":"Survey monument — \u5317\u89d2","position":[-83.05,40.04],
         "layer_id":layer["id"],
     })
     assert response.status_code==201,response.text
     assert response.json()["geometry"]["type"]=="Point"
-    assert response.json()["properties"]["annotation_text"]=="Survey monument — 北角"
+    assert response.json()["properties"]["annotation_text"]=="Survey monument — \u5317\u89d2"
     assert response.json()["properties"]["annotation"] is True
     exported=client.get(root+"/export").json()
-    assert exported["features"][0]["properties"]["annotation_text"]=="Survey monument — 北角"
+    assert exported["features"][0]["properties"]["annotation_text"]=="Survey monument — \u5317\u89d2"
     assert exported["features"][0]["geometry"]["coordinates"]==[-83.05,40.04]
 
 

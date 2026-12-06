@@ -55,15 +55,16 @@ def load_collection(path):
 
 def export(source,output,profile="curated",kinds=None,*,composition=True,vertices_wgs84=None):
     output=Path(output);output.mkdir(parents=True,exist_ok=False)
-    rows=[];errors=[];omitted=[];manifest={};seen=set();total=0
+    rows=[];errors=[];omitted=[];manifest={};seen=set();total=0;attempted=set();source_tools=set()
     selected=set(kinds or ())
     if not selected<=set(SUPPLEMENTAL):raise ValueError("Unknown atlas recipe")
     for label,report,evidence in load_collection(source):
         for section in report["sections"]:
-            tool=section["tool"];step=section["step"]
+            tool=section["tool"];step=section["step"];source_tools.add(tool)
             choices=[k for k,v in SUPPLEMENTAL.items() if v[0]==tool] if profile=="all" or selected else list(CURATED.get(tool,()))+list(BY_TOOL.get(tool,())[:1])
             if selected:choices=[k for k in choices if k in selected]
             for kind in choices:
+                attempted.add(kind)
                 view={**report,"plan":{**report["plan"],"figure_policy":"selected","figures":[{"kind":kind,"source_step":step}]}}
                 try:
                     files,receipts=render(view,evidence);r=receipts[0]
@@ -97,6 +98,8 @@ def export(source,output,profile="curated",kinds=None,*,composition=True,vertice
              "unique_rendered":len(seen_kinds),"native_rendered":len(seen_kinds&set(NATIVE)),
              "unique_missing":sorted((selected or set(SUPPLEMENTAL))-seen_kinds),
              "complete_registry_coverage":(selected or set(SUPPLEMENTAL))<=seen_kinds,
+             "missing_without_source_tool":[k for k,v in SUPPLEMENTAL.items() if k not in seen_kinds and v[0] not in source_tools and (not selected or k in selected)],
+             "missing_with_source_tool":[k for k in sorted(attempted-seen_kinds)],
              "omission_counts":{k:sum(r["category"]==k for r in omitted) for k in ("duplicate_verified_spatial_product","unsupported_spatial_evidence")},
              "native_coverage_by_tool":{t:{"rendered":[k for k in ks if k in seen_kinds],"not_rendered":[k for k in ks if k not in seen_kinds]} for t,ks in BY_TOOL.items()},"unsupported_or_duplicate":omitted,"failed":errors,
              "qualification":"Supplemental maps derived from original verified result evidence; no new source acquisition or independent field accuracy."}

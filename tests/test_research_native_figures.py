@@ -43,3 +43,22 @@ def test_native_trend_fields_match_numerical_estimates():
         assert np.isnan(a[~common]).all()
     d=native_preview_values(r["figure_fields"]["trend_difference"],int(common.sum()))
     np.testing.assert_allclose(d[common],0.,atol=1e-12)
+
+
+@pytest.mark.parametrize("kind,tool,selector",[
+    ("native_forecast_uncertainty_zones","raster_forecast","uncertainty"),
+    ("native_fusion_uncertainty_zones","sensor_fusion","uncertainty"),
+    ("native_sar_coherence_zones","sar_coherence",None)])
+def test_constant_native_zone_is_one_observed_class(kind,tool,selector):
+    from intelligence.research_preview import make_preview
+    area,source=fixtures();result,metrics=source[tool]
+    p=result["figure_fields"][selector] if selector else result["preview"]
+    grid=p["grid"];a=np.full(grid["shape"],.5);a[0,0]=np.nan
+    count=int(np.isfinite(a).sum());metrics={**metrics,"valid_pixels":count}
+    new=make_preview(a,grid,p["quantity"],p["unit"])
+    if selector:result["figure_fields"][selector]=new
+    else:result["preview"]=new
+    files,receipts=render(fixture_document(tool,area,result,metrics,[kind]),{"atlas":result})
+    data=receipts[0]["data"]
+    assert data["class_values"]==[.5] and data["breaks"]==[]
+    assert data["class_cells"]==[count] and data["native_boundary_segments"]==0

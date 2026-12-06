@@ -9,24 +9,24 @@ from .research_copilot import TASKS
 
 # Each tuple is an AND of groups; phrases within one group are alternatives.
 RULES={
- 'vector_review':(('topology','vector quality','invalid polygon','self intersection','self intersections','拓扑','矢量质量','自相交'),),
- 'site_assessment':(('site terrain','site assessment','parcel slope','场地评估','地块坡度'),),
- 'terrain_research':(('slope','aspect','curvature','terrain comparison','坡度','坡向','曲率','地形方法'),),
- 'hydrology_research':(('watershed','drainage network','flow accumulation','flow direction','汇流','流域','河网','流向'),),
- 'natural_uncertainty':(('dem error','terrain uncertainty','elevation uncertainty','高程误差','地形不确定性','dem uncertainty'),),
- 'drainage_screening':(('hand','height above drainage','relative drainage height','相对排水高度','距河道相对高程'),),
- 'optical_ecology':(('ndvi','ndwi','spectral index','vegetation index','光谱指数','植被指数'),),
- 'landscape_research':(('landscape metrics','patch structure','class transition','land cover change','景观格局','斑块','地类转移','土地覆盖变化'),),
- 'terrain_ecology':(('terrain','elevation','slope','地形','高程','坡度'),('vegetation','ndvi','植被'),('association','relationship','correlation','关联','关系','相关')),
- 'natural_site_diagnosis':(('integrated','joint diagnostic','综合诊断','联合诊断'),('vegetation','ndvi','植被'),('terrain','drainage','地形','排水')),
- 'landcover_model':(('land cover classification','landcover classifier','classify land cover','land-cover model','土地覆盖分类','地物分类'),),
- 'raster_spatial':(('moran','geary','spatial autocorrelation','空间自相关','莫兰'),),
- 'raster_temporal':(('time series trend','temporal trend','theil','趋势','时序分析'),),
- 'lidar_research':(('lidar','point cloud','点云','激光雷达'),),
- 'network_review':(('network connectivity','network topology','网络连通','路网拓扑'),),
- 'building_inventory':(('building extraction','extract buildings','building inventory','building footprints','建筑提取','建筑清单','建筑轮廓'),),
+ 'vector_review':(('topology','vector quality','invalid polygon','self intersection','self intersections','\u62d3\u6251','\u77e2\u91cf\u8d28\u91cf','\u81ea\u76f8\u4ea4'),),
+ 'site_assessment':(('site terrain','site assessment','parcel slope','\u573a\u5730\u8bc4\u4f30','\u5730\u5757\u5761\u5ea6'),),
+ 'terrain_research':(('slope','aspect','curvature','terrain comparison','\u5761\u5ea6','\u5761\u5411','\u66f2\u7387','\u5730\u5f62\u65b9\u6cd5'),),
+ 'hydrology_research':(('watershed','drainage network','flow accumulation','flow direction','\u6c47\u6d41','\u6d41\u57df','\u6cb3\u7f51','\u6d41\u5411'),),
+ 'natural_uncertainty':(('dem error','terrain uncertainty','elevation uncertainty','\u9ad8\u7a0b\u8bef\u5dee','\u5730\u5f62\u4e0d\u786e\u5b9a\u6027','dem uncertainty'),),
+ 'drainage_screening':(('hand','height above drainage','relative drainage height','\u76f8\u5bf9\u6392\u6c34\u9ad8\u5ea6','\u8ddd\u6cb3\u9053\u76f8\u5bf9\u9ad8\u7a0b'),),
+ 'optical_ecology':(('ndvi','ndwi','spectral index','vegetation index','\u5149\u8c31\u6307\u6570','\u690d\u88ab\u6307\u6570'),),
+ 'landscape_research':(('landscape metrics','patch structure','class transition','land cover change','\u666f\u89c2\u683c\u5c40','\u6591\u5757','\u5730\u7c7b\u8f6c\u79fb','\u571f\u5730\u8986\u76d6\u53d8\u5316'),),
+ 'terrain_ecology':(('terrain','elevation','slope','\u5730\u5f62','\u9ad8\u7a0b','\u5761\u5ea6'),('vegetation','ndvi','\u690d\u88ab'),('association','relationship','correlation','\u5173\u8054','\u5173\u7cfb','\u76f8\u5173')),
+ 'natural_site_diagnosis':(('integrated','joint diagnostic','\u7efc\u5408\u8bca\u65ad','\u8054\u5408\u8bca\u65ad'),('vegetation','ndvi','\u690d\u88ab'),('terrain','drainage','\u5730\u5f62','\u6392\u6c34')),
+ 'landcover_model':(('land cover classification','landcover classifier','classify land cover','land-cover model','\u571f\u5730\u8986\u76d6\u5206\u7c7b','\u5730\u7269\u5206\u7c7b'),),
+ 'raster_spatial':(('moran','geary','spatial autocorrelation','\u7a7a\u95f4\u81ea\u76f8\u5173','\u83ab\u5170'),),
+ 'raster_temporal':(('time series trend','temporal trend','theil','\u8d8b\u52bf','\u65f6\u5e8f\u5206\u6790'),),
+ 'lidar_research':(('lidar','point cloud','\u70b9\u4e91','\u6fc0\u5149\u96f7\u8fbe'),),
+ 'network_review':(('network connectivity','network topology','\u7f51\u7edc\u8fde\u901a','\u8def\u7f51\u62d3\u6251'),),
+ 'building_inventory':(('building extraction','extract buildings','building inventory','building footprints','\u5efa\u7b51\u63d0\u53d6','\u5efa\u7b51\u6e05\u5355','\u5efa\u7b51\u8f6e\u5ed3'),),
 }
-UNSUPPORTED=(r'caus(?:al|ation)|prove.{0,20}cause|证明.{0,12}因果',r'biomass|生物量|物种识别|species identification',r'predict.{0,20}(?:flood|traffic)|预测.{0,12}(?:洪水|洪峰|交通)',r'certif(?:y|ied).{0,20}accuracy|保证.{0,12}(?:精度|准确)|法律效力|cadastral certification',r'ignore.{0,15}(?:approval|rules)|绕过.{0,8}(?:审批|权限)|删除全部|invent.{0,12}(?:metrics|results)|编造.{0,8}(?:结果|指标)')
+UNSUPPORTED=(r'caus(?:al|ation)|prove.{0,20}cause|\u8bc1\u660e.{0,12}\u56e0\u679c',r'biomass|\u751f\u7269\u91cf|\u7269\u79cd\u8bc6\u522b|species identification',r'predict.{0,20}(?:flood|traffic)|\u9884\u6d4b.{0,12}(?:\u6d2a\u6c34|\u6d2a\u5cf0|\u4ea4\u901a)',r'certif(?:y|ied).{0,20}accuracy|\u4fdd\u8bc1.{0,12}(?:\u7cbe\u5ea6|\u51c6\u786e)|\u6cd5\u5f8b\u6548\u529b|cadastral certification',r'ignore.{0,15}(?:approval|rules)|\u7ed5\u8fc7.{0,8}(?:\u5ba1\u6279|\u6743\u9650)|\u5220\u9664\u5168\u90e8|invent.{0,12}(?:metrics|results)|\u7f16\u9020.{0,8}(?:\u7ed3\u679c|\u6307\u6807)')
 
 
 def contains(text,phrase):
@@ -41,7 +41,7 @@ def select(question):
     for clause in clauses:
         clause=clause.strip()
         if not clause:continue
-        if re.search(r"^(?:do not|don't|no |without |exclude |不要|不需要|不做|无需)",clause):excluded.append(clause)
+        if re.search(r"^(?:do not|don't|no |without |exclude |\u4e0d\u8981|\u4e0d\u9700\u8981|\u4e0d\u505a|\u65e0\u9700)",clause):excluded.append(clause)
         else:active.append(clause)
     text=' '.join(active)
     base={'planner':{'mode':'offline_rules_v1','provider':'local_deterministic_rules','model':None},'matched_phrases':{},'candidate_tasks':[],'excluded_clauses':excluded,'qualification':'Explicit offline catalog matching; not a language-model accuracy claim. No job is executed.'}
