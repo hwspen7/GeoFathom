@@ -1,0 +1,119 @@
+"""Shared bounded native-grid tile plan and exact common-support reductions."""
+import ctypes as ct
+from dataclasses import dataclass
+import math
+import os
+import numpy as np
+from .topology import _native
+
+MAX_RESEARCH_CELLS = 8_000_000
+
+
+def _symbol(name):
+    lib = _native()
+    fn = getattr(lib, name, None) if lib is not None else None
+    if fn is None and os.getenv("GEOFATHOM_REQUIRE_NATIVE") == "1":
+        raise RuntimeError("Rebuild the native library: missing "+name)
+    return fn
+
+
+@dataclass(frozen=True)
+class TilePlan:
+    width: int
+    height: int
+    halo: int
+    side: int
+    read_cells: int
+    backend: str
+
+    @property
+    def count(self):
+        return ((self.width+self.side-1)//self.side)*((self.height+self.side-1)//self.side)
+
+    def windows(self):
+        fn = _symbol("gf_research_tile_at")
+        if fn is not None:
+            fn.argtypes = [ct.c_int]*4+[ct.c_size_t,ct.POINTER(ct.c_int)]
+            fn.restype = ct.c_int
+        nx=(self.width+self.side-1)//self.side
+        for ordinal in range(self.count):
+            if fn is not None:
+                out=(ct.c_int*8)()
+                if fn(self.width,self.height,self.side,self.halo,ordinal,out)!=1:
+                    raise RuntimeError("Native tile layout failed")
+                values=tuple(out)
+            else:
+                x=(ordinal%nx)*self.side; y=(ordinal//nx)*self.side
+                w=min(self.side,self.width-x); h=min(self.side,self.height-y)
+                a=max(0,x-self.halo); b=max(0,y-self.halo)
+                values=(x,y,w,h,a,b,min(self.width,x+w+self.halo)-a,
+                        min(self.height,y+h+self.halo)-b)
+            x,y,w,h,a,b,rw,rh=values
+            if rw*rh>self.read_cells or not (0<=a<=x<x+w<=a+rw<=self.width and
+                    0<=b<=y<y+h<=b+rh<=self.height):
+                raise RuntimeError("Invalid bounded tile layout")
+            yield values
+
+
+def plan_tiles(width,height,halo,memory_mb,*,preferred=512,bytes_per_cell=2048):
+    if not all(type(n) is int for n in (width,height,halo,memory_mb,preferred,bytes_per_cell)):
+        raise ValueError("Integer tile resource parameters required")
+    if not (1<=width<=20000 and 1<=height<=20000 and 0<=halo<=64 and
+            16<=memory_mb<=512 and 1<=preferred<=4096 and bytes_per_cell>=1):
+        raise ValueError("Invalid tile resource parameters")
+    # Half of the declared budget is reserved for Python/GDAL, mask packing,
+    # reductions and small buffers. This is admission, not a hard RSS limit.
+    read_cells=min(100_000_000,(memory_mb*1024**2//2)//bytes_per_cell)
+    side=math.isqrt(read_cells)-2*halo
+    fn=_symbol("gf_research_tile_side")
+    if fn is not None:
+        fn.argtypes=[ct.c_int,ct.c_size_t,ct.c_int]; fn.restype=ct.c_int
+        side=fn(halo,read_cells,preferred)
+    else:
+        side=min(side,preferred)
+    if side<1:
+        raise ValueError("Insufficient memory for the requested neighborhood")
+    return TilePlan(width,height,halo,side,read_cells,"cpp" if fn is not None else "python")
+
+
+def reduce_multiscale(z,valid,core,radii):
+    z=np.ascontiguousarray(z,dtype=np.float64)
+    valid=np.ascontiguousarray(valid,dtype=np.uint8)
+    if z.ndim!=2 or z.shape!=valid.shape or not (2<=len(radii)<=4) or (
+            any(type(r) is not int or not 1<=r<=4 for r in radii) or list(radii)!=sorted(set(radii))):
+        raise ValueError("Invalid multiscale tile")
+    x,y,w,h=core; H,W=z.shape
+    if not (0<=x<x+w<=W and 0<=y<y+h<=H):
+        raise ValueError("Invalid tile core")
+    fn=_symbol("gf_research_multiscale_reduce")
+    if fn is not None:
+        D=ct.POINTER(ct.c_double); B=ct.POINTER(ct.c_uint8)
+        fn.argtypes=[D,B]+[ct.c_int]*6+[ct.POINTER(ct.c_int),ct.c_int,ct.POINTER(ct.c_size_t),D]
+        fn.restype=ct.c_int
+        rr=(ct.c_int*len(radii))(*radii); n=ct.c_size_t()
+        out=np.empty((len(radii),3),dtype=np.float64)
+        if fn(z.ctypes.data_as(D),valid.ctypes.data_as(B),W,H,x,y,w,h,rr,len(radii),
+              ct.byref(n),out.ctypes.data_as(D))!=1:
+            raise ValueError("Native multiscale reduction failed")
+        return n.value,out,"cpp"
+    radius=radii[-1]
+    a,b=max(y,radius),min(y+h,H-radius)
+    c,d=max(x,radius),min(x+w,W-radius)
+    out=np.zeros((len(radii),3))
+    if a>=b or c>=d:
+        return 0,out,"numpy"
+    view=np.lib.stride_tricks.sliding_window_view
+    mask=valid.astype(bool)&np.isfinite(z)
+    common=view(mask,(2*radius+1,2*radius+1))[a-radius:b-radius,c-radius:d-radius].all(axis=(-1,-2))
+    n=int(common.sum())
+    if n:
+        center=z[a:b,c:d][common]
+        for i,r in enumerate(radii):
+            cells=view(z,(2*r+1,2*r+1))[a-r:b-r,c-r:d-r][common]
+            delta=cells-center[:,None,None]
+            tri=np.sqrt(np.square(delta).sum(axis=(-1,-2)))
+            tpi=-delta.sum(axis=(-1,-2))/((2*r+1)**2-1)
+            out[i]=(tri.mean(),tpi.mean(),tpi.var()*n)
+    if not np.isfinite(out).all():
+        raise ValueError("Nonfinite tile statistics")
+    return n,out,"numpy"

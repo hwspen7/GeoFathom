@@ -87,6 +87,9 @@ def _flow(z,valid,dx,dy,method,exponent,check):
 def execute(path,payload,check):
     from terrain.professional import derivatives
     operation=payload["operation"];options=payload["options"]
+    if operation=="terrain_multiscale":
+        from .research_streaming import multiscale
+        return multiscale(path,payload,check)
     z,valid,affine,result=_native(path,payload)
     dx,dy=abs(affine.a),abs(affine.e);n=result["valid_pixels"];cell=result["cell_area_m2"]
     import rasterio

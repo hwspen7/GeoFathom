@@ -36,7 +36,16 @@ def check(plan,frozen):
         return cache[key]
     for step in plan.steps:
         tool=step.tool;roles=[];grids=[]
-        if tool in OPERATIONS:
+        if tool=="terrain_multiscale":
+            from geometry.research_grid import MAX_RESEARCH_CELLS,plan_tiles
+            roles=["dem"];grids=[dict(grid("dem",min(MAX_RESEARCH_CELLS,maximum),True))]
+            h,w=grids[0]["shape"];radius=max(step.params["radii"])
+            if min(h,w)<2*radius+1:raise ValueError("Insufficient native multiscale neighborhoods.")
+            tiles=plan_tiles(w,h,radius,memory)
+            grids[0]["execution_layout"]={"mode":"native_halo","core_side":tiles.side,
+                "halo_cells":radius,"tiles":tiles.count,"max_read_cells":tiles.read_cells,
+                "resampling":"none"}
+        elif tool in OPERATIONS:
             roles=["dem"];grids=[grid("dem",min(MAX_CELLS,maximum),True,1024)]
             cells=grids[0]["window_pixels"]
             if tool=="terrain_uncertainty" and cells*step.params["samples"]>8_000_000:raise ValueError("DEM uncertainty ensemble exceeds the approved work budget.")

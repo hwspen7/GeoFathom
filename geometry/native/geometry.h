@@ -154,3 +154,13 @@ extern "C" {
 GEOFATHOM_API unsigned gf_mask_transition_backends() noexcept;
 GEOFATHOM_API int gf_mask_transitions_backend(const unsigned char* data,std::size_t width,std::size_t height,unsigned backend) noexcept;
 }
+
+// Bounded native scientific tile layout and common-support online moments.
+// out8: core x,y,w,h; expanded read x,y,w,h.
+extern "C" {
+GEOFATHOM_API int gf_research_tile_side(int halo,std::size_t max_read_cells,int preferred) noexcept;
+GEOFATHOM_API int gf_research_tile_at(int width,int height,int side,int halo,std::size_t ordinal,int* out8) noexcept;
+// stats: per radius [mean TRI, mean TPI, population TPI M2].
+GEOFATHOM_API int gf_research_multiscale_reduce(const double* z,const unsigned char* valid,int w,int h,
+    int x,int y,int cw,int ch,const int* radii,int nr,std::size_t* count,double* stats) noexcept;
+}
