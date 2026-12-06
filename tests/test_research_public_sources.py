@@ -154,7 +154,7 @@ def test_annual_catalog_search_does_not_prefilter_by_representative_time():
     assert "datetime" not in annual and annual["limit"]==100
     modis=p.catalog_search_parameters("modis-13Q1-061",bounds,interval,"h12v04-2020001")
     assert modis["datetime"]!=interval and modis["ids"]=="h12v04-2020001"
-    assert modis["limit"]==100
+    assert modis["limit"]==12 and "+" not in modis["datetime"] and modis["datetime"].endswith("Z")
     other=p.catalog_search_parameters("esa-worldcover",bounds,interval)
     assert other["datetime"]==interval and other["limit"]==12
 
@@ -221,3 +221,59 @@ def test_opera_identity_checks_internal_observation(tmp_path):
         del group["zero_doppler_start_time"]
         group["zero_doppler_start_time"]=b"2024-07-12 12:34:56"
         with pytest.raises(ValueError,match="differs"):opera_identity(h,item)
+
+
+def test_metadata_retry_and_safe_http_diagnostics(monkeypatch):
+    import httpx
+    import time
+    from imagery.trusted_sources import document
+    from imagery.research_acquisition import PublicResponseError
+    monkeypatch.setattr(time,"sleep",lambda seconds:None)
+    calls=[]
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(503 if len(calls)<3 else 200,json={"ok":True})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert document(client,"https://example.test/api/search?token=secret")=={"ok":True}
+    assert len(calls)==3
+    with httpx.Client(transport=httpx.MockTransport(lambda req:httpx.Response(403))) as client:
+        with pytest.raises(PublicResponseError,match="HTTP 403 at example.test/api/search") as exc:
+            document(client,"https://example.test/api/search?token=secret")
+    assert "secret" not in str(exc.value)
+
+
+def test_oisst_actual_dates_and_missing_frame_rejection():
+    from datetime import date,timedelta
+    from scripts.research_public_temporal import dates_for,query_for,parse_series
+    import numpy as np
+    dates=dates_for("regular")
+    assert len(dates)==16 and all((b-a).days==16 for a,b in zip(dates,dates[1:]))
+    assert ":16:" in query_for(dates)
+    seasonal=dates_for("seasonal")
+    assert len(seasonal)==16 and (seasonal[-1]-seasonal[0]).days>2*365.25
+    header="time,latitude,longitude,sst,err\nUTC,degrees_north,degrees_east,degree_C,degree_C\n"
+    days=[date(2022,4,1)+timedelta(days=i*16) for i in range(2)]
+    rows=["".join(f"{day}T12:00:00Z,{y},{x},{25+i},0.3\n" for y in (1.125,1.375,1.625)
+                  for x in (-2.625,-2.375,-2.125)) for i,day in enumerate(days)]
+    grid,stack=parse_series((header+"".join(rows)).encode(),days)
+    assert stack.shape==(2,3,3)
+    np.testing.assert_allclose(stack[:,0,0],[25,26])
+    with pytest.raises(ValueError,match="Missing NOAA observation"):parse_series((header+rows[0]).encode(),days)
+
+
+def test_temporal_fallback_only_unprepared_tools(monkeypatch,tmp_path):
+    import scripts.research_public_temporal as alt
+    def modis(client,folder,identity):
+        yield {"name":"modis-trend","profile":"temporal","tools":["raster_trend"]}
+        raise ValueError("catalog unavailable")
+    def oisst(client,folder,identity,pending):
+        assert "raster_trend" not in pending
+        yield {"name":"oisst-regular","profile":"temporal","tools":["raster_trend","raster_forecast","raster_temporal_persistence"]}
+        yield {"name":"oisst-seasonal","profile":"seasonal","tools":["raster_seasonal_break","raster_temporal_inference"]}
+    monkeypatch.setattr(p,"modis_temporal_cases",modis)
+    monkeypatch.setattr(alt,"oisst_temporal_cases",oisst)
+    rows=list(p.temporal_cases(None,tmp_path,{}))
+    assert [r["name"] for r in rows]==["modis-trend","oisst-regular","oisst-seasonal"]
+    assert {k for r in rows for k in r["tools"]}==set(p.PUBLIC_TARGETS["temporal"])
+    assert sum(len(r["tools"]) for r in rows)==5
+    assert json.loads((tmp_path/"provider-selection.json").read_text())["remaining"]==[]

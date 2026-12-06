@@ -311,7 +311,8 @@ def catalog_search_parameters(collection,bounds,interval,item_id=None):
         # Search a bounded surrounding interval: a representative timestamp
         # or the adjacent composite can overlap the requested day.
         lo,hi=(datetime.fromisoformat(v.replace("Z","+00:00")) for v in interval.split("/"))
-        params.update(datetime=(lo-timedelta(days=16)).isoformat()+"/"+(hi+timedelta(days=16)).isoformat(),limit=100)
+        utc=lambda v:v.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        params.update(datetime=utc(lo-timedelta(days=16))+"/"+utc(hi+timedelta(days=16)),limit=12)
     else:
         params.update(datetime=interval,limit=12)
     if item_id is not None:
@@ -330,7 +331,17 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
     bounds=list(shape(area).bounds)
     q=urlencode(catalog_search_parameters(collection,bounds,interval,item_id))
     with source_client() as session:
-        response=document(session,API+"/search?"+q)
+        try:
+            if item_id is not None:
+                import re
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,249}",item_id) or ".." in item_id:
+                    raise ValueError("Invalid exact catalog granule identity")
+                item=document(session,API+"/collections/"+collection+"/items/"+item_id)
+                response={"features":[item]}
+            else:
+                response=document(session,API+"/search?"+q)
+        except Exception as error:
+            raise ValueError("Catalog discovery "+collection+" "+asset+" "+interval+": "+safe_error(error)) from None
         options=[]
         for item in response.get("features",[]):
             if item.get("collection")!=collection or asset not in item.get("assets",{}) or (item_id is not None and item.get("id")!=item_id):continue
@@ -356,7 +367,10 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
         u=urlsplit(raw)
         if u.scheme!="https" or not u.hostname or not u.hostname.endswith(".blob.core.windows.net") or u.username or u.password or u.query or u.fragment:
             raise ValueError("Unexpected public COG source origin")
-        url=signed_href(session,raw)
+        try:
+            url=signed_href(session,raw)
+        except Exception as error:
+            raise ValueError("Catalog signing "+collection+" "+asset+" "+item["id"]+": "+safe_error(error)) from None
     from imagery.fusion_ranges import RangeReader
     with source_client() as session, RangeReader(session,url,Path(out).parent/"ranges",byte_budget=64*1024**2,block_bytes=1048576) as reader:
         with rasterio.open("approved-object.tif",opener=reader.opener) as ds:
@@ -568,7 +582,7 @@ def recode(path,out,crosswalk):
     return out
 
 
-def temporal_cases(client,folder,identity):
+def modis_temporal_cases(client,folder,identity):
     """Actual MOD13Q1 16-day composites, no fabricated or compressed dates."""
     import rasterio
     from rasterio.transform import from_origin
@@ -646,6 +660,30 @@ def temporal_cases(client,folder,identity):
     if failures:
         save(folder/"temporal-rejected.json",failures)
         raise ValueError("Independent temporal source cases blocked: "+str(failures))
+
+
+def temporal_cases(client,folder,identity):
+    """Recover missing temporal profiles with an independent real product."""
+    from scripts.research_public_temporal import oisst_temporal_cases
+    folder.mkdir(parents=True,exist_ok=True)
+    pending=set(PUBLIC_TARGETS["temporal"])
+    failures=[]
+    for provider,name in ((modis_temporal_cases,"modis"),(oisst_temporal_cases,"oisst")):
+        if not pending:break
+        try:
+            iterator=provider(client,folder/name,identity) if name=="modis" else provider(client,folder/name,identity,pending.copy())
+            for row in iterator:
+                tools=pending.intersection(row.get("tools",PROFILES[row["profile"]]))
+                if not tools:continue
+                yield {**row,"tools":sorted(tools),
+                       "parameters":{k:v for k,v in row.get("parameters",{}).items() if k in tools}}
+                pending.difference_update(tools)
+        except Exception as error:
+            failures.append({"provider":name,"detail":safe_error(error)})
+        save(folder/"provider-selection.json",{"failed_providers":failures,"remaining":sorted(pending),
+             "policy":"Separate observed physical products; no mixing or fabrication of time series."})
+    if pending:
+        raise ValueError("Temporal public sources exhausted: "+str(failures)+"; missing "+str(sorted(pending)))
 
 
 def kriging_cases(client,folder,identity):

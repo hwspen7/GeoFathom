@@ -15,7 +15,7 @@ import numpy as np
 import rasterio
 from pyproj import CRS
 
-from .research_acquisition import _canonical, _stream, MAX_METADATA
+from .research_acquisition import _canonical, _stream, MAX_METADATA, PublicResponseError
 
 API = 'https://planetarycomputer.microsoft.com/api/stac/v1'
 SIGN = 'https://planetarycomputer.microsoft.com/api/sas/v1/sign'
@@ -45,9 +45,19 @@ def selection(collection, item, role):
 
 
 def document(client, url):
-    buffer = BytesIO()
-    _stream(client, url, MAX_METADATA, buffer)
-    return json.loads(buffer.getvalue())
+    """Retry only transient metadata failures; each attempt starts empty."""
+    import time
+    for attempt in range(3):
+        buffer = BytesIO()
+        try:
+            _stream(client, url, MAX_METADATA, buffer)
+            return json.loads(buffer.getvalue())
+        except PublicResponseError as error:
+            if error.status not in (408,429,500,502,503,504) or attempt==2:raise
+        except (httpx.TransportError, json.JSONDecodeError):
+            if attempt==2:raise
+        time.sleep(attempt+1)
+    raise AssertionError("Unreachable metadata retry state")
 
 
 def manifest(collection, item, role, doc):

@@ -117,3 +117,19 @@ in a local directory after an authorized download. Full local hashes and
 native complex-grid checks are recorded; no substitute intensity or phase
 resampling is permitted. An account authorization refusal remains a real
 acquisition blocker, not a passing scientific result.
+
+### Temporal source continuity
+
+Catalog HTTP failures now report status and host/path, not credentials or signed
+queries. Bounded metadata retries cover transient HTTP failures. Exact MODIS QA
+item metadata is retrieved directly rather than via a combined search filter.
+If MODIS preparation cannot admit all temporal profiles, NOAA/NCEI OISST v2.1
+final daily analysed SST is an independent physical source for only the missing
+tools. The fixed open-ocean grid and regular 16-day / 91-day sampling schedules
+are declared before analysis. The two NOAA ERDDAP mirrors serve the same
+product; actual timestamps, native grids, published error screening, output
+hashes and a complete common support requirement are enforced. The persistence
+scenario uses 25 degrees C instead of the NDVI threshold. No frames are
+interpolated or repeated and no NDVI and SST series are mixed. OISST evidence
+qualifies generic raster temporal execution, not MODIS-specific NDVI acquisition
+or ecological validation. Provider failures and selections remain in receipts.

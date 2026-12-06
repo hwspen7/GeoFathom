@@ -79,11 +79,20 @@ def manifest(item,role,document):
     return {**result,"manifest_sha256":_canonical(result)}
 
 
+class PublicResponseError(ValueError):
+    """Sanitized HTTP failure, with status for bounded metadata retries."""
+    def __init__(self,status,url):
+        self.status=int(status)
+        u=urlsplit(url)
+        # Never include signed query strings, credentials or response bodies.
+        super().__init__(f"Public source did not return a complete successful response. HTTP {self.status} at {u.hostname}{u.path}")
+
+
 def _stream(client,url,limit,sink):
     deadline=time.monotonic()+180
     with client.stream("GET",url,headers={"Accept-Encoding":"identity"}) as response:
         if response.status_code!=200:
-            raise ValueError("Public source did not return a complete successful response.")
+            raise PublicResponseError(response.status_code,url)
         if response.headers.get("content-encoding","identity").lower()!="identity":
             raise ValueError("Encoded public responses are not accepted.")
         size=response.headers.get("content-length")
