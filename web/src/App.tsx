@@ -1308,7 +1308,7 @@ export default function App() {
             <div className="section-heading"><SectionIcon role="display"/><span>Display</span></div>
               <label className="gis-check"><input aria-label="Map dimensions" type="checkbox" checked={showMeasurements} onChange={e=>setShowMeasurements(e.target.checked)}/> Map dimensions</label>
             <label>Area unit <select aria-label="Default area unit" value={areaUnit} onChange={event=>setAreaUnit(event.target.value as typeof areaUnit)}>
-              <option value="auto">Automatic</option><option value="m2">m²</option><option value="ha">ha</option><option value="km2">km²</option><option value="mu">亩</option>
+              <option value="auto">Automatic</option><option value="m2">m²</option><option value="ha">ha</option><option value="km2">km²</option><option value="mu">mu</option>
             </select></label>
             <label>Distance <select aria-label="Distance unit" value={display.distance} onChange={e=>setDisplay(old=>({...old,distance:e.target.value as typeof display.distance}))}>
               <option value="auto">Automatic</option><option value="m">m</option><option value="km">km</option></select></label>

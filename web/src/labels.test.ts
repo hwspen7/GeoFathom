@@ -58,16 +58,16 @@ describe('GIS map layer labelling from safe attributes',()=>{
     // Literal text is passed to the map renderer, never to innerHTML.
     expect(featureLabel(styled)).toBe(text);
     expect(featureLabel(feature({
-      properties:{annotation:true,annotation_text:'測'.repeat(130)},
+      properties:{annotation:true,annotation_text:'\u6e2c'.repeat(130)},
     })).length).toBe(120);
   });
   it('replaces genuine ASCII controls and preserves Unicode letters',()=>{
     const styled=feature({
       style:enabled('notice'),
       properties:{notice:' Hello'+String.fromCharCode(10)+'world'+
-        String.fromCharCode(9)+'世界 '},
+        String.fromCharCode(9)+'\u4e16\u754c '},
     });
-    expect(featureLabel(styled)).toBe('Hello world 世界');
+    expect(featureLabel(styled)).toBe('Hello world \u4e16\u754c');
     const ctrl=feature({style:enabled('notice'),
       properties:{notice:String.fromCharCode(1)+'Text'}});
     expect(featureLabel(ctrl)).toBe('Text');

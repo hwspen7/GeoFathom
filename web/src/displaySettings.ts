@@ -15,7 +15,7 @@ export function saveDisplay(s:DisplaySettings){try{localStorage.setItem('geofath
 const fmt=(n:number,d=2)=>n.toLocaleString('en-US',{maximumFractionDigits:d});
 export function areaText(m2:number,unit:AreaUnit='auto'){
  const u=unit==='auto'?(Math.abs(m2)>=1e6?'km2':Math.abs(m2)>=10000?'ha':'m2'):unit;
- return fmt(m2/({m2:1,ha:10000,km2:1e6,mu:2000/3}[u]),u==='km2'?4:2)+' '+({m2:'m²',ha:'ha',km2:'km²',mu:'亩'}[u]);
+ return fmt(m2/({m2:1,ha:10000,km2:1e6,mu:2000/3}[u]),u==='km2'?4:2)+' '+({m2:'m²',ha:'ha',km2:'km²',mu:'mu'}[u]);
 }
 export function distanceText(m:number,unit:DistanceUnit='auto'){
  const u=unit==='auto'&&Math.abs(m)>=1000?'km':unit==='km'?'km':'m';

@@ -57,7 +57,7 @@ describe('scientific figure recipes',()=>{
  });
  it('embeds data in generated Python as base64 rather than executable string interpolation',()=>{
   const settings={...defaultFigure(plotFixture),title:"''' ; __import__('os').system('false') #"};
-  const script=pythonFigure(figureTable(plotFixture,settings),settings,plotFixture,{name:'厦门岛'});
+  const script=pythonFigure(figureTable(plotFixture,settings),settings,plotFixture,{name:'\u53a6\u95e8\u5c9b'});
   expect(script).not.toContain(settings.title);expect(script).toContain('base64.b64decode');expect(script).toContain('fig.savefig("research-figure.pdf")');
  });
  it('writes one valid physical-resolution PNG chunk and replaces existing metadata',()=>{

@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 
 const points=(count:number)=>({type:'FeatureCollection',features:Array.from({length:count},(_,i)=>({
  type:'Feature',geometry:{type:'Point',coordinates:[-83+i*.00001,40]},
- properties:{name:'设施 '+i,category:'station',height:12.5,active:true,nullable:null,nested:{value:[i,false]}},
+ properties:{name:'\u8bbe\u65bd '+i,category:'station',height:12.5,active:true,nullable:null,nested:{value:[i,false]}},
 }))});
 async function downloaded(download:import('@playwright/test').Download){
  const path=await download.path();expect(path).toBeTruthy();return readFile(path!);
@@ -34,7 +34,7 @@ test('batch imports 620 rows and exports full CSV and GDAL datasets beyond the U
  const csvEvent=page.waitForEvent('download');await page.getByRole('button',{name:'Export CSV',exact:true}).click();
  const csv=(await downloaded(await csvEvent)).toString();
  expect(csv.split('\n').filter(line=>line.trim())).toHaveLength(621);
- expect(csv).toContain('设施 619');expect(csv).toContain('category');expect(csv).toContain('geometry_wkt');
+ expect(csv).toContain('\u8bbe\u65bd 619');expect(csv).toContain('category');expect(csv).toContain('geometry_wkt');
  await page.getByLabel('Export format',{exact:true}).selectOption('gpkg');
  await page.getByLabel('Export target EPSG').fill('EPSG:3857');
  await page.getByLabel('Export setup').selectOption('delivery');
@@ -51,7 +51,7 @@ test('batch imports 620 rows and exports full CSV and GDAL datasets beyond the U
  expect(imported.status(),await imported.text()).toBe(201);expect((await imported.json()).created).toBe(620);
  const result=await (await request.get('/api/projects/'+other.id+'/vector/export/geojson')).json();
  expect(result.features).toHaveLength(620);
- expect(result.features.find((f:GeoJSON.Feature)=>f.properties?.name==='设施 619').properties).toMatchObject({height:12.5,active:true,nullable:null,nested:{value:[619,false]}});
+ expect(result.features.find((f:GeoJSON.Feature)=>f.properties?.name==='\u8bbe\u65bd 619').properties).toMatchObject({height:12.5,active:true,nullable:null,nested:{value:[619,false]}});
 });
 
 test('CSV configuration maps coordinates and types and reports an invalid row',async({page,request})=>{

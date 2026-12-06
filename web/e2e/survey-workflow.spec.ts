@@ -11,14 +11,14 @@ async function setup(page:Page){
  expect(created.status()).toBe(201);
  const project=(await created.json()).id as string;
  const ids:string[]=[];
- for(const name of ['厦门岛','Polygon 1']){
+ for(const name of ['\u53a6\u95e8\u5c9b','Polygon 1']){
   const response=await page.request.post(`${API}/projects/${project}/features`,{data:{name,geometry:polygon,source:'Usability fixture'}});
   expect(response.status()).toBe(201);ids.push((await response.json()).id);
  }
  await page.goto('/');
  await expect(page.getByLabel('Active project').locator(`option[value="${project}"]`)).toHaveCount(1);
  await page.getByLabel('Active project').selectOption(project);
- await page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'厦门岛',exact:true}).click();
+ await page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'\u53a6\u95e8\u5c9b',exact:true}).click();
  const map=page.getByLabel('Interactive geospatial map');
  await expect(map).toHaveAttribute('data-label-layer-ready','true',{timeout:25000});
  const toolbar=page.getByLabel('Survey toolbar');
@@ -43,7 +43,7 @@ for(const width of [1100,1280,1600])test(`drawing exits and error recovery stay 
  await expect(page.getByLabel('Object count')).toBeVisible();
  const inspector=page.getByRole('region',{name:'Measurement results'});
  await expect(inspector).toBeVisible();
- await expect(inspector.locator('.measurement-object-name')).toHaveText('厦门岛');
+ await expect(inspector.locator('.measurement-object-name')).toHaveText('\u53a6\u95e8\u5c9b');
  await expect(inspector.locator('.measurement-primary strong')).toBeVisible();
  await expect(inspector.locator('.measurement-perimeter strong')).toBeVisible();
  await expect(inspector.getByText('Method',{exact:true})).toHaveCount(0);
@@ -125,7 +125,7 @@ for(const width of [1100,1280,1600])test(`drawing exits and error recovery stay 
  await expect(toolbar.getByRole('button',{name:'Cancel drawing'})).toBeInViewport();
  await toolbar.getByRole('button',{name:'Cancel drawing'}).click();
  await expect(toolbar.getByRole('alert')).toHaveCount(0);
- await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'厦门岛',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'\u53a6\u95e8\u5c9b',exact:true})).toHaveAttribute('aria-pressed','true');
  const metric=page.locator('.results-summary .metric:not(.secondary) strong');
  const original=await metric.textContent();
  await toolbar.getByRole('button',{name:'Cut hole',exact:true}).click();
@@ -221,29 +221,29 @@ test('Object row actions address the neighbour, persist names and respect locked
  const {project,ids}=await setup(page);
  const row=page.getByRole('group',{name:'Object Polygon 1',exact:true});
  await row.getByRole('button',{name:'Rename object'}).click();
- await row.getByRole('textbox',{name:'Object name'}).fill('厦门岛缓冲区');
+ await row.getByRole('textbox',{name:'Object name'}).fill('\u53a6\u95e8\u5c9b\u7f13\u51b2\u533a');
  await row.getByRole('textbox',{name:'Object name'}).press('Enter');
- const renamed=page.getByRole('group',{name:'Object 厦门岛缓冲区',exact:true});
+ const renamed=page.getByRole('group',{name:'Object \u53a6\u95e8\u5c9b\u7f13\u51b2\u533a',exact:true});
  await expect(renamed.getByRole('button',{name:'Rename object'})).toBeVisible();
- await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'厦门岛',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'\u53a6\u95e8\u5c9b',exact:true})).toHaveAttribute('aria-pressed','true');
  await page.reload();await expect(renamed).toBeVisible();
- await page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'厦门岛',exact:true}).click();
+ await page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'\u53a6\u95e8\u5c9b',exact:true}).click();
  await renamed.getByRole('button',{name:'Delete object'}).click();
  await expect(renamed).toHaveCount(0);
- await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'厦门岛',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'\u53a6\u95e8\u5c9b',exact:true})).toHaveAttribute('aria-pressed','true');
  const body=await (await page.request.get(`${API}/projects/${project}/workspace`)).json();
  expect(body.features.map((f:{id:string})=>f.id)).toEqual([ids[0]]);
  const trash=await (await page.request.get(`${API}/projects/${project}/trash`)).json();
  expect(trash.items.some((f:{feature_id:string})=>f.feature_id===ids[1])).toBe(true);
  await page.getByRole('button',{name:'Undo delete',exact:true}).click();
  await expect(renamed).toBeVisible();
- await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'厦门岛',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('complementary',{name:'Operations'}).locator('.workspace-objects').getByRole('button',{name:'\u53a6\u95e8\u5c9b',exact:true})).toHaveAttribute('aria-pressed','true');
  await renamed.getByRole('button',{name:'Delete object'}).click();
  await expect(renamed).toHaveCount(0);
  const lock=await page.request.patch(`${API}/projects/${project}/layers/${body.features[0].layer_id}`,{data:{locked:true}});
  expect(lock.ok()).toBe(true);
  await page.reload();
- const locked=page.getByRole('group',{name:'Object 厦门岛',exact:true});
+ const locked=page.getByRole('group',{name:'Object \u53a6\u95e8\u5c9b',exact:true});
  await expect(locked.getByRole('button',{name:'Rename object'})).toBeDisabled();
  await expect(locked.getByRole('button',{name:'Delete object'})).toBeDisabled();
 });

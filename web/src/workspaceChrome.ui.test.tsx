@@ -53,7 +53,7 @@ describe('shared research workbench chrome',()=>{
  it('renames a neighbouring object without selecting it and keeps a failed name editable',async()=>{
   const open=vi.fn(),rename=vi.fn().mockRejectedValueOnce(Error('Revision changed. Refresh and retry.')).mockResolvedValueOnce(undefined);
   const remove=vi.fn().mockResolvedValue(undefined);
-  const features=[{id:'a',name:'厦门岛',layer_id:'study'},{id:'b',name:'Polygon 1',layer_id:'study'}];
+  const features=[{id:'a',name:'\u53a6\u95e8\u5c9b',layer_id:'study'},{id:'b',name:'Polygon 1',layer_id:'study'}];
   render(<WorkspaceFeatureTree layers={[{id:'study',name:'Measurements',visible:true}]}
     features={features} selectedId="a" onOpen={open} onRename={rename} onDelete={remove}/>);
   const row=within(screen.getByRole('group',{name:'Object Polygon 1'}));
@@ -73,7 +73,7 @@ describe('shared research workbench chrome',()=>{
   fireEvent.click(row.getByRole('button',{name:'Delete object'}));
   await waitFor(()=>expect(remove).toHaveBeenCalledWith(features[1]));
   expect(open).not.toHaveBeenCalled();
-  expect(screen.getByRole('button',{name:'厦门岛'}).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button',{name:'\u53a6\u95e8\u5c9b'}).getAttribute('aria-pressed')).toBe('true');
  });
  it('locks mutations and pages objects without hiding the selected object',()=>{
   const features=Array.from({length:8},(_,i)=>({id:String(i),name:'Parcel '+i,layer_id:'study'}));

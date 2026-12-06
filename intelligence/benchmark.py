@@ -28,11 +28,11 @@ class Case:
 
 CASES = (
     Case("Locate Shanghai Hongqiao International Airport.", "locate", "Hongqiao"),
-    Case("请帮我测量青岛五四广场的占地面积", "locate", "五四"),
+    Case("\u8bf7\u5e2e\u6211\u6d4b\u91cf\u9752\u5c9b\u4e94\u56db\u5e7f\u573a\u7684\u5360\u5730\u9762\u79ef", "locate", "\u4e94\u56db"),
     Case("Find all buildings larger than 5,000 square meters in the current map view.", "discover"),
-    Case("寻找这片地图上所有面积大于2公顷的水域", "discover"),
+    Case("\u5bfb\u627e\u8fd9\u7247\u5730\u56fe\u4e0a\u6240\u6709\u9762\u79ef\u5927\u4e8e2\u516c\u9877\u7684\u6c34\u57df", "discover"),
     Case("Find Beijing Capital International Airport's mapped boundary.", "locate", "Beijing"),
-    Case("寻找距离道路500米以内的工业建筑", "discover"),
+    Case("\u5bfb\u627e\u8ddd\u79bb\u9053\u8def500\u7c73\u4ee5\u5185\u7684\u5de5\u4e1a\u5efa\u7b51", "discover"),
 )
 
 

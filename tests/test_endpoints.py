@@ -55,7 +55,7 @@ def test_search_and_assistant_with_stubbed_geocoder(monkeypatch) -> None:
 
 def test_spatial_discovery_does_not_fabricate_results() -> None:
     response = client.post(
-        "/assistant", json={"message": "寻找面积超过20000平方米的建筑"}
+        "/assistant", json={"message": "\u5bfb\u627e\u9762\u79ef\u8d85\u8fc720000\u5e73\u65b9\u7c73\u7684\u5efa\u7b51"}
     )
     assert response.status_code == 200
     assert response.json()["status"] == "not_supported"

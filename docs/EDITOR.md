@@ -27,7 +27,7 @@ Open a map and choose **Survey & geometry editor**:
   spherical *estimate* and a list of edge distances. On release, FastAPI
   validates geometry and replaces that estimate with an ellipsoidal WGS84
   result from PyProj.
-- **Units**: m², hectares, km² and 亩 can be selected without changing
+- **Units**: m², hectares, km² and mu can be selected without changing
   the underlying geodesic measurement.
 
 If a vertex move creates a self-intersection, the final server validation

@@ -5,14 +5,14 @@ from intelligence.llm import _decode
 
 
 def test_chinese_area_request() -> None:
-    result = fallback_intent("请帮我测量虹桥机场的占地面积")
+    result = fallback_intent("\u8bf7\u5e2e\u6211\u6d4b\u91cf\u8679\u6865\u673a\u573a\u7684\u5360\u5730\u9762\u79ef")
     assert result["action"] == "locate"
-    assert "虹桥机场" in result["query"]
-    assert "面积" not in result["query"]
+    assert "\u8679\u6865\u673a\u573a" in result["query"]
+    assert "\u9762\u79ef" not in result["query"]
 
 
 def test_spatial_filter_does_not_invent_results() -> None:
-    assert fallback_intent("寻找面积超过20000平方米的建筑")["action"] == "discover"
+    assert fallback_intent("\u5bfb\u627e\u9762\u79ef\u8d85\u8fc720000\u5e73\u65b9\u7c73\u7684\u5efa\u7b51")["action"] == "discover"
 
 
 def test_model_parser_rejects_invalid_actions() -> None:

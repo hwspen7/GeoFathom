@@ -31,9 +31,9 @@ describe('protected API transport',()=>{
   it('encodes search text and keeps credentials out of URLs',async()=>{
     api.setApiAccessToken('session-key');
     fetchMock.mockResolvedValueOnce(Response.json({results:[{id:'a'}]}));
-    expect(await api.searchPlaces('A&B / 北京')).toEqual([{id:'a'}]);
+    expect(await api.searchPlaces('A&B / \u5317\u4eac')).toEqual([{id:'a'}]);
     const req=last();
-    expect(new URL(req.url).searchParams.get('q')).toBe('A&B / 北京');
+    expect(new URL(req.url).searchParams.get('q')).toBe('A&B / \u5317\u4eac');
     expect(req.headers.get('X-GeoFathom-API-Key')).toBe('session-key');
     expect(req.url).not.toContain('session-key');
     api.setApiAccessToken('');

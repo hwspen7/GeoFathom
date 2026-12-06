@@ -110,7 +110,7 @@ test('click to create, rename, revise and delete a permanent map note',async({pa
   const id=await project(page,'Annotation integration');
   const map=page.getByLabel('Interactive geospatial map');
   await expect(map).toHaveAttribute('data-label-layer-ready','true',{timeout:25000});
-  await page.getByLabel('Map note text',{exact:true}).fill('Observation point 设备 A');
+  await page.getByLabel('Map note text',{exact:true}).fill('Observation point \u8bbe\u5907 A');
   await openProjectDrawer(page);
   await page.getByLabel('Place map note').click();
   await expect(page.getByLabel('Cancel map note')).toBeVisible();
@@ -123,7 +123,7 @@ test('click to create, rename, revise and delete a permanent map note',async({pa
     {timeout:15000}).toBeGreaterThan(0);
   let w=await savedWorkspace(page,id);
   expect(w.features[0].properties.annotation).toBe(true);
-  expect(w.features[0].properties.annotation_text).toBe('Observation point 设备 A');
+  expect(w.features[0].properties.annotation_text).toBe('Observation point \u8bbe\u5907 A');
   expect(w.features[0].geometry.type).toBe('Point');
   await page.getByLabel('Edit selected map note').fill('Updated observation point');
   await openProjectDrawer(page);

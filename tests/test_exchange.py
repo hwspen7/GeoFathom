@@ -55,8 +55,8 @@ def run_import(pid,stage,options=None):
 
 @pytest.mark.parametrize('fmt,extension',[('geojson','geojson'),('gpkg','gpkg'),('shapefile','zip'),('kml','kml'),('gpx','gpx')])
 def test_real_roundtrip_preserves_every_property_and_type(fmt,extension):
-    props={'name':'设施 香港 — α','nullable':None,'bool':True,'large':2**60,'decimal':12.125,
-           'nested':{'a':[1,False,None]},'empty':'','long_field_name_原始':'value'}
+    props={'name':'\u8bbe\u65bd \u9999\u6e2f — α','nullable':None,'bool':True,'large':2**60,'decimal':12.125,
+           'nested':{'a':[1,False,None]},'empty':'','long_field_name_\u539f\u59cb':'value'}
     output,_,_=write_vector(collection(feature(**props),feature(1,missing='different')),fmt)
     rows=read_vector('test.'+extension,output)['features']
     assert rows[0]['properties']==props
@@ -88,7 +88,7 @@ def test_multilayer_gpkg_inspect_select_and_projected_output(tmp_path):
     assert len(arrays)>0
 
 def test_csv_encoding_mapping_types_errors_and_formula_safety():
-    blob='x;y;site;population;enabled\n-83;40;香港;123;true\nbad;40;invalid;4;false\n'.encode('utf-16')
+    blob='x;y;site;population;enabled\n-83;40;\u9999\u6e2f;123;true\nbad;40;invalid;4;false\n'.encode('utf-16')
     opts={'encoding':'utf-16','delimiter':';','longitude_field':'x','latitude_field':'y','field_map':{'site':'name'},
           'field_types':{'population':'integer','enabled':'boolean'}}
     with pytest.raises(VectorIOError,match='Validation failed'):read_vector('x.csv',blob,opts)
@@ -263,12 +263,12 @@ def test_package_preserves_original_properties_and_actual_source_geotiff(tmp_pat
     path=tmp_path/'height.tif'
     with rasterio.open(path,'w',driver='GTiff',width=4,height=4,count=1,dtype='float32',crs='EPSG:4326',transform=from_origin(-83,40,.001,.001)) as dataset:
         dataset.write(np.arange(16,dtype=np.float32).reshape(1,4,4))
-    asset=store_upload(path,'真实DEM.tif');original=image_file(asset['id']).read_bytes()
+    asset=store_upload(path,'\u771f\u5b9eDEM.tif');original=image_file(asset['id']).read_bytes()
     package=build_package(pid,[{'id':asset['id'],'kind':'dem'}]);target=project()
     result=restore_package(target,package)
     assert len(result['rasters'])==1
     restored=result['rasters'][0];assert restored['asset']['id']!=asset['id']
-    assert restored['asset']['name']=='真实DEM.tif' and restored['kind']=='dem'
+    assert restored['asset']['name']=='\u771f\u5b9eDEM.tif' and restored['kind']=='dem'
     assert image_file(restored['asset']['id']).read_bytes()==original
     from storage.database import _connect
     with _connect() as c:
