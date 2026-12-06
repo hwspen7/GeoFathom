@@ -204,7 +204,7 @@ class PlanningOutputExhausted(RuntimeError):
 
 
 async def complete(provider,system,prompt,deadline,*,stage="research",output_limit=None):
-    from .llm import research_request_timeout, research_response_schema, research_output_limit, research_progress, ModelOutputError, ModelLengthError, OllamaProvider
+    from .llm import research_request_timeout, research_response_schema, research_output_limit, research_progress, research_stage, ModelOutputError, ModelLengthError, OllamaProvider
     from .research_protocol import response_schema
     schema = response_schema(prompt)
     native_extraction = (stage == "requirements" and output_limit is not None
@@ -224,6 +224,7 @@ async def complete(provider,system,prompt,deadline,*,stage="research",output_lim
         prompt = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     schema_token=research_response_schema.set(schema)
     limit_token=research_output_limit.set(output_limit)
+    stage_token=research_stage.set(stage)
     try:
         for attempt in range(2):
             remaining=deadline-time.monotonic()
@@ -253,6 +254,7 @@ async def complete(provider,system,prompt,deadline,*,stage="research",output_lim
                 research_progress.reset(progress_token)
                 research_request_timeout.reset(token)
     finally:
+        research_stage.reset(stage_token)
         research_output_limit.reset(limit_token)
         research_response_schema.reset(schema_token)
 

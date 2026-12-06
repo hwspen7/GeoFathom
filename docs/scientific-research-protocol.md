@@ -63,3 +63,16 @@ configured output limit takes precedence. These stage limits also apply when
 the general output setting is `max`. A length stop ends the proposal, while
 an empty or malformed reply can be retried within the same stage deadline. Provider failures and invalid final responses do not
 authorize execution. Logs record safe finish metadata, not raw model text.
+
+
+### Local inference control
+
+Default context allocation is `auto`: at most 16384 tokens for requirement
+extraction and 32768 for plan generation, bounded by model metadata.
+An explicit numeric context or `max` remains available for operators.
+`GEOFATHOM_RESEARCH_OLLAMA_THINK=auto` selects false or low from advertised
+thinking controls or older capabilities/architecture metadata. Custom models
+may explicitly select false, low, medium, high, true or default. The override
+must be supported by the actual model/template. Requirement streaming stops
+reasoning-only output above 4096 characters, without accepting a partial
+contract. Model-specific behavior must be verified on the live service.

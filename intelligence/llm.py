@@ -16,6 +16,7 @@ from core.config import Settings
 # Research calls inherit the remaining wall-clock budget; interactive parsing does not.
 research_request_timeout = ContextVar('research_request_timeout', default=None)
 research_progress = ContextVar('research_progress', default=None)
+research_stage = ContextVar('research_stage', default=None)
 research_output_limit = ContextVar('research_output_limit', default=None)
 research_response_schema = ContextVar('research_response_schema', default=None)
 _LOG=logging.getLogger(__name__)
@@ -65,9 +66,9 @@ async def _ollama_metadata(client, settings):
 
 
 async def _ollama_research_options(client, settings, metadata=None):
-    context_setting = os.getenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT", "max").strip().lower()
+    context_setting = os.getenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT", "auto").strip().lower()
     output_setting = os.getenv("GEOFATHOM_RESEARCH_OLLAMA_OUTPUT", "max").strip().lower()
-    if context_setting == "max":
+    if context_setting in ("max","auto"):
         if metadata is None:
             metadata = await _ollama_metadata(client, settings)
         metadata_error = "Ollama did not report the model context length. Set GEOFATHOM_RESEARCH_OLLAMA_CONTEXT explicitly."
@@ -76,6 +77,9 @@ async def _ollama_research_options(client, settings, metadata=None):
             context = info[info["general.architecture"] + ".context_length"]
             if type(context) is not int or context <= 0:
                 raise ValueError(metadata_error)
+            if context_setting == "auto":
+                # The advertised training context is not a local VRAM budget.
+                context=min(context,16384 if research_stage.get()=="requirements" else 32768)
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError(metadata_error) from error
     else:
@@ -87,6 +91,37 @@ async def _ollama_research_options(client, settings, metadata=None):
     if stage_limit is not None:
         output = min(stage_limit, context, output if output > 0 else context)
     return {"temperature": 0, "num_ctx": context, "num_predict": output}
+
+
+def _ollama_think(metadata):
+    """Use the least expensive supported thinking mode for structured research.
+
+    Explicit override supports local/custom model templates. Older Ollama
+    versions may advertise capabilities without thinking.values.
+    """
+    override=os.getenv("GEOFATHOM_RESEARCH_OLLAMA_THINK","auto").strip().lower()
+    if override in ("false","low","medium","high","true"):
+        return {"false":False,"true":True}.get(override,override)
+    if override=="default":
+        return None
+    if override!="auto":
+        raise ValueError("Invalid GEOFATHOM_RESEARCH_OLLAMA_THINK; use auto, false, low, medium, high, true or default.")
+    thinking=metadata.get("thinking")
+    values=thinking.get("values") if isinstance(thinking,dict) else None
+    if isinstance(values,list):
+        if any(value is False for value in values):
+            return False
+        if "low" in values:
+            return "low"
+    info=metadata.get("model_info") or {}
+    details=metadata.get("details") or {}
+    architecture=str(info.get("general.architecture","")).lower()
+    family=str(details.get("family","")).lower()
+    if architecture in ("gptoss","gpt-oss") or family in ("gptoss","gpt-oss"):
+        return "low"
+    if "thinking" in (metadata.get("capabilities") or []):
+        return False
+    return None
 
 
 def request_timeout():
@@ -117,6 +152,10 @@ async def _stream_requirements(client, url, payload):
         progress.update(phase=phase, json_chars=0)
     parts = []
     chars = 0
+    thinking_chars = 0
+    # Stop a reasoning-only loop before it consumes the entire stage deadline.
+    # This cap is on characters, not an inferred token count.
+    thinking_limit = 4096 if research_stage.get()=="requirements" else 12288
     options = payload["options"]
     logger.info("Ollama requirements model=%s context=%s output_limit=%s think=%s phase=%s",
                 payload["model"], options["num_ctx"], options["num_predict"], payload.get("think", "default"), phase)
@@ -138,9 +177,14 @@ async def _stream_requirements(client, url, payload):
                         raise TypeError
                 except (KeyError, AttributeError, TypeError, ValueError) as error:
                     raise ModelOutputError("Invalid Ollama requirements stream.") from error
+                thought=message.get("thinking")
+                if isinstance(thought,str):
+                    thinking_chars+=len(thought)
                 if content:
                     parts.append(content)
                     chars += len(content)
+                if not chars and thinking_chars>thinking_limit:
+                    raise ModelOutputError("Model exceeded the pre-JSON thinking budget. Select a non-thinking model or set a supported lower thinking mode.")
                 next_phase = "generating_json" if chars else ("thinking" if message.get("thinking") else "awaiting_content")
                 if progress is not None:
                     progress.update(phase=next_phase, json_chars=chars)
@@ -171,13 +215,14 @@ class OllamaProvider:
         async with httpx.AsyncClient(timeout=request_timeout()) as client:
             schema=research_response_schema.get()
             extraction = research_progress.get() is not None
+            controlled = extraction or (schema is not None and research_stage.get() in ("plan generation","plan repair","design","revision"))
             metadata = None
-            if extraction:
+            if controlled:
                 logging.getLogger("uvicorn.error").info("Ollama requirements phase=reading_model_metadata")
                 try:
                     metadata = await _ollama_metadata(client, self.settings)
                 except httpx.HTTPStatusError as error:
-                    numeric_context = os.getenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT", "max").strip().lower() != "max"
+                    numeric_context = os.getenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT", "auto").strip().lower() not in ("max","auto")
                     if not numeric_context or error.response.status_code not in (404, 405, 501):
                         raise
                     metadata = {}
@@ -189,15 +234,12 @@ class OllamaProvider:
                 "options": await _ollama_research_options(client, self.settings, metadata) if schema is not None else {"temperature":0},
             }
             url = f"{self.settings.ollama_url}/api/chat"
-            if extraction:
-                thinking = metadata.get("thinking")
-                values = thinking.get("values") if isinstance(thinking, dict) else None
-                if isinstance(values, list):
-                    if any(value is False for value in values):
-                        payload["think"] = False
-                    elif "low" in values:
-                        payload["think"] = "low"
-                return await _stream_requirements(client, url, payload)
+            if controlled:
+                think=_ollama_think(metadata or {})
+                if think is not None:
+                    payload["think"]=think
+                if extraction:
+                    return await _stream_requirements(client, url, payload)
             response = await client.post(url, json=payload)
             response.raise_for_status()
             try:body=response.json()

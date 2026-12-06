@@ -70,7 +70,7 @@ def test_persistent_output_failure_has_bounded_retry():
 
 
 def test_maximum_budget_uses_selected_model_metadata(monkeypatch):
-    monkeypatch.delenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT", raising=False)
+    monkeypatch.setenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT","max")
     monkeypatch.delenv("GEOFATHOM_RESEARCH_OLLAMA_OUTPUT", raising=False)
     # An ordinary request still has its short response limit.
     content = json.dumps({"value": "x" * 65_000})
@@ -210,4 +210,51 @@ def test_timeout_includes_stream_phase_without_partial_contract(monkeypatch):
         with pytest.raises(research_requirements.PlanningDeadlineExceeded, match=r"phase=generating_json, json_chars=1"):
             await research_requirements.extract(provider, "Required exact tool multiset: measure.", time.monotonic()+0.3, output_limit=4096)
         assert state.get("closed") and llm.research_progress.get() is None
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("metadata,expected",[
+    ({"capabilities":["completion","thinking"]},False),
+    ({"capabilities":["completion","thinking"],"model_info":{"general.architecture":"gptoss"}},"low"),
+    ({"thinking":{"values":[True,False]}},False),
+    ({"thinking":{"values":["low","high"]}},"low"),
+    ({"capabilities":["completion"]},None),
+])
+def test_thinking_policy_handles_older_ollama_metadata(monkeypatch,metadata,expected):
+    monkeypatch.delenv("GEOFATHOM_RESEARCH_OLLAMA_THINK",raising=False)
+    assert llm._ollama_think(metadata)==expected
+
+
+def test_custom_model_can_force_no_thinking(monkeypatch):
+    monkeypatch.setenv("GEOFATHOM_RESEARCH_OLLAMA_THINK","false")
+    assert llm._ollama_think({}) is False
+
+
+def test_auto_context_is_bounded_by_stage_and_model(monkeypatch):
+    monkeypatch.delenv("GEOFATHOM_RESEARCH_OLLAMA_CONTEXT",raising=False)
+    metadata={"model_info":{"general.architecture":"fixture","fixture.context_length":262144}}
+    async def run():
+        async with httpx.AsyncClient() as client:
+            for stage,expected in (("requirements",16384),("plan generation",32768)):
+                token=llm.research_stage.set(stage)
+                try:
+                    options=await llm._ollama_research_options(client,Settings(llm_model="fixture"),metadata)
+                    assert options["num_ctx"]==expected
+                finally:
+                    llm.research_stage.reset(token)
+    asyncio.run(run())
+
+
+def test_reasoning_only_stream_fails_before_deadline():
+    async def run():
+        chunk={"message":{"thinking":"x"*4097},"done":False}
+        transport=httpx.MockTransport(lambda _:httpx.Response(200,text=json.dumps(chunk)))
+        async with httpx.AsyncClient(transport=transport) as client:
+            token=llm.research_stage.set("requirements")
+            try:
+                with pytest.raises(llm.ModelOutputError,match="pre-JSON thinking budget"):
+                    await llm._stream_requirements(client,"http://localhost/api/chat",{
+                        "model":"fixture","options":{"num_ctx":16384,"num_predict":4096}})
+            finally:
+                llm.research_stage.reset(token)
     asyncio.run(run())
