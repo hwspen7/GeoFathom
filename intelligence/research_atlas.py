@@ -381,6 +381,9 @@ def _vector_special(ax,fig,op,tool,document,result):
 
 def render_atlas(ax,fig,kind,document,result,metrics,step,cache):
     tool,title,field,op=ATLAS[kind]
+    if op.startswith("publication:"):
+        from .research_spatial_publication import render
+        return render(ax,fig,field,op.split(":",1)[1],document,result,metrics,step,cache)
     if field=="composition":
         from .research_atlas_composition import render
         return render(ax,fig,op,document,result,metrics,step,cache)
@@ -441,6 +444,9 @@ def render_atlas(ax,fig,kind,document,result,metrics,step,cache):
 
 def figure_size(kind):
     op=ATLAS[kind][3]
+    if op.startswith("publication:"):
+        from .research_spatial_publication import figure_size as publication_size
+        return publication_size(op.split(":",1)[1])
     if ATLAS[kind][2]=="composition":
         from .research_atlas_composition import figure_size as composition_size
         return composition_size(op)

@@ -102,6 +102,10 @@ COMPOSITE={
     "atlas_forecast_time_cube":("raster_forecast","Discrete observation and forecast space-time cube","composition","forecast_cube"),
 }
 ATLAS.update(COMPOSITE)
+from .research_spatial_publication_catalog import build as publication_recipes,GRAMMARS
+PUBLICATION=publication_recipes(FIELDS)
+if set(PUBLICATION)&set(ATLAS):raise RuntimeError("Duplicate spatial publication figure kind")
+ATLAS.update(PUBLICATION)
 
 # Explicit curated selections. The full registry is selectable, not blindly
 # appended to all_steps (which would break historical sealed reports).
@@ -144,6 +148,10 @@ def curated_specs(tool,step):
 
 def description(kind):
     tool,title,field,op=ATLAS[kind]
+    if op.startswith("publication:"):
+        grammar=op.split(":",1)[1]
+        return {"source_tool":tool,"title":title,"family":"spatial_publication","field":field,"operation":grammar,
+                "definition":GRAMMARS[grammar][1],"default_in_full_report":False,"requires_native_spatial_evidence":True}
     return {"source_tool":tool,"title":title,"family":"scientific_cartography",
             "field":field,"operation":op,"definition":OPERATORS[op][1] if op in OPERATORS else title,
             "default_in_full_report":False,"requires_native_spatial_evidence":True}

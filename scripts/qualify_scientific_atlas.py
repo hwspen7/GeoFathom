@@ -90,6 +90,11 @@ def fixtures():
     result["spatial_select"]=({"results":features},{})
     points=np.column_stack((500000+x[valid]*10,2700000-y[valid]*10,z[valid]))
     result["lidar_quality"]=({"cloud_figure_data":{"point_map":capture_cloud(points,32650)}},{"input_points":len(points)})
+    from intelligence.research_spatial_extensions import surface,horizon,variogram,persistence
+    result["terrain_surface_geometry"]=(surface(z,valid,10.,10.,grid,lambda:None),{"valid_pixels":n})
+    result["terrain_horizon"]=(horizon(z,valid,10.,10.,grid,2,lambda:None),{"valid_pixels":n})
+    result["raster_variogram"]=(variogram(z,valid,10.,10.,grid,"m",4,lambda:None),{"valid_pixels":n})
+    stack=np.stack([z-130,z-135,z-125,z-145]);result["raster_temporal_persistence"]=(persistence(stack,valid,grid,[0.,10.,20.,40.],0.,"at_or_above",lambda:None),{"valid_pixels":n})
     return area,result
 
 

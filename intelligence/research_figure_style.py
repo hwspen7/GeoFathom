@@ -219,6 +219,9 @@ def footer(fig,*,kind,step,caption,plot_data):
     fig.text(.025,.018,"\n".join(textwrap.wrap(content,width=width,break_long_words=False)),
              fontsize=7,color=MUTED,ha="left",va="bottom",linespacing=1.2)
     # Source captions and full numeric support are kept in receipts/report.
+    engine=fig.get_layout_engine()
+    if engine is not None and type(engine).__name__=="ConstrainedLayoutEngine":
+        engine.set(rect=(0,.055,1,.945))
 
 
 def validate_artifacts(png,svg):
