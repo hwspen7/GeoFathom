@@ -9,6 +9,8 @@ import re
 import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
+from uuid import UUID
+from time import monotonic
 
 import httpx
 from shapely.geometry import shape
@@ -93,6 +95,8 @@ def validate_source(role,s):
         raise ValueError("Reviewed SHA-256 is required")
     if not isinstance(s.get("provenance"),str) or not 8<=len(s["provenance"])<=2000:
         raise ValueError("Document real dataset origin and acquisition semantics")
+    if "asset_id" in s and str(UUID(s["asset_id"]))!=s["asset_id"]:
+        raise ValueError("Use canonical raster asset identity")
     if "url" in s:
         u=urlsplit(s["url"])
         if u.scheme!="https" or not u.hostname or u.username or u.password or u.fragment:
@@ -112,7 +116,7 @@ def capture_source(s,base,work):
         with path.open("rb") as f:
             return copy_stream(iter(lambda:f.read(1024*1024),b""),work/name,s["sha256"],limit)
     name=s["filename"]
-    if not name or Path(name).name!=name:raise ValueError("Unsafe data filename")
+    if not name or Path(name).name!=name or "\\" in name or ":" in name or name in (".",".."):raise ValueError("Unsafe data filename")
     # No redirects, implicit credential forwarding or unbounded acquisition.
     with httpx.Client(timeout=httpx.Timeout(120,connect=20),follow_redirects=False) as client:
         with client.stream("GET",s["url"]) as response:
@@ -121,9 +125,10 @@ def capture_source(s,base,work):
 
 
 def copy_stream(chunks,path,expected,limit):
-    h=sha256();n=0
+    h=sha256();n=0;deadline=monotonic()+300
     with path.open("xb") as target:
         for chunk in chunks:
+            if monotonic()>deadline:raise ValueError("Real source acquisition deadline exceeded")
             n+=len(chunk)
             if n>limit:raise ValueError("Real source acquisition exceeds byte budget")
             target.write(chunk);h.update(chunk)
@@ -214,7 +219,7 @@ def aggregate(cases):
                   for name,report in cases]
         attempted=[r for r in attempts if r["status"]!="NOT_EXECUTED"]
         passed=[r for r in attempted if r["status"]=="PASS"]
-        status="NOT_EXECUTED" if not attempted else "PASS" if len(passed)==len(attempted) else "PARTIAL" if passed else "FAILED_OR_BLOCKED"
+        status="NOT_EXECUTED" if not attempted else "PASS" if len(passed)==len(attempted) else "PARTIAL" if passed or any(r["status"]=="PARTIAL" for r in attempted) else "FAILED_OR_BLOCKED"
         rows.append({"tool":tool,"status":status,"attempts":attempted})
     passed=sum(r["status"]=="PASS" for r in rows)
     return {"schema":"geofathom-real-campaign-result-1","complete":passed==len(TOOLS),
@@ -224,28 +229,92 @@ def aggregate(cases):
             "scope":"Verified current-candidate execution on operator-reviewed real inputs; no independent field accuracy claim."}
 
 
+def archived_cases(archive,client):
+    """Re-use only previously verified and still registered geographic inputs."""
+    from scripts.research_atlas_export import load_collection
+    from shapely.geometry import mapping,box
+    from shapely.ops import transform
+    from pyproj import Transformer
+    dem=None;optical=None;area=None
+    for label,report,_ in load_collection(archive):
+        ctx=report["context"];area=area or ctx["area"]
+        assets=ctx.get("assets",{})
+        if dem is None and "dem" in assets:
+            dem=(ctx["area"],assets["dem"])
+        if optical is None and {"image","after_image"}<=set(assets) and any(
+                q["tool"]=="optical_change" for q in report["sections"]):
+            cfg=ctx.get("optical_config",{})
+            if {"red","nir"}<=set(cfg.get("bands",{})):
+                optical=(ctx["area"],assets["image"],assets["after_image"],cfg)
+    if area is None:raise ValueError("No verified geographic sections in archive")
+    def source(a):
+        return {"kind":"raster","asset_id":a["id"],"sha256":a["sha256"],
+                "provenance":"Verified original asset in archived geographic scientific run"}
+    def case(name,profile,geom,sources,context,**kwargs):
+        return dict(name=name,profile=profile,area=geom,sources=sources,context=context,**kwargs)
+    result=[case("archive-area","area",area,{}, {})]
+    if dem:
+        geom,asset=dem
+        result.append(case("archive-dem","dem",geom,{"dem":source(asset)},{"dem_meters_confirmed":True}))
+        f=Transformer.from_crs("EPSG:4326",asset["crs"],always_xy=True).transform
+        b=Transformer.from_crs(asset["crs"],"EPSG:4326",always_xy=True).transform
+        region=transform(f,shape(geom));point=region.representative_point()
+        clipped=region.intersection(box(point.x-600,point.y-600,point.x+600,point.y+600))
+        if clipped.geom_type in ("Polygon","MultiPolygon") and not clipped.is_empty:
+            result.append(case("archive-dem-spatial","continuous",mapping(transform(b,clipped)),
+                {"image":source(asset)},{"raster_config":{"mode":"continuous","bands":[1],"unit":"m","semantics_confirmed":True}},
+                parameters={"raster_local_hotspots":{"permutations":99},"raster_variogram":{"max_lag":4}}))
+    if optical:
+        geom,first,second,cfg=optical
+        result.extend([case("archive-optical","optical",geom,{"image":source(second)},{"optical_config":cfg}),
+                       case("archive-optical-pair","optical_pair",geom,{"image":source(first),"after_image":source(second)},{"optical_config":cfg})])
+        # Require the original production QA assembly receipt before using
+        # a full-image spectral operation without a separate QA band.
+        def screened(a):
+            response=client.get("/imagery/"+a["id"])
+            if response.is_error:return False
+            meta=response.json()
+            try:receipt=json.loads(meta.get("provenance") or "null")
+            except (TypeError,ValueError):return False
+            return (meta.get("sha256")==a["sha256"] and isinstance(receipt,dict)
+                    and receipt.get("schema")=="geofathom-optical-assembly-1"
+                    and receipt.get("output_sha256")==a["sha256"]
+                    and receipt.get("band_roles")==cfg["bands"])
+        if screened(first) and screened(second):
+            spectral={"spectral_bands":{"index":"ndvi","first_band":cfg["bands"]["nir"],"second_band":cfg["bands"]["red"]},
+                      "full_image_spectral_confirmed":True}
+            result.extend([case("archive-spectral","spectral",geom,{"image":source(second)},spectral),
+                           case("archive-spectral-pair","spectral_pair",geom,{"image":source(first),"after_image":source(second)},spectral)])
+    return result
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--catalog",action="store_true")
     p.add_argument("--manifest",type=Path)
+    p.add_argument("--archive",type=Path,help="Bootstrap current execution from verified existing DEM and optical assets")
     p.add_argument("--output",type=Path)
     p.add_argument("--execute",action="store_true")
     a=p.parse_args()
     if a.catalog:
         print(json.dumps([{**r,"roles":list(ROLES[r["profile"]])} for r in catalog()],indent=2))
         return 0
-    if not a.manifest or not a.output or not a.execute:p.error("Supply --manifest, --output and explicit --execute")
-    cases=load_manifest(a.manifest)
+    if not (a.manifest or a.archive) or not a.output or not a.execute:p.error("Supply --manifest or --archive, --output and explicit --execute")
+    cases=load_manifest(a.manifest) if a.manifest else []
     token=os.getenv("GEOFATHOM_MODEL_ADMIN_TOKEN")
     if not token:p.error("Missing model administrator token")
     a.output.mkdir(parents=True,exist_ok=False)
     identity=research_software()
-    save(a.output/"campaign-manifest.json",{"software":identity,"manifest_sha256":digest_file(a.manifest),"cases":cases})
     done=[]
     with httpx.Client(base_url="http://127.0.0.1:8000",headers={"X-GeoFathom-Admin-Token":token},
                       timeout=httpx.Timeout(1800,connect=30)) as client:
+        if a.archive:cases=archived_cases(a.archive,client)+cases
+        if len({c["name"] for c in cases})!=len(cases):raise ValueError("Duplicate campaign case names")
+        save(a.output/"campaign-manifest.json",{"software":identity,"manifest_sha256":digest_file(a.manifest) if a.manifest else None,
+             "bootstrap_archive_sha256":digest_file(a.archive) if a.archive else None,"cases":cases})
+        base=a.manifest.resolve().parent if a.manifest else Path.cwd()
         for case in cases:
-            try:result=execute_case(client,case,a.manifest.resolve().parent,a.output/case["name"],identity)
+            try:result=execute_case(client,case,base,a.output/case["name"],identity)
             except Exception as e:
                 targets=set(case.get("tools",PROFILES[case["profile"]]))
                 result={"coverage":[{"tool":t,"status":"FAILED_OR_BLOCKED" if t in targets else "NOT_EXECUTED",

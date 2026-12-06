@@ -1,0 +1,42 @@
+# Real scientific campaign
+
+The maintained real-data protocol catalog partitions all 56 tools into 30
+semantic input profiles. It never manufactures missing physical observations.
+List the required profiles and parameters:
+
+    python -m scripts.research_real_campaign --catalog
+
+With the running API and operator token, reuse the existing verified
+geographic collection and its still-registered inputs:
+
+    python -m scripts.research_real_campaign --archive build/study/research.zip --output build/real-campaign --execute
+
+This re-executes applicable area, DEM, optical, spatial and legacy spectral
+protocols on the current candidate. Spectral protocols require a stored
+production QA assembly receipt. Missing assets and failed runs remain
+failures or unexecuted tools. A partial campaign exits with code 2.
+
+For other real sources, supply --manifest path/to/manifest.json (alone or
+with --archive). The schema is geofathom-real-campaign-1 with a cases array.
+Each case contains name (unique lowercase slug), profile (from the catalog),
+area (WGS84 Polygon/MultiPolygon), sources (the exact role mapping), context
+(reviewed ResearchContext semantics excluding AOI and source IDs), optional
+tool-keyed parameters and optional tools (subset of the profile).
+Each source requires kind (raster/cloud/vector), SHA-256, provenance,
+and exactly one of path (relative to manifest), url (HTTPS plus filename)
+or asset_id (already registered raster only). Cloud sources require epsg
+and vertical_datum. Vector sources must be valid nonempty WGS84 GeoJSON
+FeatureCollections. Model IDs, band semantics, calibration, reference
+completeness and explicit scientific parameters remain operator-approved.
+
+No synthetic fallback, repeated temporal frame, intensity-as-complex-SAR
+substitute, or unverified ground cloud is generated. Source receipts,
+sealed plans, verified reports and publications remain per geographic
+case. The aggregate gate passes only when all 56 tools have positive
+verified execution evidence and all attempted variants pass.
+
+Actual external point clouds, paired complex SLC, hyperspectral
+reflectance, independent footprint reference, dated class maps and
+uncertainty layers must be acquired and reviewed before those cases
+can pass. The catalog is an execution contract, not proof that these
+assets have already been acquired.
