@@ -31,7 +31,7 @@ def test_exact_path_crosses_cells_and_outside():
     v=[[499995,2699995],[500085,2699995]]
     intervals,values,meta=profile_values(x,v)
     assert len(intervals)==10 and meta["length_m"]==90
-    assert meta["supported_length_m"]==70 and meta["unsupported_length_m"]==20
+    assert meta["supported_length_m"]==pytest.approx(70) and meta["unsupported_length_m"]==pytest.approx(20)
     np.testing.assert_equal(values,np.r_[np.nan,0.,1.,np.nan,3.,4.,5.,6.,7.,np.nan])
     d,total=path_cells([[500000,2700000],[500080,2699920]],grid())
     assert len(d)==8 and np.isclose(total,80*np.sqrt(2))
@@ -58,3 +58,37 @@ def test_comparable_requires_same_dem_and_nonmethod_params():
     assert comparable([x,y],"gradient_method")
     y.source["assets"]["dem"]="b"
     assert not comparable([x,y],"gradient_method")
+
+
+def test_nested_aggregation_exact_and_no_partial_support():
+    from intelligence.research_atlas_collection import aggregate_nested
+    a=np.arange(64.).reshape(8,8);a[0,0]=np.nan
+    x=layer(a);target=grid((4,4),20.)
+    b,receipt=aggregate_nested(x,target)
+    expected=a.reshape(4,2,4,2).mean(axis=(1,3))
+    np.testing.assert_allclose(b,expected,equal_nan=True)
+    assert receipt["fine_cells_per_target"]==4 and np.isfinite(b).sum()==15
+    target["affine"][2]+=5
+    with pytest.raises(SpatialSupportError):aggregate_nested(x,target)
+
+
+def test_automatic_transect_spans_native_valid_region():
+    from intelligence.research_atlas_collection import automatic_vertices
+    a=np.full((8,8),np.nan);a[2:5,1:7]=3.
+    x=layer(a)
+    v=automatic_vertices(x)
+    _,_,data=profile_values(x,v)
+    assert data["length_m"]==50 and data["supported_length_m"]==pytest.approx(50)
+
+
+@pytest.mark.parametrize("tool",["optical_change","raster_forecast"])
+def test_actual_temporal_animation(tool):
+    import io
+    from PIL import Image
+    from scripts.qualify_scientific_atlas import fixtures
+    from intelligence.research_atlas_animation import render_animation
+    area,results=fixtures();r,m=results[tool]
+    blob,receipt=render_animation(r,m,area,tool)
+    with Image.open(io.BytesIO(blob)) as gif:
+        assert gif.format=="GIF" and gif.n_frames==receipt["frame_count"]
+    assert receipt["duration_per_frame_ms"]==1200

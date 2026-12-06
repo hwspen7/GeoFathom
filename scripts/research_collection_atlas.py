@@ -8,7 +8,7 @@ import numpy as np
 
 from jobs.reproducibility import canonical_hash
 from intelligence import research_atlas as atlas
-from intelligence.research_atlas_collection import Layer,render_plate,PRODUCTS,same_grid
+from intelligence.research_atlas_collection import Layer,render_plate,PRODUCTS,automatic_vertices
 from intelligence.research_collection import MAX_COLLECTION_BYTES
 
 MAX_LAYER_BYTES=256*1024**2
@@ -16,7 +16,7 @@ MAX_LAYER_BYTES=256*1024**2
 
 def collect_layers(records):
     """Keep a bounded set of useful native fields and their complete source identity."""
-    selected={};blocked=[];bytes_used=0;area=None;project=None
+    selected={};blocked=[];temporal={};bytes_used=0;area=None;project=None
     for label,report,evidence in records:
         ctx=report["context"]
         if area is None:area=ctx["area"];project=report["project_id"]
@@ -25,11 +25,15 @@ def collect_layers(records):
         plan={s["id"]:s for s in report["plan"]["steps"]}
         for section in report["sections"]:
             tool=section["tool"];step=section["step"];result=evidence[step];metrics=section["metrics"];p=plan[step].get("params",{})
-            if tool not in ("terrain_morphology","hydrology_flow","hydrology_network","hydrology_hand","optical_profile"):continue
+            if tool not in ("terrain_morphology","hydrology_flow","hydrology_network","hydrology_hand","optical_profile","optical_change","raster_forecast"):continue
             source={"report_sha256":report["report_sha256"],"plan_sha256":report["plan_sha256"],
                     "output_sha256":section["output_sha256"],"run_id":report["run_id"],"step":step,"tool":tool,
                     "label":label,"params":p,"assets":{k:v["sha256"] for k,v in ctx.get("assets",{}).items()},
                     "software":ctx["software"]}
+            if tool in ("optical_change","raster_forecast"):
+                if tool not in temporal and result.get("atlas_frames"):
+                    temporal[tool]=(result,metrics,source)
+                continue
             try:
                 fields=[]
                 if tool=="terrain_morphology":
@@ -60,7 +64,7 @@ def collect_layers(records):
                     layer=Layer(a,g,q,u,source);selected[key]=layer;bytes_used+=a.nbytes
             except atlas.SpatialSupportError as error:blocked.append({"label":label,"tool":tool,"reason":str(error)})
             except Exception as error:blocked.append({"label":label,"tool":tool,"error":str(error)})
-    return selected,area,blocked
+    return selected,area,blocked,temporal
 
 
 def comparable(layers,method):
@@ -78,8 +82,9 @@ def comparable(layers,method):
 
 def export(records,output,*,vertices_wgs84=None):
     output=Path(output);output.mkdir(parents=True,exist_ok=False)
-    layers,area,blocked=collect_layers(records)
-    receipts=[];omitted=[];errors=[];manifest={};total=0
+    layers,area,blocked,temporal=collect_layers(records)
+    receipts=[];omitted=[];errors=[row for row in blocked if "error" in row];manifest={};total=0
+    animations=[]
     def attempt(kind,fields,*,compare=None,vertices=None):
         nonlocal total
         if any(f not in layers for f in fields):
@@ -114,14 +119,33 @@ def export(records,output,*,vertices_wgs84=None):
             if v.ndim!=2 or v.shape[1]!=2 or not 2<=len(v)<=256 or not np.isfinite(v).all() or np.any(abs(v[:,0])>180) or np.any(abs(v[:,1])>90):
                 raise ValueError("Invalid WGS84 transect")
             x,y=t.transform(v[:,0],v[:,1]);attempt("native_path_profile",["elevation"],vertices=np.column_stack((x,y)))
-    else:omitted.append({"kind":"native_path_profile","reason":"Optional operator-defined path not supplied"})
+    elif "elevation" in layers:
+        try:attempt("native_path_profile",["elevation"],vertices=automatic_vertices(layers["elevation"]))
+        except atlas.SpatialSupportError as e:omitted.append({"kind":"native_path_profile","reason":str(e)})
+    else:omitted.append({"kind":"native_path_profile","reason":"No native terrain source"})
+    from intelligence.research_atlas_animation import render_animation
+    for tool in ("optical_change","raster_forecast"):
+        if tool not in temporal:
+            omitted.append({"kind":tool+"_animation","reason":"Verified original temporal frames unavailable"});continue
+        result,metrics,source=temporal[tool]
+        try:
+            blob,receipt=render_animation(result,metrics,area,tool)
+            total+=len(blob)
+            if total>MAX_COLLECTION_BYTES:raise ValueError("Composition package byte limit exceeded")
+            name=tool+".gif";(output/name).write_bytes(blob);manifest[name]=sha256(blob).hexdigest()
+            animations.append({**receipt,"gif":name,"source":source})
+        except atlas.SpatialSupportError as e:omitted.append({"kind":tool+"_animation","reason":str(e)})
+        except Exception as e:errors.append({"kind":tool+"_animation","error":str(e)})
     summary={"schema":"geofathom-collection-cartography-1","products":len(PRODUCTS),"rendered":len(receipts),"omitted":omitted,
-             "failed":errors,"source_blockers":blocked,"registered_products":PRODUCTS,
+             "failed":errors,"source_blockers":blocked,"registered_products":PRODUCTS,"animations":len(animations),
              "qualification":"Cross-task supplemental cartography, not an independent source-tool or field-accuracy validation."}
     lines=["# Cross-task scientific cartography","",summary["qualification"],""]
     for r in receipts:lines.extend(["## "+r["title"],"",r["caption"],"","![]("+r["png"]+")","","[SVG]("+r["svg"]+")",""])
+    for r in animations:
+        lines.extend(["## "+r["source"]["tool"]+" temporal animation","",r["qualification"],"","![]("+r["gif"]+")",""])
     lines.extend(["## Unavailable products",""]+[f"- {x['kind']}: {x['reason']}" for x in omitted])
     for name,data in (("report.md","\n".join(lines).encode()),("receipts.json",json.dumps(receipts,ensure_ascii=False,indent=2,allow_nan=False).encode()),
+                      ("animation-receipts.json",json.dumps(animations,ensure_ascii=False,indent=2,allow_nan=False).encode()),
                       ("summary.json",json.dumps(summary,ensure_ascii=False,indent=2,allow_nan=False).encode())):
         (output/name).write_bytes(data);manifest[name]=sha256(data).hexdigest()
     for name,digest in manifest.items():

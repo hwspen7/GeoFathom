@@ -65,6 +65,53 @@ def display_align(layer,target):
                 "qualification":"Not a new scientific observation, interpolation, or resolution improvement."}
 
 
+
+def aggregate_nested(layer,target):
+    """Exact area-weighted means for complete, integer-nested metre-grid cells."""
+    from pyproj import CRS
+    a,b=layer.grid,target
+    if CRS.from_user_input(a["crs"])!=CRS.from_user_input(b["crs"]):
+        raise atlas.SpatialSupportError("Quantitative aggregation requires the same projected CRS")
+    f,g=a["affine"],b["affine"]
+    rx,ry=g[0]/f[0],g[4]/f[4]
+    ox,oy=(g[2]-f[2])/f[0],(g[5]-f[5])/f[4]
+    exact=lambda v:abs(v-round(v))<=1e-8
+    if not all(exact(v) for v in (rx,ry,ox,oy)) or not (1<=round(rx)<=64 and 1<=round(ry)<=64):
+        raise atlas.SpatialSupportError("Grids are not integer-nested on exact source-cell edges")
+    rx,ry,ox,oy=map(lambda v:int(round(v)),(rx,ry,ox,oy))
+    # Coarse cells must be entirely inside the source grid, and every fine
+    # cell must be valid. Partial coverage is never silently averaged.
+    h,w=b["shape"];sh,sw=a["shape"]
+    x0=max(0,math.ceil(-ox/rx));x1=min(w,math.floor((sw-ox)/rx))
+    y0=max(0,math.ceil(-oy/ry));y1=min(h,math.floor((sh-oy)/ry))
+    out=np.full((h,w),np.nan)
+    side=max(1,min(128,math.isqrt(max(1,250000//(rx*ry)))))
+    for y in range(y0,y1,side):
+        for x in range(x0,x1,side):
+            ye,xe=min(y+side,y1),min(x+side,x1)
+            block=layer.values[oy+y*ry:oy+ye*ry,ox+x*rx:ox+xe*rx]
+            cells=block.reshape(ye-y,ry,xe-x,rx)
+            good=np.isfinite(cells).all(axis=(1,3))
+            out[y:ye,x:xe]=np.where(good,np.where(np.isfinite(cells),cells,0).mean(axis=(1,3)),np.nan)
+    if not np.isfinite(out).any():raise atlas.SpatialSupportError("No fully supported nested aggregate cells")
+    return out,{"method":"exact_nested_area_mean","source_grid":a,"target_grid":b,"fine_cells_per_target":rx*ry,
+                "minimum_valid_fraction":1.,"aggregated_digest":atlas._digest(out),"valid_pixels":int(np.isfinite(out).sum())}
+
+
+def automatic_vertices(layer):
+    """Span the supported AOI along its longer projected dimension."""
+    valid=np.isfinite(layer.values);rows,cols=np.nonzero(valid)
+    if len(rows)<2:raise atlas.SpatialSupportError("Too few cells for an automatic transect")
+    f=layer.grid["affine"]
+    if (cols.max()-cols.min())*f[0]>=(rows.max()-rows.min())*(-f[4]):
+        mid=(rows.min()+rows.max())/2
+        ids=[np.argmin(np.where(cols==edge,abs(rows-mid),np.inf)) for edge in (cols.min(),cols.max())]
+    else:
+        mid=(cols.min()+cols.max())/2
+        ids=[np.argmin(np.where(rows==edge,abs(cols-mid),np.inf)) for edge in (rows.min(),rows.max())]
+    return [[float(f[2]+(cols[i]+.5)*f[0]),float(f[5]+(rows[i]+.5)*f[4])] for i in ids]
+
+
 def path_cells(vertices,grid,max_intervals=20000):
     """Exact grid-edge partition of a projected polyline, retaining outside intervals.
 
@@ -198,9 +245,16 @@ def render_plate(kind,layers,area,*,vertices=None):
         elif kind=="terrain_optical_bivariate":
             if len(layers)!=2:raise ValueError("Bivariate plate requires two layers")
             a,b=layers
-            if not same_grid(a.grid,b.grid):
-                raise atlas.SpatialSupportError("Bivariate statistics require identical native grids; no mixed-resolution rank inference")
-            ax=fig.add_subplot(111);data,caption=_paired(ax,fig,a.values,b.values,a.grid,area,("Elevation",b.quantity))
+            if same_grid(a.grid,b.grid):
+                av,bv,g=a.values,b.values,a.grid
+                alignment={"method":"native_identity","grid":g}
+            elif a.grid["affine"][0]>=b.grid["affine"][0] and abs(a.grid["affine"][4])>=abs(b.grid["affine"][4]):
+                bv,alignment=aggregate_nested(b,a.grid);av,g=a.values,a.grid
+            else:
+                av,alignment=aggregate_nested(a,b.grid);bv,g=b.values,b.grid
+            ax=fig.add_subplot(111);data,caption=_paired(ax,fig,av,bv,g,area,("Elevation",b.quantity))
+            data["alignment"]=alignment
+            caption+=" Coarser-grid quantitative aggregation is allowed only on exact integer-nested grids with complete fine-cell support."
         elif kind=="native_path_profile":
             if len(layers)!=1 or vertices is None:raise ValueError("Path profile requires one layer and projected vertices")
             l=layers[0];axes=_panels(fig,2,2)

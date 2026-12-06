@@ -100,11 +100,18 @@ per-layer report, run, output, asset, grid and array hashes.
 Method comparisons require the same DEM fingerprint, scientific software,
 and non-method parameters, identical native grids and common valid cells.
 Overview panels retain separate grids. Mixed-resolution drapes explicitly
-assign nearest source cells for display only; mixed-resolution statistical
-bivariate maps are rejected. No invented textures, building heights, or
-subsurface data. Optional --transect accepts a WGS84 GeoJSON LineString
-and computes exact projected grid-edge path intervals; no hidden spatial
-interpolation. Invalid intervals remain gaps.
+assign nearest source cells for display only. Bivariate analysis across
+resolutions is allowed only for exact integer-nested projected grids:
+complete fine cells are area-averaged into coarser cells, with 100%
+support required and full alignment provenance. Other grid combinations
+are rejected. No invented textures, building heights, or subsurface data.
+A default transect spans valid native cells along the longer study
+dimension; optional --transect accepts an operator's WGS84 GeoJSON
+LineString. Both compute exact projected grid-edge path intervals;
+invalid intervals remain gaps. Temporal GIFs use verified original
+optical or forecast frames, fixed shared color limits, and explicit
+labels. Playback is 1.2 seconds per frame, not physical elapsed time.
+No intermediate observations are fabricated.
 
 Use the existing atlas export command; composition is enabled by default.
 --no-composition disables it. All missing/unsupported products are recorded
