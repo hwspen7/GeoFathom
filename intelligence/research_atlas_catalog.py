@@ -51,12 +51,16 @@ OPERATORS={
     "tail_patches":("Connected extreme-value patches","Signed projected area of connected low/high empirical decile patches"),
     "multiscale":("Multi-scale spatial decomposition","Complete 3 × 3 and 9 × 9 means and their common-support difference"),
     "profiles":("Map and directional marginal profiles","Native map plus exact row and column finite-cell means"),
+    "local_structure":("Local gradient tensor anisotropy","Dimensionless 5 × 5 complete-support gradient tensor eigenvalue contrast; zero-gradient windows undefined"),
+    "robust_local_departure":("Robust local departure","Center minus 5 × 5 median divided by 1.4826 MAD; zero MAD undefined; descriptive, not significance"),
 }
 
 # kind -> (tool,title,field,operation)
+ROBUST_FIELDS={"elevation","optical_change","regression_residual","fusion_estimate","forecast"}
 ATLAS={}
 for field,(tool,quantity,selector,unit) in FIELDS.items():
     for op,(title,_) in OPERATORS.items():
+        if op=="robust_local_departure" and field not in ROBUST_FIELDS:continue
         ATLAS["atlas_"+field+"_"+op]=(tool,quantity+" — "+title,field,op)
     if selector.startswith("terrain:") and field not in ("elevation","slope"):
         ATLAS["atlas_"+field+"_map"]=(tool,quantity+" map",field,"native")
@@ -129,6 +133,11 @@ for field,(tool,quantity,selector,unit) in FIELDS.items():
 # report defaults unchanged, and make every composite explicitly selectable.
 for kind,(tool,_,_,_) in COMPOSITE.items():
     CURATED[tool]=(*CURATED.get(tool,()),kind)
+
+for field in ("elevation","optical_change","sar_coherence"):
+    tool=FIELDS[field][0]
+    CURATED[tool]=(*CURATED.get(tool,()),"atlas_"+field+"_local_structure")
+
 
 def curated_specs(tool,step):
     return [{"kind":kind,"source_step":step} for kind in CURATED.get(tool,())]

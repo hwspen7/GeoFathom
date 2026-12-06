@@ -148,3 +148,25 @@ The scientific-contracts CI generates the actual offline HTML scene and
 exercises layer selection, rotation, zoom, reset, absence of script errors
 and absence of remote HTTP requests in Chromium. Numerical fixtures check
 non-nested area conservation, missing support, and channel DAG length.
+
+## Local structure and robust departure release candidate
+
+The registry adds 24 local gradient-tensor anisotropy maps and five robust
+local departure maps (500 single-task atlas recipes, 582 including legacy).
+The nine collection-level products remain separate (591 combined products).
+Anisotropy is dimensionless eigenvalue contrast of the 3 × 3 gradient
+tensor on complete 5 × 5 native support, with physical pixel spacing;
+zero gradient energy is undefined. Robust departure is the center minus
+local median divided by 1.4826 MAD, with zero MAD undefined. Neither
+quantity is a hypothesis test, hazard probability, or inferred flow.
+NoData gaps and borders remain unsupported, and output is computed in
+bounded tiles. Qualification decodes actual PNGs and parses SVG roots
+in addition to verifying all receipts and source hashes.
+
+```powershell
+python -m pytest -q tests/test_research_atlas.py tests/test_research_atlas_collection.py tests/test_research_atlas_local.py
+python -m scripts.qualify_scientific_atlas --output build/scientific-atlas-qualification.json
+```
+
+Independent real-region data and complete CI qualification are still
+required; these commands do not certify physical source accuracy.

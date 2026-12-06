@@ -5,6 +5,7 @@ import math
 import numpy as np
 from . import research_figure_style as style
 from .research_atlas_catalog import ATLAS,FIELDS,OPERATORS
+from .research_atlas_local import local_structure,robust_local_departure
 
 class SpatialSupportError(ValueError):
     """A specific spatial product has no scientifically supported cells."""
@@ -13,7 +14,7 @@ class SpatialSupportError(ValueError):
 def _grid(grid,values):
     from pyproj import CRS
     a=grid["affine"];h,w=grid["shape"]
-    if values.shape!=(h,w) or len(a)!=9 or not np.isfinite(a).all() or a[1]!=0 or a[3]!=0 or a[0]<=0 or a[4]>=0:
+    if values.shape!=(h,w) or h<=0 or w<=0 or len(a)!=9 or not np.isfinite(a).all() or a[1]!=0 or a[3]!=0 or a[0]<=0 or a[4]>=0 or tuple(a[6:])!=(0.,0.,1.):
         raise ValueError("Atlas requires aligned north-up native evidence")
     crs=CRS.from_user_input(grid["crs"])
     if not crs.is_projected or any(abs(x.unit_conversion_factor-1)>1e-9 for x in crs.axis_info[:2]):
@@ -131,6 +132,10 @@ def analyze(a,grid,op):
             data={"gradient":np.hypot(east,north),"east_derivative":east,"north_derivative":north,"laplace":lap}[op]
             out[1:-1,1:-1]=np.where(good,data,np.nan)
         meta["window_cells"]=3
+    elif op in ("local_structure","robust_local_departure"):
+        out=local_structure(a,dx,dy) if op=="local_structure" else robust_local_departure(a)
+        meta.update(window_cells=5,inference="descriptive; no p-value or significance",
+                    undefined_cells="zero gradient energy" if op=="local_structure" else "zero MAD")
     elif op=="local_moran":
         sd=float(v.std())
         if not sd>0:raise SpatialSupportError("Spatial association undefined for constant field")
@@ -202,8 +207,8 @@ def _panels(fig,shape):
 
 def _plot_field(ax,fig,a,grid,area,quantity,unit,op):
     out,meta=analyze(a,grid,op)
-    signed=op in ("median_departure","mean_residual","median_residual","east_derivative","north_derivative","laplace","local_moran","tail_patches")
-    output_unit="%" if op=="percentile" else "m² (signed)" if op=="tail_patches" else "unitless" if op=="local_moran" else unit+"/m²" if op=="laplace" else unit+"/m" if op in ("gradient","east_derivative","north_derivative") else unit
+    signed=op in ("median_departure","mean_residual","median_residual","east_derivative","north_derivative","laplace","local_moran","tail_patches","robust_local_departure")
+    output_unit="%" if op=="percentile" else "m² (signed)" if op=="tail_patches" else "unitless" if op in ("local_moran","local_structure","robust_local_departure") else unit+"/m²" if op=="laplace" else unit+"/m" if op in ("gradient","east_derivative","north_derivative") else unit
     cmap="RdBu_r" if signed else "viridis"
     if op=="multiscale":
         data=meta.pop("panels")
@@ -230,6 +235,9 @@ def _plot_field(ax,fig,a,grid,area,quantity,unit,op):
                     column_mean_digest=_digest(c),row_mean_digest=_digest(r))
     else:
         cart=_map(ax,fig,out,grid,area,quantity,output_unit,cmap,signed)
+        if op=="local_structure":
+            ax.images[0].set_clim(0.,1.)
+            meta["display_limits"]=[0.,1.]
         if op=="contours":meta["contour_levels"]=_contours(ax,out,grid)
     meta.update(grid=grid,quantity=quantity,unit=output_unit,cartography=cart,operation=op)
     caption=OPERATORS[op][1] if op in OPERATORS else "Native deterministic terrain field"

@@ -7,6 +7,9 @@ import argparse
 from collections import defaultdict
 from hashlib import sha256
 import json
+import io
+import xml.etree.ElementTree as ET
+from PIL import Image
 from pathlib import Path
 import sys
 
@@ -113,11 +116,18 @@ def qualify(output):
                 doc=fixture_document(tool,area,result,metrics,items)
                 before=canonical_hash(result)
                 files,receipts=render(doc,{"atlas":result})
-                assert canonical_hash(result)==before
-                assert {r["kind"] for r in receipts}==set(items)
+                if canonical_hash(result)!=before:raise ValueError("Renderer mutated scientific evidence")
+                if len(receipts)!=len(items) or {r["kind"] for r in receipts}!=set(items):
+                    raise ValueError("Missing or duplicate renderer receipts")
                 batch_rows=[]
                 for r in receipts:
-                    assert r["status"]=="rendered" and r["source_output_sha256"]==before
+                    if r["status"]!="rendered" or r["source_output_sha256"]!=before:
+                        raise ValueError("Figure is not rendered from verified source evidence")
+                    with Image.open(io.BytesIO(files[r["png"]])) as image:
+                        if image.format!="PNG" or min(image.size)<=0:raise ValueError("Invalid PNG")
+                        image.load()
+                    if ET.fromstring(files[r["svg"]]).tag!="{http://www.w3.org/2000/svg}svg":
+                        raise ValueError("Invalid SVG root")
                     batch_rows.append({"kind":r["kind"],"source_tool":tool,"fixture":"deterministic_spatial_numeric_fixture",
                                  "source_output_sha256":before,"render_quality":r["render_quality"],
                                  "png_sha256":sha256(files[r["png"]]).hexdigest(),"svg_sha256":sha256(files[r["svg"]]).hexdigest()})
