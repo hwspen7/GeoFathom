@@ -61,6 +61,13 @@ for field,(tool,quantity,selector,unit) in FIELDS.items():
     if selector.startswith("terrain:") and field not in ("elevation","slope"):
         ATLAS["atlas_"+field+"_map"]=(tool,quantity+" map",field,"native")
 SPECIAL={
+    "atlas_slope_error_mean":("terrain_uncertainty","Ensemble mean slope departure from baseline","evidence","slope_error_mean"),
+    "atlas_slope_error_sd":("terrain_uncertainty","Pixelwise ensemble slope standard deviation","evidence","slope_error_sd"),
+    "atlas_routing_d8_dinf_difference":("hydrology_sensitivity","D8 versus D-infinity spatial routing difference","evidence","routing_d8_dinf"),
+    "atlas_routing_d8_mfd_difference":("hydrology_sensitivity","D8 versus MFD spatial routing difference","evidence","routing_d8_mfd"),
+    "atlas_routing_dinf_mfd_difference":("hydrology_sensitivity","D-infinity versus MFD spatial routing difference","evidence","routing_dinf_mfd"),
+    "atlas_stream_order_map":("hydrology_network","Native thresholded stream order","evidence","stream_order"),
+    "atlas_runoff_contributing_volume":("hydrology_runoff_scenario","Assumed event contributing runoff volume","evidence","contributing_volume"),
     "atlas_terrain_aspect_sectors":("terrain_morphology","Compass aspect sectors and flats","elevation","aspect"),
     "atlas_terrain_relief_contours":("terrain_morphology","Multi-direction shaded relief and elevation contours","elevation","relief"),
     "atlas_terrain_multidirectional_shading":("terrain_morphology","Four illumination directions and composite relief","elevation","shading"),
@@ -86,7 +93,10 @@ CURATED={
         "atlas_elevation_profiles","atlas_slope_local_sd","atlas_tpi_map","atlas_tri_map",
         "atlas_laplacian_map","atlas_elevation_multiscale"),
     "hydrology_flow":("atlas_contributing_area_contours","atlas_contributing_area_percentile","atlas_contributing_area_tail_patches"),
-    "hydrology_network":("atlas_basin_boundary",),
+    "hydrology_network":("atlas_basin_boundary","atlas_stream_order_map"),
+    "terrain_uncertainty":("atlas_slope_error_mean","atlas_slope_error_sd"),
+    "hydrology_sensitivity":("atlas_routing_d8_dinf_difference","atlas_routing_d8_mfd_difference","atlas_routing_dinf_mfd_difference"),
+    "hydrology_runoff_scenario":("atlas_runoff_contributing_volume",),
     "hydrology_hand":("atlas_hand_percentile","atlas_hand_profiles"),
     "hydrology_diffusive_wave":("atlas_water_depth_percentile","atlas_water_depth_tail_patches"),
     "optical_profile":("atlas_optical_index_contours","atlas_optical_index_percentile","atlas_optical_index_local_sd","atlas_optical_index_tail_patches"),

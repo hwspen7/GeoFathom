@@ -1,10 +1,10 @@
 # Scientific Cartography Engine
 
-The atlas adds 452 selectable recipes: 24 continuous scientific source
+The atlas adds 459 selectable recipes: 24 continuous scientific source
 fields × 18 distinct spatial operations (432), seven native derivative
-maps and thirteen domain-specific plates. Palette changes are not counted.
-The 82 existing figure contracts remain unchanged. Total registry: 534.
-This is not 452 unrelated renderer algorithms or a promise that every
+maps and twenty domain-specific plates. Palette changes are not counted.
+The 82 existing figure contracts remain unchanged. Total registry: 541.
+This is not 459 unrelated renderer algorithms or a promise that every
 recipe applies to a given study.
 
 All recipes are registered in the same FigureRequest, source-tool and
@@ -45,7 +45,7 @@ python -m scripts.qualify_scientific_atlas --output build/scientific-atlas-quali
 ```
 
 The original 82 actual-kernel renderer acceptance remains a separate
-gate. The atlas gate checks all 452 recipes with the production renderer
+gate. The atlas gate checks all 459 recipes with the production renderer
 and deterministic numerical spatial fixtures, including PNG/SVG decoding,
 evidence identity and exact numerical invariants. Independent real
 geographic accuracy, availability of non-DEM sources and visual
@@ -54,7 +54,8 @@ editorial review remain separate gates.
 ## Remaining evidence requirements
 
 The catalog consumes native result arrays, not imagined spatial fields.
-Per-pixel Monte Carlo error, paired routing differences, time cubes,
+New uncertainty, paired routing difference, stream order and event runoff
+volume fields now require fresh runs. Time cubes,
 full-resolution point density, high-resolution imagery/footprint overlays
 and training-label classifications require their actual evidence fields.
 They must be added to their scientific source outputs before such maps

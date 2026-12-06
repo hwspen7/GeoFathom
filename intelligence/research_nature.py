@@ -110,8 +110,8 @@ def execute(path,payload,check):
     elif operation in EXPERIMENTS:
         from .research_nature_experiments import multiscale,uncertainty,sensitivity
         if operation=="terrain_multiscale":result.update(multiscale(z,valid,dx,dy,options,_Cancellation(check)))
-        elif operation=="terrain_uncertainty":result.update(uncertainty(z,valid,dx,dy,options,check))
-        else:result.update(sensitivity(z,valid,dx,dy,options,check))
+        elif operation=="terrain_uncertainty":result.update(uncertainty(z,valid,dx,dy,options,check,grid=grid))
+        else:result.update(sensitivity(z,valid,dx,dy,options,check,grid=grid))
     elif operation=="terrain_morphology":
         d=derivatives(z,valid,dx,dy,options["gradient_method"])
         slope=d["slope_map"];good=np.isfinite(slope)
@@ -159,9 +159,13 @@ def execute(path,payload,check):
             length=float(np.hypot((edges//widths-flat[edges]//widths)*dy,
                                   (edges%widths-flat[edges]%widths)*dx).sum())
             channels=int(channel.sum());order=0
+            order_map=np.where(valid,0.,np.nan)
             if channels:
                 fn=strahler_orders if options["order_scheme"]=="strahler" else shreve_magnitudes
-                order=int(np.nanmax(fn(dst,channel,_Cancellation(check))))
+                ordered=fn(dst,channel,_Cancellation(check))
+                order=int(np.nanmax(ordered))
+                order_map[channel]=ordered[channel]
+            result["figure_fields"]={"stream_order":make_preview(order_map,grid,options["order_scheme"].capitalize()+" stream order (0 = nonchannel)","order")}
             # The dominant terminal is chosen deterministically from the
             # actual raster, not invented by the language model.
             terminals=np.flatnonzero(terminal.ravel())

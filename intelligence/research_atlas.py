@@ -233,7 +233,8 @@ def _plot_field(ax,fig,a,grid,area,quantity,unit,op):
         if op=="contours":meta["contour_levels"]=_contours(ax,out,grid)
     meta.update(grid=grid,quantity=quantity,unit=output_unit,cartography=cart,operation=op)
     caption=OPERATORS[op][1] if op in OPERATORS else "Native deterministic terrain field"
-    return meta,caption+". No interpolation of scientific values; masked neighborhoods excluded. Derived descriptive map, not independent validation."
+    if op=="contours":caption+=". Isoline geometry is interpolated between valid cell centers; no new raster observations"
+    return meta,caption+". No resampling of scientific fields; masked neighborhoods excluded. Derived descriptive map, not independent validation."
 
 
 def _shade(slope,aspect,azimuth):
@@ -384,6 +385,19 @@ def render_atlas(ax,fig,kind,document,result,metrics,step,cache):
                     ax.plot(*ring.xy,color="#173f57",linewidth=.8)
         cart=style.map_context(ax,grid["crs"],grid=grid,area=document["context"].get("area"))
         return {"grid":grid,"valid_pixels":int(np.isfinite(a).sum()),"basin_cells":int((a==1).sum()),"cartography":cart,"derived_digest":_digest(a)},"Native D8 dominant basin membership with exact cell-edge boundaries. AOI boundaries are open; not a surveyed watershed."
+    if field=="evidence":
+        from .research_preview import native_preview_values
+        fields=result.get("figure_fields",{})
+        if op not in fields:raise SpatialSupportError("New spatial source evidence requires a new scientific run")
+        p=fields[op];a=native_preview_values(p,metrics["valid_pixels"]);grid=p["grid"]
+        _grid(grid,a)
+        signed=op=="slope_error_mean" or op.startswith("routing_")
+        cart=_map(ax,fig,a,grid,document["context"].get("area"),p["quantity"],p["unit"],"RdBu_r" if signed else "viridis",signed)
+        return {"grid":grid,"valid_pixels":int(np.isfinite(a).sum()),"derived_digest":_digest(a),
+                "quantity":p["quantity"],"unit":p["unit"],"cartography":cart,
+                "minimum":p["minimum"],"maximum":p["maximum"]},(
+                    "Native recorded spatial field from the approved numerical experiment. "
+                    "Conditional model sensitivity or assumed scenario; not measured accuracy, discharge or flood probability.")
     if field=="vector":return _vector_special(ax,fig,op,tool,document,result)
     if field=="cloud":
         d=result["cloud_figure_data"]["point_map"];p=np.asarray(d["points"],float)

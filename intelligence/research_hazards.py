@@ -20,12 +20,16 @@ def execute(operation,z,valid,dx,dy,options,check,*,grid=None):
         p=options["rainfall_mm"];depth=curve_number_depth(p,options["curve_number"])
         volume=depth/1000*cell*n
         at_terminals=depth/1000*cell*mass
-        return {"rainfall_volume_m3":p/1000*cell*n,"runoff_depth_mm":depth,
+        result={"rainfall_volume_m3":p/1000*cell*n,"runoff_depth_mm":depth,
                 "generated_runoff_volume_m3":volume,"terminal_runoff_volume_m3":at_terminals,
                 "runoff_volume_residual_m3":abs(volume-at_terminals),
                 "runoff_fraction":depth/p if p>0 else 0.,
                 "terminal_cells":int(terminal.sum()),
                 "warning":"Uniform event rainfall and assumed NRCS curve number, initial abstraction 0.2S; no observed precipitation or soil calibration. D8 local contributing-volume accounting, no travel time, discharge, infiltration dynamics, storage routing or hydraulic flood depth."}
+        if grid is not None:
+            from .research_preview import make_preview
+            result["figure_fields"]={"contributing_volume":make_preview(np.where(valid,acc*depth/1000*cell,np.nan),grid,"Contributing event runoff volume","m³")}
+        return result
     channel=valid&(acc>=options["stream_cells"])
     if not channel.any():raise ValueError("No channel cells meet the approved contributing-area threshold.")
     # Follow the strict downhill receiver DAG, lowest elevations first.

@@ -94,3 +94,20 @@ def test_real_renderer_atlas_png_svg_and_evidence_binding(tool,kinds):
     doc["sections"][0]["output_sha256"]="0"*64
     with pytest.raises(ValueError,match="differs from verified evidence"):
         render(doc,{"atlas":result})
+
+
+def test_actual_ensemble_and_routing_spatial_evidence():
+    from intelligence.research_preview import native_preview_values
+    area,results=fixtures()
+    for tool,keys in (("terrain_uncertainty",("slope_error_mean","slope_error_sd")),
+                      ("hydrology_sensitivity",("routing_d8_dinf","routing_d8_mfd","routing_dinf_mfd")),
+                      ("hydrology_runoff_scenario",("contributing_volume",))):
+        result,metrics=results[tool]
+        for key in keys:
+            a=native_preview_values(result["figure_fields"][key],metrics["valid_pixels"])
+            assert np.isfinite(a).any()
+            if key in ("slope_error_sd","contributing_volume"):assert np.nanmin(a)>=0
+        if tool=="hydrology_sensitivity":
+            f=result["figure_fields"]
+            a,b,c=(native_preview_values(f[key],metrics["valid_pixels"]) for key in keys)
+            np.testing.assert_allclose(a+c,b,atol=1e-12,equal_nan=True)

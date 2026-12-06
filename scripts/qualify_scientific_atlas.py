@@ -53,7 +53,21 @@ def fixtures():
         if selector=="preview":r["preview"]=p
         else:r.setdefault("figure_fields",{})[selector.split(":",1)[1]]=p
     basin=np.where(valid,(x>18).astype(float),np.nan)
-    result["hydrology_network"]=({"preview":make_preview(basin,grid,"Dominant basin membership","fraction")},{"valid_pixels":int(valid.sum())})
+    result["hydrology_network"]=({"preview":make_preview(basin,grid,"Dominant basin membership","fraction"),
+        "figure_fields":{"stream_order":make_preview(np.where(valid,np.where(x>18,1.,0.),np.nan),grid,"Strahler order","order")}},
+        {"valid_pixels":int(valid.sum())})
+    # Actual numerical kernels produce these evidence fields; assumptions
+    # are explicitly synthetic, not measured geographic accuracy.
+    from intelligence.research_nature_experiments import uncertainty,sensitivity
+    from intelligence.research_hazards import execute as hazard
+    n=int(valid.sum())
+    result["terrain_uncertainty"]=(uncertainty(z,valid,10.,10.,
+        {"sigma_m":.5,"samples":20,"seed":42,"error_model":"independent","correlation_length_m":10.},
+        lambda:None,grid=grid),{"valid_pixels":n})
+    result["hydrology_sensitivity"]=(sensitivity(z,valid,10.,10.,
+        {"conditioning":"fill","mfd_exponent":1.1,"stream_cells":10},lambda:None,grid=grid),{"valid_pixels":n})
+    result["hydrology_runoff_scenario"]=(hazard("hydrology_runoff_scenario",z,valid,10.,10.,
+        {"conditioning":"fill","rainfall_mm":50.,"curve_number":75.},lambda:None,grid=grid),{"valid_pixels":n})
     features=[]
     for i in range(1,8):
         geom=mapping(transform(reverse,box(500000+i*35,2699710+i*20,500010+i*35,2699720+i*20)))

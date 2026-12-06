@@ -23,6 +23,14 @@ jobs:
           python-version: '3.11'
       - name: Install actual numerical and ONNX runtime dependencies
         run: python -m pip install -c requirements/linux.lock -e ".[dev,vision,lidar]" "onnx>=1.16,<2"
+      - name: Build and test required native research kernels
+        run: |
+          cmake -S . -B build/native-research -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/native-research --config Release --parallel 2
+          ctest --test-dir build/native-research --output-on-failure
+          native=$(find build/native-research -type f -name 'libgeofathom_native.so' -print -quit)
+          test -n "$native"
+          echo "GEOFATHOM_NATIVE_LIBRARY=$(realpath "$native")" >> "$GITHUB_ENV"
       - name: Compile and exercise research workflow, queue and existing assistant
         env:
           GEOFATHOM_FIGURE_QUALIFICATION_PATH: build/research-figure-qualification.jsonl
