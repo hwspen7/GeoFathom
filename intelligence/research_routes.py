@@ -531,6 +531,23 @@ def tools(project_id:str,request:Request,token:str|None=Header(default=None,alia
     except (StorageError,ValueError) as error:
         raise _fail(error) from error
 
+@router.get("/figure-library")
+def figure_library(project_id:str,request:Request,query:str=Query(default="",max_length=2000),
+                   tool:str|None=Query(default=None,max_length=80),
+                   category:Literal["thematic_map","spatial_composite","scientific_statistic"]|None=None,
+                   offset:int=Query(default=0,ge=0,le=10000),limit:int=Query(default=100,ge=1,le=1000),
+                   token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from storage.database import get_project
+    from .research_plan import TOOLS
+    from .research_figure_selection import search
+    try:
+        get_project(project_id)
+        if tool is not None and tool not in TOOLS:raise ValueError("Unknown scientific source tool.")
+        return search(query,tool,category,offset,limit)
+    except (StorageError,ValueError,OSError) as error:raise _fail(error) from error
+
+
 class DesignAssessmentRequest(Strict):
     question: str = Field(min_length=2,max_length=2000)
     context: ResearchContext
@@ -580,7 +597,8 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 raw=await requirements.complete(provider,system,prompt,deadline)
                 proposal=Design.model_validate(requirements.normalize_model_parameters(raw))
                 if proposal.plan is not None:
-                    proposal=Design(status="designed",plan=requirements.attach(proposal.plan,contract))
+                    from .research_figure_selection import freeze_selection
+                    proposal=Design(status="designed",plan=requirements.attach(freeze_selection(proposal.plan,body.question),contract))
                 break
             except ValueError as error:
                 if attempt:raise
@@ -753,7 +771,8 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                     if exact:
                         requirements.verify_declared_tools(candidate,body.question)
                     intelligence.validate_capability(candidate,available)
-                    candidate=requirements.attach(candidate,contract)
+                    from .research_figure_selection import freeze_selection
+                    candidate=requirements.attach(freeze_selection(candidate,body.question),contract)
                     break
                 except ValueError as error:
                     if attempt:raise
@@ -1037,3 +1056,25 @@ def publication_figure(project_id:str,run_id:str,name:str,request:Request,token:
         return Response(data,media_type=media,headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                        "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'"})
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
+@router.get("/runs/{run_id}/figure-library/{step_id}/{kind}")
+def supplemental_figure(project_id:str,run_id:str,step_id:str,kind:str,request:Request,
+                        format:Literal["png","svg","zip"]="png",
+                        token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    """Generate a separate evidence-bound product without changing the sealed report."""
+    _operator(request,token)
+    from .research_figure_library import render_supplement
+    try:
+        document=executor.report(project_id,run_id)
+        verified=step_evidence(project_id,run_id,step_id,request,token)
+        data,receipt=render_supplement(document,verified,kind,format)
+        if executor.report(project_id,run_id)["report_sha256"]!=document["report_sha256"]:
+            raise ValueError("Research report changed during supplemental rendering.")
+        media={"png":"image/png","svg":"image/svg+xml","zip":"application/zip"}[format]
+        return Response(data,media_type=media,headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+            "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'",
+            "X-GeoFathom-Source-SHA256":receipt["source_output_sha256"],
+            "Content-Disposition":f'attachment; filename="{kind}.{format}"'})
+    except (StorageError,ValueError,KeyError,TypeError,OSError,RuntimeError,ImportError) as error:
+        raise _fail(error) from error

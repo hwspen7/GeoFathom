@@ -1724,3 +1724,18 @@ export async function researchFigureBlob(projectId:string,token:string,runId:str
  if(!response.ok)throw await responseError(response);
  return response.blob();
 }
+
+
+export interface ScientificFigureKind {kind:string;title:string;source_tool:string;family:string;category:'thematic_map'|'spatial_composite'|'scientific_statistic';definition?:string;operation?:string;eligible_in_professional_selection:boolean;default_in_professional_report:boolean;relevance:number}
+export interface ScientificFigureLibrary {registered:number;eligible:number;matched:number;offset:number;items:ScientificFigureKind[]}
+export function searchScientificFigures(projectId:string,token:string,query:string,tool:string,category:string,offset=0,limit=40):Promise<ScientificFigureLibrary>{
+ const params=new URLSearchParams({query,offset:String(offset),limit:String(limit)});
+ if(tool)params.set('tool',tool);if(category)params.set('category',category);
+ return request(researchPath(projectId)+'/figure-library?'+params,{headers:researchHeaders(token)});
+}
+export async function renderScientificSupplement(projectId:string,token:string,runId:string,stepId:string,kind:string,format:'png'|'svg'|'zip'):Promise<{blob:Blob;sourceHash:string}>{
+ const path=researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/figure-library/'+encodeURIComponent(stepId)+'/'+encodeURIComponent(kind)+'?format='+format;
+ const response=await rawRequest(path,{headers:researchHeaders(token)});
+ if(!response.ok)throw await responseError(response);
+ return {blob:await response.blob(),sourceHash:response.headers.get('X-GeoFathom-Source-SHA256')??''};
+}

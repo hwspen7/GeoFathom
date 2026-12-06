@@ -168,7 +168,15 @@ _NATIVE_MAP={"geometry","edge_length","signed_map","channels","wet_map","zones",
 def figure_category(kind):
     if kind in ATLAS:
         op=ATLAS[kind][3]
-        if op in ("joint","cloud_east","cloud_north","cloud3d","terrain3d","terrain_mesh",
+        if op.startswith("publication:"):
+            grammar=op.split(":",1)[1]
+            if grammar in ("directional_variation","neighbor_density","variance_scale","value_concentration","coordinate_envelopes"):
+                return "scientific_statistic"
+            if grammar in ("district_robust","median_regions","orthogonal_transects"):
+                return "spatial_composite"
+            return "thematic_map"
+        if op=="joint":return "scientific_statistic"
+        if op in ("cloud_east","cloud_north","cloud3d","terrain3d","terrain_mesh",
                   "forecast_cube","terrain_sections","geomorphology","shading","terrain_bivariate",
                   "terrain_vectors","terrain_inset","basin_streams","estimate_uncertainty",
                   "optical_before_after","forecast_plate","profiles","multiscale"):
@@ -199,29 +207,30 @@ def public_registry(allowed_tools=None,*,kinds=None):
                   {"source_tool":tool,"title":title,"family":RECIPES[kind][2] if kind in RECIPES else "native_terrain"}),
                   "default_in_full_report":kind in DEFAULTS[tool],
                   "default_in_professional_report":kind in PROFESSIONAL_DEFAULTS[tool],
+                  "eligible_in_professional_selection":True,
                   "category":figure_category(kind)}
             for kind,(tool,title) in REGISTRY.items()
             if (allowed_tools is None or tool in allowed_tools) and (kinds is None or kind in kinds)}
 
 def planning_registry(question,allowed_tools=None,required=()):
-    # Keep the LLM context bounded. Full operator API and schema still expose
-    # every registered recipe; explicit figure identifiers remain selectable.
-    selected=set(LEGACY_REGISTRY)|set(required)
+    """Search the entire eligible registry before constructing a bounded prompt.
+
+    The fixed core is a fallback, not the candidate universe. An exact ID
+    always survives retrieval, and semantic matches are ranked across all
+    registered grammars (including the publication families).
+    """
+    from .research_figure_selection import ranked,explicit_kinds
+    selected=set(required)|set(explicit_kinds(question))
     for tool,kinds in PROFESSIONAL_DEFAULTS.items():
-        if allowed_tools is None or tool in allowed_tools:selected.update(kinds)
-    selected.update(k for k in (*ATLAS,*NATIVE) if k in question)
-    for tool,kinds in BY_TOOL.items():
-        if allowed_tools is None or tool in allowed_tools:selected.update(kinds[:2])
-    for tool,kinds in CURATED.items():
-        if allowed_tools is None or tool in allowed_tools:selected.update(kinds[:2])
-    from .research_atlas_catalog import PUBLICATION
-    # Expose one representative new publication grammar per available tool.
-    # Explicitly requested recipe names remain selectable without a full registry prompt.
-    added=set()
-    for kind,(tool,_,_,op) in PUBLICATION.items():
-        if op=="publication:orthogonal_transects" and tool not in added and (allowed_tools is None or tool in allowed_tools):
-            selected.add(kind);added.add(tool)
+        if allowed_tools is None or tool in allowed_tools:
+            selected.update(kinds)
+    # Preserve original explicit legacy choices and common tool examples.
+    selected.update(k for k,(tool,_) in LEGACY_REGISTRY.items()
+                    if allowed_tools is None or tool in allowed_tools)
+    candidates=ranked(question,allowed_tools)
+    selected.update(k for k,score in candidates[:48] if score>0)
     return public_registry(allowed_tools,kinds=selected)
+
 
 def resolved_specs(plan):
     specs=[dict(x) for x in plan.get("figures",[])]

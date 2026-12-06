@@ -2,6 +2,7 @@ import {useEffect,useState,useRef} from 'react';
 import {createPortal} from 'react-dom';
 import ResearchEvidenceView from './ResearchEvidenceView';
 import ResearchFigureGallery from './ResearchFigureGallery';
+import ResearchFigureLibrary from './ResearchFigureLibrary';
 import GuidedParameters,{numericOptions,validOptions} from './GuidedParameters';
 import CopilotAssessmentView from './CopilotAssessmentView';
 import ResearchAlignment from './ResearchAlignment';
@@ -202,7 +203,8 @@ export default function ResearchAgentPanel(p:Props){
        <button type="button" onClick={()=>saveJson(review,'research-review-'+run.id+'.json')}>Download AI evidence review</button></>}
        </>}
     </div>}
-    {resultTab==='exports'&&<div className="research-export">{run.status==='completed'&&p.projectId&&token&&(Boolean(run.plan.figures?.length)||(run.plan.figure_policy==='all_steps'||run.plan.figure_policy==='professional'))&&<ResearchFigureGallery key={run.id} projectId={p.projectId} token={token} runId={run.id}/>}<p>Verified results and source identities, with explicit scientific limitations.</p><button type="button" disabled={busy} onClick={()=>void perform(async()=>{const report=await researchReport(p.projectId!,token,run.id);if(alive.current)saveJson(report,'research-'+run.id+'.json');})}>Download research report</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'markdown'))}>Download Markdown report</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'csv'))}>Download scientific metrics CSV</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'zip'))}>Download reproducibility bundle</button>{(Boolean(run.plan.figures?.length)||(run.plan.figure_policy==='all_steps'||run.plan.figure_policy==='professional'))&&<p>The completed bundle includes the illustrated Markdown report, PNG and SVG figures, data receipts and checksums.</p>}</div>}
+    {resultTab==='exports'&&<div className="research-export">{run.status==='completed'&&p.projectId&&token&&(Boolean(run.plan.figures?.length)||(run.plan.figure_policy==='all_steps'||run.plan.figure_policy==='professional'))&&<ResearchFigureGallery key={run.id} projectId={p.projectId} token={token} runId={run.id}/>}
+    {run.status==='completed'&&p.projectId&&token&&<ResearchFigureLibrary key={'library-'+run.id} projectId={p.projectId} token={token} runId={run.id} steps={run.plan.steps.filter(s=>run.steps[s.id]?.status==='completed')}/>}<p>Verified results and source identities, with explicit scientific limitations.</p><button type="button" disabled={busy} onClick={()=>void perform(async()=>{const report=await researchReport(p.projectId!,token,run.id);if(alive.current)saveJson(report,'research-'+run.id+'.json');})}>Download research report</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'markdown'))}>Download Markdown report</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'csv'))}>Download scientific metrics CSV</button><button type="button" disabled={busy} onClick={()=>void perform(()=>downloadResearchReport(p.projectId!,token,run.id,'zip'))}>Download reproducibility bundle</button>{(Boolean(run.plan.figures?.length)||(run.plan.figure_policy==='all_steps'||run.plan.figure_policy==='professional'))&&<p>The completed bundle includes the illustrated Markdown report, PNG and SVG figures, data receipts and checksums.</p>}</div>}
     {!terminal(run.status)&&<><button type="button" disabled={busy} onClick={()=>void perform(async()=>{const value=await researchAction(p.projectId!,token,run.id,'cancel');if(alive.current){setRun(value);setPaused(false);}})}>Cancel research</button>{paused&&<button type="button" disabled={busy} onClick={()=>{setError('');setPaused(false);}}>Resume monitoring</button>}</>}
     {run.status==='failed'&&run.plan.optimization&&<p>Trial budget is sealed. Review the evidence and approve a new campaign instead of retrying.</p>}
     {run.status==='failed'&&run.plan.holdout&&<p>Holdout is a one-shot evaluation; retry is not permitted.</p>}
@@ -369,6 +371,7 @@ export default function ResearchAgentPanel(p:Props){
       const value=await proposeResearch(p.projectId!,token,input.question,input.context,p.modelId,preset||null,parentRun,numericOptions(preset,parameterValues));
       if(alive.current&&revision.current===generation){approvalRequest.current=crypto.randomUUID();setApprovedInput(input);setProposal(value);}
     })}>Propose research plan</button>
+    {p.projectId&&token&&<ResearchFigureLibrary projectId={p.projectId} token={token} onRequest={kind=>{setQuestion(q=>q.trim()+'\nRequested scientific figure: '+kind.kind+'.');invalidate();}}/>}
     {proposal&&approvedInput&&<section aria-label="Proposed research plan">
       <h4>{proposal.plan.title}</h4>
       <p>Review the frozen input identities, parameters and prerequisites before approval.</p>

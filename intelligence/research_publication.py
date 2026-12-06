@@ -148,7 +148,7 @@ def recover_pending(limit=1):
         rows=c.execute("""SELECT r.project_id,r.id,r.plan FROM research_runs r
                       LEFT JOIN research_publications p ON p.run_id=r.id
                       WHERE r.status='completed' AND p.run_id IS NULL
-                      AND (json_extract(r.plan,'$.figure_policy')='all_steps'
+                      AND (json_extract(r.plan,'$.figure_policy') IN ('all_steps','professional')
                            OR json_array_length(json_extract(r.plan,'$.figures'))>0)
                       ORDER BY r.updated_at,r.id LIMIT ?""",(limit,)).fetchall()
     for row in rows:

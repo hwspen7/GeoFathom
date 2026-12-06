@@ -56,7 +56,7 @@ if ($OperaDirectory) {
     Remove-Item Env:GEOFATHOM_OPERA_DIRECTORY -ErrorAction SilentlyContinue
 }
 if (!$SkipRegression) {
-    & $python -m pytest -q tests/test_research_public_sources.py tests/test_research_real_protocols.py tests/test_research_professional_policy.py tests/test_research_campaign_inputs.py tests/test_real_tool_coverage.py tests/test_spectral_complex_regions.py tests/test_tiled_raster.py tests/test_research_agent.py
+    & $python -m pytest -q tests/test_research_public_sources.py tests/test_research_real_protocols.py tests/test_research_professional_policy.py tests/test_research_figure_library.py tests/test_research_campaign_inputs.py tests/test_real_tool_coverage.py tests/test_spectral_complex_regions.py tests/test_tiled_raster.py tests/test_research_agent.py
     if ($LASTEXITCODE -ne 0) { throw 'Scientific regression failed.' }
 }
 & $python -m scripts.research_real_campaign --source-catalog
