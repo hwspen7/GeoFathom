@@ -82,3 +82,15 @@ def test_aggregate_requires_all_attempts_and_all_tools():
     a=aggregate([("one",result("measure","PASS")),("two",result("measure","FAILED_OR_BLOCKED"))])
     assert not a["complete"] and a["verified_tools"]==0
     assert next(r for r in a["coverage"] if r["tool"]=="measure")["status"]=="PARTIAL"
+
+
+def test_alignment_requires_reviewed_registered_sources():
+    from scripts.research_real_campaign import validate_source
+    a={"kind":"raster","asset_id":"00000000-0000-4000-8000-000000000001",
+       "sha256":"a"*64,"provenance":"Reviewed elevation source"}
+    b={**a,"asset_id":"00000000-0000-4000-8000-000000000002","sha256":"b"*64}
+    spec={"kind":"raster","alignment":{"source":a,"template":b,"kind":"continuous",
+          "method":"bilinear","minimum_valid_fraction":.85},"provenance":"Reviewed derived alignment"}
+    validate_source("dem",spec)
+    spec["alignment"]["kind"]="categorical"
+    with pytest.raises(ValueError,match="Incompatible"):validate_source("dem",spec)

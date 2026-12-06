@@ -12,11 +12,9 @@ from rasterio.enums import Resampling
 from rasterio.features import shapes
 from rasterio.transform import Affine
 from rasterio.vrt import WarpedVRT
-from rasterio.warp import transform_geom
-from shapely.geometry import shape, mapping
+from shapely.geometry import shape
 from shapely.validation import make_valid
 
-from geometry.measure import GeometryError
 from geometry.spectral import normalized_difference, classify_change, paired_change
 from imagery.raster import RasterError, _check
 

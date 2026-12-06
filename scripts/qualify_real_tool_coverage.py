@@ -34,6 +34,9 @@ def reconcile(document,sections,registry):
         old=records.get(tool);count=evidence[tool]
         status=old["status"] if old else "NOT_EXECUTED"
         detail=old.get("detail","") if old else "Missing from historical coverage registry"
+        if old and not detail and status in ("FAILED_OR_BLOCKED","PARTIAL"):
+            detail="; ".join(str(a.get("detail","")) for a in old.get("runs",[])
+                             if isinstance(a,dict) and a.get("status")!="PASS" and a.get("detail"))[:2000]
         if status=="PASS":
             attempts=old.get("runs")
             if attempts is not None:

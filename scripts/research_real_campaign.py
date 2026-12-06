@@ -87,6 +87,21 @@ def load_manifest(path):
 def validate_source(role,s):
     kind="raster" if role in RASTER else "cloud" if role in CLOUD else "vector"
     if not isinstance(s,dict) or s.get("kind")!=kind:raise ValueError("Wrong asset kind: "+role)
+    if "alignment" in s:
+        if kind!="raster" or set(s)!={"kind","alignment","provenance"} or not isinstance(s["provenance"],str) or not 8<=len(s["provenance"])<=2000:
+            raise ValueError("Invalid real raster alignment declaration")
+        a=s["alignment"]
+        if not isinstance(a,dict) or set(a)!={"source","template","kind","method","minimum_valid_fraction"}:
+            raise ValueError("Invalid real raster alignment roles")
+        for key in ("source","template"):
+            if not isinstance(a[key],dict) or "asset_id" not in a[key]:
+                raise ValueError("Alignment requires approved registered raster inputs")
+            validate_source(role,a[key])
+        if a["kind"] not in ("continuous","categorical") or a["method"] not in ("nearest","bilinear") or (a["kind"]=="categorical" and a["method"]!="nearest"):
+            raise ValueError("Incompatible real raster alignment method")
+        if type(a["minimum_valid_fraction"]) not in (float,int) or not 0<a["minimum_valid_fraction"]<=1:
+            raise ValueError("Invalid real raster alignment coverage")
+        return
     if "stack" in s:
         if kind!="raster" or set(s)!={"kind","stack","provenance"} or not isinstance(s["provenance"],str) or not 8<=len(s["provenance"])<=2000:
             raise ValueError("Invalid derived raster stack declaration")
@@ -144,6 +159,22 @@ def copy_stream(chunks,path,expected,limit):
 
 
 def register(study,project,role,source,base,work):
+    if "alignment" in source:
+        validate_source(role,source)
+        a=source["alignment"]
+        response=study.post(study.root+"/data/align",{
+            "source_id":a["source"]["asset_id"],"template_id":a["template"]["asset_id"],
+            "source_sha256":a["source"]["sha256"],"template_sha256":a["template"]["sha256"],
+            "kind":a["kind"],"method":a["method"],
+            "minimum_valid_fraction":a["minimum_valid_fraction"],"confirm_derived_grid":True})
+        receipt=response["alignment"];asset=response["asset"]
+        if (receipt["source_sha256"]!=a["source"]["sha256"] or
+            receipt["template_sha256"]!=a["template"]["sha256"] or
+            receipt["output_sha256"]!=asset["sha256"] or receipt["method"]!=a["method"] or
+            receipt["kind"]!=a["kind"] or receipt["valid_fraction"]<a["minimum_valid_fraction"]):
+            raise ValueError("Derived alignment evidence differs from approved inputs")
+        save(study.out/("derived-"+role+".json"),receipt)
+        return asset["id"],asset["sha256"]
     if "asset_id" in source:
         result=study.call("GET","/imagery/"+source["asset_id"]).json()
         if result.get("sha256")!=source["sha256"]:raise ValueError("Registered raster identity differs")
@@ -254,17 +285,20 @@ def archived_cases(archive,client):
     from shapely.geometry import mapping,box
     from shapely.ops import transform
     from pyproj import CRS,Transformer
-    dem=None;optical=None;area=None
+    dem=None;optical=None;area=None;optical_candidates=[]
     for label,report,_ in load_collection(archive):
         ctx=report["context"];area=area or ctx["area"]
         assets=ctx.get("assets",{})
         if dem is None and "dem" in assets:
             dem=(ctx["area"],assets["dem"])
-        if optical is None and {"image","after_image"}<=set(assets) and any(
+        if {"image","after_image"}<=set(assets) and any(
                 q["tool"]=="optical_change" for q in report["sections"]):
             cfg=ctx.get("optical_config",{})
             if {"red","nir"}<=set(cfg.get("bands",{})):
-                optical=(ctx["area"],assets["image"],assets["after_image"],cfg)
+                candidate=(ctx["area"],assets["image"],assets["after_image"],cfg)
+                if optical is None:optical=candidate
+                if not any(c[2]["id"]==candidate[2]["id"] for c in optical_candidates):
+                    optical_candidates.append(candidate)
     if area is None:raise ValueError("No verified geographic sections in archive")
     def source(a):
         return {"kind":"raster","asset_id":a["id"],"sha256":a["sha256"],
@@ -291,7 +325,7 @@ def archived_cases(archive,client):
                        case("archive-optical-pair","optical_pair",geom,{"image":source(first),"after_image":source(second)},{"optical_config":cfg})])
         # Require the original production QA assembly receipt before using
         # a full-image spectral operation without a separate QA band.
-        def screened(a):
+        def screened(a,config):
             response=client.get("/imagery/"+a["id"])
             if response.is_error:return False
             meta=response.json()
@@ -300,12 +334,49 @@ def archived_cases(archive,client):
             return (meta.get("sha256")==a["sha256"] and isinstance(receipt,dict)
                     and receipt.get("schema")=="geofathom-optical-assembly-1"
                     and receipt.get("output_sha256")==a["sha256"]
-                    and receipt.get("band_roles")==cfg["bands"])
-        if screened(first) and screened(second):
+                    and receipt.get("band_roles")==config["bands"])
+        if screened(first,cfg) and screened(second,cfg):
             spectral={"spectral_bands":{"index":"ndvi","first_band":cfg["bands"]["nir"],"second_band":cfg["bands"]["red"]},
                       "full_image_spectral_confirmed":True}
             result.extend([case("archive-spectral","spectral",geom,{"image":source(second)},spectral),
                            case("archive-spectral-pair","spectral_pair",geom,{"image":source(first),"after_image":source(second)},spectral)])
+        # Select a bounded native-grid study before evaluating any results.
+        # Prefer the smallest registered raster for the full-grid alignment
+        # budget; this is a resource decision, not a metric-based selection.
+        for region,_,image,config in sorted(optical_candidates,key=lambda v:(v[2]["width"]*v[2]["height"],v[2]["id"])):
+            if not screened(image,config):continue
+            meta=client.get("/imagery/"+image["id"])
+            if meta.is_error:continue
+            meta=meta.json()
+            crs=CRS.from_user_input(image["crs"])
+            if not crs.is_projected or not all(abs(a.unit_conversion_factor-1)<1e-10 for a in crs.axis_info[:2]):continue
+            dx,dy=meta["resolution"]
+            if not 0<dx<=1000 or not 0<dy<=1000:continue
+            forward=Transformer.from_crs("EPSG:4326",crs,always_xy=True).transform
+            reverse=Transformer.from_crs(crs,"EPSG:4326",always_xy=True).transform
+            projected=transform(forward,shape(region))
+            point=projected.representative_point()
+            def subset(side):
+                clipped=projected.intersection(box(point.x-dx*side/2,point.y-dy*side/2,
+                                                   point.x+dx*side/2,point.y+dy*side/2))
+                if clipped.geom_type not in ("Polygon","MultiPolygon") or clipped.is_empty:
+                    raise ValueError("No polygonal archive study subset")
+                return mapping(transform(reverse,clipped))
+            roles=config["bands"]
+            continuous={"mode":"continuous","bands":[roles["red"],roles["nir"]],
+                        "unit":"reflectance","semantics_confirmed":True}
+            result.append(case("archive-optical-association","continuous_pair",subset(64),{"image":source(image)},
+                               {"raster_config":continuous}))
+            result.append(case("archive-optical-spatial-error","spatial_regression",subset(20),{"image":source(image)},
+                               {"raster_config":{**continuous,"mode":"multiband"}}))
+            if dem and image["width"]*image["height"]<=1_000_000 and dem[1]["width"]*dem[1]["height"]<=1_000_000:
+                derived={"kind":"raster","alignment":{"source":source(dem[1]),"template":source(image),
+                         "kind":"continuous","method":"bilinear","minimum_valid_fraction":.85},
+                         "provenance":"Archive DEM aligned to the calibrated optical grid; derived horizontal resolution, no new elevation observations"}
+                result.append(case("archive-terrain-optical","terrain_optical",subset(64),
+                                   {"image":source(image),"dem":derived},{"optical_config":config,"dem_meters_confirmed":True},
+                                   parameters={"terrain_optical_association":{"block_cells":8,"common_terrain_support":True}}))
+            break
     return result
 
 
@@ -315,6 +386,7 @@ def main():
     p.add_argument("--manifest",type=Path)
     p.add_argument("--archive",type=Path,help="Bootstrap current execution from verified existing DEM and optical assets")
     p.add_argument("--output",type=Path)
+    p.add_argument("--tools",nargs="+",choices=sorted(TOOLS),help="Run only selected target tools; upstream dependencies still execute")
     p.add_argument("--execute",action="store_true")
     a=p.parse_args()
     if a.catalog:
@@ -330,6 +402,14 @@ def main():
     with httpx.Client(base_url="http://127.0.0.1:8000",headers={"X-GeoFathom-Admin-Token":token},
                       timeout=httpx.Timeout(1800,connect=30)) as client:
         if a.archive:cases=archived_cases(a.archive,client)+cases
+        if a.tools:
+            selected=set(a.tools)
+            cases=[{**case,"tools":[t for t in case.get("tools",PROFILES[case["profile"]]) if t in selected],
+                    "parameters":{t:v for t,v in case.get("parameters",{}).items() if t in selected}}
+                   for case in cases if selected.intersection(case.get("tools",PROFILES[case["profile"]]))]
+            available={t for case in cases for t in case["tools"]}
+            missing=selected-available
+            if missing:raise ValueError("No reviewed source case for selected tools: "+", ".join(sorted(missing)))
         if len({c["name"] for c in cases})!=len(cases):raise ValueError("Duplicate campaign case names")
         save(a.output/"campaign-manifest.json",{"software":identity,"manifest_sha256":digest_file(a.manifest) if a.manifest else None,
              "bootstrap_archive_sha256":digest_file(a.archive) if a.archive else None,"cases":cases})

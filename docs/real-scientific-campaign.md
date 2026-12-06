@@ -49,3 +49,14 @@ wavelength_nm or component (real/imaginary). Components require
 actual complex samples. Source grids must already be identical;
 implicit resampling and repeated band identity are rejected.
 All constituents and the derived calibrated float64 output are hashed.
+
+
+The archive bootstrap also attempts descriptive calibrated red/NIR
+association, bounded spatial-error regression and, when the existing
+raster alignment resource limits permit, terrain-optical association.
+The study subsets are selected geometrically without examining outcomes.
+Alignment uses the existing approved endpoint and retains source,
+template and output hashes. It does not create new terrain observations.
+Use --tools TOOL [TOOL ...] for targeted regression; the resulting
+campaign remains incomplete unless all 56 tools have current verified
+execution evidence.
