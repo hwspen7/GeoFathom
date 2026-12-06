@@ -74,9 +74,10 @@ async def test_stac_malformed_envelope_returns_controlled_error(monkeypatch,payl
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("start,end,expected",[
-    ("2026-01-01",None,"2026-01-01/.."),
-    (None,"2026-02-01","../2026-02-01"),
-    ("2026-01-01","2026-02-01","2026-01-01/2026-02-01"),
+    ("2026-01-01",None,"2026-01-01T00:00:00Z/.."),
+    (None,"2026-02-01","../2026-02-01T23:59:59.999999Z"),
+    ("2026-01-01","2026-02-01","2026-01-01T00:00:00Z/2026-02-01T23:59:59.999999Z"),
+    ("2024-02-29","2024-02-29","2024-02-29T00:00:00Z/2024-02-29T23:59:59.999999Z"),
 ])
 async def test_stac_dates_and_malformed_optional_metadata(monkeypatch,start,end,expected):
     import json
