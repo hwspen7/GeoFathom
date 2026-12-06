@@ -1,0 +1,61 @@
+# Scientific Cartography Engine
+
+The atlas adds 452 selectable recipes: 24 continuous scientific source
+fields × 18 distinct spatial operations (432), seven native derivative
+maps and thirteen domain-specific plates. Palette changes are not counted.
+The 82 existing figure contracts remain unchanged. Total registry: 534.
+This is not 452 unrelated renderer algorithms or a promise that every
+recipe applies to a given study.
+
+All recipes are registered in the same FigureRequest, source-tool and
+publication rendering contracts. The full operator API exposes all
+recipes; model prompts carry a bounded curated subset plus explicit
+requested identifiers. Existing all_steps plans remain reproducible;
+new geographic studies automatically generate a separate curated atlas.
+Select explicit atlas identifiers in a new plan when a sealed report
+must include them.
+
+## Export existing verified evidence
+
+```powershell
+python -m scripts.research_atlas_export --input build/xiamen-study/research.zip --output build/xiamen-atlas --profile curated
+```
+
+Use --profile all to attempt every applicable recipe, or repeat --kind
+to select exact identifiers. The supplemental report leaves original
+reports and plans unchanged and verifies their manifest, report and
+result digests. It records all unsupported or failed maps and retains
+per-figure provenance. No remote data downloads or new scientific jobs
+are performed. The original result archive must contain the actual
+native evidence, not merely a Markdown index or hash manifest.
+
+Native fields stay on their projected metre grids. Local windows require
+complete support; no fill across gaps. Spatial association and decile
+patches are descriptive, not significance or risk maps. Terrain
+derivatives are deterministically re-evaluated from verified elevation
+and checked against recorded slope/summary metrics. 3D displays are
+explicit samples, not a reconstructed continuous surface. Vector counts
+represent actual returned representative points, not an inventory.
+
+## Qualification
+
+```powershell
+python -m pytest -q tests/test_research_atlas.py
+python -m scripts.qualify_scientific_atlas --output build/scientific-atlas-qualification.json
+```
+
+The original 82 actual-kernel renderer acceptance remains a separate
+gate. The atlas gate checks all 452 recipes with the production renderer
+and deterministic numerical spatial fixtures, including PNG/SVG decoding,
+evidence identity and exact numerical invariants. Independent real
+geographic accuracy, availability of non-DEM sources and visual
+editorial review remain separate gates.
+
+## Remaining evidence requirements
+
+The catalog consumes native result arrays, not imagined spatial fields.
+Per-pixel Monte Carlo error, paired routing differences, time cubes,
+full-resolution point density, high-resolution imagery/footprint overlays
+and training-label classifications require their actual evidence fields.
+They must be added to their scientific source outputs before such maps
+can be claimed, and a figure recipe cannot create those missing data.

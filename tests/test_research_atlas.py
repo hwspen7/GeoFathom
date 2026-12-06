@@ -1,0 +1,96 @@
+"""Exact spatial numerical invariants and integration of the scientific atlas."""
+import numpy as np
+import pytest
+
+from intelligence.research_atlas import analyze,SpatialSupportError
+from intelligence.research_atlas_catalog import ATLAS,FIELDS,OPERATORS,CURATED
+from intelligence.research_figure_catalog import LEGACY_REGISTRY,REGISTRY,DEFAULTS,resolved_specs,planning_registry
+from scripts.qualify_scientific_atlas import fixtures,fixture_document
+
+
+def grid(a):
+    return {"shape":list(a.shape),"affine":[2.,0.,500000.,0.,-3.,2700000.,0.,0.,1.],"crs":"EPSG:32650"}
+
+
+def test_atlas_catalog_unique_semantic_recipes_and_legacy_contracts():
+    assert 350<=len(ATLAS)<=500
+    assert len(FIELDS)==24 and len(OPERATORS)==18
+    assert len(ATLAS)==len(set(ATLAS))==len(set((v[2],v[3],v[0]) for v in ATLAS.values()))
+    assert not set(ATLAS)&set(LEGACY_REGISTRY)
+    assert set(REGISTRY)==set(ATLAS)|set(LEGACY_REGISTRY)
+    assert {k for v in DEFAULTS.values() for k in v}==set(LEGACY_REGISTRY)
+    assert all(ATLAS[k][0]==tool for tool,kinds in CURATED.items() for k in kinds)
+    assert resolved_specs({"steps":[{"id":"a","tool":"measure"}],"figure_policy":"all_steps"})==[{"kind":"study_area_map","source_step":"a"}]
+    explicit="atlas_elevation_local_mad"
+    assert explicit in planning_registry("Render "+explicit,{"terrain_morphology"})
+    from intelligence.research_plan import Plan
+    from intelligence.research_protocol import typed_schema
+    plan=Plan.model_validate({"title":"Atlas","steps":[{"id":"a","tool":"terrain_morphology"}],
+        "figures":[{"kind":explicit,"source_step":"a"}]})
+    assert plan.figures[0].kind==explicit
+    small=planning_registry("Render "+explicit,{"terrain_morphology"})
+    schema=typed_schema(Plan,allowed_tools={"terrain_morphology"},figure_kinds=small)
+    assert set(schema["$defs"]["FigureRequest"]["properties"]["kind"]["enum"])==set(small)
+    with pytest.raises(ValueError,match="registered scientific source"):
+        Plan.model_validate({"title":"Wrong source","steps":[{"id":"a","tool":"measure"}],
+                             "figures":[{"kind":explicit,"source_step":"a"}]})
+
+
+@pytest.mark.parametrize("op",list(OPERATORS))
+def test_spatial_operators_support_and_exact_plane(op):
+    y,x=np.indices((25,29),dtype=float);a=10+2*x+3*y
+    a[12,13]=np.nan
+    out,meta=analyze(a,grid(a),op)
+    assert out.shape==a.shape and meta["valid_pixels"]==np.isfinite(out).sum()
+    assert np.isnan(out[12,13])
+    if op in ("gradient","east_derivative","north_derivative","laplace","mean_residual","median_residual","multiscale"):
+        expected={"gradient":np.sqrt(2),"east_derivative":1.,"north_derivative":-1.,
+                  "laplace":0.,"mean_residual":0.,"median_residual":0.,"multiscale":0.}[op]
+        np.testing.assert_allclose(out[np.isfinite(out)],expected,atol=1e-12)
+    if op=="local_sd":
+        expected=np.std((2*np.arange(-2,3)[None,:]+3*np.arange(-2,3)[:,None]).ravel())
+        np.testing.assert_allclose(out[np.isfinite(out)],expected,atol=1e-12)
+
+
+def test_percentile_ties_and_connected_tail_areas():
+    a=np.ones((9,9));a[0,0]=0;a[-1,-1]=2
+    out,_=analyze(a,grid(a),"percentile")
+    assert out[4,4]==50 and out[0,0]<50<out[-1,-1]
+    b=np.arange(100.,dtype=float).reshape(10,10)
+    result,meta=analyze(b,grid(b),"tail_patches")
+    assert meta["low_patches"]==meta["high_patches"]==1
+    assert (result[0]==-60).all() and (result[-1]==60).all()
+    with pytest.raises(SpatialSupportError):analyze(np.ones((3,3)),grid(np.ones((3,3))),"local_moran")
+
+
+def test_multiscale_masks_and_window_seam():
+    rng=np.random.default_rng(19);a=rng.normal(size=(150,151));a[126,127]=np.nan
+    out,meta=analyze(a,grid(a),"local_iqr")
+    for y,x in ((125,123),(129,130),(130,129),(127,130),(60,70)):
+        v=a[y-2:y+3,x-2:x+3]
+        if np.isfinite(v).all():
+            assert out[y,x]==pytest.approx(np.quantile(v,.75)-np.quantile(v,.25))
+        else:assert np.isnan(out[y,x])
+
+
+@pytest.mark.parametrize("tool,kinds",[
+    ("terrain_morphology",["atlas_terrain_geomorphology_plate","atlas_terrain_relief_contours","atlas_terrain_aspect_sectors","atlas_terrain_3d","atlas_elevation_multiscale"]),
+    ("hydrology_flow",["atlas_contributing_area_tail_patches","atlas_contributing_area_profiles"]),
+    ("sensor_fusion",["atlas_fusion_uncertainty_local_mad"]),
+    ("building_extraction",["atlas_building_centroid_density","atlas_building_footprint_area"]),
+    ("lidar_quality",["atlas_lidar_3d","atlas_lidar_east_section"]),
+])
+def test_real_renderer_atlas_png_svg_and_evidence_binding(tool,kinds):
+    from intelligence.research_figures import render
+    from jobs.reproducibility import canonical_hash
+    area,all_results=fixtures();result,metrics=all_results[tool]
+    doc=fixture_document(tool,area,result,metrics,kinds)
+    before=canonical_hash(result)
+    files,receipts=render(doc,{"atlas":result})
+    assert canonical_hash(result)==before and len(receipts)==len(kinds)
+    for r in receipts:
+        assert r["source_output_sha256"]==before and r["status"]=="rendered"
+        assert files[r["png"]].startswith(b"\x89PNG\r\n\x1a\n") and b"<svg" in files[r["svg"]]
+    doc["sections"][0]["output_sha256"]="0"*64
+    with pytest.raises(ValueError,match="differs from verified evidence"):
+        render(doc,{"atlas":result})

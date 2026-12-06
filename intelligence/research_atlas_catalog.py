@@ -68,7 +68,7 @@ SPECIAL={
     "atlas_terrain_3d":("terrain_morphology","Three-dimensional native elevation sample","elevation","terrain3d"),
     "atlas_terrain_elevation_slope_joint":("terrain_morphology","Joint elevation and slope distribution","elevation","joint"),
     "atlas_basin_boundary":("hydrology_network","Dominant basin boundary and native membership","basin","basin"),
-    "atlas_building_centroid_density":("building_extraction","Candidate centroid counts per projected grid cell","vector","centroids"),
+    "atlas_building_centroid_density":("building_extraction","Candidate representative-point counts per projected grid cell","vector","centroids"),
     "atlas_building_footprint_area":("building_extraction","Candidate footprint area by geometry","vector","footprint_area"),
     "atlas_selected_feature_density":("spatial_select","Selected feature representative-point counts","vector","centroids"),
     "atlas_lidar_3d":("lidar_quality","Three-dimensional LiDAR return sample","cloud","cloud3d"),

@@ -1,0 +1,121 @@
+"""Qualify every atlas recipe using independently defined numerical spatial fixtures.
+
+This is renderer/numerical fixture qualification, not a claim that each
+physical source tool was executed at an independent real geographic site.
+"""
+import argparse
+from collections import defaultdict
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+from jobs.reproducibility import canonical_hash
+from intelligence.research_atlas_catalog import ATLAS,FIELDS
+from intelligence.research_figures import capture_morphology,render
+from intelligence.research_preview import make_preview
+from intelligence.research_figure_renderers import capture_cloud
+
+
+def fixtures():
+    from pyproj import Transformer
+    from shapely.geometry import box,mapping
+    from shapely.ops import transform
+    from terrain.professional import derivatives
+    h,w=33,37
+    y,x=np.indices((h,w),dtype=float)
+    z=120.+.7*x+.4*y+12*np.sin(x/5)*np.cos(y/7)+.025*(x-15)**2
+    valid=np.ones(z.shape,bool);valid[14,16]=False;z[~valid]=np.nan
+    grid={"shape":[h,w],"affine":[10.,0.,500000.,0.,-10.,2700000.,0.,0.,1.],"crs":"EPSG:32650"}
+    reverse=Transformer.from_crs(grid["crs"],"EPSG:4326",always_xy=True).transform
+    area=mapping(transform(reverse,box(500000,2700000-h*10,500000+w*10,2700000)))
+    result={}
+    d=derivatives(z,valid,10.,10.,"horn")
+    slope=d["slope_map"];aspect=d["aspect_map"]
+    metrics={"gradient_pixels":int(np.isfinite(slope).sum()),"directional_pixels":int(np.isfinite(aspect).sum()),
+             "mean_slope_deg":float(np.nanmean(slope)),"maximum_slope_deg":float(np.nanmax(slope)),
+             "valid_pixels":int(valid.sum()),"mean_tri_m":float(np.nanmean(d["tri"])),
+             "mean_tpi_m":float(np.nanmean(d["tpi"])),"mean_laplacian_per_m":float(np.nanmean(d["curvature"]))}
+    morphology={"valid_pixels":int(valid.sum()),"support_sha256":canonical_hash({**grid,"mask":np.packbits(valid).tobytes().hex()}),
+                "figure_data":capture_morphology(z,valid,slope,aspect,grid)}
+    result["terrain_morphology"]=(morphology,metrics)
+    for i,(field,(tool,quantity,selector,unit)) in enumerate(FIELDS.items()):
+        if selector.startswith("terrain:"):continue
+        a=(np.sin(x/5)+np.cos(y/6)+.03*x+.01*y)*(1+i/20)
+        if field in ("contributing_area","hand","water_depth","fusion_uncertainty","kriging_uncertainty","forecast_uncertainty","runoff_depth"):
+            a=np.abs(a)+.01
+        if field in ("sar_coherence","absorption"):a=(a-a.min())/(a.max()-a.min())
+        a[~valid]=np.nan
+        p=make_preview(a,grid,quantity,unit or ("m²" if field=="contributing_area" else "unitless"))
+        if tool not in result:result[tool]=({},{"valid_pixels":int(valid.sum())})
+        r,_=result[tool]
+        if selector=="preview":r["preview"]=p
+        else:r.setdefault("figure_fields",{})[selector.split(":",1)[1]]=p
+    basin=np.where(valid,(x>18).astype(float),np.nan)
+    result["hydrology_network"]=({"preview":make_preview(basin,grid,"Dominant basin membership","fraction")},{"valid_pixels":int(valid.sum())})
+    features=[]
+    for i in range(1,8):
+        geom=mapping(transform(reverse,box(500000+i*35,2699710+i*20,500010+i*35,2699720+i*20)))
+        features.append({"type":"Feature","geometry":geom,"properties":{}})
+    result["building_extraction"]=({"features":features},{})
+    result["spatial_select"]=({"results":features},{})
+    points=np.column_stack((500000+x[valid]*10,2700000-y[valid]*10,z[valid]))
+    result["lidar_quality"]=({"cloud_figure_data":{"point_map":capture_cloud(points,32650)}},{"input_points":len(points)})
+    return area,result
+
+
+def fixture_document(tool,area,result,metrics,kinds):
+    return {"plan":{"figure_policy":"selected","steps":[{"id":"atlas","tool":tool,"params":{"gradient_method":"horn"} if tool=="terrain_morphology" else {}}],
+                     "figures":[{"kind":kind,"source_step":"atlas"} for kind in kinds]},
+            "complete":True,"status":"completed","context":{"area":area},
+            "sections":[{"step":"atlas","tool":tool,"status":"completed","verification":"contract_and_input_identity_checked",
+                         "output_sha256":canonical_hash(result),"metrics":metrics}]}
+
+
+def qualify(output):
+    output=Path(output);output.parent.mkdir(parents=True,exist_ok=True)
+    area,fixtures_by_tool=fixtures();by_tool=defaultdict(list)
+    for kind,(tool,*_) in ATLAS.items():by_tool[tool].append(kind)
+    rows=[];errors=[]
+    for tool,kinds in by_tool.items():
+        result,metrics=fixtures_by_tool[tool]
+        for i in range(0,len(kinds),5):
+            batch=kinds[i:i+5]
+            # Bounded production renderer; if one fails, isolate it so the
+            # failure report identifies every affected recipe.
+            def one(items):
+                doc=fixture_document(tool,area,result,metrics,items)
+                before=canonical_hash(result)
+                files,receipts=render(doc,{"atlas":result})
+                assert canonical_hash(result)==before
+                assert {r["kind"] for r in receipts}==set(items)
+                for r in receipts:
+                    assert r["status"]=="rendered" and r["source_output_sha256"]==before
+                    rows.append({"kind":r["kind"],"source_tool":tool,"fixture":"deterministic_spatial_numeric_fixture",
+                                 "source_output_sha256":before,"render_quality":r["render_quality"],
+                                 "png_sha256":sha256(files[r["png"]]).hexdigest(),"svg_sha256":sha256(files[r["svg"]]).hexdigest()})
+            try:one(batch)
+            except Exception:
+                for kind in batch:
+                    try:one([kind])
+                    except Exception as error:errors.append({"kind":kind,"error":str(error)})
+        print(tool, len(kinds), "recipes checked",flush=True)
+    seen={r["kind"] for r in rows}
+    missing=sorted(set(ATLAS)-seen)
+    passed=not errors and not missing and len(rows)==len(ATLAS)
+    report={"passed":passed,"registered_recipes":len(ATLAS),"qualified_recipes":len(seen),
+            "missing":missing,"errors":errors,"evidence":rows,
+            "scope":"Every atlas recipe rendered by the production figure renderer on deterministic spatial fixtures. Not independent source-tool accuracy or real geographic validation."}
+    output.write_text(json.dumps(report,indent=2,allow_nan=False)+"\n",encoding="utf-8")
+    print("SCIENTIFIC ATLAS:",len(seen),"/",len(ATLAS),"PASS" if passed else "FAIL",flush=True)
+    return 0 if passed else 1
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output",default="build/scientific-atlas-qualification.json")
+    args=parser.parse_args()
+    return qualify(args.output)
+
+if __name__=="__main__":sys.exit(main())

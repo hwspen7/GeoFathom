@@ -232,6 +232,8 @@ def main():
     p.add_argument("--output",required=True,type=Path)
     p.add_argument("--years",type=int,nargs=2,default=[2024,2025])
     p.add_argument("--execute",action="store_true")
+    p.add_argument("--atlas",choices=("none","curated","all"),default="curated",
+                   help="Render verified supplemental maps after the original study; no scientific rerun.")
     args=p.parse_args()
     if not args.execute:p.error("Use --execute to authorize public downloads and reviewed scientific execution.")
     if not (args.place or args.bbox):p.error("Provide a geographic place or study envelope.")
@@ -267,10 +269,16 @@ def main():
             z.extractall(args.output/"publication")
         index.update(figure_count=index["figures"],verified_tools=sum(r["status"]=="PASS" for r in coverage),
                      registered_tools=len(TOOLS),visual_review="PENDING",independent_reference_accuracy="NOT_TESTED")
+        if args.atlas!="none" and study.rows:
+            from scripts.research_atlas_export import export
+            status=export(archive,args.output/"atlas",args.atlas)
+            extra=json.loads((args.output/"atlas"/"summary.json").read_text(encoding="utf-8"))
+            index["atlas"]={"rendered":extra["rendered"],"failed":len(extra["failed"]),
+                            "unsupported_or_duplicate":len(extra["unsupported_or_duplicate"]),"exit_code":status}
         save(args.output/"summary.json",index)
         print("Verified publications:",index["runs"],"Figures:",index["figures"],"Tools:",index["verified_tools"],"/",len(TOOLS),flush=True)
         print("OUTPUT:",args.output.resolve(),flush=True)
-        return 0 if index["verified_tools"]==len(TOOLS) else 2
+        return 0 if index["verified_tools"]==len(TOOLS) and not index.get("atlas",{}).get("exit_code") else 2
 
 
 if __name__=="__main__":sys.exit(main())

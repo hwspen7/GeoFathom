@@ -372,8 +372,18 @@ def render_atlas(ax,fig,kind,document,result,metrics,step,cache):
         cmap=ListedColormap(["#c7d9db","#287c9e"]);cmap.set_bad(style.MASK)
         im=ax.imshow(np.ma.masked_invalid(a),extent=_extent(grid),origin="upper",interpolation="nearest",cmap=cmap,norm=BoundaryNorm([-.5,.5,1.5],2))
         cb=fig.colorbar(im,ax=ax,ticks=[0,1]);cb.set_ticklabels(["Outside dominant basin","Dominant basin"])
+        # Exact pixel-edge boundaries, including holes; no interpolation.
+        from rasterio.features import shapes
+        from affine import Affine
+        from shapely.geometry import shape
+        for g,value in shapes(np.where(np.isfinite(a),a,0).astype(np.uint8),mask=np.isfinite(a)&(a==1),
+                              transform=Affine(*grid["affine"][:6])):
+            poly=shape(g)
+            for part in ([poly] if poly.geom_type=="Polygon" else poly.geoms):
+                for ring in (part.exterior,*part.interiors):
+                    ax.plot(*ring.xy,color="#173f57",linewidth=.8)
         cart=style.map_context(ax,grid["crs"],grid=grid,area=document["context"].get("area"))
-        return {"grid":grid,"valid_pixels":int(np.isfinite(a).sum()),"basin_cells":int((a==1).sum()),"cartography":cart,"derived_digest":_digest(a)},"Native D8 dominant basin membership. AOI boundaries are open; not a surveyed watershed."
+        return {"grid":grid,"valid_pixels":int(np.isfinite(a).sum()),"basin_cells":int((a==1).sum()),"cartography":cart,"derived_digest":_digest(a)},"Native D8 dominant basin membership with exact cell-edge boundaries. AOI boundaries are open; not a surveyed watershed."
     if field=="vector":return _vector_special(ax,fig,op,tool,document,result)
     if field=="cloud":
         d=result["cloud_figure_data"]["point_map"];p=np.asarray(d["points"],float)

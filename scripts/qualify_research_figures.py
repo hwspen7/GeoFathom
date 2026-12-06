@@ -65,7 +65,7 @@ def main():
     parser.add_argument("--output",default="build/research-figure-qualification.json")
     parser.add_argument("--verify-only",action="store_true",help="Gate coverage collected by a successful CI pytest run.")
     args=parser.parse_args()
-    from intelligence.research_figure_catalog import REGISTRY
+    from intelligence.research_figure_catalog import LEGACY_REGISTRY as REGISTRY
     output=Path(args.output).resolve();output.parent.mkdir(parents=True,exist_ok=True)
     coverage=output.with_suffix(".jsonl")
     if args.verify_only:
@@ -82,7 +82,7 @@ def main():
     passed=rc==0 and not missing and not stale and seen<=set(REGISTRY)
     output.write_text(json.dumps({"passed":passed,"pytest_exit_code":rc,"registered_figures":len(REGISTRY),
                    "qualified_figures":len(seen),"missing":missing,"stale_renderers":stale,"render_profile":PROFILE,"evidence":rows,
-                   "scope":"Numerical fixtures, not independent geographic or live LLM accuracy."},indent=2)+"\n",encoding="utf-8")
+                   "scope":"Original 82 default scientific figures on actual kernel fixtures; the extended atlas has a separate exhaustive renderer qualification (qualify_scientific_atlas). Not independent geographic or live LLM accuracy."},indent=2)+"\n",encoding="utf-8")
     print(f"Figure qualification: {len(seen)}/{len(REGISTRY)}; missing={missing}; passed={passed}")
     return 0 if passed else 1
 
