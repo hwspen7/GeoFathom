@@ -67,7 +67,7 @@ def landscape(z,valid,dx,dy,connectivity,check):
             "warning":"Observed class-code landscape only; 4/8 neighbor patch connectivity as approved. Unknown NoData and AOI boundaries are excluded from internal edges. Not habitat quality, functional connectivity or classification accuracy."}
 
 
-def trend(stack,common,t,threshold,check):
+def trend(stack,common,t,threshold,check,*,grid=None,unit=None):
     n=len(t);values=stack[:,common];tt=t-t.mean();den=float(tt@tt)
     if not den>0 or n*n*values.shape[1]>20_000_000:raise ValueError("Temporal trend work budget exceeded.")
     slopes=(tt@values)/den
@@ -78,10 +78,17 @@ def trend(stack,common,t,threshold,check):
     sen=np.median(np.stack(pairs),axis=0)
     if not np.isfinite(slopes).all() or not np.isfinite(sen).all():raise ValueError("Nonfinite temporal trend.")
     gain=int((sen>threshold).sum());loss=int((sen<-threshold).sum())
-    return {"observations":n,"ols_mean_per_day":float(slopes.mean()),"sen_mean_per_day":float(sen.mean()),
+    result={"observations":n,"ols_mean_per_day":float(slopes.mean()),"sen_mean_per_day":float(sen.mean()),
             "mean_method_difference_per_day":float(np.abs(slopes-sen).mean()),
             "increasing_pixels":gain,"decreasing_pixels":loss,"stable_pixels":len(sen)-gain-loss,
             "warning":"OLS and Theil–Sen slopes on complete native cells with operator-approved dates in days. No serial-correlation inference or causal attribution; thresholds are descriptive."}
+    if grid is not None:
+        from .research_preview import make_preview
+        fields={}
+        for key,values,title in (("trend_sen",sen,"Theil–Sen slope"),("trend_ols",slopes,"OLS slope"),("trend_difference",slopes-sen,"OLS minus Theil–Sen slope")):
+            a=np.full(common.shape,np.nan);a[common]=values;fields[key]=make_preview(a,grid,title,(unit or "source units")+"/day")
+        result["figure_fields"]=fields
+    return result
 
 
 def execute(path,after,payload,check):
@@ -101,10 +108,19 @@ def execute(path,after,payload,check):
     if op in ADVANCED:
         from .research_raster_advanced import execute as advanced
         result.update(advanced(op,stack,common,grid,cfg,options,check))
-    elif op=="landscape_metrics":result.update(landscape(stack[0],common,dx,dy,options["connectivity"],check))
+    elif op=="landscape_metrics":
+        result.update(landscape(stack[0],common,dx,dy,options["connectivity"],check))
+        from .research_preview import make_preview
+        result["figure_fields"]={"landscape_class":make_preview(np.where(common,stack[0],np.nan),grid,"Landscape class","code")}
     elif op in PAIRED:
         aa=stack[0,common];bb=other[0,common]
         if len(np.union1d(aa,bb))>64:raise ValueError("Categorical comparison supports up to 64 classes.")
+        from .research_preview import make_preview
+        changed=np.where(common,(stack[0]!=other[0]).astype(float),np.nan)
+        result["figure_fields"]={"landcover_changed":make_preview(changed,grid,"Class disagreement","class")}
+        if op=="landcover_transition":
+            result["figure_fields"].update(landcover_before=make_preview(np.where(common,stack[0],np.nan),grid,"Before class","code"),
+                                           landcover_after=make_preview(np.where(common,other[0],np.nan),grid,"After class","code"))
         if op=="landcover_transition":
             _,rows,meta=transition(aa,bb,cell);result.update(meta,transitions=rows,
               changed_pixels=int((aa!=bb).sum()),warning="Exact native class-code transitions on shared valid cells; no attribution of cause or independent verification of class maps.")
@@ -113,15 +129,18 @@ def execute(path,after,payload,check):
               warning="Pixel agreement with the operator-designated comparison map, not sampling-design-adjusted accuracy or independent certification.")
     elif op=="raster_spatial_stat":
         kind=options["statistic"]
-        meta=permutation_stat(np.where(common,stack[0],np.nan),kind,options["permutations"],options["seed"],options["neighborhood"])
-        result.update(meta,warning="Global spatial association under a random-label permutation null. Spatial correlation is not causal evidence.")
+        meta,null=permutation_stat(np.where(common,stack[0],np.nan),kind,options["permutations"],options["seed"],options["neighborhood"],return_null=True,check=check)
+        result.update(meta,permutation_null=null.tolist(),warning="Global spatial association under a random-label permutation null. Spatial correlation is not causal evidence.")
     elif op=="raster_association":
         x,y=stack[:,common];x=x-x.mean();y=y-y.mean()
         xx=float(x@x);yy=float(y@y)
         if n<3 or min(xx,yy)<=0:raise ValueError("Association requires three or more nonconstant paired cells.")
         corr=float(np.clip((x@y)/math.sqrt(xx*yy),-1,1))
         result.update(pearson_r=corr,r_squared=corr*corr,warning="Descriptive paired-cell Pearson association; spatial dependence prevents interpreting ordinary independent-cell significance. Not causal.")
-    elif op=="raster_trend":result.update(trend(stack,common,np.asarray(cfg["times_days"]),options["slope_threshold"],check))
+        from .research_preview import make_preview
+        result["figure_fields"]={"association_x":make_preview(np.where(common,stack[0],np.nan),grid,"First variable",cfg["unit"]),
+                                 "association_y":make_preview(np.where(common,stack[1],np.nan),grid,"Second variable",cfg["unit"])}
+    elif op=="raster_trend":result.update(trend(stack,common,np.asarray(cfg["times_days"]),options["slope_threshold"],check,grid=grid,unit=cfg["unit"]))
     elif op=="raster_seasonal_break":
         from analysis.spacetime_change import harmonic_break
         tt=np.asarray(cfg["times_days"]);stack[:,~common]=np.nan
@@ -130,6 +149,8 @@ def execute(path,after,payload,check):
         if not eligible:raise ValueError("No identifiable harmonic break models.")
         result.update(eligible_pixels=eligible,break_pixels=selected,break_fraction=selected/eligible,
                       observations=len(tt),warning=meta["interpretation"])
+        from .research_preview import make_preview
+        result["figure_fields"]={"seasonal_break":make_preview(flags,grid,"Harmonic break flag","class")}
     else:raise ValueError("Unsupported native raster research.")
     check()
     return result

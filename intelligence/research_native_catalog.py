@@ -63,6 +63,19 @@ NATIVE={
     "native_terrain_conditioning_terminals": ("hydrology_conditioning","Terminal cells before and after conditioning","terminal_map",None),
     "native_network_edge_length": ("network_topology","Network edge length thematic map","edge_length","features"),
     "native_lidar_sample_height_sections": ("lidar_quality","Orthogonal LiDAR sample section density plate","cloud_sections",None),
+    "native_landscape_class_map": ("landscape_metrics","Native landscape class mosaic and internal boundaries","class_map","landscape_class"),
+    "native_landcover_before_after": ("landcover_transition","Native before and after class mosaic","class_pair","landcover_before|landcover_after"),
+    "native_landcover_change_footprint": ("landcover_transition","Spatial class-change footprint","class_map","landcover_changed"),
+    "native_landcover_agreement_footprint": ("landcover_agreement","Spatial agreement and disagreement footprint","class_map","landcover_changed"),
+    "native_raster_stat_permutation": ("raster_spatial_stat","Observed statistic and permutation null distribution","null","observed"),
+    "native_raster_paired_density": ("raster_association","Native paired-value joint distribution","joint","association_x|association_y"),
+    "native_trend_sen_map": ("raster_trend","Theil–Sen temporal slope map","signed_map","trend_sen"),
+    "native_trend_ols_map": ("raster_trend","OLS temporal slope map","signed_map","trend_ols"),
+    "native_trend_disagreement": ("raster_trend","OLS minus Theil–Sen temporal slope","signed_map","trend_difference"),
+    "native_seasonal_break_map": ("raster_seasonal_break","Harmonic break screening footprint","class_map","seasonal_break"),
+    "native_hotspot_cluster_map": ("raster_local_hotspots","Multiplicity-adjusted native spatial clusters","class_map","hotspot_cluster"),
+    "native_temporal_adjusted_q_map": ("raster_temporal_inference","Block-trend adjusted q-value map","fixed_map","temporal_q"),
+    "native_temporal_significance_map": ("raster_temporal_inference","Multiplicity-adjusted trend significance support","class_map","temporal_significant"),
 }
 BY_TOOL={}
 for kind,(tool,_,_,_) in NATIVE.items():

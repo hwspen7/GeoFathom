@@ -78,7 +78,8 @@ def execute(op,stack,common,grid,cfg,opt,check):
         out,meta,_=local_stat(stack[0],opt["statistic"],"cluster",opt["permutations"],opt["seed"],opt["alpha"])
         result={"tested_pixels":meta["tested_cells"],"significant_pixels":meta["significant_cells"],
                 "hot_pixels":int((out==1).sum()),"cold_pixels":int((out==2).sum()),
-                "minimum_q_bound":meta["best_case_minimum_q_bound"],
+                "minimum_q_bound":meta["best_case_minimum_q_bound"],"cluster_codes":meta["cluster_codes"],
+                "figure_fields":{"hotspot_cluster":make_preview(out,grid,"Spatial cluster code","class")},
                 "warning":"Local rook-neighbor permutation tests with Benjamini–Yekutieli correction. Conditional random-label null; no causal interpretation."}
     elif op=="raster_forecast":
         from analysis.spacetime_models import forecast
@@ -108,7 +109,8 @@ def execute(op,stack,common,grid,cfg,opt,check):
         stack[:,~common]=np.nan
         out,meta=block_trend(stack,np.asarray(cfg["times_days"]),opt,"block_trend_by")
         result={"tested_pixels":int(np.isfinite(out).sum()),"significant_pixels":int((out<=opt["alpha"]).sum()),
-                "warning":meta["interpretation"]}
+                "warning":meta["interpretation"],"figure_fields":{"temporal_q":make_preview(out,grid,"Adjusted q-value","probability"),
+                  "temporal_significant":make_preview(np.where(np.isfinite(out),(out<=opt["alpha"]).astype(float),np.nan),grid,"Adjusted trend significance","class")}}
     else:raise ValueError("Unknown advanced raster method.")
     check()
     return result

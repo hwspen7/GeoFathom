@@ -11,10 +11,10 @@ def need(ok,message):
 
 
 def field(key,doc,result,m,step,cache):
-    if key=="conditioning_delta":
+    if key in result.get("figure_fields",{}) or key in ("conditioning_delta","landscape_class","landcover_before","landcover_after","landcover_changed","association_x","association_y","trend_sen","trend_ols","trend_difference","seasonal_break","hotspot_cluster","temporal_q","temporal_significant"):
         from .research_preview import native_preview_values
         p=result.get("figure_fields",{}).get(key)
-        need(p is not None,"Native conditioning evidence unavailable; rerun source tool")
+        need(p is not None,"Native field evidence unavailable; rerun the updated source tool")
         a=native_preview_values(p,m["valid_pixels"]);atlas._grid(p["grid"],a)
         return a,p["grid"],p["quantity"],p["unit"]
     return atlas.field_values(key,result,m,doc,step,cache)
@@ -160,7 +160,7 @@ def render(ax,fig,kind,doc,result,m,step,cache):
         from .research_figure_renderers import stable_histogram
         v=_numbers(result["permutation_null"]);obs=m[arg]
         if len(v)!=result["permutations"]:raise ValueError("Permutation support mismatch")
-        n,e=stable_histogram(v,min(30,len(v)));ax.stairs(n,e,fill=True,alpha=.65);ax.axvline(obs,color="#b65036",label="Observed");ax.axvline(result["expected"],color="#334155",linestyle="--",label="Expected");ax.legend();ax.set(xlabel="Moran I",ylabel="Permutation count")
+        n,e=stable_histogram(v,min(30,len(v)));ax.stairs(n,e,fill=True,alpha=.65);ax.axvline(obs,color="#b65036",label="Observed");ax.axvline(result["expected"],color="#334155",linestyle="--",label="Expected");ax.legend();ax.set(xlabel="Moran I" if tool=="terrain_autocorrelation" else "Approved spatial statistic",ylabel="Permutation count")
         return {"observed":obs,"expected":result["expected"],"counts":n.tolist(),"edges":e.tolist(),"p_two_sided":m["p_two_sided"]},cap
     if f=="fold_skill":
         rows=result["fold_results"];pairs=[(r["fold"],1-r["sse"]/r["baseline_sse"]) for r in rows if r["baseline_sse"]>0];need(len(pairs)>0,"No nonzero baseline fold")
@@ -246,7 +246,37 @@ def render(ax,fig,kind,doc,result,m,step,cache):
             return {"grid":g,"valid_pixels":int(common.sum()),"panel_digests":[atlas._digest(a),atlas._digest(b)]},cap+" Every common cell contributes once."
         c=np.where(np.isfinite(a),common.astype(float),np.nan)
         return meta(c,g,cartography=category(ax,fig,c,g,area,["Elevation only","Complete gradient"],["#b87c4b","#26828e"])),cap+" NoData remains masked."
+    if f=="class_pair":
+        x,y=arg.split("|");a,g,_,_=field(x,doc,result,m,step,cache);b,h,_,_=field(y,doc,result,m,step,cache)
+        if g!=h or not np.array_equal(np.isfinite(a),np.isfinite(b)):raise ValueError("Class comparison support differs")
+        codes=np.union1d(a[np.isfinite(a)],b[np.isfinite(b)]);need(1<=len(codes)<=24,"Readable categorical display supports 1–24 classes")
+        from matplotlib import colormaps
+        colors=[colormaps["tab20"](i%20) if i<20 else colormaps["Set3"](i-20) for i in range(len(codes))]
+        fig.clear();axes=fig.subplots(1,2)
+        for ax1,z,label in zip(axes,(a,b),("Before","After")):
+            c=np.where(np.isfinite(z),np.searchsorted(codes,z),np.nan)
+            category(ax1,fig,c,g,area,[str(int(k)) for k in codes],colors);ax1.set_title(label);boundaries(ax1,c,g)
+        return {"grid":g,"valid_pixels":int(np.isfinite(a).sum()),"classes":codes.tolist(),"panel_digests":[atlas._digest(a),atlas._digest(b)]},cap+" Identical class colors and common native support."
     a,g,q,u=field(arg,doc,result,m,step,cache);finite=np.isfinite(a);v=a[finite];dx,dy=atlas._grid(g,a)
+    if f=="fixed_map":
+        if not np.all((v>=0)&(v<=1)):raise ValueError("Adjusted probabilities must lie in [0,1]")
+        im=ax.imshow(np.ma.masked_invalid(a),extent=atlas._extent(g),origin="upper",interpolation="nearest",cmap=style.masked_cmap("cividis"),vmin=0,vmax=1)
+        fig.colorbar(im,ax=ax,label=u)
+        return meta(a,g,cartography=style.map_context(ax,g["crs"],grid=g,area=area),display_limits=[0.,1.]),cap
+    if f=="class_map":
+        from matplotlib import colormaps
+        if not np.all(v==np.floor(v)):raise ValueError("Noninteger class evidence")
+        codes=np.unique(v);need(1<=len(codes)<=24,"Readable categorical display supports 1–24 classes")
+        names={"landcover_changed":{0:"Unchanged / agrees",1:"Changed / differs"},
+               "seasonal_break":{0:"No break",1:"Break"},
+               "temporal_significant":{0:"Not significant",1:"Significant"},
+               "hotspot_cluster":{int(k):v for k,v in result.get("cluster_codes",{}).items()}}.get(arg,{})
+        c=np.where(finite,np.searchsorted(codes,a),np.nan)
+        colors=[colormaps["tab20"](i%20) if i<20 else colormaps["Set3"](i-20) for i in range(len(codes))]
+        if arg!="landscape_class":colors=[("#dce5e4" if k==0 else "#bd6c45" if k==1 else "#277d98" if k==2 else "#7a5295" if k==3 else "#d5a83d") for k in codes]
+        cart=category(ax,fig,c,g,area,[names.get(int(k),str(int(k))) for k in codes],colors)
+        return meta(a,g,cartography=cart,classes=codes.tolist(),class_cells=[int((a==k).sum()) for k in codes],native_boundary_segments=boundaries(ax,c,g)),cap+" Recorded integer class codes; exact cell boundaries."
+
     if f in ("exceedance","hypsometry"):
         d=curve(ax,v,q+" ("+u+")",True,dx*dy if f=="exceedance" else None)
         if f=="hypsometry":
@@ -264,7 +294,9 @@ def render(ax,fig,kind,doc,result,m,step,cache):
         if f=="zones":
             breaks=np.unique(np.quantile(v,[.2,.4,.6,.8]));breaks=breaks[(breaks>v.min())&(breaks<v.max())]
             need(len(breaks)>0,"No distinct quantile boundaries")
-            c=np.where(finite,np.searchsorted(breaks,a,side="right"),np.nan);labels=[f"Zone {i+1}" for i in range(len(breaks)+1)];colors=["#edf1d1","#b6d7a8","#70b7a3","#3c819d","#374a82"][:len(labels)];extra["breaks"]=breaks.tolist();cap+=" Empirical classes, not physical thresholds."
+            c=np.where(finite,np.searchsorted(breaks,a,side="right"),np.nan)
+            labels=[f"Below {breaks[0]:.5g}"]+[f"{lo:.5g} to < {hi:.5g}" for lo,hi in zip(breaks[:-1],breaks[1:])]+[f"At least {breaks[-1]:.5g}"]
+            colors=["#edf1d1","#b6d7a8","#70b7a3","#3c819d","#374a82"][:len(labels)];extra["breaks"]=breaks.tolist();cap+=" Empirical classes, not physical thresholds."
         else:
             c=np.where(finite,np.sign(a)+1 if f=="sign_map" else (a>0).astype(float),np.nan)
             labels=["Negative","Zero","Positive"] if f=="sign_map" else ["Zero depth","Positive depth"];colors=["#bd6c45","#e3e9e8","#277d98"] if f=="sign_map" else ["#eee9d8","#176e89"]
@@ -281,4 +313,4 @@ def render(ax,fig,kind,doc,result,m,step,cache):
 
 
 def figure_size(kind):
-    return (14.,6.) if NATIVE[kind][2] in ("routing_plate","terminal_map","cloud_sections") else (9.,6.)
+    return (14.,6.) if NATIVE[kind][2] in ("routing_plate","terminal_map","cloud_sections","class_pair") else (9.,6.)
