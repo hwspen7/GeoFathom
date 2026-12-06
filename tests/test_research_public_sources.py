@@ -125,3 +125,22 @@ def test_neon_rgb_weather_mask():
     np.testing.assert_array_equal(neon_clear_weather(rgb,(2,2)),[[True,False],[False,False]])
     np.testing.assert_array_equal(neon_clear_weather(np.array([[1,2],[3,0]]),(2,2)),[[True,False],[False,False]])
     with pytest.raises(ValueError,match="shape"):neon_clear_weather(np.zeros((2,2,4)),(2,2))
+
+
+def test_nasa_redirect_only_explicit_auth_origins_and_no_token_on_cdn():
+    import httpx
+    from scripts.research_public_specialty import resolve_range
+    calls=[]
+    urls=["https://datapool.asf.alaska.edu/file.h5","https://cumulus.asf.alaska.edu/file.h5",
+          "https://urs.earthdata.nasa.gov/oauth/authorize","https://example.cloudfront.net/file.h5?signature=example"]
+    def handler(req):
+        calls.append((req.url.host,req.headers.get("authorization")))
+        i=urls.index(str(req.url))
+        if i<3:return httpx.Response(302,headers={"Location":urls[i+1]})
+        return httpx.Response(206,headers={"Content-Range":"bytes 0-0/10"},content=b"x")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        url,headers=resolve_range(client,urls[0],"test-token")
+    assert url==urls[-1] and headers=={}
+    assert all(v=="Bearer test-token" for _,v in calls[:3]) and calls[-1][1] is None
+    from scripts.research_public_specialty import nasa_redirect
+    with pytest.raises(ValueError,match="Unapproved"):nasa_redirect("https://urs.earthdata.nasa.gov.example.org/path")

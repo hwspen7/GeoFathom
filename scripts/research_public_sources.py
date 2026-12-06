@@ -617,7 +617,62 @@ def kriging_cases(client,folder,identity):
                {"raster_kriging":{"range_m":range_m,"sill":sill}})
 
 
+def ahn_pair_cases(client,folder,identity):
+    """Repeat AHN2/AHN3 airborne surveys, same published GeoTiles tile and NAP datum."""
+    import httpx
+    from scripts.research_public_specialty import fetch
+    folder.mkdir(parents=True,exist_ok=True)
+    center=Transformer.from_crs(28992,4326,always_xy=True).transform(148500,373125)
+    rows=[]
+    # TU Delft GeoTiles: 57AN2_09, AHN2 61.5 MiB and AHN3 98.7 MiB.
+    # Both published headers declare EPSG:7415 (RD New + NAP).
+    with httpx.Client(timeout=httpx.Timeout(60,connect=15),follow_redirects=False) as session:
+        for version,years in (("AHN2",[2007,2012]),("AHN3",[2014,2019])):
+            url=f"https://geotiles.citg.tudelft.nl/{version}_T/57AN2_09.LAZ"
+            header_url=url.removesuffix(".LAZ")+".txt"
+            header=fetch(session,header_url,256*1024)
+            (folder/(version+"-header.txt")).write_bytes(header)
+            if b"28992" not in header or b"5709" not in header:
+                raise ValueError("Published AHN header lacks RD New and NAP datum")
+            raw=folder/(version+".laz")
+            raw.write_bytes(fetch(session,url,128*1024**2))
+            area,epsg,datum,main,ground,n,g=crop_cloud(raw,center,folder/version,side=30.)
+            if epsg!=28992 or "NAP" not in datum:
+                raise ValueError("AHN native CRS or vertical datum differs")
+            rows.append((area,epsg,datum,main))
+            save(folder/(version+"-receipt.json"),{"url":url,"header_url":header_url,
+                 "header_sha256":digest_file(folder/(version+"-header.txt")),"raw_sha256":digest_file(raw),
+                 "crop_sha256":digest_file(main),"survey_interval_years":years,"points":n,"area":area,
+                 "epsg":epsg,"vertical_datum":datum,"license":"AHN public data, GeoTiles remixed CC-BY",
+                 "survey_reference":"https://www.ahn.nl/kwaliteitsbeschrijving"})
+    a,b=rows
+    if a[:3]!=b[:3] or digest_file(a[3])==digest_file(b[3]):
+        raise ValueError("AHN epochs differ in grid or are duplicate observations")
+    def src(row,version):
+        return spec(row[3],"cloud",version+" actual airborne LiDAR, GeoTiles 57AN2_09, common RD New/NAP datum",
+                    epsg=row[1],vertical_datum=row[2])
+    sources={"cloud":src(b,"AHN3"),"reference_cloud":src(a,"AHN2")}
+    yield case("public-ahn-pair","cloud_pair",a[0],sources,tools=["lidar_surface_change","lidar_registration"])
+    uncertainty={"horizontal_sigma_m":.1,"vertical_sigma_m":.1,"registration_sigma_m":.1}
+    save(folder/"covariance-scenario.json",{"parameters":uncertainty,
+         "scope":"Conditional covariance sensitivity on real repeat surveys; assumed standard deviations, not survey-calibrated uncertainty"})
+    yield case("public-ahn-covariance","cloud_pair",a[0],sources,parameters={"lidar_covariance_change":uncertainty},
+               tools=["lidar_covariance_change"])
+
+
 def paired_lidar_cases(client,folder,identity):
+    # Prefer a documented repeat-survey pair with common vertical datum.
+    # Retain the USGS catalog route as a bounded independent fallback.
+    try:
+        yield from ahn_pair_cases(client,folder/"ahn",identity)
+        return
+    except Exception as error:
+        folder.mkdir(parents=True,exist_ok=True)
+        save(folder/"ahn-rejected.json",{"detail":safe_error(error)})
+    yield from usgs_paired_lidar_cases(client,folder/"usgs",identity)
+
+
+def usgs_paired_lidar_cases(client,folder,identity):
     """Discover separate overlapping survey intervals; never pair same-epoch tiles."""
     from imagery.trusted_sources import search,download,instant
     from imagery.research_acquisition import client as source_client

@@ -280,7 +280,7 @@ def choose_opera_pair(entries):
         links=[]
         for l in e.get("links",[]):
             url=l.get("href","");u=urlsplit(url)
-            if (not l.get("inherited") and u.scheme=="https" and u.netloc in ("cumulus.asf.earthdatacloud.nasa.gov","datapool.asf.alaska.edu")
+            if (not l.get("inherited") and u.scheme=="https" and u.netloc in ASF_DATA_HOSTS
                 and u.path.endswith("/"+name.removesuffix(".h5")+".h5") and not u.query):links.append(url)
         if links:groups.setdefault((burst,version),{})[when]={"name":name,"date":when,"url":sorted(links)[0],"cmr_id":e.get("id")}
     options=[(k,sorted(v.items())) for k,v in groups.items() if len(v)>=2]
@@ -307,19 +307,36 @@ def opera_grid(h,center):
     return epsg,from_origin(x[c]-dx/2,y[r]-dy/2,dx,-dy),z
 
 
+ASF_DATA_HOSTS=frozenset(("cumulus.asf.earthdatacloud.nasa.gov","cumulus.asf.alaska.edu",
+                          "datapool.asf.alaska.edu"))
+EARTHDATA_HOST="urs.earthdata.nasa.gov"
+
+
+def nasa_redirect(url):
+    """Only specific ASF/EDL origins or signed AWS delivery; no userinfo."""
+    u=urlsplit(url);host=u.hostname or ""
+    if u.scheme!="https" or u.username or u.password or u.fragment or u.netloc!=host:
+        raise ValueError("Unapproved NASA data URL")
+    if host in ASF_DATA_HOSTS or host==EARTHDATA_HOST:return host
+    if host.endswith(".cloudfront.net") or host.endswith(".amazonaws.com"):return host
+    raise ValueError("Unapproved NASA data redirect host: "+host[:160])
+
+
 def resolve_range(client,url,token):
-    """Resolve at most three approved redirects. Never forward bearer to CDN."""
-    for _ in range(4):
-        host=urlsplit(url).netloc
-        auth={"Authorization":"Bearer "+token} if host in ("cumulus.asf.earthdatacloud.nasa.gov","datapool.asf.alaska.edu") else {}
+    """Preserve the EDL session and restrict credentials to explicit origins."""
+    visited=set()
+    for _ in range(10):
+        host=nasa_redirect(url)
+        if url in visited:raise ValueError("Earthdata login redirect loop; confirm ASF EULA and study area")
+        visited.add(url)
+        auth={"Authorization":"Bearer "+token} if host in ASF_DATA_HOSTS or host==EARTHDATA_HOST else {}
         with client.stream("GET",url,headers={**auth,"Range":"bytes=0-0","Accept-Encoding":"identity"},follow_redirects=False) as response:
-            if response.status_code==206:return url,auth
-            if not response.is_redirect:raise ValueError("NASA Earthdata range access HTTP "+str(response.status_code))
-            url=urljoin(url,response.headers["location"]);u=urlsplit(url)
-            if u.scheme!="https" or u.username or u.password or u.fragment or not (
-                u.netloc in ("cumulus.asf.earthdatacloud.nasa.gov","datapool.asf.alaska.edu") or
-                u.netloc.endswith(".cloudfront.net") or u.netloc.endswith(".amazonaws.com")):
-                raise ValueError("Unapproved NASA data redirect")
+            if response.status_code==206 and host!=EARTHDATA_HOST:return url,auth
+            if not response.is_redirect:
+                raise ValueError("NASA Earthdata range access HTTP "+str(response.status_code)+" at "+host+
+                                 "; confirm ASF data access authorization and EULA")
+            url=urljoin(url,response.headers["location"])
+            nasa_redirect(url)
     raise ValueError("NASA data redirect budget exceeded")
 
 
@@ -343,7 +360,7 @@ def sar_cases(client,folder,identity):
         for item in pair:
             url,headers=resolve_range(http,item["url"],token)
             # Bearer is sent only to the approved ASF origin, never persisted.
-            with httpx.Client(timeout=httpx.Timeout(35,connect=10),follow_redirects=False,headers=headers) as ranged:
+            with httpx.Client(timeout=httpx.Timeout(35,connect=10),follow_redirects=False,headers=headers,cookies=http.cookies) as ranged:
                 with RangeReader(ranged,url,folder/"ranges",byte_budget=96*1024**2,block_bytes=1048576) as reader:
                     with h5py.File(reader,"r",driver="fileobj") as h:results.append(opera_grid(h,center))
                     receipts.append(reader.receipt())
