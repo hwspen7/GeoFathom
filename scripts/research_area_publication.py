@@ -203,32 +203,88 @@ class Study:
         return rows
 
 
-def select_area(c,place,bbox,allow_envelope,out):
-    if place:
+def select_area(c,place,bbox,allow_envelope,out,*,area_file=None,place_id=None):
+    """Resolve a reproducible polygon, never silently substitute an envelope."""
+    from hashlib import sha256
+    guard=box(*bbox) if bbox else None
+    diagnostics=[]
+    rows=[]
+    source=None
+    if area_file is not None:
+        path=Path(area_file)
+        with path.open("rb") as stream:
+            raw=stream.read(16_000_001)
+        require(len(raw)<=16_000_000,"Saved boundary exceeds byte budget")
+        data=json.loads(raw)
+        if isinstance(data,list):
+            rows=data
+        elif isinstance(data,dict) and isinstance(data.get("results"),list):
+            rows=data["results"]
+        elif isinstance(data,dict) and isinstance(data.get("origin"),dict):
+            origin=data["origin"]
+            row=origin.get("place")
+            require(isinstance(row,dict) and data.get("geometry")==row.get("geometry"),
+                    "Saved study polygon is not identical to its mapped place evidence")
+            rows=[row]
+        elif isinstance(data,dict) and "geometry" in data:
+            rows=[data]
+        else:
+            raise ValueError("Expected mapped search results or a saved mapped study area")
+        source={"mode":"saved_mapped_place","boundary_file_sha256":sha256(raw).hexdigest()}
+    elif place:
         try:
             r=c.get("/search",params={"q":place,"limit":5});r.raise_for_status()
-            rows=r.json()["results"];save(out/"geographic-search.json",rows)
-            guard=box(*bbox) if bbox else None
-            for row in rows:
-                geom=row.get("geometry")
-                if not geom or geom.get("type") not in ("Polygon","MultiPolygon"):continue
+            rows=r.json()["results"]
+            source={"mode":"mapped_place"}
+        except Exception as e:
+            save(out/"geographic-search-error.json",{"error":str(e)})
+            diagnostics.append({"reason":"search_failed","detail":str(e)[:1000]})
+    require(isinstance(rows,list),"Invalid geographic search results")
+    save(out/"geographic-search.json",rows)
+    for row in rows:
+        if not isinstance(row,dict):
+            diagnostics.append({"reason":"invalid_search_row"})
+            continue
+        identity=row.get("id")
+        if not identity and row.get("osm_type") and row.get("osm_id") is not None:
+            identity=f"osm:{row['osm_type']}:{row['osm_id']}"
+        geom=row.get("geometry")
+        reason=None
+        try:
+            if place_id and identity!=place_id:
+                reason="different_place_identity"
+            elif not isinstance(geom,dict) or geom.get("type") not in ("Polygon","MultiPolygon"):
+                reason="not_polygon"
+            else:
                 area=shape(geom)
-                if not area.is_valid or area.is_empty or area.area<=0:continue
-                if guard is not None and (not guard.buffer(.003).covers(area) or area.area<guard.area*.15):continue
-                try:measure_geometry(geom)
-                except ValueError:continue
-                return geom,{"mode":"mapped_place","place":row}
-        except Exception as e:save(out/"geographic-search-error.json",{"error":str(e)})
-    if bbox and allow_envelope:
+                if not area.is_valid or area.is_empty or area.area<=0:
+                    reason="invalid_polygon"
+                elif guard is not None and (not guard.buffer(.003).covers(area) or area.area<guard.area*.15):
+                    reason="outside_guard_or_too_small"
+                else:
+                    minx,miny,maxx,maxy=area.bounds
+                    if not (-180<=minx<maxx<=180 and -90<=miny<maxy<=90):
+                        reason="invalid_wgs84_bounds"
+                    else:
+                        measure_geometry(geom)
+                        save(out/"geographic-selection.json",{"selected_id":identity,"source":source,"rejected":diagnostics})
+                        return geom,{**source,"place":row}
+        except Exception as e:
+            reason="invalid_geometry: "+str(e)[:500]
+        diagnostics.append({"id":identity,"reason":reason})
+    save(out/"geographic-selection.json",{"selected_id":None,"source":source,"rejected":diagnostics})
+    if bbox and allow_envelope and area_file is None and place_id is None:
         return mapping(box(*bbox)),{"mode":"explicit_envelope","bbox":bbox,
                     "qualification":"Bounding rectangle includes neighboring land and water; not an exact island outline."}
-    raise RuntimeError("No qualified mapped polygon; explicit --bbox --allow-envelope permits a labelled rectangle study.")
-
+    raise RuntimeError("No qualified mapped polygon; inspect geographic-selection.json and geographic-search-error.json. "
+                       "Use --area-file with verified mapped search results to replay an exact boundary.")
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--place");p.add_argument("--bbox",type=float,nargs=4)
     p.add_argument("--allow-envelope",action="store_true")
+    p.add_argument("--area-file",type=Path,help="Replay a saved mapped geographic-search.json or study-area.json")
+    p.add_argument("--place-id",help="Require exact mapped source identity, e.g. osm:relation:123")
     p.add_argument("--output",required=True,type=Path)
     p.add_argument("--years",type=int,nargs=2,default=[2024,2025])
     p.add_argument("--execute",action="store_true")
@@ -236,7 +292,9 @@ def main():
                    help="Render verified supplemental maps after the original study; no scientific rerun.")
     args=p.parse_args()
     if not args.execute:p.error("Use --execute to authorize public downloads and reviewed scientific execution.")
-    if not (args.place or args.bbox):p.error("Provide a geographic place or study envelope.")
+    if not (args.place or args.bbox or args.area_file):p.error("Provide a geographic place, saved mapped area or study envelope.")
+    if args.allow_envelope and (args.area_file or args.place_id):p.error("Exact boundary replay cannot fall back to an envelope.")
+    if args.place_id and not (args.place or args.area_file):p.error("Place identity requires a search or saved boundary.")
     if args.bbox and not (-180<=args.bbox[0]<args.bbox[2]<=180 and -90<=args.bbox[1]<args.bbox[3]<=90):p.error("Invalid study bounds.")
     if not 2017<=args.years[0]<args.years[1]<date.today().year:p.error("Choose two completed Sentinel-2 L2A calendar years.")
     get_settings();token=os.getenv("GEOFATHOM_MODEL_ADMIN_TOKEN")
@@ -248,7 +306,7 @@ def main():
     require(memory>=64,"Insufficient host memory for comprehensive native-grid study")
     with httpx.Client(base_url="http://127.0.0.1:8000",headers={"X-GeoFathom-Admin-Token":token},
                       timeout=httpx.Timeout(1800,connect=30)) as c:
-        area,origin=select_area(c,args.place,args.bbox,args.allow_envelope,args.output)
+        area,origin=select_area(c,args.place,args.bbox,args.allow_envelope,args.output,area_file=args.area_file,place_id=args.place_id)
         bbox=list(shape(area).bounds);save(args.output/"study-area.json",{"geometry":area,"origin":origin})
         title=(args.place or "Geographic study")+(" — study envelope" if origin["mode"]=="explicit_envelope" else "")
         r=c.post("/projects",json={"name":title[:160]});r.raise_for_status();project=r.json()["id"]
