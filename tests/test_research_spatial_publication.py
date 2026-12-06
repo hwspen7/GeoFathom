@@ -52,3 +52,14 @@ def test_publication_grammar_production_artifacts(kind):
 def test_exact_registry_target():
     assert len(PUBLICATION)==306 and len(REGISTRY)==1000
     assert len({(v[0],v[2],v[3]) for v in PUBLICATION.values()})==306
+
+
+def test_concentration_matches_analytic_populations():
+    from intelligence.research_spatial_publication import concentration_curve
+    x,y,g=concentration_curve(np.ones(4))
+    np.testing.assert_allclose(x,y)
+    assert g==pytest.approx(0.)
+    x,y,g=concentration_curve([0.,0.,0.,4.])
+    assert g==pytest.approx(.75)
+    assert concentration_curve([0.,0.])[1:]==(None,None)
+    assert concentration_curve([1.,2.,3.])[2]==pytest.approx(concentration_curve([1e100,2e100,3e100])[2])

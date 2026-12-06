@@ -51,12 +51,30 @@ def pair(a,dr,dc):
 def scale_decomposition(a,sizes):
     v=a[np.isfinite(a)];n=len(v);global_mean=float(v.mean());total=float(v.var());rows=[]
     for size in sizes:
-        _,_,_,_,count,mean,var=districts(a,size)
+        counts=[];means=[];variances=[]
+        for y in range(0,a.shape[0],size):
+            for x in range(0,a.shape[1],size):
+                b=a[y:y+size,x:x+size];b=b[np.isfinite(b)]
+                if not len(b):continue
+                counts.append(len(b));means.append(float(b.mean()));variances.append(float(b.var()))
+        count=np.asarray(counts);mean=np.asarray(means);var=np.asarray(variances)
         within=float(np.dot(count,var)/n);between=float(np.dot(count,(mean-global_mean)**2)/n)
         if count.sum()!=n or not math.isclose(within+between,total,rel_tol=1e-10,abs_tol=max(1e-12,total*1e-12)):
             raise ValueError("District variance does not conserve source population")
         rows.append({"district_cells":size,"districts":len(count),"within_variance":within,"between_variance":between})
     return rows,total
+
+
+def concentration_curve(values):
+    """Equal-area Lorenz curve and Gini coefficient, stable under positive scaling."""
+    v=np.asarray(values,dtype=float)
+    if v.ndim!=1 or not len(v) or not np.isfinite(v).all() or np.any(v<0):raise ValueError("Invalid nonnegative value population")
+    s=np.sort(v);x=np.arange(len(s)+1,dtype=float)/len(s)
+    if not s[-1]:return x,None,None
+    normalized=s/s[-1];y=np.r_[0.,np.cumsum(normalized)/normalized.sum()]
+    # Gini is twice the area between equality and the concentration curve.
+    gini=float(np.clip(1.-np.sum((y[:-1]+y[1:])*np.diff(x)),0.,1.))
+    return x,y,gini
 
 
 def _grid_lines(ax,g,size):
@@ -192,12 +210,11 @@ def render(ax,fig,field,grammar,document,result,metrics,step,cache):
         _need(np.all(v>=0),"Concentration requires nonnegative source values")
         s=np.sort(v);total=float(s.sum())
         if not math.isfinite(total):raise ValueError("Nonfinite concentration denominator")
-        x=np.arange(len(s)+1)/len(s)
-        if total:
-            y=np.r_[0,np.cumsum(s)/total];ax.plot(x,y,color="#286d98");ax.plot([0,1],[0,1],"--",color="#778b98")
-            gini=float(np.clip(1-np.trapezoid(y,x),0,1)) if hasattr(np,"trapezoid") else float(np.clip(1-np.trapz(y,x),0,1))
+        x,y,gini=concentration_curve(v)
+        if y is not None:
+            ax.plot(x,y,color="#286d98");ax.plot([0,1],[0,1],"--",color="#778b98")
         else:
-            ax.text(.5,.5,"All supported values are zero",transform=ax.transAxes,ha="center");gini=None
+            ax.text(.5,.5,"All supported values are zero",transform=ax.transAxes,ha="center")
         ax.set(xlim=(0,1),ylim=(0,1.02),xlabel="Cumulative equal-area native cell fraction",ylabel="Cumulative nonnegative value share");ax.grid(alpha=.2)
         return _receipt(a,g,concentration_gini=gini,nonnegative_value_sum=total),"Descriptive concentration of nonnegative cell values, not additive physical mass or statistically independent observations. Zero total has undefined concentration."
     if grammar=="orthogonal_transects":

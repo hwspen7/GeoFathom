@@ -113,6 +113,13 @@ def planning_registry(question,allowed_tools=None,required=()):
         if allowed_tools is None or tool in allowed_tools:selected.update(kinds[:2])
     for tool,kinds in CURATED.items():
         if allowed_tools is None or tool in allowed_tools:selected.update(kinds[:2])
+    from .research_atlas_catalog import PUBLICATION
+    # Expose one representative new publication grammar per available tool.
+    # Explicitly requested recipe names remain selectable without a full registry prompt.
+    added=set()
+    for kind,(tool,_,_,op) in PUBLICATION.items():
+        if op=="publication:orthogonal_transects" and tool not in added and (allowed_tools is None or tool in allowed_tools):
+            selected.add(kind);added.add(tool)
     return public_registry(allowed_tools,kinds=selected)
 
 def resolved_specs(plan):
