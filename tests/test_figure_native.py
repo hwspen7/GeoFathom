@@ -66,3 +66,19 @@ def test_actual_scalar_color_pipeline(backend,monkeypatch):
     assert stats["native_raster_color_calls"]>=3 and stats["native_raster_color_backend"]==backend
     b=raster_image(ax,a,cmap=cm,norm=BoundaryNorm([0,.5,1],cm.N))
     np.testing.assert_array_equal(b.to_rgba(a),cm(b.norm(a)))
+
+
+def test_production_native_map_png_svg_and_receipt(monkeypatch):
+    native()
+    from scripts.qualify_scientific_atlas import fixtures,fixture_document
+    from intelligence.research_figures import render
+    area,source=fixtures();result,metrics=source["terrain_morphology"]
+    kind="spatial_elevation_district_mean"
+    doc=fixture_document("terrain_morphology",area,result,metrics,[kind])
+    monkeypatch.setenv("GEOFATHOM_ATLAS_NUMERIC_BACKEND","cpp")
+    files,receipts=render(doc,{"atlas":result})
+    assert len(files)==2
+    quality=receipts[0]["render_quality"]
+    assert quality["native_raster_color_pixels"]>0
+    assert quality["native_raster_color_backend"]=="cpp"
+    assert quality["final_artifact_renderer"]=="matplotlib_cpu"

@@ -400,7 +400,7 @@ def main():
             try:rgb=assembly_rgb(args.output)
             except Exception as e:save(args.output/"professional-rgb-error.json",{"error":str(e)})
             rc=professional_export(archive,args.output/"professional-maps",basemap_file=args.basemap_file,
-                                   fetch_osm=args.basemap_file is None,rgb=rgb,layout=args.map_layout)
+                                   fetch_osm=args.basemap_file is None,rgb=rgb,layout=args.map_layout,backend=args.atlas_numeric_backend)
             maps=json.loads((args.output/"professional-maps"/"summary.json").read_text(encoding="utf-8"))
             index["professional_maps"]={"rendered":maps["rendered"],"failed":len(maps["failed"]),"exit_code":rc,
                                        "tools_without_rendered_maps":maps.get("tools_without_rendered_maps")}

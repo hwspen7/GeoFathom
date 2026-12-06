@@ -296,6 +296,6 @@ def render_plate(kind,layers,area,*,vertices=None):
         fig.suptitle(PRODUCTS[kind],x=.025,ha="left",fontsize=15,fontweight="semibold")
         style.footer(fig,kind=kind,step="collection",caption=caption,plot_data=data)
         png,svg=_save(fig,200)
-        quality={**style.validate_artifacts(png,svg),"dpi":200}
+        quality={**style.validate_artifacts(png,svg),"dpi":200,**style.native_color_receipt(fig)}
         return png,svg,{"kind":kind,"title":PRODUCTS[kind],"caption":caption,"status":"rendered",
                         "source_layers_sha256":identity,"data":data,"render_quality":quality}

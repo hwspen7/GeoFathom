@@ -44,6 +44,28 @@ def main():
              "cpu_cold_seconds":cpu_cold,"cuda_cold_seconds":gpu_cold,"cpu_warm_seconds":cpu_times,"cuda_warm_seconds":gpu_times,
              "warm_speedup":float(np.median(cpu_times)/np.median(gpu_times)),
              "scope":"FP64 directional semivariance including transfers; not PNG/SVG rendering or end-to-end atlas speedup."}
+    if args.backend=="cpp-cuda":
+        from geometry.figure_native import rgba
+        from matplotlib import colormaps
+        from matplotlib.colors import Normalize
+        cm=colormaps["viridis"].with_extremes(bad="#e3e7ea",under="#102030",over="#f0e0d0")
+        norm=Normalize(-2.,2.)
+        lut=np.concatenate((cm(np.arange(cm.N)),cm(np.ma.array([-1.,2.,0.],mask=[False,False,True]))))
+        # Benchmark the actual FP64 color stage separately from layout and
+        # compression. Include data transfers and verify every pixel.
+        def color(backend):
+            started=time.perf_counter()
+            out=cm(norm(np.ma.masked_invalid(a))) if backend=="reference" else rgba(a,-2.,2.,False,lut,backend)
+            return out,time.perf_counter()-started
+        reference,_=color("reference")
+        timings={k:[] for k in ("reference","cpp","cpp-cuda")}
+        for _ in range(args.repeats):
+            for k in timings:
+                out,t=color(k);timings[k].append(t)
+                if not np.array_equal(reference,out):raise RuntimeError("Native RGBA pixel parity failed")
+        summary["rgba"]={"exact_pixel_parity":True,"pixels":a.size,"timings_seconds":timings,
+                         "cpp_speedup":float(np.median(timings["reference"])/np.median(timings["cpp"])),
+                         "cuda_speedup":float(np.median(timings["reference"])/np.median(timings["cpp-cuda"]))}
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(summary,indent=2,allow_nan=False),encoding="utf-8")
     print(json.dumps(summary,indent=2),flush=True)

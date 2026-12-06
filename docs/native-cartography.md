@@ -32,3 +32,12 @@ work; district quantiles use C++ CPU. GPU hardware acceptance:
 ```powershell
 python -m scripts.qualify_atlas_cuda --backend cpp-cuda --side 1024 --output build/native-cuda-qualification.json
 ```
+
+
+The same backend is available for professional map export through
+`--numeric-backend cpp-cuda`; full study export shares
+`--atlas-numeric-backend` with professional map export. Legacy native
+regular-grid preview maps can use the accelerated image path while
+irregular aggregated previews retain their exact edge geometry.
+The hardware benchmark also verifies every RGBA output pixel against
+the reference colormap and measures the reference, C++ and CUDA stages.

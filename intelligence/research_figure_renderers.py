@@ -145,7 +145,14 @@ def render_recipe(ax,fig,recipe,document,result,metrics):
         if name=="RdBu_r":
             bound=float(np.nanmax(np.abs(values)))
             if bound>0:limits={"vmin":-bound,"vmax":bound}
-        im=ax.pcolormesh(xx,yy,np.ma.masked_invalid(values),shading="flat",cmap=cmap,rasterized=True,**limits)
+        import os
+        if (native and a[0]>0 and a[4]<0 and
+                os.getenv("GEOFATHOM_ATLAS_NUMERIC_BACKEND") in ("cpp","cpp-cuda")):
+            # A regular native grid has exactly the same cell footprint as
+            # the edge mesh. Irregular block means retain pcolormesh.
+            im=style.raster_image(ax,np.ma.masked_invalid(values),extent=[xx[0],xx[-1],yy[-1],yy[0]],
+                                  origin="upper",interpolation="nearest",cmap=cmap,**limits)
+        else:im=ax.pcolormesh(xx,yy,np.ma.masked_invalid(values),shading="flat",cmap=cmap,rasterized=True,**limits)
         cb=fig.colorbar(im,ax=ax,label=p["unit"],shrink=.85,pad=.03)
         if binary:cb.set_ticks([0,1],labels=["Outside","Inside"])
         cartography=style.map_context(ax,grid["crs"],grid=grid,area=document["context"].get("area"))

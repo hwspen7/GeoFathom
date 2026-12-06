@@ -41,7 +41,7 @@ def assembly_rgb(study_dir):
     return None
 
 
-def export(source,output,*,basemap_file=None,fetch_osm=False,rgb=None,layout="a4-landscape"):
+def _export(source,output,*,basemap_file=None,fetch_osm=False,rgb=None,layout="a4-landscape"):
     from intelligence.research_plan import TOOLS
     output=Path(output)
     if bool(basemap_file)==bool(fetch_osm):raise ValueError("Select exactly one saved context or explicit public acquisition")
@@ -162,6 +162,8 @@ def export(source,output,*,basemap_file=None,fetch_osm=False,rgb=None,layout="a4
     missing=[t for t,v in tools.items() if not v["rendered"]]
     passed=bool(rows) and not errors
     summary={"passed":passed,"rendered":len(rows),"failed":errors,"blocked":blocked,"coverage_by_tool":tools,"tools_without_rendered_maps":missing,
+             "native_raster_color_calls":sum(r["render_quality"].get("native_raster_color_calls",0) for r in rows),
+             "native_raster_color_pixels":sum(r["render_quality"].get("native_raster_color_pixels",0) for r in rows),
              "basemap":context.receipt,"rgb_source_sha256":rgb.digest if rgb else None,
              "qualification":"Real geographic context is display-only. Missing modalities, numerical-only results, or unsupported products are not qualified as maps. No independent survey accuracy implied.",
              "complete_registered_tool_coverage":not missing}
@@ -177,13 +179,28 @@ def export(source,output,*,basemap_file=None,fetch_osm=False,rgb=None,layout="a4
     return 0 if passed else 2
 
 
+def export(source,output,*,backend="cpu",**kwargs):
+    import os
+    if backend not in ("cpu","cuda","cpp","cpp-cuda"):raise ValueError("Unknown professional map backend")
+    if backend in ("cpp","cpp-cuda"):
+        from geometry.figure_native import identity
+        identity(backend)
+    key="GEOFATHOM_ATLAS_NUMERIC_BACKEND";previous=os.environ.get(key)
+    os.environ[key]=backend
+    try:return _export(source,output,**kwargs)
+    finally:
+        if previous is None:os.environ.pop(key,None)
+        else:os.environ[key]=previous
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--input",required=True,type=Path);p.add_argument("--output",required=True,type=Path)
     group=p.add_mutually_exclusive_group(required=True);group.add_argument("--fetch-osm",action="store_true");group.add_argument("--basemap-file",type=Path)
     rgb=p.add_mutually_exclusive_group();rgb.add_argument("--rgb-manifest",type=Path);rgb.add_argument("--assembly-dir",type=Path)
     p.add_argument("--layout",choices=tuple(LAYOUTS),default="a4-landscape")
+    p.add_argument("--numeric-backend",choices=("cpu","cuda","cpp","cpp-cuda"),default="cpu")
     a=p.parse_args();source=RGBSource.load(a.rgb_manifest) if a.rgb_manifest else assembly_rgb(a.assembly_dir) if a.assembly_dir else None
-    return export(a.input,a.output,basemap_file=a.basemap_file,fetch_osm=a.fetch_osm,rgb=source,layout=a.layout)
+    return export(a.input,a.output,basemap_file=a.basemap_file,fetch_osm=a.fetch_osm,rgb=source,layout=a.layout,backend=a.numeric_backend)
 
 if __name__=="__main__":sys.exit(main())
