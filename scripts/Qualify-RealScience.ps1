@@ -1,7 +1,22 @@
 [CmdletBinding()]
 param([string]$Archive='', [string]$Manifest='', [string[]]$PublicGroups=@(),
-      [switch]$UseRunningApi, [switch]$SkipRegression)
+      [switch]$UseRunningApi, [switch]$SkipRegression, [switch]$PromptDataTokens)
 $ErrorActionPreference='Stop'
+if ($PromptDataTokens) {
+    foreach ($name in @('NEON_API_TOKEN','EARTHDATA_TOKEN')) {
+        if (![Environment]::GetEnvironmentVariable($name,'Process')) {
+            $secure=Read-Host "Enter $name (leave blank to skip)" -AsSecureString
+            $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+            try {
+                $value=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+                if ($value) { [Environment]::SetEnvironmentVariable($name,$value,'Process') }
+            } finally {
+                [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+                Remove-Variable value -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..'))
 $python=(Resolve-Path '.venv\Scripts\python.exe').Path
 $env:GEOFATHOM_NATIVE_LIBRARY=(Resolve-Path 'build/native-cartography-cuda/Release/geofathom_native.dll').Path

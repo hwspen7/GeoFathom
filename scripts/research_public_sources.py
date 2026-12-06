@@ -590,30 +590,52 @@ def paired_lidar_cases(client,folder,identity):
     from imagery.trusted_sources import search,download,instant
     from imagery.research_acquisition import client as source_client
     folder.mkdir(parents=True,exist_ok=True)
-    area=metric_area(LAND,40);accepted=[]
+    # Coastal storm-recovery regions have repeat survey programmes.
+    # Fixed site and interval ordering, never select by change results.
+    sites=(LAND,(-75.646,35.252),(-75.604,35.957),(-77.804,34.213),(-85.805,30.188))
+    intervals=((2014,2017),(2018,2020),(2021,2023),(2024,2025))
+    errors=[];accepted=[]
     with source_client() as session:
-        found=search(session,"3dep-lidar-copc",list(shape(area).bounds))
-        save(folder/"discovery.json",found)
-        errors=[]
-        for i,item in enumerate(sorted(found["candidates"],key=lambda x:(x["start_datetime"],x["item"]))[:4]):
-            # A separate catalog interval is necessary, not sufficient for
-            # independent accuracy. Source receipts retain actual dates.
-            if not item.get("start_datetime") or not item.get("end_datetime"):continue
-            if accepted and not (instant(item["start_datetime"])>instant(accepted[0][0]["end_datetime"]) or
-                                 instant(item["end_datetime"])<instant(accepted[0][0]["start_datetime"])):continue
-            path=folder/f"epoch-{i}.laz"
-            try:
-                receipt=download(session,item,path,128);save(folder/f"epoch-{i}-receipt.json",receipt)
-                a,epsg,datum,main,ground,n,g=crop_cloud(path,LAND,folder/f"epoch-{i}")
-                if accepted and (epsg,datum)!=(accepted[0][2],accepted[0][3]):
-                    raise ValueError("Survey CRS or vertical datum differs")
-                accepted.append((item,a,epsg,datum,main,n))
-                save(folder/f"epoch-{i}-crop.json",{"parent_sha256":digest_file(path),"output_sha256":digest_file(main),
-                     "area":a,"points":n,"epsg":epsg,"datum":datum})
-                if len(accepted)==2:break
-            except Exception as e:
-                errors.append({"item":item["item"],"error":str(e)[:1000]});save(folder/"rejected.json",errors)
-    if len(accepted)!=2:raise ValueError("No two distinct overlapping metric survey intervals")
+        for site_index,center in enumerate(sites):
+            accepted=[];area=metric_area(center,40)
+            candidates={}
+            for first,last in intervals:
+                # The trusted-source search limits requests to one year.
+                for year in range(first,last+1):
+                    try:
+                        found=search(session,"3dep-lidar-copc",list(shape(area).bounds),
+                                     start=f"{year}-01-01T00:00:00Z",end=f"{year}-12-31T23:59:59Z")
+                        save(folder/f"discovery-{site_index}-{year}.json",found)
+                        candidates.update({v["item"]:v for v in found["candidates"]})
+                    except Exception as e:
+                        errors.append({"site":site_index,"year":year,"error":safe_error(e)})
+                # Avoid downloading unless genuinely separate epochs exist.
+                if any(instant(v["start_datetime"])>instant(w["end_datetime"]) for v in candidates.values() for w in candidates.values()
+                       if v.get("start_datetime") and w.get("end_datetime")):break
+            ordered=sorted(candidates.values(),key=lambda x:(x["start_datetime"],x["item"]))
+            if not any(instant(v["start_datetime"])>instant(w["end_datetime"]) for v in ordered for w in ordered
+                       if v.get("start_datetime") and w.get("end_datetime")):continue
+            site_folder=folder/f"site-{site_index}";site_folder.mkdir()
+            for i,item in enumerate(ordered[:2]+ordered[-3:]):
+                # A separate catalog interval is necessary, not sufficient for
+                # independent accuracy. Source receipts retain actual dates.
+                if not item.get("start_datetime") or not item.get("end_datetime"):continue
+                if accepted and not (instant(item["start_datetime"])>instant(accepted[0][0]["end_datetime"]) or
+                                     instant(item["end_datetime"])<instant(accepted[0][0]["start_datetime"])):continue
+                path=site_folder/f"epoch-{i}.laz"
+                try:
+                    receipt=download(session,item,path,128);save(site_folder/f"epoch-{i}-receipt.json",receipt)
+                    a,epsg,datum,main,ground,n,g=crop_cloud(path,center,site_folder/f"epoch-{i}")
+                    if accepted and (epsg,datum)!=(accepted[0][2],accepted[0][3]):
+                        raise ValueError("Survey CRS or vertical datum differs")
+                    accepted.append((item,a,epsg,datum,main,n))
+                    save(site_folder/f"epoch-{i}-crop.json",{"parent_sha256":digest_file(path),"output_sha256":digest_file(main),
+                         "area":a,"points":n,"epsg":epsg,"datum":datum})
+                    if len(accepted)==2:break
+                except Exception as e:
+                    errors.append({"item":item["item"],"error":str(e)[:1000]});save(folder/"rejected.json",errors)
+            if len(accepted)==2:break
+    if len(accepted)!=2:raise ValueError("No two distinct overlapping metric survey intervals across fixed candidate sites: "+str(errors[-4:])[:1200])
     a,b=accepted
     def cloud(row):
         return spec(row[4],"cloud","USGS 3DEP real crop from separate catalog observation interval "+row[0]["start_datetime"],

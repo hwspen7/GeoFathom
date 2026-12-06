@@ -94,19 +94,29 @@ def fusion_cases(client,folder,identity):
     import httpx
     from rasterio.transform import from_origin
     folder.mkdir(parents=True,exist_ok=True)
-    day=date(2024,7,15);base="https://upwell.pfeg.noaa.gov/erddap/griddap/"
+    day=date(2024,7,15)
     # Both products provide daily 0.25-degree estimates and actual product
     # error standard deviations. They share some input sensors: correlation
     # is a conditional model choice, not measured independence.
-    datasets=(("oisst_rclone_LonPM180",("sst","err"),"12:00:00Z","[(0)]"),
-              ("jplMURSST42",("analysed_sst","analysis_error"),"09:00:00Z",""))
+    datasets=(("oisst_rclone_LonPM180",("sst","err"),"12:00:00Z","[(0)]",
+               ("https://upwell.pfeg.noaa.gov/erddap/griddap/","https://coastwatch.pfeg.noaa.gov/erddap/griddap/")),
+              ("jplMURSST42",("analysed_sst","analysis_error"),"09:00:00Z","",
+               ("https://coastwatch.pfeg.noaa.gov/erddap/griddap/","https://upwell.pfeg.noaa.gov/erddap/griddap/")))
     observed=[]
     with httpx.Client(timeout=httpx.Timeout(45,connect=10),follow_redirects=False) as http:
-        for name,fields,clock,depth in datasets:
+        for name,fields,clock,depth,servers in datasets:
             suffix=f"[({day.isoformat()}T{clock})]"+depth+"[(9.125):(11.875)][(-51.875):(-49.125)]"
-            query=",".join(k+suffix for k in fields);url=base+name+".csv?"+quote(query,safe=":,")
-            raw=fetch(http,url,2_000_000);path=folder/(name+".csv");path.write_bytes(raw)
-            xs,ys,data,when=csv_grid(raw,fields,day)
+            query=",".join(k+suffix for k in fields);errors=[]
+            for server in servers:
+                try:
+                    url=server+name+".csv?"+quote(query,safe=":,")
+                    raw=fetch(http,url,2_000_000)
+                    xs,ys,data,when=csv_grid(raw,fields,day)
+                    break
+                except Exception as error:errors.append({"server":server,"error":str(error)[:300]})
+            else:raise ValueError("Unable to acquire "+name+": "+str(errors))
+            path=folder/(name+".csv");path.write_bytes(raw)
+            save(folder/(name+"-receipt.json"),{"endpoint":server,"dataset":name,"query":query,"sha256":digest_file(path),"failed_endpoints":errors})
             good=np.isfinite(data).all(axis=0)&(data[0]>=-3)&(data[0]<=45)&(data[1]>0)&(data[1]<=10)
             data[:,~good]=np.nan
             observed.append((xs,ys,data,when,digest_file(path),name))
@@ -193,8 +203,9 @@ def hyperspectral_cases(client,folder,identity):
     folder.mkdir(parents=True,exist_ok=True)
     api="https://data.neonscience.org/api/v0"
     product="DP3.30006.001";site="SJER";filename="NEON_D17_SJER_DP3_257000_4112000_reflectance.h5"
-    headers={}
-    if os.getenv("NEON_API_TOKEN"):headers["X-API-Token"]=os.environ["NEON_API_TOKEN"]
+    token=os.getenv("NEON_API_TOKEN")
+    if not token:raise ValueError("NEON API token required for authenticated hyperspectral data downloads; configure NEON_API_TOKEN")
+    headers={"X-API-Token":token}
     with httpx.Client(timeout=httpx.Timeout(45,connect=10),follow_redirects=False,headers=headers) as meta:
         product_doc=json.loads(fetch(meta,api+"/products/"+product,4*1024**2))["data"]
         months=sorted(m for s in product_doc["siteCodes"] if s["siteCode"]==site

@@ -60,3 +60,17 @@ template and output hashes. It does not create new terrain observations.
 Use --tools TOOL [TOOL ...] for targeted regression; the resulting
 campaign remains incomplete unless all 56 tools have current verified
 execution evidence.
+
+
+## Authenticated source recovery
+
+The public-source campaign supports independent road service fallback, actual annual
+source identities, physical MODIS floating or encoded-integer values, and
+predeclared repeated-survey candidate regions. A source-specific blockage
+must remain visible in coverage. NEON data-download endpoints require a token
+from the NEON data portal. OPERA authenticated access requires an Earthdata
+bearer token. The Windows entry accepts -PromptDataTokens to request both
+locally without storing them in the repository or printing their values.
+NOAA OISST uses the upwell ERDDAP endpoint; MUR v4.2 uses the CoastWatch
+ERDDAP endpoint with explicit fallback. Product errors remain fatal for the
+individual source; a missing uncertainty band is never fabricated.
