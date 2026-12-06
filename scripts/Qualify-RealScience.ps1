@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param([string]$Archive='', [string]$Manifest='', [string[]]$PublicGroups=@(),
-      [switch]$UseRunningApi, [switch]$SkipRegression, [switch]$PromptDataTokens)
+      [switch]$UseRunningApi, [switch]$SkipRegression, [switch]$PromptDataTokens,
+      [switch]$PromptAsfCredentials, [string]$OperaDirectory='')
 $ErrorActionPreference='Stop'
 if ($PromptDataTokens) {
     foreach ($name in @('NEON_API_TOKEN','EARTHDATA_TOKEN')) {
@@ -42,6 +43,18 @@ $Archive=(Resolve-Path -LiteralPath $Archive).Path
 if ($Manifest) { $Manifest=(Resolve-Path -LiteralPath $Manifest).Path }
 & $python -m pip install -c requirements/windows.lock 'h5py>=3.11,<4' 'laspy[lazrs]>=2.5,<3'
 if ($LASTEXITCODE -ne 0) { throw 'Public science dependency installation failed.' }
+if ($PromptAsfCredentials) {
+    & $python -m pip install -c requirements/windows.lock 'asf-search>=10.0.5,<12'
+    if ($LASTEXITCODE -ne 0) { throw 'Official ASF client installation failed.' }
+    $env:GEOFATHOM_ASF_INTERACTIVE='1'
+} else {
+    Remove-Item Env:GEOFATHOM_ASF_INTERACTIVE -ErrorAction SilentlyContinue
+}
+if ($OperaDirectory) {
+    $env:GEOFATHOM_OPERA_DIRECTORY=(Resolve-Path -LiteralPath $OperaDirectory).Path
+} else {
+    Remove-Item Env:GEOFATHOM_OPERA_DIRECTORY -ErrorAction SilentlyContinue
+}
 if (!$SkipRegression) {
     & $python -m pytest -q tests/test_research_public_sources.py tests/test_research_real_protocols.py tests/test_research_campaign_inputs.py tests/test_real_tool_coverage.py tests/test_spectral_complex_regions.py tests/test_tiled_raster.py tests/test_research_agent.py
     if ($LASTEXITCODE -ne 0) { throw 'Scientific regression failed.' }

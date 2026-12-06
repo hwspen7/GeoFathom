@@ -153,5 +153,56 @@ def test_annual_catalog_search_does_not_prefilter_by_representative_time():
     assert annual["collections"]=="io-lulc-annual-v02"
     assert "datetime" not in annual and annual["limit"]==100
     modis=p.catalog_search_parameters("modis-13Q1-061",bounds,interval,"h12v04-2020001")
-    assert modis["datetime"]==interval and modis["ids"]=="h12v04-2020001"
-    assert modis["limit"]==12
+    assert modis["datetime"]!=interval and modis["ids"]=="h12v04-2020001"
+    assert modis["limit"]==100
+    other=p.catalog_search_parameters("esa-worldcover",bounds,interval)
+    assert other["datetime"]==interval and other["limit"]==12
+
+
+def test_modis_product_day_uses_granule_not_representative_timestamp():
+    from datetime import date
+    item={"collection":"modis-13Q1-061","id":"MOD13Q1.A2020001.h08v05.061.2020019000000",
+          "properties":{"start_datetime":"2019-12-31T00:00:00Z","datetime":"2020-01-08T00:00:00Z"}}
+    assert p.modis_product_day(item)==date(2020,1,1)
+    assert p.modis_product_day({**item,"id":"MOD13Q1.A2020353.h08v05.061"})==date(2020,12,18)
+    with pytest.raises(ValueError):p.modis_product_day({**item,"id":"MOD13Q1.A2020002.h08v05.061"})
+    with pytest.raises(ValueError):p.modis_product_day({**item,"id":"MOD13Q1.A2019366.h08v05.061"})
+
+
+def test_modland_projection_and_strict_source_contract(tmp_path):
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    from pyproj import CRS,Transformer
+    from imagery.modis_grid import verified_crs,lonlat_to_native,CANONICAL_CRS,RADIUS
+    from imagery.harmonize import align
+    crs=verified_crs(CANONICAL_CRS)
+    lon,lat=-110.90,32.12
+    x,y=lonlat_to_native(lon,lat)
+    np.testing.assert_allclose([x,y],[RADIUS*np.deg2rad(lon)*np.cos(np.deg2rad(lat)),RADIUS*np.deg2rad(lat)],atol=1e-7)
+    with pytest.raises(ValueError):verified_crs("EPSG:32612")
+    with pytest.raises(ValueError):verified_crs("+proj=sinu +R=6378137 +units=m +no_defs")
+    src=tmp_path/"src.tif";template=tmp_path/"template.tif";out=tmp_path/"out.tif"
+    with rasterio.open(src,"w",driver="GTiff",height=8,width=8,count=1,dtype="float64",
+                       crs=crs.to_wkt(),transform=from_origin(float(x)-1000,float(y)+1000,250,250),nodata=np.nan) as ds:
+        ds.write(np.full((8,8),.5),1);ds.update_tags(SOURCE_COLLECTION="modis-13Q1-061",ACQUISITION_DATE="2020-01-01")
+    tx,ty=Transformer.from_crs(4326,32612,always_xy=True).transform(lon,lat)
+    with rasterio.open(template,"w",driver="GTiff",height=4,width=4,count=1,dtype="uint8",
+                       crs="EPSG:32612",transform=from_origin(tx-500,ty+500,250,250)) as ds:
+        ds.write(np.ones((4,4),np.uint8),1)
+    receipt=align(src,template,out,kind="continuous",method="nearest",source_grid="modland-sinusoidal")
+    assert receipt["valid_fraction"]==1 and "MODLAND" in receipt["coordinate_operation"]
+    with rasterio.open(out) as ds:
+        np.testing.assert_allclose(ds.read(1),.5)
+        assert ds.tags()["ACQUISITION_DATE"]=="2020-01-01"
+
+
+def test_cookie_only_nasa_range_never_emits_bearer():
+    import httpx
+    from scripts.research_public_specialty import resolve_range
+    def handler(req):
+        assert "authorization" not in req.headers
+        return httpx.Response(206,headers={"Content-Range":"bytes 0-0/10"},content=b"x")
+    url="https://cumulus.asf.alaska.edu/file.h5"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert resolve_range(client,url,None)==(url,{})

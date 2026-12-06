@@ -66,7 +66,7 @@ def _sample(data, col, row, method):
     return result
 
 
-def align(source, template, output, *, kind, method, minimum_valid_fraction=0.95):
+def align(source, template, output, *, kind, method, minimum_valid_fraction=0.95, source_grid=None):
     """Write one derived band. Inputs are immutable private snapshots."""
     source,template,output = map(Path,(source,template,output))
     if output.exists() or output.resolve() in (source.resolve(),template.resolve()):
@@ -94,14 +94,29 @@ def align(source, template, output, *, kind, method, minimum_valid_fraction=0.95
             raise ValueError('Source has no usable values or exceeds numerical range.')
         if kind == 'categorical' and (np.any(finite != np.floor(finite)) or np.max(np.abs(finite)) > 2**53):
             raise ValueError('Categorical class codes must be exactly representable integers.')
-        transform = Transformer.from_crs(target_crs,source_crs,always_xy=True,allow_ballpark=False)
+        if source_grid=="modland-sinusoidal":
+            from imagery.modis_grid import verified_crs,lonlat_to_native
+            if src.tags().get("SOURCE_COLLECTION")!="modis-13Q1-061":
+                raise ValueError("MODLAND alignment requires admitted MOD13Q1 source metadata.")
+            verified_crs(source_crs)
+            to_wgs84=Transformer.from_crs(target_crs,"EPSG:4326",always_xy=True,allow_ballpark=False)
+            def project(xs,ys):
+                lon,lat=to_wgs84.transform(xs,ys,errcheck=True)
+                return lonlat_to_native(lon,lat)
+            coordinate_operation="WGS84 geographic coordinates to documented MODLAND spherical sinusoidal"
+        elif source_grid is None:
+            transform = Transformer.from_crs(target_crs,source_crs,always_xy=True,allow_ballpark=False)
+            project=transform.transform
+            coordinate_operation="Strict PROJ transformation; no ballpark"
+        else:
+            raise ValueError("Unsupported explicit source grid.")
         grid = dst.transform
         result = np.full((dst.height,dst.width),np.nan)
         for top in range(0,dst.height,128):
             rr,cc = np.indices((min(128,dst.height-top),dst.width),dtype='float64')
             xs = grid.c+(cc+.5)*grid.a
             ys = grid.f+(rr+top+.5)*grid.e
-            x,y = transform.transform(xs,ys)
+            x,y = project(xs,ys)
             result[top:top+len(rr)] = _sample(data,(x-src.transform.c)/src.transform.a,
                                                 (y-src.transform.f)/src.transform.e,method)
         count = int(np.isfinite(result).sum())
@@ -122,5 +137,6 @@ def align(source, template, output, *, kind, method, minimum_valid_fraction=0.95
                    'output_sha256':digest(output),'target_crs':str(dst.crs),
                    'target_affine':list(grid),'shape':[dst.height,dst.width],
                    'valid_pixels':count,'valid_fraction':fraction,'minimum_valid_fraction':minimum_valid_fraction,
+                   'coordinate_operation':coordinate_operation,
                    'qualification':'Derived horizontal grid; template mask ignored. No vertical conversion, independent accuracy, anti-aliasing or added native resolution established.'}
     return receipt

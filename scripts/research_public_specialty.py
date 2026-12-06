@@ -332,7 +332,7 @@ def resolve_range(client,url,token):
         host=nasa_redirect(url)
         if url in visited:raise ValueError("Earthdata login redirect loop; confirm ASF EULA and study area")
         visited.add(url)
-        auth={"Authorization":"Bearer "+token} if host in ASF_DATA_HOSTS or host==EARTHDATA_HOST else {}
+        auth={"Authorization":"Bearer "+token} if token and (host in ASF_DATA_HOSTS or host==EARTHDATA_HOST) else {}
         with client.stream("GET",url,headers={**auth,"Range":"bytes=0-0","Accept-Encoding":"identity"},follow_redirects=False) as response:
             if response.status_code==206 and host!=EARTHDATA_HOST:return url,auth
             if not response.is_redirect:
@@ -343,6 +343,35 @@ def resolve_range(client,url,token):
     raise ValueError("NASA data redirect budget exceeded")
 
 
+def asf_cookie_login(http):
+    """Optional official ASF username/password authentication, in-memory only."""
+    import getpass
+    import asf_search
+    from copy import copy
+    username=input("Earthdata username (ASF access): ").strip()
+    password=getpass.getpass("Earthdata password (not stored): ")
+    if not username or not password:raise ValueError("ASF credential login cancelled")
+    try:
+        with asf_search.ASFSession() as session:
+            session.auth_with_creds(username,password)
+            admitted=0
+            for cookie in session.cookies:
+                domain=cookie.domain.lstrip(".").lower()
+                if (domain=="asf.alaska.edu" or domain.endswith(".asf.alaska.edu")
+                        or domain=="earthdata.nasa.gov" or domain.endswith(".earthdata.nasa.gov")
+                        or domain=="earthdatacloud.nasa.gov" or domain.endswith(".earthdatacloud.nasa.gov")):
+                    if not cookie.is_expired():
+                        http.cookies.jar.set_cookie(copy(cookie));admitted+=1
+            if not admitted:raise ValueError("No valid scoped ASF authentication cookies")
+            authorization=session.headers.get("Authorization","")
+            return authorization.removeprefix("Bearer ") if authorization.startswith("Bearer ") else None
+    except Exception:
+        # Never include passwords, tokens or authentication response bodies.
+        raise ValueError("Official ASF credential authentication failed; confirm Earthdata account and ASF EULA") from None
+    finally:
+        del password
+
+
 def sar_cases(client,folder,identity):
     from scripts.research_public_sources import case,spec,save
     from imagery.fusion_ranges import RangeReader
@@ -351,7 +380,10 @@ def sar_cases(client,folder,identity):
     from rasterio.transform import array_bounds
     folder.mkdir(parents=True,exist_ok=True)
     token=os.getenv("EARTHDATA_TOKEN")
-    if not token:raise ValueError("NASA Earthdata bearer token required for authenticated OPERA CSLC acquisition")
+    interactive=os.getenv("GEOFATHOM_ASF_INTERACTIVE")=="1"
+    local_dir=os.getenv("GEOFATHOM_OPERA_DIRECTORY")
+    if not token and not interactive and not local_dir:
+        raise ValueError("NASA Earthdata token, interactive ASF login, or operator-downloaded OPERA pair required")
     center=(-83.085,40.105)
     with httpx.Client(timeout=httpx.Timeout(45,connect=10),follow_redirects=False) as http:
         doc=json.loads(fetch(http,"https://cmr.earthdata.nasa.gov/search/granules.json",8*1024**2,params={
@@ -359,9 +391,32 @@ def sar_cases(client,folder,identity):
             "temporal":"2024-06-01T00:00:00Z,2024-07-31T23:59:59Z","page_size":100}))
         key,pair=choose_opera_pair(doc["feed"]["entry"])
         save(folder/"pair-selection.json",{"burst":key[0],"version":key[1],"pair":pair})
-        results=[];receipts=[]
+        results=[];receipts=[];cookie_login=False
         for item in pair:
-            url,headers=resolve_range(http,item["url"],token)
+            if local_dir:
+                source=Path(local_dir)/(item["name"].removesuffix(".h5")+".h5")
+                if not source.is_file() or not 0<source.stat().st_size<=16*1024**3:
+                    raise ValueError("Missing or oversized operator-downloaded CMR granule: "+source.name)
+                source_hash=digest_file(source)
+                with h5py.File(source,"r") as h:results.append(opera_grid(h,center))
+                if digest_file(source)!=source_hash:raise ValueError("Local CSLC changed during decoding")
+                receipts.append({"href":item["url"],"cmr_id":item["cmr_id"],"whole_object_sha256":source_hash,
+                                 "object_bytes":source.stat().st_size,"identity_scope":"Operator-downloaded CMR-matching file; local SHA-256, not independently verified publisher checksum."})
+                continue
+            if not token and interactive and not cookie_login:
+                token=asf_cookie_login(http);cookie_login=True
+            try:
+                url,headers=resolve_range(http,item["url"],token)
+            except ValueError as error:
+                if not interactive or cookie_login or not any(code in str(error) for code in ("HTTP 401","HTTP 403")):raise
+                token=asf_cookie_login(http);cookie_login=True
+                try:
+                    url,headers=resolve_range(http,item["url"],token)
+                except ValueError as retry_error:
+                    if not any(code in str(retry_error) for code in ("HTTP 401","HTTP 403")):raise
+                    # ASF may require the session cookie rather than a bearer.
+                    token=None
+                    url,headers=resolve_range(http,item["url"],None)
             # Bearer is sent only to the approved ASF origin, never persisted.
             with httpx.Client(timeout=httpx.Timeout(35,connect=10),follow_redirects=False,headers=headers,cookies=http.cookies) as ranged:
                 with RangeReader(ranged,url,folder/"ranges",byte_budget=96*1024**2,block_bytes=1048576) as reader:

@@ -287,6 +287,19 @@ def annual_product_year(item):
     return year
 
 
+def modis_product_day(item):
+    """The MOD13Q1 granule ID encodes its actual composite start (Ayyyyddd)."""
+    import re
+    if item.get("collection")!="modis-13Q1-061":raise ValueError("Wrong MODIS collection")
+    match=re.fullmatch(r"MOD13Q1\.A(\d{4})(\d{3})\.h\d{2}v\d{2}\.061(?:\.\d+)?",item.get("id",""))
+    if not match:raise ValueError("Unrecognized MOD13Q1 granule identity")
+    year,ordinal=map(int,match.groups())
+    if not 1<=ordinal<=366:raise ValueError("Invalid MODIS acquisition ordinal")
+    day=date(year,1,1)+timedelta(days=ordinal-1)
+    if day.year!=year or (ordinal-1)%16:raise ValueError("Invalid Terra MOD13Q1 composite start")
+    return day
+
+
 def catalog_search_parameters(collection,bounds,interval,item_id=None):
     """Annual map identity must not be excluded by representative timestamps."""
     params={"collections":collection,"bbox":",".join(map(str,bounds))}
@@ -294,6 +307,11 @@ def catalog_search_parameters(collection,bounds,interval,item_id=None):
         # The fixed small AOI intersects only a few tiles. Search all published
         # years, then admit the exact tile-year in catalog_crop.
         params["limit"]=100
+    elif collection=="modis-13Q1-061":
+        # Search a bounded surrounding interval: a representative timestamp
+        # or the adjacent composite can overlap the requested day.
+        lo,hi=(datetime.fromisoformat(v.replace("Z","+00:00")) for v in interval.split("/"))
+        params.update(datetime=(lo-timedelta(days=16)).isoformat()+"/"+(hi+timedelta(days=16)).isoformat(),limit=100)
     else:
         params.update(datetime=interval,limit=12)
     if item_id is not None:
@@ -323,6 +341,10 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
                 try:
                     if annual_product_year(item)!=parse(lo).year:continue
                 except ValueError:continue
+            elif collection=="modis-13Q1-061":
+                try:
+                    if modis_product_day(item)!=parse(lo).date():continue
+                except ValueError:continue
             else:
                 start=props.get("start_datetime") or props.get("datetime")
                 end=props.get("end_datetime") or props.get("datetime")
@@ -340,7 +362,13 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
         with rasterio.open("approved-object.tif",opener=reader.opener) as ds:
             if ds.driver!="GTiff" or not ds.crs or ds.count<1 or ds.transform.b or ds.transform.d:
                 raise ValueError("Unexpected catalog grid")
-            local=transform(Transformer.from_crs("EPSG:4326",ds.crs,always_xy=True).transform,shape(area))
+            output_crs=ds.crs
+            if collection=="modis-13Q1-061":
+                from imagery.modis_grid import verified_crs,lonlat_to_native
+                output_crs=verified_crs(ds.crs)
+                local=transform(lonlat_to_native,shape(area))
+            else:
+                local=transform(Transformer.from_crs("EPSG:4326",ds.crs,always_xy=True).transform,shape(area))
             f=from_bounds(*local.bounds,transform=ds.transform)
             import math
             x,y=math.floor(f.col_off)-2,math.floor(f.row_off)-2
@@ -362,7 +390,7 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
                 values[values==0]=np.nan
             if not np.isfinite(values).any() or np.isinf(values).any():raise ValueError("No usable catalog window")
             with rasterio.open(out,"w",driver="GTiff",width=int(win.width),height=int(win.height),count=1,
-                               dtype="float64",crs=ds.crs,transform=ds.window_transform(win),nodata=np.nan,compress="deflate") as dst:
+                               dtype="float64",crs=output_crs,transform=ds.window_transform(win),nodata=np.nan,compress="deflate") as dst:
                 dst.write(values,1)
                 # Authentic acquisition identity travels with the actual crop.
                 # Identical class values from different years are scientifically
@@ -372,7 +400,8 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
                                 SOURCE_OBSERVATION=json.dumps(item["properties"],sort_keys=True))
             receipt={"collection":collection,"item":item["id"],"asset":asset,"href":raw,
                 "observation":item.get("properties",{}),"window":[int(v) for v in (win.col_off,win.row_off,win.width,win.height)],
-                "source_crs":str(ds.crs),"source_scale":float(ds.scales[0]),"applied_scale":scale,"source_offset":offset,
+                "source_crs":str(ds.crs),"source_crs_wkt":ds.crs.to_wkt(),"normalized_crs":str(output_crs),
+                "source_scale":float(ds.scales[0]),"applied_scale":scale,"source_offset":offset,
                 "output_sha256":digest_file(out),"resampled":False}
         receipt["range_receipt"]=reader.receipt()
     save(Path(out).with_suffix(".receipt.json"),receipt);return receipt
@@ -565,9 +594,9 @@ def temporal_cases(client,folder,identity):
         ndvi=folder/(key+"-ndvi.tif");qa=folder/(key+"-qa.tif")
         rec=catalog_crop("modis-13Q1-061","250m_16_days_NDVI",area,interval,ndvi,expected_scale=.0001)
         q=catalog_crop("modis-13Q1-061","250m_16_days_pixel_reliability",area,interval,qa,item_id=rec["item"])
-        when=rec["observation"].get("start_datetime") or rec["observation"].get("datetime")
-        if not when or datetime.fromisoformat(when.replace("Z","+00:00")).date()!=day:
-            raise ValueError("MODIS composite date identity differs")
+        if (modis_product_day({"collection":rec["collection"],"id":rec["item"]})!=day
+                or q["item"]!=rec["item"]):
+            raise ValueError("MODIS composite date or QA identity differs")
         masked=folder/(key+"-screened.tif")
         with rasterio.open(ndvi) as src,rasterio.open(qa) as quality:
             if src.crs!=quality.crs or src.transform!=quality.transform or src.shape!=quality.shape:
@@ -576,11 +605,15 @@ def temporal_cases(client,folder,identity):
             flags=quality.read(1,masked=True).filled(np.nan)
             values[~np.isin(flags,[0,1])|~np.isfinite(values)|(values<-.2)|(values>1)]=np.nan
             if not np.isfinite(values).any():raise ValueError("No quality-screened MODIS composite support")
-            with rasterio.open(masked,"w",**src.profile) as dst:dst.write(values,1)
+            with rasterio.open(masked,"w",**src.profile) as dst:
+                dst.write(values,1)
+                dst.update_tags(ACQUISITION_DATE=key,SOURCE_COLLECTION=rec["collection"],SOURCE_ITEM=rec["item"])
         derived=folder/(key+"-aligned.tif")
-        receipt=align(masked,template,derived,kind="continuous",method="nearest",minimum_valid_fraction=.1)
+        receipt=align(masked,template,derived,kind="continuous",method="nearest",minimum_valid_fraction=.1,
+                      source_grid="modland-sinusoidal")
         save(folder/(key+"-alignment.json"),{**receipt,"ndvi_sha256":digest_file(ndvi),"qa_sha256":digest_file(qa),
-             "date":key,"quality_codes":[0,1],"catalog_item":rec["item"],"qa_item":q["item"]})
+             "date":key,"date_semantics":"MOD13Q1 granule composite start; not individual pixel observation date",
+             "quality_codes":[0,1],"catalog_item":rec["item"],"qa_item":q["item"]})
         acquired[day]=derived;return derived
     def assemble(name,days):
         bands=[]

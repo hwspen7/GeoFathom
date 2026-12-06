@@ -94,3 +94,26 @@ individual source; a missing uncertainty band is never fabricated.
   retained session cookies. Bearer tokens are never forwarded to a delivery CDN.
   Users may need to complete the ASF EULA and study-area setup at
   https://search.asf.alaska.edu/ before an authenticated data request succeeds.
+
+### MODLAND and ASF recovery
+
+MOD13Q1 acquisition uses its published AYYYYDDD composite-start identity, not
+the catalog representative timestamp. NDVI and pixel reliability must be from
+the exact same granule. The native MODLAND sinusoidal sphere (6371007.181 m,
+zero central meridian and false offsets) is validated before geographic crop
+and explicit nearest-neighbor alignment to the UTM study grid. The receipt
+retains original CRS WKT, normalized projection, date, quality mask and hashes.
+This is a documented product-specific coordinate convention; the normal
+strict PROJ alignment policy is unchanged. NASA grid reference:
+https://modis-land.gsfc.nasa.gov/GCTP.html
+
+For ASF 401/403, first sign into https://search.asf.alaska.edu/ and accept
+any required ASF data-access terms. The Windows launcher supports
+-PromptAsfCredentials to use the official ASF client to obtain scoped session
+cookies if bearer-only access fails. The username and password are entered
+locally; no password is written to disk or transferred to the GeoFathom API.
+Alternatively -OperaDirectory accepts the exact CMR-selected HDF5 filenames
+in a local directory after an authorized download. Full local hashes and
+native complex-grid checks are recorded; no substitute intensity or phase
+resampling is permitted. An account authorization refusal remains a real
+acquisition blocker, not a passing scientific result.
