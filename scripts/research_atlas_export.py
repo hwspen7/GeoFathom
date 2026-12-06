@@ -12,7 +12,7 @@ import zipfile
 import time
 import os
 from contextlib import closing
-from scripts.atlas_render_runtime import (Cache,Checkpoint,admitted_workers,atomic,digest_file,software_identity,task_identity,pool,ordered_jobs)
+from scripts.atlas_render_runtime import (Cache,Checkpoint,CheckpointError,output_lease,admitted_workers,atomic,digest_file,software_identity,task_identity,pool,ordered_jobs)
 
 from jobs.reproducibility import canonical_hash
 from intelligence.research_collection import safe_member,MAX_COLLECTION_BYTES
@@ -67,14 +67,15 @@ def _export(source,output,profile="curated",kinds=None,*,composition=True,vertic
     identity={"source_sha256":digest_file(source),"software":software,"profile":profile,
               "kinds":sorted(kinds or ()),"unique_recipes":unique_recipes,"composition":composition,
               "vertices_wgs84":vertices_wgs84} if source is not None else None
-    checkpoint=Checkpoint(output,identity,resume)
+    selected=set(kinds or ())
+    if not selected<=set(SUPPLEMENTAL):raise ValueError("Unknown atlas recipe")
     if not resume:output.mkdir(parents=True,exist_ok=False)
+    checkpoint=Checkpoint(output,identity,resume,max_output_bytes)
     cache=Cache(cache_dir,cache_budget)
     cache_hits=0;resumed_figures=0;cache_writes=0;worker_results=0
     rows=[];errors=[];omitted=[];manifest={};seen=set();total=0;attempted=set();source_tools=set()
     completed_kinds=set();budget_exhausted=False;skipped_repeats=0;render_attempts=0;started=time.monotonic()
-    selected=set(kinds or ())
-    if not selected<=set(SUPPLEMENTAL):raise ValueError("Unknown atlas recipe")
+    scheduling={};cache_warnings=[]
     with closing(cache),pool(workers,backend) as executor:
       for label,report,evidence in load_collection(source):
         for section in report["sections"]:
@@ -85,7 +86,8 @@ def _export(source,output,profile="curated",kinds=None,*,composition=True,vertic
                 skipped_repeats+=sum(k in completed_kinds for k in choices)
                 choices=[k for k in choices if k not in completed_kinds]
             if budget_exhausted:continue
-            def stem_for(kind):return "figures/"+label+"/"+step+"/"+kind
+            def stem_for(kind):
+                stem="figures/"+label+"/"+step+"/"+kind;safe_member(stem);return stem
             def identity_for(kind):return task_identity(label,report,step,kind,software)
             def lookup(kind):
                 if source is None and cache_dir is None:return None
@@ -93,7 +95,7 @@ def _export(source,output,profile="curated",kinds=None,*,composition=True,vertic
                 if hit is not None:return "resumed",hit
                 hit=cache.get(tid)
                 return ("cached",hit) if hit is not None else None
-            with closing(ordered_jobs(executor,workers,report,evidence,step,choices,lookup,render)) as jobs:
+            with closing(ordered_jobs(executor,workers,report,evidence,step,choices,lookup,render,scheduling)) as jobs:
               for kind,outcome,job_error in jobs:
                 attempted.add(kind)
                 try:
@@ -130,12 +132,18 @@ def _export(source,output,profile="curated",kinds=None,*,composition=True,vertic
                     if source is not None or cache_dir is not None:
                         tid=identity_for(kind)
                         if origin!="resumed":checkpoint.put(tid,stem,r,blobs["png"],blobs["svg"])
-                        if origin=="rendered" and cache.put(tid,r,blobs["png"],blobs["svg"]):cache_writes+=1
+                        if origin=="rendered":
+                            import sqlite3
+                            try:
+                                if cache.put(tid,r,blobs["png"],blobs["svg"]):cache_writes+=1
+                            except sqlite3.Error as e:cache_warnings.append(str(e))
                     total+=required
                     if key:seen.add(key)
                     completed_kinds.add(kind)
                     rows.append({**r,"png":stem+".png","svg":stem+".svg","source_report_sha256":report["report_sha256"],
                                  "source_plan_sha256":report["plan_sha256"],"source_run_id":report["run_id"],"source_label":label})
+                except (CheckpointError,OSError):
+                    raise
                 except SpatialSupportError as error:
                     omitted.append({"label":label,"tool":tool,"step":step,"kind":kind,"category":"unsupported_spatial_evidence","reason":str(error)})
                 except Exception as error:
@@ -146,6 +154,8 @@ def _export(source,output,profile="curated",kinds=None,*,composition=True,vertic
              "output_byte_budget":max_output_bytes,"figure_output_bytes":total,"budget_exhausted":budget_exhausted,
              "workers":workers,"numeric_backend":backend,"cache_hits":cache_hits,"cache_writes":cache_writes,
              "resumed_figures":resumed_figures,"new_rendered_figures":worker_results,"renderer_identity":software,
+             "submitted_render_jobs":scheduling.get("submitted",0),"abandoned_prefetch_jobs":scheduling.get("abandoned_prefetch",0),
+             "cancelled_prefetch_jobs":scheduling.get("cancelled_prefetch",0),"cache_warnings":cache_warnings,
              "registered_atlas_recipes":len(ATLAS),"registered_native_recipes":len(NATIVE),"rendered":len(rows),
              "unique_rendered":len(seen_kinds),"native_rendered":len(seen_kinds&set(NATIVE)),
              "unique_missing":sorted((selected or set(SUPPLEMENTAL))-seen_kinds),
@@ -179,12 +189,18 @@ def _export(source,output,profile="curated",kinds=None,*,composition=True,vertic
                     size=sum(p.stat().st_size for p in paths)
                     if total+size>max_output_bytes:raise RuntimeError("Composition exceeds remaining atlas byte budget")
                     digests={"composition/"+p.relative_to(temp).as_posix():sha256(p.read_bytes()).hexdigest() for p in paths}
-                    shutil.move(str(temp),str(output/"composition"))
+                    checkpoint.composition_put(comp,digests,size)
+                    os.replace(temp,output/"composition")
                     manifest.update(digests);total+=size
                     summary["composition"]=comp
-                    checkpoint.composition_put(comp,digests,size)
+            except (CheckpointError,OSError):raise
             except Exception as error:
                 summary["composition"]={"rendered":0,"failed":[{"error":str(error)}]}
+    # An interrupted pair without a journal is overwritten on replay. Never
+    # finalize a manifest that excludes stray or uncommitted output files.
+    existing={p.relative_to(output).as_posix() for p in output.rglob("*") if p.is_file()}
+    extra=existing-set(manifest)-{"summary.json","report.md","receipts.json","manifest.json"}
+    if extra:raise CheckpointError("Uncommitted output members: "+", ".join(sorted(extra)[:10]))
     summary["output_bytes_before_metadata"]=total
     summary["elapsed_seconds"]=round(time.monotonic()-started,3)
     lines=["# Supplemental scientific atlas","",summary["qualification"],""]
@@ -201,11 +217,12 @@ def _export(source,output,profile="curated",kinds=None,*,composition=True,vertic
     return 0 if (rows or summary.get("composition",{}).get("rendered")) and not errors and not summary.get("composition",{}).get("failed") else 2
 
 
-def export(*args,backend="cpu",**kwargs):
+def export(source,output,*args,backend="cpu",**kwargs):
     # Restore the caller environment even after an interrupted serial run.
     key="GEOFATHOM_ATLAS_NUMERIC_BACKEND";previous=os.environ.get(key)
     os.environ[key]=backend
-    try:return _export(*args,backend=backend,**kwargs)
+    try:
+        with output_lease(output):return _export(source,output,*args,backend=backend,**kwargs)
     finally:
         if previous is None:os.environ.pop(key,None)
         else:os.environ[key]=previous

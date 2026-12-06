@@ -36,3 +36,20 @@ and `--atlas-numeric-backend`. Resume operates on the standalone
 supplemental exporter, not the upstream scientific acquisition or
 professional-map generator. Reports distinguish cache hits, resumed
 figures, actual rendering attempts and selected worker count.
+
+
+An exclusive OS file lease rejects concurrent writers to the same output.
+Resume may increase but cannot reduce the recorded byte budget. Corrupt
+completed receipts fail closed; incomplete pairs without a receipt are
+replayed. Unknown output files prevent manifest finalization. Prefetched
+work beyond a budget stop is reported separately from accepted figures.
+Run the actual-device qualification with:
+
+```powershell
+python -m scripts.qualify_atlas_cuda --side 1024 --repeats 3 --output build/atlas-cuda-qualification.json
+```
+
+This reports FP64 numerical parity, cold and warm timings including host
+transfers, and measured speedup (which can be less than one). It fails
+if CUDA is absent or simulated. The CPU backend is still the recommended
+default until the target GPU workload is measured.

@@ -1,0 +1,47 @@
+"""Real-device numerical parity and measured CUDA timings; no simulated PASS."""
+import argparse
+import json
+from pathlib import Path
+import time
+import numpy as np
+from intelligence.research_figure_acceleration import cuda_identity,directional_semivariance
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--output",required=True,type=Path)
+    p.add_argument("--side",type=int,default=1024)
+    p.add_argument("--repeats",type=int,default=3)
+    args=p.parse_args()
+    if not 32<=args.side<=2000 or not 1<=args.repeats<=10:p.error("Invalid benchmark bounds")
+    from numba import config
+    if config.ENABLE_CUDASIM:raise RuntimeError("CUDA simulation is not hardware qualification")
+    device=cuda_identity()
+    rng=np.random.default_rng(912);a=rng.normal(size=(args.side,args.side));a[::17,::11]=np.nan
+    offsets=[(dr*k,dc*k) for dr,dc in ((0,1),(-1,0),(-1,1),(-1,-1)) for k in range(1,9)]
+    def measured(backend):
+        started=time.perf_counter();r,actual=directional_semivariance(a,offsets,backend)
+        return r,actual,time.perf_counter()-started
+    cpu,_,cpu_cold=measured("cpu");gpu,actual,gpu_cold=measured("cuda")
+    if actual!="cuda_fp64":raise RuntimeError("Unexpected numerical backend")
+    max_error=0.
+    def compare(first,second):
+        nonlocal max_error
+        for (n,v),(m,w) in zip(first,second):
+            if n!=m or (n and not np.isclose(v,w,rtol=1e-12,atol=1e-12)) or (not n and w is not None):
+                raise RuntimeError("CUDA numerical parity failed")
+            if n:max_error=max(max_error,abs(v-w))
+    compare(cpu,gpu);cpu_times=[];gpu_times=[]
+    for _ in range(args.repeats):
+        c,_,t=measured("cpu");cpu_times.append(t)
+        g,_,t=measured("cuda");gpu_times.append(t);compare(c,g)
+    summary={"passed":True,"device":device,"shape":list(a.shape),"offsets":len(offsets),"max_absolute_error":max_error,
+             "cpu_cold_seconds":cpu_cold,"cuda_cold_seconds":gpu_cold,"cpu_warm_seconds":cpu_times,"cuda_warm_seconds":gpu_times,
+             "warm_speedup":float(np.median(cpu_times)/np.median(gpu_times)),
+             "scope":"FP64 directional semivariance including transfers; not PNG/SVG rendering or end-to-end atlas speedup."}
+    args.output.parent.mkdir(parents=True,exist_ok=True)
+    args.output.write_text(json.dumps(summary,indent=2,allow_nan=False),encoding="utf-8")
+    print(json.dumps(summary,indent=2),flush=True)
+    return 0
+
+if __name__=="__main__":raise SystemExit(main())

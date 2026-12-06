@@ -85,3 +85,50 @@ def test_spawn_production_worker_parity(tmp_path):
         assert a[0]==b[0]
         assert a[1][1][1]==b[1][1][1]
         assert set(a[1][1][0])==set(b[1][1][0])
+
+
+def test_output_lease_rejects_second_writer(tmp_path):
+    out=tmp_path/"atlas"
+    with rt.output_lease(out):
+        with pytest.raises(rt.CheckpointError,match="Another atlas export"):
+            with rt.output_lease(out):pass
+    with rt.output_lease(out):pass
+
+
+def test_resume_budget_cannot_shrink(tmp_path):
+    out=tmp_path/"atlas";out.mkdir()
+    rt.Checkpoint(out,{"source":"fixture"},False,100)
+    with pytest.raises(rt.CheckpointError,match="cannot reduce"):
+        rt.Checkpoint(out,{"source":"fixture"},True,99)
+    rt.Checkpoint(out,{"source":"fixture"},True,200)
+
+
+def test_actual_render_export_resume_and_cache(tmp_path,monkeypatch):
+    from scripts import research_atlas_export as exp
+    from scripts.qualify_scientific_atlas import fixtures,fixture_document
+    from intelligence.research_figures import render
+    area,source=fixtures();result,metrics=source["terrain_morphology"]
+    kinds=["spatial_elevation_directional_variation","spatial_elevation_district_mean"]
+    doc=fixture_document("terrain_morphology",area,result,metrics,kinds)
+    doc.update(report_sha256="r",plan_sha256="p",run_id="fixture")
+    archive=tmp_path/"source.zip";archive.write_bytes(b"fixture identity")
+    monkeypatch.setattr(exp,"load_collection",lambda _:iter([("study",doc,{"atlas":result})]))
+    monkeypatch.setattr(exp,"software_identity",lambda _:{"fixture":1})
+    calls=[]
+    def measured(doc,evidence):
+        calls.append(doc["plan"]["figures"][0]["kind"])
+        return render(doc,evidence)
+    monkeypatch.setattr(exp,"render",measured)
+    out=tmp_path/"atlas";cache=tmp_path/"cache"
+    options=dict(profile="all",kinds=kinds,composition=False,cache_dir=cache,workers=1)
+    assert exp.export(archive,out,**options)==0
+    assert len(calls)==2
+    calls.clear()
+    assert exp.export(archive,out,resume=True,**options)==0
+    assert not calls
+    summary=json.loads((out/"summary.json").read_text())
+    assert summary["resumed_figures"]==2 and summary["submitted_render_jobs"]==0
+    assert exp.export(archive,tmp_path/"second",**options)==0
+    assert not calls
+    summary=json.loads((tmp_path/"second"/"summary.json").read_text())
+    assert summary["cache_hits"]==2 and summary["new_rendered_figures"]==0
