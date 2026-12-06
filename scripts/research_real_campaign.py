@@ -387,12 +387,15 @@ def main():
     p.add_argument("--archive",type=Path,help="Bootstrap current execution from verified existing DEM and optical assets")
     p.add_argument("--output",type=Path)
     p.add_argument("--tools",nargs="+",choices=sorted(TOOLS),help="Run only selected target tools; upstream dependencies still execute")
+    p.add_argument("--public-sources",action="store_true",help="Acquire bounded real public sources for additional independent cases")
+    p.add_argument("--public-groups",nargs="+",choices=["buildings","roads","lidar","landcover"])
     p.add_argument("--execute",action="store_true")
     a=p.parse_args()
     if a.catalog:
         print(json.dumps([{**r,"roles":list(ROLES[r["profile"]])} for r in catalog()],indent=2))
         return 0
-    if not (a.manifest or a.archive) or not a.output or not a.execute:p.error("Supply --manifest or --archive, --output and explicit --execute")
+    if not (a.manifest or a.archive or a.public_sources) or not a.output or not a.execute:p.error("Supply --manifest, --archive or --public-sources, --output and explicit --execute")
+    if a.public_groups and not a.public_sources:p.error("--public-groups requires --public-sources")
     cases=load_manifest(a.manifest) if a.manifest else []
     token=os.getenv("GEOFATHOM_MODEL_ADMIN_TOKEN")
     if not token:p.error("Missing model administrator token")
@@ -402,6 +405,11 @@ def main():
     with httpx.Client(base_url="http://127.0.0.1:8000",headers={"X-GeoFathom-Admin-Token":token},
                       timeout=httpx.Timeout(1800,connect=30)) as client:
         if a.archive:cases=archived_cases(a.archive,client)+cases
+        if a.public_sources:
+            from scripts.research_public_sources import prepare
+            public,events=prepare(client,a.output/"public-sources",identity,a.public_groups)
+            cases+=public
+            save(a.output/"public-acquisition.json",events)
         if a.tools:
             selected=set(a.tools)
             cases=[{**case,"tools":[t for t in case.get("tools",PROFILES[case["profile"]]) if t in selected],
@@ -423,6 +431,7 @@ def main():
             done.append((case["name"],result))
             save(a.output/"coverage.json",aggregate(done))
     report=aggregate(done)
+    save(a.output/"coverage.json",report)
     print("REAL SCIENTIFIC CAMPAIGN:",report["verified_tools"],"/",report["registered_tools"],
           "PASS" if report["complete"] else "INCOMPLETE",flush=True)
     return 0 if report["complete"] else 2

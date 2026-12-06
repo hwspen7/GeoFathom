@@ -1,0 +1,39 @@
+"""Source preparation and geographic case admission regressions."""
+import json
+import pytest
+from shapely.geometry import shape
+from scripts import research_public_sources as p
+from scripts.research_real_campaign import validate_source
+
+
+def test_fixed_metric_study_area():
+    area=p.metric_area(p.OHIO,350)
+    assert shape(area).is_valid and shape(area).geom_type=="Polygon"
+    assert shape(area).bounds[0]<p.OHIO[0]<shape(area).bounds[2]
+
+
+def test_source_spec_pins_actual_file(tmp_path):
+    path=tmp_path/"data.tif";path.write_bytes(b"test bytes")
+    source=p.spec(path,"raster","Verified fixture file")
+    validate_source("image",source)
+    assert len(source["sha256"])==64 and source["path"]==str(path.resolve())
+
+
+def test_public_provider_failure_isolated_and_prepared_cases_retained(monkeypatch,tmp_path):
+    def partial(client,folder,identity):
+        yield p.case("road-case","area",p.metric_area(p.OHIO,20),{})
+        raise ValueError("source unavailable")
+    def second(client,folder,identity):
+        yield p.case("second-case","area",p.metric_area(p.LAND,20),{})
+    monkeypatch.setattr(p,"PROVIDERS",{"first":partial,"second":second})
+    cases,events=p.prepare(None,tmp_path,{})
+    assert [c["name"] for c in cases]==["road-case","second-case"]
+    assert [r["status"] for r in events]==["PREPARED","ACQUISITION_BLOCKED","PREPARED"]
+    assert len(json.loads((tmp_path/"prepared-manifest.json").read_text())["cases"])==2
+
+
+def test_missing_vertical_datum_not_assumed():
+    from pyproj import CRS
+    class Header:
+        def parse_crs(self):return CRS.from_epsg(26917)
+    with pytest.raises(ValueError,match="vertical datum"):p.cloud_crs(Header())

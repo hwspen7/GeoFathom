@@ -1,0 +1,329 @@
+"""Bounded public-source case preparation for the real scientific campaign.
+
+Each provider is independent. Acquisition receipts are retained even if a
+scientific tool later fails. No provider substitutes synthetic observations.
+"""
+from datetime import date,datetime,timezone
+import json
+from pathlib import Path
+from urllib.parse import urlsplit
+from time import monotonic
+
+import numpy as np
+from shapely.geometry import box,mapping,shape
+from shapely.ops import transform
+from pyproj import CRS,Transformer
+from scripts.atlas_render_runtime import atomic,digest_file
+from intelligence.research_real_protocols import PROFILES
+
+PUBLIC_GROUPS={
+    "buildings":("building","building_dem","building_reference"),
+    "roads":("vector","network"),
+    "lidar":("cloud","cloud_stream","cloud_ground"),
+    "landcover":("categorical","categorical_pair","categorical_reference","landcover_training"),
+    "temporal":("temporal","seasonal"),
+}
+# Predeclared sites, before any model predictions or numerical evaluation.
+BOSTON=(-71.118,42.375)
+OHIO=(-83.036,40.024)
+LAND=(-83.085,40.105)
+TIME=(-83.20,40.15)
+
+
+def save(path,value):
+    atomic(Path(path),json.dumps(value,indent=2,allow_nan=False).encode())
+
+
+def spec(path,kind,provenance,**extra):
+    path=Path(path).resolve()
+    return {"kind":kind,"path":str(path),"sha256":digest_file(path),"provenance":provenance,**extra}
+
+
+def case(name,profile,area,sources,context=None,parameters=None,tools=None):
+    result={"name":name,"profile":profile,"area":area,"sources":sources,"context":context or {}}
+    if parameters:result["parameters"]=parameters
+    if tools:result["tools"]=tools
+    return result
+
+
+def metric_area(center,side,epsg=26917):
+    tr=Transformer.from_crs("EPSG:4326",epsg,always_xy=True)
+    x,y=tr.transform(*center)
+    inv=Transformer.from_crs(epsg,"EPSG:4326",always_xy=True)
+    return mapping(transform(inv.transform,box(x-side/2,y-side/2,x+side/2,y+side/2)))
+
+
+def inner_area(path,side=None):
+    import rasterio
+    with rasterio.open(path) as ds:
+        x,y=ds.xy(ds.height//2,ds.width//2)
+        if side is None:
+            side=min(ds.width*abs(ds.transform.a),ds.height*abs(ds.transform.e))*.80
+        b=box(x-side/2,y-side/2,x+side/2,y+side/2)
+        if not box(*ds.bounds).covers(b):raise ValueError("Study exceeds acquired raster")
+        return mapping(transform(Transformer.from_crs(ds.crs,"EPSG:4326",always_xy=True).transform,b))
+
+
+def new_study(client,folder,area,identity):
+    from scripts.research_area_publication import Study
+    folder.mkdir(parents=True,exist_ok=True)
+    r=client.post("/projects",json={"name":"Public source acquisition: "+folder.name})
+    r.raise_for_status()
+    return Study(client,r.json()["id"],area,folder,256,identity)
+
+
+def building_cases(client,folder,identity):
+    """Reuse the repository's official MassGIS source adapter, not RGB screenshots."""
+    import rasterio
+    from rasterio.transform import Affine
+    from rasterio.windows import Window
+    from scripts.building_urban20_data import source_metadata,window_for,download_image,download_features
+    folder.mkdir(parents=True,exist_ok=True)
+    meta=source_metadata()
+    site=("public-cambridge","greater-boston","campus",*BOSTON,19,1024)
+    w=window_for(site,meta);cache=folder/"tiles";cache.mkdir()
+    rgb,valid,hashes=download_image(w,cache)
+    # Fixed central 512px native-grid chip, not selected from model outputs.
+    window=Window(256,256,512,512);t=rasterio.windows.transform(window,Affine(*w["transform"]))
+    image=folder/"aerial.tif";support=valid[256:768,256:768]
+    if support.mean()<.95:raise ValueError("Official aerial imagery lacks adequate support")
+    with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True):
+        with rasterio.open(image,"w",driver="GTiff",width=512,height=512,count=3,
+            dtype="uint8",crs="EPSG:3857",transform=t,compress="deflate") as ds:
+            ds.write(np.moveaxis(rgb[256:768,256:768],-1,0));ds.write_mask(support.astype(np.uint8)*255)
+    bounds=rasterio.transform.array_bounds(512,512,t)
+    reference=download_features(bounds);path=folder/"footprints.geojson";save(path,reference)
+    save(folder/"acquisition.json",{"metadata":meta,"window":w,"tile_hashes":hashes,
+         "image_sha256":digest_file(image),"reference_sha256":digest_file(path),
+         "reference_scope":"Official mapped building inventory; query completeness, not surveyed field completeness"})
+    area=inner_area(image)
+    r=client.get("/vision/models/segmentation");r.raise_for_status();models=r.json()
+    choices=sorted(m["id"] for m in models["models"] if m.get("task")=="building_extraction"
+             and m.get("classes")==["background","building"] and m.get("bands")
+             and max(m["bands"])<=3 and m.get("output_type") in ("binary_logits","binary_probability"))
+    if not models.get("runtime_available") or not choices:raise ValueError("No installed compatible building model")
+    source=spec(image,"raster","MassGIS 2025 official rendered aerial imagery, fixed native chip; source tile hashes retained")
+    ctx={"model_ids":choices[:1],"max_pixels":1_000_000}
+    yield case("public-buildings","building",area,{"image":source},ctx)
+    # The source is an official comparison map, not independent surveyed
+    # accuracy. Only mark completeness for the queried mapped inventory.
+    if not reference["features"]:raise ValueError("Official building comparison inventory empty")
+    ref=spec(path,"vector","MassGIS Building Structures official complete query inventory; not a survey accuracy certificate")
+    yield case("public-building-reference","building_reference",area,{"image":source,"reference_layer":ref},
+               {**ctx,"reference_complete_confirmed":True})
+    study=new_study(client,folder/"elevation",area,identity)
+    dem=study.dem(list(shape(area).bounds));a=client.get("/imagery/"+dem["dem_id"]);a.raise_for_status();a=a.json()
+    yield case("public-building-terrain","building_dem",area,{"image":source,"dem":{"kind":"raster","asset_id":a["id"],
+         "sha256":a["sha256"],"provenance":"Public DSM acquisition, metre heights; not bare-earth building heights"}},
+         {**ctx,"dem_meters_confirmed":True})
+
+
+def road_cases(client,folder,identity):
+    """Actual OSM node IDs establish junctions; never node geometric crossings."""
+    import httpx
+    from analysis.network_import import build_osm
+    folder.mkdir(parents=True,exist_ok=True)
+    area=metric_area(OHIO,350)
+    w,s,e,n=shape(area).bounds
+    bbox="("+",".join(format(v,".8f") for v in (s,w,n,e))+")"
+    classes={"residential":30.,"unclassified":30.,"tertiary":40.,"secondary":50.,"primary":50.}
+    query='[out:json][timeout:40][maxsize:16777216];way["highway"~"^('+"|".join(classes)+')$"]'+bbox+'; (._;>;);out body;'
+    raw=bytearray();start=monotonic()
+    with httpx.Client(timeout=httpx.Timeout(45,connect=10),follow_redirects=False,
+                     headers={"User-Agent":"GeoFathom bounded scientific road topology"}) as session:
+        with session.stream("POST","https://overpass-api.de/api/interpreter",data={"data":query}) as response:
+            response.raise_for_status()
+            for chunk in response.iter_bytes():
+                raw.extend(chunk)
+                if len(raw)>8_000_000 or monotonic()-start>90:raise ValueError("Road acquisition exceeded budget")
+    data=json.loads(raw)
+    if data.get("remark"):raise ValueError("Incomplete OSM road query")
+    original=folder/"osm.json";original.write_bytes(raw)
+    graph=build_osm(data,classes)
+    g=graph["network"];path=folder/"roads.geojson";save(path,g)
+    save(folder/"acquisition.json",{"query":query,"raw_sha256":digest_file(original),"network_sha256":digest_file(path),
+        "retrieved_utc":datetime.now(timezone.utc).isoformat(),"attribution":"OpenStreetMap contributors, ODbL",
+        "graph":graph["receipt"]})
+    if sum(shape(f["geometry"]).intersects(shape(area)) for f in g["features"])>500:
+        raise ValueError("Road subset exceeds network topology work limit")
+    src=spec(path,"vector","OpenStreetMap road network, real node identity and direction tags; speed assumptions not used for topology")
+    yield case("public-vector","vector",area,{"vector":src})
+    yield case("public-network","network",area,{"network_layer":src},{"network_topology_confirmed":True})
+
+
+def cloud_crs(header):
+    crs=header.parse_crs()
+    if crs is None:raise ValueError("Point cloud lacks embedded CRS")
+    horizontal=next((c for c in crs.sub_crs_list if c.is_projected),crs)
+    vertical=next((c for c in crs.sub_crs_list if c.is_vertical),None)
+    epsg=horizontal.to_epsg()
+    if not epsg or not horizontal.is_projected or any(abs(a.unit_conversion_factor-1)>1e-10 for a in horizontal.axis_info[:2]):
+        raise ValueError("Point cloud lacks a metric horizontal EPSG")
+    if vertical is None or not vertical.axis_info or abs(vertical.axis_info[0].unit_conversion_factor-1)>1e-10:
+        raise ValueError("Explicit embedded metric vertical datum required; do not guess NAVD88")
+    return epsg,vertical.name
+
+
+def crop_cloud(path,center,out,*,max_points=60000,side=40.):
+    """Fixed spatial crop of native returns, class 2 ground split, no sampling."""
+    import laspy
+    from analysis.lidar_disk import _points
+    out.mkdir(parents=True,exist_ok=True)
+    with laspy.open(path) as reader:
+        epsg,datum=cloud_crs(reader.header)
+        x,y=Transformer.from_crs("EPSG:4326",epsg,always_xy=True).transform(*center)
+        header=reader.header
+        if not (header.mins[0]<=x-side/2 and x+side/2<=header.maxs[0] and header.mins[1]<=y-side/2 and y+side/2<=header.maxs[1]):
+            raise ValueError("Fixed cloud crop outside tile")
+        # New plain LAS header: avoid stale COPC spatial-index VLRs.
+        dst=laspy.LasHeader(point_format=header.point_format.id,version=str(header.version))
+        dst.scales=header.scales.copy();dst.offsets=header.offsets.copy()
+        dst.add_crs(header.parse_crs())
+        count=ground_count=0
+        main=out/"returns.las";ground=out/"ground.las"
+        with laspy.open(main,mode="w",header=dst) as full,laspy.open(ground,mode="w",header=dst) as bare:
+            for record in reader.chunk_iterator(100000):
+                p=_points(record);select=(np.abs(p[:,0]-x)<=side/2)&(np.abs(p[:,1]-y)<=side/2)
+                n=int(select.sum());count+=n
+                if count>max_points:raise ValueError("Fixed cloud crop exceeds non-streamed work budget")
+                if n:
+                    chosen=record[select]
+                    # Convert to the plain header point format, preserving XYZ and classifications.
+                    z=laspy.ScaleAwarePointRecord.zeros(n,header=dst)
+                    z.X=chosen.X;z.Y=chosen.Y;z.Z=chosen.Z;z.classification=chosen.classification
+                    full.write_points(z);g=np.asarray(z.classification)==2
+                    if g.any():bare.write_points(z[g]);ground_count+=int(g.sum())
+        if count<30:raise ValueError("Insufficient real cloud returns")
+    area=metric_area(center,side,epsg)
+    return area,epsg,datum,main,ground,count,ground_count
+
+
+def lidar_cases(client,folder,identity):
+    from imagery.trusted_sources import search,download
+    from imagery.research_acquisition import client as source_client
+    folder.mkdir(parents=True,exist_ok=True)
+    area=metric_area(LAND,40)
+    with source_client() as session:
+        found=search(session,"3dep-lidar-copc",list(shape(area).bounds))
+        save(folder/"discovery.json",found)
+        candidates=sorted(found["candidates"],key=lambda x:(x["start_datetime"],x["item"]),reverse=True)
+        errors=[]
+        for i,item in enumerate(candidates[:3]):
+            path=folder/f"survey-{i}.laz"
+            try:
+                receipt=download(session,item,path,128)
+                save(folder/f"survey-{i}-receipt.json",receipt)
+                area,epsg,datum,main,ground,n,g=crop_cloud(path,LAND,folder/f"crop-{i}")
+                save(folder/f"crop-{i}-receipt.json",{"parent_sha256":digest_file(path),"returns":n,"ground":g,
+                     "horizontal_epsg":epsg,"vertical_datum":datum,"crop_area":area,"returns_sha256":digest_file(main),
+                     "ground_sha256":digest_file(ground)})
+                src=spec(main,"cloud","USGS 3DEP native survey crop, embedded CRS and vertical datum verified",
+                         epsg=epsg,vertical_datum=datum)
+                yield case("public-lidar","cloud",area,{"cloud":src})
+                yield case("public-lidar-stream","cloud_stream",area,{"cloud":src})
+                if 3<=g<n:
+                    bare=spec(ground,"cloud","USGS 3DEP class 2 native ground returns from the same acquisition",
+                              epsg=epsg,vertical_datum=datum)
+                    yield case("public-lidar-canopy","cloud_ground",area,{"cloud":src,"reference_cloud":bare})
+                return
+            except Exception as e:
+                errors.append({"item":item["item"],"error":str(e)[:1000]});save(folder/"rejected.json",errors)
+        raise ValueError("No admitted metric 3DEP crop: "+str(errors)[:1500])
+
+
+def catalog_crop(collection,asset,area,interval,out,*,classes=None):
+    """Bounded native COG window; keep STAC item and actual window digest."""
+    import rasterio
+    from rasterio.windows import Window,from_bounds
+    from imagery.trusted_sources import API,signed_href
+    from imagery.research_acquisition import client as source_client
+    from imagery.trusted_sources import document
+    from urllib.parse import urlencode
+    bounds=list(shape(area).bounds)
+    q=urlencode({"collections":collection,"bbox":",".join(map(str,bounds)),"datetime":interval,"limit":12})
+    with source_client() as session:
+        response=document(session,API+"/search?"+q)
+        options=[]
+        for item in response.get("features",[]):
+            if item.get("collection")!=collection or asset not in item.get("assets",{}):continue
+            if item.get("geometry") and shape(item["geometry"]).covers(shape(area)):options.append(item)
+        if not options:raise ValueError("No covering catalog item for "+collection+" "+interval)
+        item=sorted(options,key=lambda x:x["id"])[0];raw=item["assets"][asset]["href"]
+        u=urlsplit(raw)
+        if u.scheme!="https" or not u.hostname or not u.hostname.endswith(".blob.core.windows.net") or u.username or u.password or u.query or u.fragment:
+            raise ValueError("Unexpected public COG source origin")
+        url=signed_href(session,raw)
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",GDAL_HTTP_TIMEOUT="30",GDAL_HTTP_MAX_RETRY="1",GDAL_HTTP_CONNECTTIMEOUT="10",CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.tiff"):
+        with rasterio.open(url) as ds:
+            if ds.driver!="GTiff" or not ds.crs or ds.count<1 or ds.transform.b or ds.transform.d:
+                raise ValueError("Unexpected catalog grid")
+            local=transform(Transformer.from_crs("EPSG:4326",ds.crs,always_xy=True).transform,shape(area))
+            f=from_bounds(*local.bounds,transform=ds.transform)
+            import math
+            x,y=math.floor(f.col_off)-2,math.floor(f.row_off)-2
+            X,Y=math.ceil(f.col_off+f.width)+2,math.ceil(f.row_off+f.height)+2
+            win=Window(x,y,X-x,Y-y)
+            if x<0 or y<0 or X>ds.width or Y>ds.height or not 0<win.width*win.height<=250000:
+                raise ValueError("Public window outside source or over cell budget")
+            raw_values=ds.read(1,window=win,masked=True).astype(np.float64).filled(np.nan)
+            values=raw_values*float(ds.scales[0])+float(ds.offsets[0])
+            if classes is not None:
+                valid=np.isfinite(values)
+                if np.any(valid&~np.isin(values,list(classes)+[0])):
+                    raise ValueError("Unrecognized categorical class")
+                values[values==0]=np.nan
+            if not np.isfinite(values).any() or np.isinf(values).any():raise ValueError("No usable catalog window")
+            with rasterio.open(out,"w",driver="GTiff",width=int(win.width),height=int(win.height),count=1,
+                               dtype="float64",crs=ds.crs,transform=ds.window_transform(win),nodata=np.nan,compress="deflate") as dst:
+                dst.write(values,1)
+            receipt={"collection":collection,"item":item["id"],"asset":asset,"href":raw,
+                "observation":item.get("properties",{}),"window":[int(v) for v in (win.col_off,win.row_off,win.width,win.height)],
+                "source_crs":str(ds.crs),"source_scale":float(ds.scales[0]),"source_offset":float(ds.offsets[0]),
+                "output_sha256":digest_file(out),"resampled":False}
+    save(Path(out).with_suffix(".receipt.json"),receipt);return receipt
+
+
+def landcover_cases(client,folder,identity):
+    from imagery.harmonize import align
+    folder.mkdir(parents=True,exist_ok=True)
+    area=metric_area(LAND,640)
+    paths=[]
+    for year in (2020,2021):
+        path=folder/f"impact-{year}.tif"
+        catalog_crop("io-lulc-annual-v02","data",area,f"{year}-01-01T00:00:00Z/{year}-12-31T23:59:59Z",path,
+                     classes=[1,2,4,5,7,8,9,10,11])
+        paths.append(path)
+    config={"raster_config":{"mode":"categorical","bands":[1],"unit":"Impact Observatory class code","semantics_confirmed":True}}
+    first=spec(paths[0],"raster","Impact Observatory annual land-cover mapped classes, 2020")
+    second=spec(paths[1],"raster","Impact Observatory annual land-cover mapped classes, 2021")
+    yield case("public-landscape","categorical",area,{"image":second},config)
+    # The same product legend is used. Explicitly align if needed.
+    import rasterio
+    with rasterio.open(paths[0]) as a,rasterio.open(paths[1]) as b:
+        same=a.crs==b.crs and a.transform==b.transform and a.shape==b.shape
+    if not same:
+        derived=folder/"impact-2021-aligned.tif"
+        save(folder/"landcover-alignment.json",align(paths[1],paths[0],derived,kind="categorical",method="nearest",minimum_valid_fraction=.85))
+        second=spec(derived,"raster","Impact Observatory 2021 class map explicitly nearest-neighbor aligned to 2020 grid")
+    yield case("public-landcover-transition","categorical_pair",area,{"image":first,"after_image":second},config)
+    # Agreement across independent products requires an explicit common class
+    # crosswalk. Do not treat differently coded maps as if they shared a legend.
+    # Training is a within-scene comparison against a published map, not field truth.
+
+
+PROVIDERS={"buildings":building_cases,"roads":road_cases,"lidar":lidar_cases,"landcover":landcover_cases}
+
+
+def prepare(client,folder,identity,groups=None):
+    folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
+    cases=[];events=[]
+    for group in groups or PROVIDERS:
+        if group not in PROVIDERS:raise ValueError("Unknown automatic source provider: "+group)
+        try:
+            for row in PROVIDERS[group](client,folder/group,identity):
+                cases.append(row);events.append({"group":group,"case":row["name"],"status":"PREPARED","profile":row["profile"]})
+                save(folder/"prepared-manifest.json",{"schema":"geofathom-real-campaign-1","cases":cases})
+        except Exception as e:
+            events.append({"group":group,"status":"ACQUISITION_BLOCKED","detail":str(e)[:2000]})
+        save(folder/"acquisition-status.json",events)
+    return cases,events
