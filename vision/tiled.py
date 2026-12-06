@@ -24,7 +24,7 @@ from rasterio.warp import transform_geom
 from shapely.geometry import mapping, shape
 from shapely.validation import make_valid
 
-from geometry.measure import measure_geometry, GeometryError
+from geometry.measure import measure_generated_polygon, GeometryError
 from geometry.spectral import normalized_difference, classify_change, paired_change
 from geometry.transitions import count_transitions
 from imagery.raster import RasterError, _check
@@ -34,6 +34,7 @@ DEFAULT_MAX_PIXELS = 67_108_864
 MAX_COMPONENTS = 20_000
 MAX_RESULTS = 100
 MAX_BOUNDARY_TRANSITIONS = 1_000_000
+MAX_GENERATED_COORDINATES = 1_000_000
 MAX_SCRATCH_MB = 2048
 
 
@@ -137,6 +138,22 @@ def _preflight_mask(src, progress):
             progress(.935)
 
 
+def _geographic_feature(polygon, source_crs):
+    """Transform internally generated boundaries without lossy decimal rounding."""
+    from shapely import get_num_coordinates
+    if get_num_coordinates(polygon) > MAX_GENERATED_COORDINATES:
+        raise RasterError("Generated raster region exceeds coordinate budget.")
+    try:
+        geometry = transform_geom(str(source_crs), "EPSG:4326", mapping(polygon),
+                                  antimeridian_cutting=True, precision=-1)
+        geographic = shape(geometry)
+        measurement = measure_generated_polygon(
+            geographic, coordinate_budget=MAX_GENERATED_COORDINATES)
+    except (GeometryError, ValueError, rasterio.errors.RasterioError) as error:
+        raise RasterError("Generated raster region cannot be measured: " + str(error)) from error
+    return geometry, measurement
+
+
 def _disk_features(path, classes, max_features=MAX_RESULTS, min_pixels=9,
                    progress=None, *, guarded_building_outlines=False, fitted_building_outlines=False):
     """GDAL stitches connected regions across disk blocks before polygonization."""
@@ -199,15 +216,13 @@ def _disk_features(path, classes, max_features=MAX_RESULTS, min_pixels=9,
             polygon, outline_metadata = guarded_outline(polygon, source_transform)
         elif pixels > 100:
             polygon = polygon.simplify(xsize * .35, preserve_topology=True)
-        geom = transform_geom(source_crs, "EPSG:4326", mapping(polygon),
-                              antimeridian_cutting=True, precision=8)
-        try:
-            area = measure_geometry(geom)["area_m2"]
-        except (GeometryError, ValueError) as error:
-            raise RasterError("Streamed polygon cannot be geodesically measured.") from error
+        geom, measured = _geographic_feature(polygon, source_crs)
+        area = measured["area_m2"]
         results.append({"type": "Feature", "geometry": geom, "properties": {
             "class_id": klass, "class_name": classes[klass],
             "pixel_count": pixels, "area_m2": area,
+            "boundary_coordinate_count": measured["coordinate_count"],
+            "area_measurement": measured["method"],
             "boundary_status": "estimated_from_imagery",
             "quality": "requires_user_review",
             **outline_metadata,

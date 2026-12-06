@@ -79,6 +79,53 @@ def _check_coordinates(value: Any, kind: str) -> int:
     return count
 
 
+def _polygon_area_perimeter(item):
+    """Ring-wise ellipsoidal area, independent of producer ring orientation."""
+    polygons = [item] if item.geom_type == "Polygon" else list(item.geoms)
+    areas, lengths = [], []
+    for polygon in polygons:
+        exterior_area, exterior_length = _GEOD.polygon_area_perimeter(
+            *zip(*(p[:2] for p in polygon.exterior.coords)))
+        holes = [_GEOD.polygon_area_perimeter(
+            *zip(*(p[:2] for p in ring.coords))) for ring in polygon.interiors]
+        component = abs(exterior_area) - math.fsum(abs(a) for a, _ in holes)
+        if not math.isfinite(component) or component <= 0:
+            raise GeometryError("Polygon has no positive local ellipsoidal area.")
+        areas.append(component)
+        lengths.extend([exterior_length, *(length for _, length in holes)])
+    return math.fsum(areas), math.fsum(lengths)
+
+
+def measure_generated_polygon(item, *, coordinate_budget: int) -> dict[str, Any]:
+    """Bounded internal measurement of already polygonized imagery.
+
+    No public GeoJSON admission limit is changed. Do not allocate a second
+    GeoJSON geometry or an individual distance record for every edge.
+    The caller owns the generated geometry and its separate work budget.
+    """
+    import numpy as np
+    from shapely import get_coordinates, get_num_coordinates
+    if type(coordinate_budget) is not int or not 1 <= coordinate_budget <= 1_000_000:
+        raise GeometryError("Invalid generated polygon coordinate budget.")
+    if item.geom_type not in ("Polygon", "MultiPolygon") or item.is_empty:
+        raise GeometryError("Expected a nonempty generated polygon.")
+    count = int(get_num_coordinates(item))
+    if not 1 <= count <= coordinate_budget:
+        raise GeometryError("Generated polygon exceeds its coordinate budget.")
+    coordinates = get_coordinates(item)
+    if (not np.isfinite(coordinates).all()
+            or np.any(np.abs(coordinates[:, 0]) > 180)
+            or np.any(np.abs(coordinates[:, 1]) > 90)):
+        raise GeometryError("Generated polygon has invalid WGS84 coordinates.")
+    if not item.is_valid:
+        raise GeometryError(f"Invalid generated polygon: {explain_validity(item)}")
+    area, perimeter = _polygon_area_perimeter(item)
+    if not math.isfinite(area) or not math.isfinite(perimeter):
+        raise GeometryError("Generated polygon measurement is outside the supported numerical domain.")
+    return {"area_m2": area, "perimeter_m": perimeter, "coordinate_count": count,
+            "method": "WGS84 ellipsoidal geodesic"}
+
+
 def measure_geometry(geometry: dict[str, Any]) -> dict[str, Any]:
     """Measure GeoJSON on the ellipsoid, rather than in screen pixels."""
     if not isinstance(geometry, dict):
@@ -103,18 +150,7 @@ def measure_geometry(geometry: dict[str, Any]) -> dict[str, Any]:
         # Compute each boundary independently: holes subtract, independent
         # polygon components add, and all boundary lengths contribute.
         polygons = [item] if kind == "Polygon" else list(item.geoms)
-        areas, lengths = [], []
-        for polygon in polygons:
-            exterior_area, exterior_length = _GEOD.polygon_area_perimeter(
-                *zip(*(p[:2] for p in polygon.exterior.coords)))
-            holes = [_GEOD.polygon_area_perimeter(
-                *zip(*(p[:2] for p in ring.coords))) for ring in polygon.interiors]
-            component = abs(exterior_area) - math.fsum(abs(a) for a, _ in holes)
-            if not math.isfinite(component) or component <= 0:
-                raise GeometryError("Polygon has no positive local ellipsoidal area.")
-            areas.append(component)
-            lengths.extend([exterior_length, *(length for _, length in holes)])
-        area, perimeter = math.fsum(areas), math.fsum(lengths)
+        area, perimeter = _polygon_area_perimeter(item)
     elif kind in {"LineString", "MultiLineString"}:
         length = _GEOD.geometry_length(item)
 

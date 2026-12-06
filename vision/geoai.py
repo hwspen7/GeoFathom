@@ -16,7 +16,7 @@ from rasterio.warp import transform_geom
 from shapely.geometry import shape, mapping
 from shapely.validation import make_valid
 
-from geometry.measure import measure_geometry, GeometryError
+from geometry.measure import GeometryError
 from geometry.spectral import normalized_difference, classify_change, paired_change
 from imagery.raster import RasterError, _check
 
@@ -97,15 +97,13 @@ def _vector_features(labels, affine, crs, classes, max_features=MAX_FEATURES,
     truncated = len(candidates) > max_features or scanned > 20000
     features = []
     for pixels, klass, polygon in candidates[:max_features]:
-        geometry = transform_geom(str(crs), "EPSG:4326", mapping(polygon),
-                                  antimeridian_cutting=True, precision=8)
-        try:
-            measured = measure_geometry(geometry)
-        except (GeometryError, ValueError) as error:
-            raise RasterError("Detected region cannot be measured in WGS84.") from error
+        from .tiled import _geographic_feature
+        geometry, measured = _geographic_feature(polygon, crs)
         features.append({"type": "Feature", "geometry": geometry, "properties": {
             "class_id": klass, "class_name": classes[klass],
             "pixel_count": pixels, "area_m2": measured["area_m2"],
+            "boundary_coordinate_count": measured["coordinate_count"],
+            "area_measurement": measured["method"],
             "boundary_status": "estimated_from_imagery",
             "quality": "requires_user_review",
         }})
