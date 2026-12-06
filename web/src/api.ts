@@ -1620,7 +1620,7 @@ export interface ResearchReview {
  parent:{run_id:string;report_sha256:string;area_sha256:string};
  facts:{step:string;tool:string;metric:string;value:number;output_sha256:string;job_id:string;limitations:string[];accuracy_validation:string}[];
  limitations:{step:string;status:string;limitations:string[]}[];
- suggested_questions:string[];qualification:string;review_sha256:string;
+ suggested_questions:string[];qualification:string;review_sha256:string;markdown?:string;comparisons?:{a:string;b:string;tool:string;metric:string;value_a:number;value_b:number;difference_b_minus_a:number;source_output_sha256:string[];qualification:string}[];
 }
 export function reviewResearch(projectId:string,token:string,runId:string,question:string,modelId:string):Promise<ResearchReview>{
  return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/review',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,model_id:modelId||null})});
@@ -1752,4 +1752,11 @@ export function previewResearchSources(projectId:string,token:string,value:Resea
 export function acquireResearchSources(projectId:string,token:string,value:ResearchSourceRequest,preview:ResearchSourcePreview,item:string|null):Promise<ResearchSourceResult>{
  const {preview_sha256,...selection}=preview;
  return request(researchPath(projectId)+'/data/prepare-approved',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({...value,selection,preview_sha256,optical_item:item,confirm_download:true,confirm_physical_semantics:true})});
+}
+
+
+export interface EvidenceFigureRecommendation {kind:string;source_step:string;title:string;caption:string;source_output_sha256:string;status:'rendered'}
+export interface EvidenceFigureRecommendations {parent:{run_id:string;report_sha256:string;area_sha256:string};recommended:EvidenceFigureRecommendation[];blocked:{kind:string;source_step:string;status:string;reason:string}[];candidate_count:number;recommendation_sha256:string;qualification:string;execution_authorized:false}
+export function recommendResultFigures(projectId:string,token:string,runId:string,question:string,modelId:string):Promise<EvidenceFigureRecommendations>{
+ return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/figure-recommendations',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,model_id:modelId||null})});
 }

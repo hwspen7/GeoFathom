@@ -11,14 +11,23 @@ class FactRef(Strict):
     step: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
     metric: str = Field(min_length=1,max_length=80)
 
+class ComparisonRef(Strict):
+    a: FactRef
+    b: FactRef
+
 class ReviewSelection(Strict):
     focus: list[FactRef] = Field(min_length=1,max_length=12)
     next_questions: list[str] = Field(default_factory=list,max_length=5)
+    comparisons: list[ComparisonRef] = Field(default_factory=list,max_length=6)
     @model_validator(mode="after")
     def unique(self):
         keys=[(f.step,f.metric) for f in self.focus]
         if len(keys)!=len(set(keys)):
             raise ValueError("Duplicate evidence reference.")
+        for c in self.comparisons:
+            a=(c.a.step,c.a.metric);b=(c.b.step,c.b.metric)
+            if a not in keys or b not in keys or a==b or c.a.metric!=c.b.metric:
+                raise ValueError("Comparisons require two selected distinct observations of the same metric.")
         if any(not 2<=len(q.strip())<=300 or not q.strip().endswith(("?","？")) for q in self.next_questions):
             raise ValueError("Follow-up suggestions must be research questions up to 300 characters.")
         return self
@@ -59,6 +68,42 @@ def materialize_review(document,selection):
     result={"schema":"geofathom-research-review-1","parent":parent_receipt(document),
             "facts":facts,"limitations":limitations,"suggested_questions":selection.next_questions,
             "qualification":"Selected facts are verified calculations, not causal or independently certified conclusions. Suggested questions are untested hypotheses."}
+    # Materialize only comparisons of the same physical quantity. The model
+    # never supplies the difference, sign, units or numerical conclusion.
+    import math
+    by_fact={(f["step"],f["metric"]):f for f in facts}
+    planned={s["id"]:s for s in document.get("plan",{}).get("steps",[])}
+    comparisons=[];seen=set()
+    for c in selection.comparisons:
+        a=by_fact[(c.a.step,c.a.metric)];b=by_fact[(c.b.step,c.b.metric)]
+        key=tuple(sorted(((c.a.step,c.a.metric),(c.b.step,c.b.metric))))
+        if key in seen:raise ValueError("Duplicate review comparison.")
+        seen.add(key)
+        if a["tool"]!=b["tool"]:raise ValueError("Review comparison requires identical scientific methods.")
+        pa=planned[a["step"]]["params"];pb=planned[b["step"]]["params"]
+        if any(pa.get(k)!=pb.get(k) for k in ("index","statistic","predictor","unit","mode")):
+            raise ValueError("Review comparison involves different physical quantities.")
+        x,y=a["value"],b["value"]
+        if type(x) not in (int,float) or type(y) not in (int,float) or not math.isfinite(x) or not math.isfinite(y):
+            raise ValueError("Review comparison needs finite verified values.")
+        delta=y-x
+        if not math.isfinite(delta):raise ValueError("Review comparison exceeds finite numeric scope.")
+        comparisons.append({"a":a["step"],"b":b["step"],"tool":a["tool"],"metric":a["metric"],
+                            "value_a":x,"value_b":y,"difference_b_minus_a":delta,
+                            "source_output_sha256":[a["output_sha256"],b["output_sha256"]],
+                            "qualification":"Descriptive same-metric comparison; no causal or independent accuracy inference."})
+    if comparisons:result["comparisons"]=comparisons
+    lines=["# Verified scientific interpretation","","## Observations"]
+    for fact in facts:
+        lines.append(f"- {fact['step']} / {fact['metric']}: {fact['value']} (source SHA-256: {fact['output_sha256']}).")
+    if comparisons:
+        lines.extend(["","## Descriptive comparisons"])
+        for row in comparisons:lines.append(f"- {row['metric']}: {row['b']} minus {row['a']} = {row['difference_b_minus_a']}.")
+    lines.extend(["","## Limitations"])
+    for row in limitations:
+        lines.append("- "+row["step"]+": "+("; ".join(row["limitations"]) or row["status"]))
+    lines.extend(["","## Untested follow-up questions",*["- "+q for q in selection.next_questions],"",result["qualification"]])
+    result["markdown"]="\n".join(lines)+"\n"
     result["review_sha256"]=canonical_hash(result)
     return result
 

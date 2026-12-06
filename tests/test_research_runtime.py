@@ -68,3 +68,22 @@ def test_real_ollama_transport_bounds_and_recovers_length(monkeypatch,always_tru
         assert Plan.model_validate(run()).steps[0].tool=="measure"
     assert len(calls)==2
     assert research_response_schema.get() is None and research_stage.get() is None
+
+def test_partitioned_compiler_preserves_variants_edges_and_required_figures():
+    from intelligence.research_partitioned import partitions,merge
+    question="Required exact tool multiset: measure, building_extraction, building_statistics, terrain_summary."
+    contract=ResearchRequirements(steps=[{"tool":"measure"},{"tool":"building_extraction"},
+        {"tool":"building_statistics","depends_on_tools":["building_extraction"]},{"tool":"terrain_summary"}],
+        allow_additional_tools=False,figure_policy="professional",required_figures=["building_footprint_map"])
+    groups=partitions(contract,question,["measure","building_extraction","building_statistics","terrain_summary"])
+    assert groups
+    assert any({"building_extraction","building_statistics"}<={s.tool for s in group} for group in groups)
+    a=Plan.model_validate({"title":"Measure","steps":[{"id":"a","tool":"measure"},{"id":"z","tool":"terrain_summary"}],"figure_policy":"professional"})
+    b=Plan.model_validate({"title":"Buildings","steps":[{"id":"a","tool":"building_extraction"},{"id":"b","tool":"building_statistics","depends_on":["a"],"params":{"source_step":"a"}}],"figure_policy":"professional","figures":[{"source_step":"a","kind":"building_footprint_map"}]})
+    candidate=merge([a,b],contract)
+    assert len({s.id for s in candidate.steps})==4
+    step=next(s for s in candidate.steps if s.tool=="building_statistics")
+    assert step.params["source_step"]==step.depends_on[0]==next(s.id for s in candidate.steps if s.tool=="building_extraction")
+    assert candidate.figures[0].source_step==step.depends_on[0]
+    assert partitions(contract,question+" Test a hypothesis.",["measure","building_extraction","building_statistics","terrain_summary"])==[]
+    with pytest.raises(ValueError):merge([a],contract)
