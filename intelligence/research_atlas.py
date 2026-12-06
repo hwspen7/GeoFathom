@@ -307,6 +307,20 @@ def _terrain_special(ax,fig,op,document,result,metrics,step,cache):
     raise ValueError("Unknown terrain plate")
 
 
+def density_grid(width,height,*,target=40,max_cells=100000):
+    """Choose a 1–2–5 grid at or above the desired width; never exceed budget."""
+    if not (math.isfinite(width) and math.isfinite(height) and width>0 and height>0 and target>=1 and max_cells>=1):
+        raise ValueError("Invalid vector density extent or budget")
+    desired=max(1.,max(width,height)/target)
+    power=10**math.floor(math.log10(desired))
+    size=next(v*power for v in (1.,2.,5.,10.) if v*power>=desired)
+    nx,ny=math.ceil(width/size),math.ceil(height/size)
+    while nx*ny>max_cells:
+        size*=2
+        nx,ny=math.ceil(width/size),math.ceil(height/size)
+    return size,nx,ny
+
+
 def _vector_special(ax,fig,op,tool,document,result):
     from shapely.geometry import shape
     from shapely.ops import transform
@@ -324,9 +338,7 @@ def _vector_special(ax,fig,op,tool,document,result):
         points=[g.representative_point() for g in geometries if not g.is_empty]
         # Full returned feature representative points, not an areal density of
         # footprint unions. Grid size is explicit and projected equal-area.
-        size=max(1.,10**math.floor(math.log10(max(xmax-xmin,ymax-ymin)/40)))
-        nx=math.ceil((xmax-xmin)/size);ny=math.ceil((ymax-ymin)/size)
-        if nx*ny>100000:raise ValueError("Vector density grid exceeds budget")
+        size,nx,ny=density_grid(xmax-xmin,ymax-ymin)
         xedges=xmin+np.arange(nx+1)*size;yedges=ymin+np.arange(ny+1)*size
         eligible=[p for p in points if region.covers(p)]
         count,_,_=np.histogram2d([p.y for p in eligible],[p.x for p in eligible],bins=[yedges,xedges])

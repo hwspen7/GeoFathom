@@ -158,3 +158,12 @@ def test_temporal_atlas_evidence_common_support_and_invalid_dates():
         capture_frames([a,b],grid(a),["A","B"],times=[20,10],unit="m")
     receipt["common_pixels"]=64
     with pytest.raises(ValueError,match="support"):read_frames(receipt,64)
+
+
+@pytest.mark.parametrize("width,height",[(370.,330.),(17000.,12000.),(100000.,.01),(1.,1.)])
+def test_density_grid_uses_bounded_standard_scale(width,height):
+    from intelligence.research_atlas import density_grid
+    size,nx,ny=density_grid(width,height)
+    assert nx*ny<=100000 and nx<=40 and ny<=40
+    assert nx*size>=width and ny*size>=height
+    assert size>=1

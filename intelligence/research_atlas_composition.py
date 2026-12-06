@@ -149,8 +149,10 @@ def render(ax,fig,op,document,result,metrics,step,cache):
             im=ax.imshow(np.ma.masked_where(~stream,b),extent=base._extent(grid),origin="upper",interpolation="nearest",cmap="plasma")
             fig.colorbar(im,ax=ax,label=unit,shrink=.8)
         from matplotlib.patches import Patch
-        ax.legend(handles=[Patch(facecolor="#c7dce8",label="Dominant basin"),Patch(facecolor="#edf1ee",label="Other cells")],loc="upper right")
         cart=style.map_context(ax,grid["crs"],grid=grid,area=area)
+        original=ax.get_legend()
+        if original is not None:ax.add_artist(original)
+        ax.legend(handles=[Patch(facecolor="#c7dce8",label="Dominant basin"),Patch(facecolor="#edf1ee",label="Other cells")],loc="lower right",frameon=True,facecolor="white")
         return {"grid":grid,"cartography":cart,"stream_cells":int(stream.sum()),"basin_cells":int((a==1).sum()),"layer_digests":[base._digest(a),base._digest(b)]},"Actual native thresholded D8 stream order over dominant basin membership; not surveyed hydrography."
     if op=="estimate_uncertainty":
         a,grid,q,u=_preview(result,metrics);b,g,q2,u2=_preview(result,metrics,"uncertainty");_same(grid,g)
@@ -174,9 +176,13 @@ def render(ax,fig,op,document,result,metrics,step,cache):
             x=f[2]+(np.arange(0,w,stride)+.5)*f[0];y=f[5]+(np.arange(0,h,stride)+.5)*f[4]
             xx,yy=np.meshgrid(x,y);mapper=ScalarMappable(norm=Normalize(lo,hi),cmap="viridis")
             counts=[]
-            for time,a in zip(t,fields):
+            for k,(time,a) in enumerate(zip(t,fields)):
                 v=a[::stride,::stride];m=np.isfinite(v);counts.append(int(m.sum()))
-                axis.scatter(xx[m],yy[m],np.full(int(m.sum()),time),c=v[m],norm=mapper.norm,cmap=mapper.cmap,marker="s",s=3,depthshade=False,rasterized=True)
+                axis.scatter(xx[m],yy[m],np.full(int(m.sum()),time),c=v[m],norm=mapper.norm,cmap=mapper.cmap,
+                             marker="^" if k==len(fields)-1 else "s",s=5 if k==len(fields)-1 else 3,depthshade=False,rasterized=True)
+            from matplotlib.lines import Line2D
+            axis.legend(handles=[Line2D([],[],marker="s",linestyle="",color=style.MUTED,label="Observation"),
+                                 Line2D([],[],marker="^",linestyle="",color=style.MUTED,label="Forecast")],loc="upper left")
             axis.set(xlabel="Easting (m)",ylabel="Northing (m)",zlabel="Approved time (days)")
             axis.view_init(elev=26,azim=-65);fig.colorbar(mapper,ax=axis,label=unit,shrink=.6,pad=.12)
             meta.update(display_stride_cells=stride,display_counts=counts)

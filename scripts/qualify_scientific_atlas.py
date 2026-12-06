@@ -115,11 +115,13 @@ def qualify(output):
                 files,receipts=render(doc,{"atlas":result})
                 assert canonical_hash(result)==before
                 assert {r["kind"] for r in receipts}==set(items)
+                batch_rows=[]
                 for r in receipts:
                     assert r["status"]=="rendered" and r["source_output_sha256"]==before
-                    rows.append({"kind":r["kind"],"source_tool":tool,"fixture":"deterministic_spatial_numeric_fixture",
+                    batch_rows.append({"kind":r["kind"],"source_tool":tool,"fixture":"deterministic_spatial_numeric_fixture",
                                  "source_output_sha256":before,"render_quality":r["render_quality"],
                                  "png_sha256":sha256(files[r["png"]]).hexdigest(),"svg_sha256":sha256(files[r["svg"]]).hexdigest()})
+                rows.extend(batch_rows)
             try:one(batch)
             except Exception:
                 for kind in batch:
