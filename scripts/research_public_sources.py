@@ -287,6 +287,20 @@ def annual_product_year(item):
     return year
 
 
+def catalog_search_parameters(collection,bounds,interval,item_id=None):
+    """Annual map identity must not be excluded by representative timestamps."""
+    params={"collections":collection,"bbox":",".join(map(str,bounds))}
+    if collection=="io-lulc-annual-v02":
+        # The fixed small AOI intersects only a few tiles. Search all published
+        # years, then admit the exact tile-year in catalog_crop.
+        params["limit"]=100
+    else:
+        params.update(datetime=interval,limit=12)
+    if item_id is not None:
+        params["ids"]=item_id
+    return params
+
+
 def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scale=None,item_id=None):
     """Bounded native COG window; keep STAC item and actual window digest."""
     import rasterio
@@ -296,7 +310,7 @@ def catalog_crop(collection,asset,area,interval,out,*,classes=None,expected_scal
     from imagery.trusted_sources import document
     from urllib.parse import urlencode
     bounds=list(shape(area).bounds)
-    q=urlencode({"collections":collection,"bbox":",".join(map(str,bounds)),"datetime":interval,"limit":12})
+    q=urlencode(catalog_search_parameters(collection,bounds,interval,item_id))
     with source_client() as session:
         response=document(session,API+"/search?"+q)
         options=[]
@@ -580,14 +594,25 @@ def temporal_cases(client,folder,identity):
         cfg={"mode":"timeseries","bands":list(range(1,len(days)+1)),"unit":"NDVI",
              "semantics_confirmed":True,"times_days":[float((d-days[0]).days) for d in days]}
         return spec(path,"raster","QA-screened MOD13Q1 real composite time series with actual acquisition dates"),{"raster_config":cfg}
-    src,ctx=assemble("regular",dates_regular)
-    yield case("public-temporal","temporal",area,{"image":src},ctx,
-               parameters={"raster_temporal_persistence":{"threshold":.3}})
-    yield case("public-temporal-inference","seasonal",area,{"image":src},ctx,
-               tools=["raster_temporal_inference"])
-    src,ctx=assemble("seasonal",dates_seasonal)
-    yield case("public-seasonal-break","seasonal",area,{"image":src},ctx,
-               parameters={"raster_seasonal_break":{"period":365.25}},tools=["raster_seasonal_break"])
+    failures=[]
+    try:
+        src,ctx=assemble("regular",dates_regular)
+        yield case("public-temporal","temporal",area,{"image":src},ctx,
+                   parameters={"raster_temporal_persistence":{"threshold":.3}})
+        yield case("public-temporal-inference","seasonal",area,{"image":src},ctx,
+                   tools=["raster_temporal_inference"])
+    except Exception as error:
+        failures.append({"tools":["raster_trend","raster_forecast","raster_temporal_persistence",
+                                  "raster_temporal_inference"],"detail":safe_error(error)})
+    try:
+        src,ctx=assemble("seasonal",dates_seasonal)
+        yield case("public-seasonal-break","seasonal",area,{"image":src},ctx,
+                   parameters={"raster_seasonal_break":{"period":365.25}},tools=["raster_seasonal_break"])
+    except Exception as error:
+        failures.append({"tools":["raster_seasonal_break"],"detail":safe_error(error)})
+    if failures:
+        save(folder/"temporal-rejected.json",failures)
+        raise ValueError("Independent temporal source cases blocked: "+str(failures))
 
 
 def kriging_cases(client,folder,identity):

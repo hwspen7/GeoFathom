@@ -252,9 +252,12 @@ def hyperspectral_cases(client,folder,identity):
                 if scale<=0:raise ValueError("NEON calibration invalid")
                 raw=np.asarray(data[r:r+32,c:c+32,idx.tolist()],dtype=float)
                 qa=md["Ancillary_Imagery"];clear=np.asarray(qa["Haze_Cloud_Water_Map"][r:r+32,c:c+32])==5
-                weather=neon_clear_weather(qa["Weather_Quality_Indicator"][r:r+32,c:c+32],clear.shape)
-                values=raw/scale;values[(raw==nodata)|(values<0)|(values>1)]=np.nan
+                if clear.shape!=raw.shape[:2]:raise ValueError("NEON land quality grid differs from native reflectance window")
+                weather=neon_clear_weather(qa["Weather_Quality_Indicator"][r:r+32,c:c+32],raw.shape[:2])
+                values=raw/scale;values[(raw==nodata)|(values<0)|(values>1)|~np.isfinite(values)]=np.nan
                 values[~(clear&weather)]=np.nan
+                if not np.any(np.all(np.isfinite(values),axis=-1)):
+                    raise ValueError("NEON window contains no complete quality-screened spectrum")
                 target=folder/"reflectance.tif";affine=from_origin(x0+c*dx,y0-r*dy,dx,dy)
                 write_grid(target,values.transpose(2,0,1),f"EPSG:{epsg}",affine,[f"{v:.5f} nm" for v in wave[idx]])
                 bounds=box(x0+c*dx,y0-(r+32)*dy,x0+(c+32)*dx,y0-r*dy)

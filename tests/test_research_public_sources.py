@@ -144,3 +144,14 @@ def test_nasa_redirect_only_explicit_auth_origins_and_no_token_on_cdn():
     assert all(v=="Bearer test-token" for _,v in calls[:3]) and calls[-1][1] is None
     from scripts.research_public_specialty import nasa_redirect
     with pytest.raises(ValueError,match="Unapproved"):nasa_redirect("https://urs.earthdata.nasa.gov.example.org/path")
+
+
+def test_annual_catalog_search_does_not_prefilter_by_representative_time():
+    interval="2020-01-01T00:00:00Z/2020-12-31T23:59:59Z"
+    bounds=[-83.09,40.10,-83.08,40.11]
+    annual=p.catalog_search_parameters("io-lulc-annual-v02",bounds,interval)
+    assert annual["collections"]=="io-lulc-annual-v02"
+    assert "datetime" not in annual and annual["limit"]==100
+    modis=p.catalog_search_parameters("modis-13Q1-061",bounds,interval,"h12v04-2020001")
+    assert modis["datetime"]==interval and modis["ids"]=="h12v04-2020001"
+    assert modis["limit"]==12
