@@ -92,7 +92,7 @@ async def compile_partitions(provider,system,question,available,contract,groups,
     for i,rows in enumerate(groups,1):
         allowed={r.tool for r in rows}
         part=ResearchRequirements(steps=rows,forbidden_tools=contract.forbidden_tools,
-             allow_additional_tools=False,figure_policy=contract.figure_policy or "professional",
+             allow_additional_tools=False,figure_policy=contract.figure_policy or "selected",
              required_figures=[k for k in contract.required_figures if REGISTRY[k][0] in allowed])
         figures=model_figures(provider,question,allowed,part.required_figures)
         data={"question":question,"partition":i,"partition_count":len(groups),
