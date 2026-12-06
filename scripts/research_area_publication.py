@@ -111,7 +111,7 @@ class Study:
     def run(self,label,title,ctx,tool,params=None):
         return self.run_plan(label,title,ctx,[{"id":"result","tool":tool,"params":params or {}}])
 
-    def run_plan(self,label,title,ctx,steps):
+    def run_plan(self,label,title,ctx,steps,*,expected_sources=None,positive_metrics=None):
         folder=self.out/"runs"/label;folder.mkdir(parents=True)
         expected=[{"step":step["id"],"tool":step["tool"]} for step in steps]
         try:
@@ -123,6 +123,8 @@ class Study:
             proposal=review.get("proposal")
             require(proposal is not None,str(review.get("assessment")))
             require(proposal["context"]["software"]==self.identity and proposal["plan"]==plan,"Scientific candidate changed")
+            if expected_sources is not None:
+                require(source_hashes(proposal["context"])==expected_sources,"Approved source hashes differ from reviewed real inputs")
             run=self.post(self.root+"/runs",{"question":question,"context":ctx,"plan":proposal["plan"],
                       "plan_sha256":proposal["plan_sha256"],"autonomous":False,"request_id":str(uuid.uuid4())})
             save(folder/"run.json",run);root=self.root+"/runs/"+run["id"]
@@ -141,6 +143,10 @@ class Study:
             require(sorted((v["step"],v["tool"]) for v in report["sections"])==sorted((v["step"],v["tool"]) for v in expected),"Unexpected scientific scope")
             for s in report["sections"]:
                 require(s["status"]=="completed" and s["verification"]=="contract_and_input_identity_checked" and s["evidence"]["execution_receipt"],"Unverified scientific step")
+            if positive_metrics:
+                for section in report["sections"]:
+                    metric=positive_metrics.get(section["step"])
+                    if metric:require(section["metrics"].get(metric,0)>0,"Missing positive real support: "+metric)
             archive=folder/"research.zip"
             with self.c.stream("GET",root+"/report",params={"format":"zip"}) as response:
                 response.raise_for_status();size=0

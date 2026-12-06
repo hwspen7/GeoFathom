@@ -80,6 +80,7 @@ def input_requirements(available):
       "landscape_metrics":["image","raster_categorical"],"landcover_transition":["image","after_image","raster_categorical"],
       "landcover_agreement":["image","after_image","raster_categorical"],"raster_spatial_stat":["image","raster_continuous"],
       "raster_association":["image","raster_continuous"],"raster_trend":["image","raster_timeseries"],"raster_seasonal_break":["image","raster_timeseries"],
+      "raster_variogram":["image","raster_continuous"],"raster_temporal_persistence":["image","raster_timeseries"],
       "terrain_optical_association":["image","dem","optical_config"],"landcover_classification":["image","after_image","optical_config","raster_categorical"],
       "optical_profile":["image","optical_config"],"optical_change":["image","after_image","optical_config"],
       "spectral_index":["image","spectral_full_image_confirmed"],
