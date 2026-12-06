@@ -401,54 +401,64 @@ def landcover_cases(client,folder,identity):
     from imagery.harmonize import align
     folder.mkdir(parents=True,exist_ok=True)
     area=metric_area(LAND,640)
-    paths=[];receipts=[]
-    for year in (2020,2021):
+    config={"raster_config":{"mode":"categorical","bands":[1],"unit":"Impact Observatory class code","semantics_confirmed":True}}
+    def annual(year):
         path=folder/f"impact-{year}.tif"
         receipt=catalog_crop("io-lulc-annual-v02","data",area,f"{year}-01-01T00:00:00Z/{year}-12-31T23:59:59Z",path,
-                     classes=[1,2,4,5,7,8,9,10,11])
-        paths.append(path);receipts.append(receipt)
-    if receipts[0]["item"]==receipts[1]["item"] or receipts[0]["href"]==receipts[1]["href"]:
-        raise ValueError("Annual maps resolve to the same catalog source")
-    for year,receipt in zip((2020,2021),receipts):
+                             classes=[1,2,4,5,7,8,9,10,11])
         if annual_product_year({"collection":receipt["collection"],"id":receipt["item"]})!=year:
             raise ValueError("Annual mapped product identity differs")
-    save(folder/"transition-source-identity.json",{"before":receipts[0],"after":receipts[1]})
-    config={"raster_config":{"mode":"categorical","bands":[1],"unit":"Impact Observatory class code","semantics_confirmed":True}}
-    first=spec(paths[0],"raster","Impact Observatory annual land-cover mapped classes, 2020")
-    second=spec(paths[1],"raster","Impact Observatory annual land-cover mapped classes, 2021")
+        return path,receipt
+    second_path,second_receipt=annual(2021)
+    second=spec(second_path,"raster","Impact Observatory annual land-cover mapped classes, 2021")
     yield case("public-landscape","categorical",area,{"image":second},config)
-    # The same product legend is used. Explicitly align if needed.
-    import rasterio
-    with rasterio.open(paths[0]) as a,rasterio.open(paths[1]) as b:
-        same=a.crs==b.crs and a.transform==b.transform and a.shape==b.shape
-    if not same:
-        derived=folder/"impact-2021-aligned.tif"
-        alignment=align(paths[1],paths[0],derived,kind="categorical",method="nearest",minimum_valid_fraction=.85)
-        with rasterio.open(derived,"r+") as dst:
-            dst.update_tags(SOURCE_ITEM=receipts[1]["item"],SOURCE_HREF=receipts[1]["href"],
-                            SOURCE_OBSERVATION=json.dumps(receipts[1]["observation"],sort_keys=True))
-        save(folder/"landcover-alignment.json",{"alignment":alignment,"final_output_sha256":digest_file(derived),
-             "metadata_update":"Preserved verified annual acquisition identity; pixel values unchanged"})
-        second=spec(derived,"raster","Impact Observatory 2021 class map explicitly nearest-neighbor aligned to 2020 grid")
-    yield case("public-landcover-transition","categorical_pair",area,{"image":first,"after_image":second},config)
-    # Compare only explicitly comparable class meanings. Ambiguous classes
-    # and clouds are unknown, not converted into artificial agreement.
-    world=folder/"worldcover-2021.tif"
-    catalog_crop("esa-worldcover","map",area,"2021-01-01T00:00:00Z/2021-12-31T23:59:59Z",world,
-                 classes=[10,20,30,40,50,60,70,80,90,95,100])
-    a=folder/"impact-common.tif";b=folder/"esa-common.tif"
-    impact={1:1,2:2,5:3,7:4,8:5,9:6};esa={80:1,10:2,40:3,50:4,60:5,70:6}
-    recode(paths[1],a,impact);recode(world,b,esa)
-    aligned=folder/"esa-common-aligned.tif"
-    save(folder/"agreement-alignment.json",align(b,a,aligned,kind="categorical",method="nearest",minimum_valid_fraction=.1))
-    save(folder/"agreement-crosswalk.json",{"impact":impact,"esa":esa,
-         "common":{"1":"water","2":"trees","3":"crops","4":"built","5":"bare","6":"snow"},
-         "excluded":"All other classes unknown; map-product comparison, not field accuracy",
-         "sources":[digest_file(paths[1]),digest_file(world)]})
-    common={"raster_config":{"mode":"categorical","bands":[1],"unit":"Common mapped class code","semantics_confirmed":True}}
-    yield case("public-landcover-agreement","categorical_reference",area,
-               {"image":spec(a,"raster","Impact Observatory 2021 explicit shared legend"),
-                "after_image":spec(aligned,"raster","ESA WorldCover 2021 explicit shared legend, nearest aligned")},common)
+    failures=[]
+    try:
+        first_path,first_receipt=annual(2020)
+        if first_receipt["item"]==second_receipt["item"] or first_receipt["href"]==second_receipt["href"]:
+            raise ValueError("Annual maps resolve to the same catalog source")
+        save(folder/"transition-source-identity.json",{"before":first_receipt,"after":second_receipt})
+        first=spec(first_path,"raster","Impact Observatory annual land-cover mapped classes, 2020")
+        # The same product legend is used. Explicitly align if needed.
+        import rasterio
+        with rasterio.open(first_path) as a,rasterio.open(second_path) as b:
+            same=a.crs==b.crs and a.transform==b.transform and a.shape==b.shape
+        if not same:
+            derived=folder/"impact-2021-aligned.tif"
+            alignment=align(second_path,paths[0],derived,kind="categorical",method="nearest",minimum_valid_fraction=.85)
+            with rasterio.open(derived,"r+") as dst:
+                dst.update_tags(SOURCE_ITEM=second_receipt["item"],SOURCE_HREF=second_receipt["href"],
+                                SOURCE_OBSERVATION=json.dumps(second_receipt["observation"],sort_keys=True))
+            save(folder/"landcover-alignment.json",{"alignment":alignment,"final_output_sha256":digest_file(derived),
+                 "metadata_update":"Preserved verified annual acquisition identity; pixel values unchanged"})
+            second=spec(derived,"raster","Impact Observatory 2021 class map explicitly nearest-neighbor aligned to 2020 grid")
+        yield case("public-landcover-transition","categorical_pair",area,{"image":first,"after_image":second},config)
+    except Exception as error:
+        failures.append({"tool":"landcover_transition","detail":safe_error(error)})
+    try:
+        # Compare only explicitly comparable class meanings. Ambiguous classes
+        # and clouds are unknown, not converted into artificial agreement.
+        world=folder/"worldcover-2021.tif"
+        catalog_crop("esa-worldcover","map",area,"2021-01-01T00:00:00Z/2021-12-31T23:59:59Z",world,
+                     classes=[10,20,30,40,50,60,70,80,90,95,100])
+        a=folder/"impact-common.tif";b=folder/"esa-common.tif"
+        impact={1:1,2:2,5:3,7:4,8:5,9:6};esa={80:1,10:2,40:3,50:4,60:5,70:6}
+        recode(second_path,a,impact);recode(world,b,esa)
+        aligned=folder/"esa-common-aligned.tif"
+        save(folder/"agreement-alignment.json",align(b,a,aligned,kind="categorical",method="nearest",minimum_valid_fraction=.1))
+        save(folder/"agreement-crosswalk.json",{"impact":impact,"esa":esa,
+             "common":{"1":"water","2":"trees","3":"crops","4":"built","5":"bare","6":"snow"},
+             "excluded":"All other classes unknown; map-product comparison, not field accuracy",
+             "sources":[digest_file(second_path),digest_file(world)]})
+        common={"raster_config":{"mode":"categorical","bands":[1],"unit":"Common mapped class code","semantics_confirmed":True}}
+        yield case("public-landcover-agreement","categorical_reference",area,
+                   {"image":spec(a,"raster","Impact Observatory 2021 explicit shared legend"),
+                    "after_image":spec(aligned,"raster","ESA WorldCover 2021 explicit shared legend, nearest aligned")},common)
+    except Exception as error:
+        failures.append({"tool":"landcover_agreement","detail":safe_error(error)})
+    if failures:
+        save(folder/"landcover-rejected.json",failures)
+        raise ValueError("Independent land-cover source cases blocked: "+str(failures))
 
 
 def landcover_training_cases(client,folder,identity):

@@ -74,3 +74,23 @@ locally without storing them in the repository or printing their values.
 NOAA OISST uses the upwell ERDDAP endpoint; MUR v4.2 uses the CoastWatch
 ERDDAP endpoint with explicit fallback. Product errors remain fatal for the
 individual source; a missing uncertainty band is never fabricated.
+
+
+### Public source recovery details
+
+- Annual Impact Observatory tile-year identifiers, not representative timestamps,
+  determine the mapped year. Landscape, temporal transition and independent-map
+  agreement are prepared independently; failure of the older map cannot block
+  a valid single-year study.
+- MOD13Q1 encoded integer NDVI uses a physical factor of 0.0001 even when the
+  source reports the reciprocal encoding divisor of 10000. Out-of-range encoded
+  data remain rejected. NEON directional reflectance weather quality is a three
+  channel RGB stoplight; green (0,255,0) is the clear-weather class.
+- Repeat LiDAR uses documented AHN2/AHN3 GeoTiles 57AN2_09 as the primary repeat
+  survey pair, with matching RD New/NAP datum (EPSG:7415) checked in both LAS
+  headers. USGS remains a fallback. The crop uses a fixed geographic window;
+  the assumed covariance scenario is not measured survey accuracy.
+- ASF and Earthdata authentication use a restricted HTTPS redirect chain and
+  retained session cookies. Bearer tokens are never forwarded to a delivery CDN.
+  Users may need to complete the ASF EULA and study-area setup at
+  https://search.asf.alaska.edu/ before an authenticated data request succeeds.
