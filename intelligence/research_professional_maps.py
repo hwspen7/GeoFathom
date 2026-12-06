@@ -217,7 +217,7 @@ def _raster(ax,fig,layer,extent,alpha):
     elif "uncertainty" in q or "standard deviation" in q:cmap="magma"
     if isinstance(cmap,str):
         cmap=colormaps[cmap].copy();cmap.set_bad((0,0,0,0))
-    im=ax.imshow(np.ma.masked_invalid(a),extent=atlas._extent(layer.grid),origin="upper",interpolation="nearest",cmap=cmap,alpha=alpha,zorder=3,**args)
+    im=style.raster_image(ax,np.ma.masked_invalid(a),extent=atlas._extent(layer.grid),origin="upper",interpolation="nearest",cmap=cmap,alpha=alpha,zorder=3,**args)
     cax=fig.add_axes([.82,.39,.022,.34]);cb=fig.colorbar(im,cax=cax,ticks=ticks)
     if labels:cb.set_ticklabels(labels)
     cb.set_label(layer.unit,fontsize=8)
@@ -249,7 +249,7 @@ def render_sheet(area,context,*,layer=None,features=None,cloud=None,rgb=None,rgb
         base_counts=_background(ax,projected,theme)
         if rgb is not None:
             rgba,rgb_receipt=rgb.display(crs,extent,rgb_roles or ("red","green","blue"))
-            ax.imshow(rgba,extent=extent,origin="upper",interpolation="nearest",zorder=2)
+            style.raster_image(ax,rgba,extent=extent,origin="upper",interpolation="nearest",zorder=2)
         data={"schema":"geofathom-professional-sheet-1","layout":layout,"theme":theme,"basemap":context.receipt,"display_extent":extent,"display_crs":crs.to_string()}
         if layer is not None:
             data["scientific_layer"]=layer.receipt();data["symbology"]=_raster(ax,fig,layer,extent,.72)
@@ -258,7 +258,7 @@ def render_sheet(area,context,*,layer=None,features=None,cloud=None,rgb=None,rgb
                     raise ValueError("Relief support differs from elevation grid")
                 # Native cell-center synthetic illumination, not measured radiance.
                 cm=__import__("matplotlib").colormaps["gray"].copy();cm.set_bad((0,0,0,0))
-                ax.imshow(np.ma.masked_invalid(relief),extent=atlas._extent(layer.grid),origin="upper",
+                style.raster_image(ax,np.ma.masked_invalid(relief),extent=atlas._extent(layer.grid),origin="upper",
                           interpolation="nearest",cmap=cm,vmin=0,vmax=1,alpha=.40,zorder=4)
                 levels=atlas._contours(ax,layer.values,layer.grid,"#234c60")
                 data["relief"]={"derived_digest":atlas._digest(relief),"azimuths_deg":[45,135,225,315],
@@ -308,5 +308,5 @@ def render_sheet(area,context,*,layer=None,features=None,cloud=None,rgb=None,rgb
             a=layer.grid["affine"];fig.text(.79,.25,f"{a[0]:g} × {-a[4]:g} m",fontsize=8)
             fig.text(.79,.225,f"{int(np.isfinite(layer.values).sum()):,} valid cells",fontsize=8)
             fig.text(.79,.20,"Evidence "+str(layer.source["output_sha256"])[:12],fontsize=7)
-        png,svg=_save(fig,240);quality={**style.validate_artifacts(png,svg),"dpi":240}
+        png,svg=_save(fig,240);quality={**style.validate_artifacts(png,svg),"dpi":240,**style.native_color_receipt(fig)}
         return png,svg,{"title":title,"data":json_plot_data(data),"render_quality":quality}

@@ -176,7 +176,7 @@ def render(ax,fig,field,grammar,document,result,metrics,step,cache):
             x=x0+(c+int(vertical))*dx;y=y1-(r+int(not vertical))*dy
             segments=np.stack((np.column_stack((x,y)),np.column_stack((x+(0 if vertical else dx),y-(dy if vertical else 0)))),axis=1)
             parts.append(segments);colors.append(np.abs(z[r,c]))
-        ax.imshow(np.ma.masked_invalid(np.where(valid,0.,np.nan)),extent=(x0,x1,y0,y1),origin="upper",interpolation="nearest",cmap=style.masked_cmap("Greys"),vmin=0,vmax=1)
+        style.raster_image(ax,np.ma.masked_invalid(np.where(valid,0.,np.nan)),extent=(x0,x1,y0,y1),origin="upper",interpolation="nearest",cmap=style.masked_cmap("Greys"),vmin=0,vmax=1)
         seg=np.concatenate(parts);c=np.concatenate(colors)
         if len(seg):
             lc=LineCollection(seg,array=c,cmap="plasma",linewidths=.75,zorder=4,rasterized=True);ax.add_collection(lc);fig.colorbar(lc,ax=ax,label="Absolute adjacent contrast ("+u+")")
@@ -196,7 +196,7 @@ def render(ax,fig,field,grammar,document,result,metrics,step,cache):
         if sum(int(c.sum()) for c in counts)!=len(v):raise ValueError("Connected regions do not conserve source cells")
         fig.clear();axes=fig.subplots(1,2)
         classes=np.where(valid,(a>=cut).astype(float),np.nan);cm=ListedColormap(["#b77b49","#317c93"]);cm.set_bad(style.MASK)
-        im=axes[0].imshow(np.ma.masked_invalid(classes),extent=(x0,x1,y0,y1),origin="upper",interpolation="nearest",cmap=cm,norm=BoundaryNorm([-.5,.5,1.5],2))
+        im=style.raster_image(axes[0],np.ma.masked_invalid(classes),extent=(x0,x1,y0,y1),origin="upper",interpolation="nearest",cmap=cm,norm=BoundaryNorm([-.5,.5,1.5],2))
         cb=fig.colorbar(im,ax=axes[0],ticks=[0,1],shrink=.65);cb.set_ticklabels(["Below median","At / above median"])
         cart=style.map_context(axes[0],g["crs"],grid=g,area=area,compact=True)
         for values,name,color in zip(counts,("Below median","At / above median"),("#b77b49","#317c93")):

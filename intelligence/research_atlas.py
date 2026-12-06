@@ -179,7 +179,7 @@ def _map(ax,fig,a,grid,area,title,unit,cmap="viridis",symmetric=False,compact=Fa
     args={}
     if symmetric:
         limit=max(float(np.max(np.abs(finite))),1e-12);args={"vmin":-limit,"vmax":limit}
-    im=ax.imshow(np.ma.masked_invalid(a),extent=_extent(grid),origin="upper",interpolation="nearest",
+    im=style.raster_image(ax,np.ma.masked_invalid(a),extent=_extent(grid),origin="upper",interpolation="nearest",
                  cmap=style.masked_cmap(cmap),**args)
     fig.colorbar(im,ax=ax,label=unit,shrink=.78,pad=.025)
     ax.set_title(title,loc="left",fontsize=10)
@@ -260,7 +260,7 @@ def _terrain_special(ax,fig,op,document,result,metrics,step,cache):
         sectors=np.where(np.isfinite(aspect),np.floor(((aspect+22.5)%360)/45),np.where(np.isfinite(slope),8,np.nan))
         cmap=ListedColormap(["#3668a9","#45a5b4","#56a978","#a9c95f","#e2bb63","#dc8d4c","#b66b94","#725c9e","#a5a5a5"])
         cmap.set_bad(style.MASK)
-        im=ax.imshow(np.ma.masked_invalid(sectors),extent=_extent(grid),origin="upper",interpolation="nearest",cmap=cmap,norm=BoundaryNorm(np.arange(10)-.5,9))
+        im=style.raster_image(ax,np.ma.masked_invalid(sectors),extent=_extent(grid),origin="upper",interpolation="nearest",cmap=cmap,norm=BoundaryNorm(np.arange(10)-.5,9))
         cb=fig.colorbar(im,ax=ax,ticks=np.arange(9),shrink=.8);cb.set_ticklabels(["N","NE","E","SE","S","SW","W","NW","Flat"])
         meta["cartography"]=style.map_context(ax,grid["crs"],grid=grid,area=area)
         meta["counts"]=[int((sectors==i).sum()) for i in range(9)]
@@ -397,7 +397,7 @@ def render_atlas(ax,fig,kind,document,result,metrics,step,cache):
         if not np.isin(a[np.isfinite(a)],[0.,1.]).all():raise ValueError("Basin membership is not binary")
         from matplotlib.colors import ListedColormap,BoundaryNorm
         cmap=ListedColormap(["#c7d9db","#287c9e"]);cmap.set_bad(style.MASK)
-        im=ax.imshow(np.ma.masked_invalid(a),extent=_extent(grid),origin="upper",interpolation="nearest",cmap=cmap,norm=BoundaryNorm([-.5,.5,1.5],2))
+        im=style.raster_image(ax,np.ma.masked_invalid(a),extent=_extent(grid),origin="upper",interpolation="nearest",cmap=cmap,norm=BoundaryNorm([-.5,.5,1.5],2))
         cb=fig.colorbar(im,ax=ax,ticks=[0,1]);cb.set_ticklabels(["Outside dominant basin","Dominant basin"])
         # Exact pixel-edge boundaries, including holes; no interpolation.
         from rasterio.features import shapes

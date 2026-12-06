@@ -191,21 +191,21 @@ def render(document, evidence):
                     a = grid["affine"]; h,w = array.shape
                     extent = [a[2], a[2]+a[0]*w, a[5]+a[4]*h, a[5]]
                     if is_elevation:
-                        image=ax.imshow(np.ma.masked_invalid(array),extent=extent,origin="upper",
+                        image=style.raster_image(ax,np.ma.masked_invalid(array),extent=extent,origin="upper",
                                         interpolation="nearest",cmap=style.masked_cmap("cividis"))
                         fig.colorbar(image,ax=ax,label="Elevation (m)",shrink=.85,pad=.03)
                     else:
                         from matplotlib.colors import BoundaryNorm,ListedColormap
                         cmap=ListedColormap(style.SLOPE_COLORS);cmap.set_bad(style.MASK)
                         edges=style.SLOPE_EDGES
-                        image=ax.imshow(np.ma.masked_invalid(array),extent=extent,origin="upper",
+                        image=style.raster_image(ax,np.ma.masked_invalid(array),extent=extent,origin="upper",
                                         interpolation="nearest",cmap=cmap,norm=BoundaryNorm(edges,cmap.N,clip=True))
                         cb=fig.colorbar(image,ax=ax,shrink=.85,pad=.03,spacing="uniform",
                                         ticks=[(a+b)/2 for a,b in zip(edges[:-1],edges[1:])])
                         cb.set_ticklabels([f"{a:g}–{b:g}°" for a,b in zip(edges[:-1],edges[1:])])
                         cb.set_label("Slope class (degrees)")
                         continuous=fig.add_subplot(122)
-                        raw=continuous.imshow(np.ma.masked_invalid(array),extent=extent,origin="upper",
+                        raw=style.raster_image(continuous,np.ma.masked_invalid(array),extent=extent,origin="upper",
                                               interpolation="nearest",cmap=style.masked_cmap("viridis"),vmin=0,
                                               vmax=max(float(values.max()),1e-9))
                         fig.colorbar(raw,ax=continuous,label="Slope (°)",shrink=.85,pad=.03)
@@ -259,11 +259,12 @@ def render(document, evidence):
             stem=f"figures/{index:02d}-{kind.replace('_','-')}"
             render_dpi=min(dpi,240) if kind in NATIVE else min(dpi,200) if kind in ATLAS else dpi
             png,svg=_save(fig,render_dpi)
+            color_receipt=style.native_color_receipt(fig)
             quality={**style.validate_artifacts(png,svg),"dpi":render_dpi}
             if sum(map(len,files.values()))+len(png)+len(svg)>32_000_000:
                 raise ValueError("Rendered figures exceed the bounded publication image budget.")
             files[stem+".png"], files[stem+".svg"] = png, svg
             receipts.append({"kind":kind,"source_step":step,"source_output_sha256":section["output_sha256"],
                              "status":"rendered","png":stem+".png","svg":stem+".svg","title":REGISTRY[kind][1],
-                             "caption":caption,"data":json_plot_data(plot_data),"render_quality":json_plot_data(quality)})
+                             "caption":caption,"data":json_plot_data(plot_data),"render_quality":json_plot_data({**quality,**color_receipt})})
     return files, receipts

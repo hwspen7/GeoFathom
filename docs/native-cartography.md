@@ -18,3 +18,17 @@ Use cpp or cpp-cuda as the atlas numerical backend. Final SVG vector
 paths, typography, layout and PNG compression remain CPU operations.
 Native raster color mapping is a separate stage, not a replacement for
 the complete Matplotlib rendering pipeline.
+
+
+The production scalar-image renderer now invokes native RGBA mapping
+for supported FP64 fields and linear normalization. It retains the
+original Matplotlib scalar mappable and colorbar; non-linear or
+categorical normalization, non-FP64 values and existing RGB images
+may use the reference color stage. Per-figure receipts record actual
+native color calls and pixels, and explicitly identify the CPU final
+artifact renderer. CUDA accelerates eligible color and semivariance
+work; district quantiles use C++ CPU. GPU hardware acceptance:
+
+```powershell
+python -m scripts.qualify_atlas_cuda --backend cpp-cuda --side 1024 --output build/native-cuda-qualification.json
+```

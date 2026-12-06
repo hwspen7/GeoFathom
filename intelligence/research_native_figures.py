@@ -27,7 +27,7 @@ def meta(a,g,**kw):
 def category(ax,fig,a,g,area,labels,colors):
     from matplotlib.colors import ListedColormap,BoundaryNorm
     cm=ListedColormap(colors);cm.set_bad(style.MASK)
-    im=ax.imshow(np.ma.masked_invalid(a),extent=atlas._extent(g),origin="upper",interpolation="nearest",
+    im=style.raster_image(ax,np.ma.masked_invalid(a),extent=atlas._extent(g),origin="upper",interpolation="nearest",
                  cmap=cm,norm=BoundaryNorm(np.arange(len(labels)+1)-.5,len(labels)))
     fig.colorbar(im,ax=ax,ticks=np.arange(len(labels)),shrink=.8).set_ticklabels(labels)
     return style.map_context(ax,g["crs"],grid=g,area=area)
@@ -130,7 +130,7 @@ def render(ax,fig,kind,doc,result,m,step,cache):
             ax.scatter([r["day"] for r in rows],frac,color=style.BLUE);ax.set(xlabel="Approved acquisition day",ylabel="Selected native-cell fraction",ylim=(-.02,1.02));ax.grid(alpha=.25)
             return {"timeline":rows,"fraction":frac},cap+" Observed acquisition states only."
         mat=np.asarray(result["state_transition_matrix"],float)
-        im=ax.imshow(mat,cmap=style.masked_cmap("Blues"));fig.colorbar(im,ax=ax,label="Adjacent observed state pairs")
+        im=style.raster_image(ax,mat,cmap=style.masked_cmap("Blues"));fig.colorbar(im,ax=ax,label="Adjacent observed state pairs")
         for i in range(2):
             for j in range(2):ax.text(j,i,f"{int(mat[i,j]):,}",ha="center",va="center",color="white" if mat[i,j]>mat.max()*.55 else style.INK)
         ax.set_xticks([0,1],labels=["Not selected","Selected"]);ax.set_yticks([0,1],labels=["Not selected","Selected"]);ax.set(xlabel="Next acquisition",ylabel="Previous acquisition")
@@ -198,7 +198,7 @@ def render(ax,fig,kind,doc,result,m,step,cache):
         if not 1<=len(labels)<=64 or matrix.shape!=(len(labels),len(labels)) or not np.isfinite(matrix).all() or np.any(matrix<0):raise ValueError("Invalid class matrix")
         if f=="normalized_matrix":
             sums=matrix.sum(axis=1,keepdims=True);v=np.divide(matrix,sums,out=np.full_like(matrix,np.nan),where=sums>0)
-            im=ax.imshow(np.ma.masked_invalid(v),cmap=style.masked_cmap("Blues"),vmin=0,vmax=1);fig.colorbar(im,ax=ax,label="Reference class fraction");ax.set_xticks(range(len(labels)),labels=labels,rotation=45);ax.set_yticks(range(len(labels)),labels=labels);ax.set(xlabel="Comparison class",ylabel="Reference class")
+            im=style.raster_image(ax,np.ma.masked_invalid(v),cmap=style.masked_cmap("Blues"),vmin=0,vmax=1);fig.colorbar(im,ax=ax,label="Reference class fraction");ax.set_xticks(range(len(labels)),labels=labels,rotation=45);ax.set_yticks(range(len(labels)),labels=labels);ax.set(xlabel="Comparison class",ylabel="Reference class")
             return {"classes":labels,"matrix":matrix.tolist(),"row_normalized":[[float(x) if np.isfinite(x) else None for x in r] for r in v]},cap
         from matplotlib.path import Path
         from matplotlib.patches import PathPatch
@@ -235,7 +235,7 @@ def render(ax,fig,kind,doc,result,m,step,cache):
         p=result.get("figure_fields",{}).get("channel_direction");need(p is not None,"Rerun for channel receiver evidence")
         a=native_preview_values(p,m["valid_pixels"]);g=p["grid"];atlas._grid(g,a)
         x,y,path,info=graph(a,g,expected_edges=m["channel_edges"],expected_length=m["channel_length_m"])
-        ax.imshow(np.ma.masked_invalid(np.where(np.isfinite(a),0.,np.nan)),extent=atlas._extent(g),origin="upper",cmap=style.masked_cmap("Greys"),vmin=0,vmax=1)
+        style.raster_image(ax,np.ma.masked_invalid(np.where(np.isfinite(a),0.,np.nan)),extent=atlas._extent(g),origin="upper",cmap=style.masked_cmap("Greys"),vmin=0,vmax=1)
         if len(x):ax.add_collection(LineCollection(np.stack((x,y),axis=1),colors="#2b7f9b",linewidths=.65,rasterized=True))
         if len(path)>1:ax.plot(*path.T,color="#c76e35",linewidth=1.4,label="Longest connected path");ax.legend()
         if len(x):
@@ -254,7 +254,7 @@ def render(ax,fig,kind,doc,result,m,step,cache):
         if f=="routing_plate":
             lim=max(float(np.abs(a[common]).max()) for a in arrays) or 1.
             for axis,a,k in zip(axes,arrays,keys):
-                im=axis.imshow(np.ma.masked_invalid(np.where(common,a,np.nan)),extent=atlas._extent(g),origin="upper",interpolation="nearest",cmap=style.masked_cmap("RdBu_r"),vmin=-lim,vmax=lim);axis.set_title(k.replace("routing_","").replace("_"," / "));style.map_context(axis,g["crs"],grid=g,area=area,compact=True)
+                im=style.raster_image(axis,np.ma.masked_invalid(np.where(common,a,np.nan)),extent=atlas._extent(g),origin="upper",interpolation="nearest",cmap=style.masked_cmap("RdBu_r"),vmin=-lim,vmax=lim);axis.set_title(k.replace("routing_","").replace("_"," / "));style.map_context(axis,g["crs"],grid=g,area=area,compact=True)
             fig.colorbar(im,ax=list(axes),label="Log contributing-cell difference",shrink=.75)
         else:
             for axis,a,k in zip(axes,arrays,keys):
@@ -288,7 +288,7 @@ def render(ax,fig,kind,doc,result,m,step,cache):
         return {**curve(ax,v,q+" ("+u+")"),"grid":g,"valid_pixels":len(v)},cap
     if f=="fixed_map":
         if not np.all((v>=0)&(v<=1)):raise ValueError("Adjusted probabilities must lie in [0,1]")
-        im=ax.imshow(np.ma.masked_invalid(a),extent=atlas._extent(g),origin="upper",interpolation="nearest",cmap=style.masked_cmap("cividis"),vmin=0,vmax=1)
+        im=style.raster_image(ax,np.ma.masked_invalid(a),extent=atlas._extent(g),origin="upper",interpolation="nearest",cmap=style.masked_cmap("cividis"),vmin=0,vmax=1)
         fig.colorbar(im,ax=ax,label=u)
         return meta(a,g,cartography=style.map_context(ax,g["crs"],grid=g,area=area),display_limits=[0.,1.]),cap
     if f=="class_map":
@@ -313,7 +313,7 @@ def render(ax,fig,kind,doc,result,m,step,cache):
     if f=="log_map":
         from matplotlib.colors import LogNorm
         need(np.all(v>0) and v.max()>v.min(),"No positive nonconstant log support")
-        lo,hi=float(v.min()),float(v.max());im=ax.imshow(np.ma.masked_invalid(a),extent=atlas._extent(g),origin="upper",interpolation="nearest",cmap=style.masked_cmap("magma"),norm=LogNorm(lo,hi));fig.colorbar(im,ax=ax,label=u)
+        lo,hi=float(v.min()),float(v.max());im=style.raster_image(ax,np.ma.masked_invalid(a),extent=atlas._extent(g),origin="upper",interpolation="nearest",cmap=style.masked_cmap("magma"),norm=LogNorm(lo,hi));fig.colorbar(im,ax=ax,label=u)
         return meta(a,g,cartography=style.map_context(ax,g["crs"],grid=g,area=area),display_limits=[lo,hi]),cap+" Log color scale; original values unchanged."
     if f=="signed_map":
         cart=atlas._map(ax,fig,a,g,area,q,u,"RdBu_r",symmetric=True);return meta(a,g,cartography=cart),cap

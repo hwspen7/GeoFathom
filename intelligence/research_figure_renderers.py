@@ -163,7 +163,7 @@ def render_recipe(ax,fig,recipe,document,result,metrics):
             labels=result["classes"];matrix=np.asarray(result[arg]);x,y="Predicted / comparison class","Reference class"
         if not 1<=len(labels)<=64 or matrix.shape!=(len(labels),len(labels)) or not np.isfinite(matrix).all() or np.any(matrix<0):
             raise ValueError("Invalid categorical evidence matrix.")
-        im=ax.imshow(matrix,cmap="Blues",interpolation="nearest",vmin=0)
+        im=style.raster_image(ax,matrix,cmap="Blues",interpolation="nearest",vmin=0)
         fig.colorbar(im,ax=ax,label="Native cell count")
         ticks=np.arange(len(labels))
         ax.set_xticks(ticks,labels=labels,rotation=90 if len(labels)>8 else 0);ax.set_yticks(ticks,labels=labels)

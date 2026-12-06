@@ -46,7 +46,7 @@ def _paired(ax,fig,a,b,grid,area,labels):
     out,meta=bivariate_classes(a,b)
     colors=["#e8e8e8","#ace4e4","#5ac8c8","#dfb0d6","#a5add3","#5698b9","#be64ac","#8c62aa","#3b4994"]
     cmap=ListedColormap(colors);cmap.set_bad(style.MASK)
-    ax.imshow(np.ma.masked_invalid(out),extent=base._extent(grid),origin="upper",interpolation="nearest",
+    style.raster_image(ax,np.ma.masked_invalid(out),extent=base._extent(grid),origin="upper",interpolation="nearest",
               cmap=cmap,norm=BoundaryNorm(np.arange(10)-.5,9))
     cart=style.map_context(ax,grid["crs"],grid=grid,area=area)
     legend=ax.inset_axes([.70,.04,.25,.25]);legend.set_facecolor("white")
@@ -133,7 +133,7 @@ def render(ax,fig,op,document,result,metrics,step,cache):
             extent=base._extent(sub)
             ax.add_patch(Rectangle((extent[0],extent[2]),extent[1]-extent[0],extent[3]-extent[2],fill=False,edgecolor="#c14136",linewidth=1.5))
             inset=ax.inset_axes([.64,.53,.33,.42])
-            inset.imshow(np.ma.masked_invalid(z[r0:r1,c0:c1]),extent=extent,origin="upper",interpolation="nearest",cmap=style.masked_cmap("terrain"),vmin=np.nanmin(z),vmax=np.nanmax(z))
+            style.raster_image(inset,np.ma.masked_invalid(z[r0:r1,c0:c1]),extent=extent,origin="upper",interpolation="nearest",cmap=style.masked_cmap("terrain"),vmin=np.nanmin(z),vmax=np.nanmax(z))
             base._contours(inset,z[r0:r1,c0:c1],sub);inset.set(xlim=extent[:2],ylim=extent[2:],xticks=[],yticks=[],title="Steepest cell detail")
             meta.update(cartography=cart,detail_window=[r0,r1,c0,c1],selected_cell=[int(r),int(c)],detail_digest=base._digest(z[r0:r1,c0:c1]))
             return meta,"Native elevation map with deterministic local zoom around maximum verified slope. Same elevation scale; inset isolines interpolate between valid cell centers."
@@ -143,10 +143,10 @@ def render(ax,fig,op,document,result,metrics,step,cache):
         if not np.array_equal(np.isfinite(a),np.isfinite(b)):raise ValueError("Basin and stream support differ")
         from matplotlib.colors import ListedColormap,BoundaryNorm
         cm=ListedColormap(["#edf1ee","#c7dce8"]);cm.set_bad(style.MASK)
-        ax.imshow(np.ma.masked_invalid(a),extent=base._extent(grid),origin="upper",interpolation="nearest",cmap=cm,norm=BoundaryNorm([-.5,.5,1.5],2))
+        style.raster_image(ax,np.ma.masked_invalid(a),extent=base._extent(grid),origin="upper",interpolation="nearest",cmap=cm,norm=BoundaryNorm([-.5,.5,1.5],2))
         stream=np.isfinite(b)&(b>0)
         if stream.any():
-            im=ax.imshow(np.ma.masked_where(~stream,b),extent=base._extent(grid),origin="upper",interpolation="nearest",cmap="plasma")
+            im=style.raster_image(ax,np.ma.masked_where(~stream,b),extent=base._extent(grid),origin="upper",interpolation="nearest",cmap="plasma")
             fig.colorbar(im,ax=ax,label=unit,shrink=.8)
         from matplotlib.patches import Patch
         ax.legend(handles=[Patch(facecolor="#c7dce8",label="Dominant basin"),Patch(facecolor="#edf1ee",label="Other cells")])
