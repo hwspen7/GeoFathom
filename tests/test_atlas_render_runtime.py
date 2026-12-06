@@ -71,20 +71,40 @@ def test_ordered_serial_and_cache_lookup():
     assert calls==["b"] and [r[1][0] for r in result]==["cached","rendered"]
 
 
-def test_spawn_production_worker_parity(tmp_path):
+@pytest.mark.parametrize("backend",["cpu","cpp"])
+def test_spawn_production_worker_parity(tmp_path,monkeypatch,backend):
     from scripts.qualify_scientific_atlas import fixtures,fixture_document
     from intelligence.research_figures import render
+    if backend=="cpp":
+        import os
+        from geometry.topology import _native
+        lib=_native()
+        if lib is None or not hasattr(lib,"gf_figure_abi"):
+            if os.getenv("GEOFATHOM_REQUIRE_NATIVE")=="1":
+                pytest.fail("Native figure ABI is required")
+            pytest.skip("Native figure library not built")
+    # The serial renderer and spawned workers must exercise the same explicit
+    # numerical backend, independently of the caller's inherited environment.
+    monkeypatch.setenv("GEOFATHOM_ATLAS_NUMERIC_BACKEND",backend)
     area,source=fixtures();result,metrics=source["terrain_morphology"]
     kinds=["spatial_elevation_directional_variation","spatial_elevation_district_mean"]
     doc=fixture_document("terrain_morphology",area,result,metrics,kinds)
     serial=list(rt.ordered_jobs(None,1,doc,{"atlas":result},"atlas",kinds,lambda k:None,render))
-    with rt.pool(2,"cpu") as executor:
+    with rt.pool(2,backend) as executor:
         parallel=list(rt.ordered_jobs(executor,2,doc,{"atlas":result},"atlas",kinds,lambda k:None,render))
+    assert len(serial)==len(parallel)==len(kinds)
     for a,b in zip(serial,parallel):
-        assert a[2] is None and b[2] is None
+        assert a[2] is None, repr(a[2])
+        assert b[2] is None, repr(b[2])
         assert a[0]==b[0]
         assert a[1][1][1]==b[1][1][1]
         assert set(a[1][1][0])==set(b[1][1][0])
+        receipt=a[1][1][1][0]
+        if a[0]=="spatial_elevation_directional_variation":
+            assert receipt["data"]["numeric_backend"]==("cpp_fp64" if backend=="cpp" else "cpu")
+        if a[0]=="spatial_elevation_district_mean" and backend=="cpp":
+            assert receipt["render_quality"]["native_raster_color_backend"]=="cpp"
+            assert receipt["render_quality"]["native_raster_color_pixels"]>0
 
 
 def test_output_lease_rejects_second_writer(tmp_path):
