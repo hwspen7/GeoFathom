@@ -127,7 +127,8 @@ def render(document, evidence):
         raise ValueError("Illustrated research export requires a completed run.")
     sections = {s["step"]:s for s in document["sections"]}
     from .research_atlas_catalog import ATLAS
-    from . import research_atlas
+    from . import research_atlas,research_native_figures
+    from .research_native_catalog import NATIVE
     files, receipts, native = {}, [], {}
     atlas_cache={};atlas_step=None
     dpi=300 if len(specs)<=12 else 240 if len(specs)<=40 else 180
@@ -150,12 +151,15 @@ def render(document, evidence):
             source_digest=section["output_sha256"]
             metrics = section["metrics"]
             family=RECIPES[kind][2] if kind in RECIPES else None
-            fig=Figure(figsize=research_atlas.figure_size(kind) if kind in ATLAS else style.figure_size(kind,family),layout="constrained")
+            fig=Figure(figsize=research_native_figures.figure_size(kind) if kind in NATIVE else research_atlas.figure_size(kind) if kind in ATLAS else style.figure_size(kind,family),layout="constrained")
             fig.get_layout_engine().set(rect=(.015,.065,.97,.925),w_pad=.06,h_pad=.06)
             ax = fig.add_subplot(121 if kind=="slope_map" else 111, projection="polar" if kind == "aspect_rose" else None)
             if kind in ATLAS:
                 if step!=atlas_step:atlas_cache.clear();atlas_step=step
                 plot_data,caption=research_atlas.render_atlas(ax,fig,kind,document,result,metrics,step,atlas_cache)
+            elif kind in NATIVE:
+                if step!=atlas_step:atlas_cache.clear();atlas_step=step
+                plot_data,caption=research_native_figures.render(ax,fig,kind,document,result,metrics,step,atlas_cache)
             elif kind in RECIPES:
                 from .research_figure_renderers import render_recipe
                 plot_data,caption=render_recipe(ax,fig,RECIPES[kind],document,result,metrics)
@@ -247,13 +251,13 @@ def render(document, evidence):
             plot_data["source_hash_prefix"]=source_digest[:12]
             if canonical_hash(result)!=source_digest:
                 raise ValueError(f"Renderer mutated its scientific input: {kind}/{step}.")
-            if kind in ATLAS:
+            if kind in ATLAS or kind in NATIVE:
                 if ax in fig.axes:style.style_axes(ax,title)
                 else:fig.suptitle(title,x=.025,ha="left",fontsize=14,fontweight="semibold")
             else:style.style_axes(ax,title)
             style.footer(fig,kind=kind,step=step,caption=caption,plot_data=plot_data)
             stem=f"figures/{index:02d}-{kind.replace('_','-')}"
-            render_dpi=min(dpi,200) if kind in ATLAS else dpi
+            render_dpi=min(dpi,240) if kind in NATIVE else min(dpi,200) if kind in ATLAS else dpi
             png,svg=_save(fig,render_dpi)
             quality={**style.validate_artifacts(png,svg),"dpi":render_dpi}
             if sum(map(len,files.values()))+len(png)+len(svg)>32_000_000:

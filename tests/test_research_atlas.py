@@ -17,7 +17,8 @@ def test_atlas_catalog_unique_semantic_recipes_and_legacy_contracts():
     assert len(FIELDS)==24 and len(OPERATORS)==20
     assert len(ATLAS)==len(set(ATLAS))==len(set((v[2],v[3],v[0]) for v in ATLAS.values()))
     assert not set(ATLAS)&set(LEGACY_REGISTRY)
-    assert set(REGISTRY)==set(ATLAS)|set(LEGACY_REGISTRY)
+    from intelligence.research_native_catalog import NATIVE
+    assert set(REGISTRY)==set(ATLAS)|set(LEGACY_REGISTRY)|set(NATIVE)
     assert {k for v in DEFAULTS.values() for k in v}==set(LEGACY_REGISTRY)
     assert all(ATLAS[k][0]==tool for tool,kinds in CURATED.items() for k in kinds)
     assert resolved_specs({"steps":[{"id":"a","tool":"measure"}],"figure_policy":"all_steps"})==[{"kind":"study_area_map","source_step":"a"}]

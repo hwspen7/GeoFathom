@@ -13,6 +13,8 @@ import zipfile
 from jobs.reproducibility import canonical_hash
 from intelligence.research_collection import safe_member,MAX_COLLECTION_BYTES
 from intelligence.research_atlas_catalog import ATLAS,CURATED
+from intelligence.research_native_catalog import NATIVE,BY_TOOL
+SUPPLEMENTAL={**ATLAS,**NATIVE}
 from intelligence.research_figures import render
 from intelligence.research_atlas import SpatialSupportError
 
@@ -55,11 +57,11 @@ def export(source,output,profile="curated",kinds=None,*,composition=True,vertice
     output=Path(output);output.mkdir(parents=True,exist_ok=False)
     rows=[];errors=[];omitted=[];manifest={};seen=set();total=0
     selected=set(kinds or ())
-    if not selected<=set(ATLAS):raise ValueError("Unknown atlas recipe")
+    if not selected<=set(SUPPLEMENTAL):raise ValueError("Unknown atlas recipe")
     for label,report,evidence in load_collection(source):
         for section in report["sections"]:
             tool=section["tool"];step=section["step"]
-            choices=[k for k,v in ATLAS.items() if v[0]==tool] if profile=="all" or selected else list(CURATED.get(tool,()))
+            choices=[k for k,v in SUPPLEMENTAL.items() if v[0]==tool] if profile=="all" or selected else list(CURATED.get(tool,()))+list(BY_TOOL.get(tool,())[:1])
             if selected:choices=[k for k in choices if k in selected]
             for kind in choices:
                 view={**report,"plan":{**report["plan"],"figure_policy":"selected","figures":[{"kind":kind,"source_step":step}]}}
@@ -90,7 +92,10 @@ def export(source,output,profile="curated",kinds=None,*,composition=True,vertice
                 except Exception as error:
                     errors.append({"label":label,"kind":kind,"error":str(error)})
         print(label,"atlas figures:",len(rows),flush=True)
-    summary={"profile":profile,"registered_atlas_recipes":len(ATLAS),"rendered":len(rows),"unsupported_or_duplicate":omitted,"failed":errors,
+    seen_kinds={r["kind"] for r in rows}
+    summary={"profile":profile,"registered_atlas_recipes":len(ATLAS),"registered_native_recipes":len(NATIVE),"rendered":len(rows),
+             "unique_rendered":len(seen_kinds),"native_rendered":len(seen_kinds&set(NATIVE)),
+             "native_coverage_by_tool":{t:{"rendered":[k for k in ks if k in seen_kinds],"not_rendered":[k for k in ks if k not in seen_kinds]} for t,ks in BY_TOOL.items()},"unsupported_or_duplicate":omitted,"failed":errors,
              "qualification":"Supplemental maps derived from original verified result evidence; no new source acquisition or independent field accuracy."}
     if composition and not selected:
         from scripts.research_collection_atlas import export as compose

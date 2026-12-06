@@ -138,6 +138,10 @@ def execute(path,payload,check):
                       after_terminal_cells=int((valid&(after<0)).sum()),
                       conditioning_metrics=meta)
         result.update(_conditioning_receipt(options["conditioning"],meta,cell))
+        result["figure_fields"]={
+            "conditioning_delta":make_preview(np.where(valid,working-z,np.nan),grid,"Conditioned minus original elevation","m"),
+            "terminal_before":make_preview(np.where(valid,(original<0).astype(float),np.nan),grid,"Original terminal cells","class"),
+            "terminal_after":make_preview(np.where(valid,(after<0).astype(float),np.nan),grid,"Conditioned terminal cells","class")}
         result["warning"]="Terminal cells include valid open boundaries, flats and unresolved sinks; fewer terminal cells is not proof of a correct hydrological surface. Numerical flat adjustments are not physical earthwork."
     else:
         working,meta=_condition(z,valid,dx,dy,options["conditioning"],check)

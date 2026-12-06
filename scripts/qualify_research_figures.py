@@ -18,6 +18,9 @@ _ENV="GEOFATHOM_FIGURE_QUALIFICATION_PATH"
 
 def collect_verified_run(project,run):
     path=os.environ.get(_ENV)
+    native_path=os.environ.get("GEOFATHOM_NATIVE_FIGURE_QUALIFICATION_PATH")
+    if not path and not native_path:return
+    if native_path:collect_native_run(project,run,Path(native_path))
     if not path:return
     from intelligence import research_executor as engine
     from intelligence.research_figure_catalog import DEFAULTS
@@ -60,19 +63,51 @@ def collect_verified_run(project,run):
         with target.open("a",encoding="utf-8") as stream:stream.write(json.dumps(row,sort_keys=True)+"\n")
 
 
+def collect_native_run(project,run,target):
+    from intelligence import research_executor as engine
+    from intelligence.research_native_catalog import BY_TOOL
+    from intelligence.research_figures import render
+    from intelligence.research_atlas import SpatialSupportError
+    from jobs.reproducibility import canonical_hash
+    previous={r["kind"] for r in (json.loads(line) for line in target.read_text(encoding="utf-8").splitlines())} if target.exists() else set()
+    document=engine.report(project,run)
+    if not document["complete"]:return
+    evidence=None
+    for section in document["sections"]:
+        if section["status"]!="completed":continue
+        for kind in BY_TOOL.get(section["tool"],()):
+            if kind in previous:continue
+            if evidence is None:evidence=engine.bundle_evidence(project,document)
+            view={**document,"plan":{**document["plan"],"figure_policy":"selected","figures":[{"kind":kind,"source_step":section["step"]}]}}
+            before=canonical_hash(evidence)
+            try:files,receipts=render(view,evidence)
+            except SpatialSupportError:continue
+            if len(receipts)!=1 or canonical_hash(evidence)!=before:raise ValueError("Native figure receipt or evidence mismatch")
+            r=receipts[0]
+            if r["status"]!="rendered" or r["source_output_sha256"]!=section["output_sha256"]:raise ValueError("Native figure source mismatch")
+            row={"kind":kind,"source_tool":section["tool"],"source_output_sha256":r["source_output_sha256"],
+                 "png_sha256":hashlib.sha256(files[r["png"]]).hexdigest(),"svg_sha256":hashlib.sha256(files[r["svg"]]).hexdigest(),
+                 "render_quality":r["render_quality"]}
+            with target.open("a",encoding="utf-8") as stream:stream.write(json.dumps(row,allow_nan=False,sort_keys=True)+"\n")
+            previous.add(kind)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output",default="build/research-figure-qualification.json")
     parser.add_argument("--verify-only",action="store_true",help="Gate coverage collected by a successful CI pytest run.")
+    parser.add_argument("--native",action="store_true",help="Qualify module-native figures from actual kernel runs")
     args=parser.parse_args()
     from intelligence.research_figure_catalog import LEGACY_REGISTRY as REGISTRY
+    if args.native:
+        from intelligence.research_native_catalog import NATIVE as REGISTRY
     output=Path(args.output).resolve();output.parent.mkdir(parents=True,exist_ok=True)
     coverage=output.with_suffix(".jsonl")
     if args.verify_only:
         rc=0
     else:
         coverage.unlink(missing_ok=True)
-        env={**os.environ,_ENV:str(coverage)}
+        env={**os.environ,("GEOFATHOM_NATIVE_FIGURE_QUALIFICATION_PATH" if args.native else _ENV):str(coverage)}
         rc=subprocess.call([sys.executable,"-m","pytest","-q","tests/test_research_agent.py","tests/test_research_figure_style.py"],env=env)
     rows=[json.loads(line) for line in coverage.read_text(encoding="utf-8").splitlines()] if coverage.exists() else []
     seen={row["kind"] for row in rows}
@@ -82,7 +117,7 @@ def main():
     passed=rc==0 and not missing and not stale and seen<=set(REGISTRY)
     output.write_text(json.dumps({"passed":passed,"pytest_exit_code":rc,"registered_figures":len(REGISTRY),
                    "qualified_figures":len(seen),"missing":missing,"stale_renderers":stale,"render_profile":PROFILE,"evidence":rows,
-                   "scope":"Original 82 default scientific figures on actual kernel fixtures; the extended atlas has a separate exhaustive renderer qualification (qualify_scientific_atlas). Not independent geographic or live LLM accuracy."},indent=2)+"\n",encoding="utf-8")
+                   "scope":("Module-native figures on actual kernel fixtures; no independent geographic or live LLM accuracy." if args.native else "Original 82 default scientific figures on actual kernel fixtures; not independent geographic or live LLM accuracy.")},indent=2)+"\n",encoding="utf-8")
     print(f"Figure qualification: {len(seen)}/{len(REGISTRY)}; missing={missing}; passed={passed}")
     return 0 if passed else 1
 

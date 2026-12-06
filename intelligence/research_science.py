@@ -31,10 +31,10 @@ def terrain_analysis(path,payload,check):
         z[~inside|~np.isfinite(z)]=np.nan
     check()
     options=payload["options"]
-    metrics=permutation_stat(z,"global_moran",options["permutations"],options["seed"],options["neighborhood"],
-                             work_budget=125_000_000,check=check)
+    metrics,null=permutation_stat(z,"global_moran",options["permutations"],options["seed"],options["neighborhood"],
+                             work_budget=125_000_000,check=check,return_null=True)
     check()
-    return {**metrics,"moran_i":metrics["observed"],"valid_pixels":metrics["valid_cells"],
+    return {**metrics,"permutation_null":null.tolist(),"moran_i":metrics["observed"],"valid_pixels":metrics["valid_cells"],
             "seed":options["seed"],"warning":"Global Moran I tests spatial association under a random-label permutation null; not causal evidence."}
 
 def network_topology(project,payload,check):
