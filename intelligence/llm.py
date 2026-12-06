@@ -156,8 +156,10 @@ async def _stream_requirements(client, url, payload):
     # Stop a reasoning-only loop before it consumes the entire stage deadline.
     # This cap is on characters, not an inferred token count.
     thinking_limit = 4096 if research_stage.get()=="requirements" else 12288
+    content_limit=256_000
     options = payload["options"]
-    logger.info("Ollama requirements model=%s context=%s output_limit=%s think=%s phase=%s",
+    logger.info("Ollama structured stage=%s model=%s context=%s output_limit=%s think=%s phase=%s",
+                research_stage.get(),
                 payload["model"], options["num_ctx"], options["num_predict"], payload.get("think", "default"), phase)
     try:
         async with client.stream("POST", url, json=payload) as response:
@@ -183,6 +185,7 @@ async def _stream_requirements(client, url, payload):
                 if content:
                     parts.append(content)
                     chars += len(content)
+                    if chars>content_limit:raise ModelLengthError("Research stream exceeds bounded JSON characters.")
                 if not chars and thinking_chars>thinking_limit:
                     raise ModelOutputError("Model exceeded the pre-JSON thinking budget. Select a non-thinking model or set a supported lower thinking mode.")
                 next_phase = "generating_json" if chars else ("thinking" if message.get("thinking") else "awaiting_content")
@@ -190,7 +193,7 @@ async def _stream_requirements(client, url, payload):
                     progress.update(phase=next_phase, json_chars=chars)
                 if next_phase != phase:
                     phase = next_phase
-                    logger.info("Ollama requirements phase=%s elapsed_s=%.1f", phase, time.monotonic()-started)
+                    logger.info("Ollama structured stage=%s phase=%s elapsed_s=%.1f", research_stage.get(),phase, time.monotonic()-started)
                 if chunk.get("done") is True:
                     logger.info("Ollama requirements finished elapsed_s=%.1f load_ns=%s prompt_ns=%s generate_ns=%s prompt_tokens=%s output_tokens=%s",
                                 time.monotonic()-started, chunk.get("load_duration"), chunk.get("prompt_eval_duration"),
@@ -269,8 +272,12 @@ class OpenAICompatibleProvider:
         if self.settings.llm_provider == "groq":
             # Groq GPT-OSS supports JSON object mode and constrained output.
             payload["response_format"] = {"type": "json_object"}
-            payload["max_completion_tokens"] = 1024 if system==_SYSTEM else 4096
+            payload["max_completion_tokens"] = min(16384,research_output_limit.get() or (1024 if system==_SYSTEM else 4096))
             payload["reasoning_effort"] = "low"
+        if research_response_schema.get() is not None and self.settings.llm_provider!="groq":
+            # JSON-object mode is widely supported but not guaranteed by every
+            # compatible gateway. Do not assume native JSON Schema support.
+            payload["max_tokens"]=research_output_limit.get() or 8192
         async with httpx.AsyncClient(timeout=request_timeout(), follow_redirects=False) as client:
             response = await client.post(
                 f"{self.settings.openai_base_url}/chat/completions",
@@ -286,7 +293,7 @@ class OpenAICompatibleProvider:
 def _json_object(value: str, *, research: bool = False) -> dict:
     if not isinstance(value,str) or not value.strip():
         raise ModelOutputError("Model returned empty structured content.")
-    if not research and len(value)>64_000:
+    if len(value)>(256_000 if research else 64_000):
         raise ModelOutputError("Model response exceeds the structured output budget.")
     text = value.strip()
     fence = chr(96) * 3

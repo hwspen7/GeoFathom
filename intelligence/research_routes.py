@@ -67,15 +67,18 @@ async def copilot_intent(project_id:str,body:CopilotRequest,request:Request,
                 "Do not choose a superficially related task for unsupported causal, forecast, or accuracy claims. "
                 "If ambiguous ask a short clarification question. If outside scope return unsupported. "
                 "Missing inputs will be checked separately; do not invent them. No results, parameters, or execution.")
-        raw=await provider.complete_json(system,json.dumps(data,ensure_ascii=False))
+        deadline=time.monotonic()+120
+        raw=await requirements.complete(provider,system,json.dumps(data,ensure_ascii=False),deadline,stage="intent",output_limit=2048)
         try:choice=Intent.model_validate(raw)
         except ValueError:
-            choice=Intent.model_validate(await provider.complete_json(system,json.dumps({"original_request":data,"instruction":"Return valid Intent JSON, or abstain."},ensure_ascii=False)))
+            choice=Intent.model_validate(await requirements.complete(provider,system,json.dumps({"original_request":data,"instruction":"Return valid Intent JSON, or abstain."},ensure_ascii=False),deadline,stage="intent",output_limit=2048))
         result={"status":choice.status,"task":choice.task,"clarification":choice.clarification,
                 "planner":{"mode":"guided_intent","provider":provider.settings.llm_provider,"model":provider.settings.llm_model},
                 "readiness":None}
         if choice.task:result["readiness"]=await run_in_threadpool(readiness,project_id,body.context,choice.task)
         return result
+    except requirements.PlanningOutputExhausted as error:raise HTTPException(status_code=502,detail=str(error)) from error
+    except requirements.PlanningDeadlineExceeded as error:raise HTTPException(status_code=504,detail=str(error)) from error
     except httpx.HTTPError as error:raise HTTPException(status_code=502,detail="Research model provider unavailable.") from error
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
 
@@ -566,18 +569,21 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
     try:
         await run_in_threadpool(get_project,project_id)
         provider=_provider(body.model_id)
-        deadline=time.monotonic()+1800
-        intent,intent_source=await requirements.extract(provider,body.question,deadline,body.requirements)
+        started=time.monotonic();deadline=started+900
+        intent,intent_source=await requirements.extract(provider,body.question,started+300,body.requirements,output_limit=4096)
         if intent.status!="supported":
             return await run_in_threadpool(preview,Design(status=intent.status,clarification=intent.clarification),body.context,project_id,body.question)
         contract=intent.requirements
         from .research_figure_catalog import planning_registry
-        figures=planning_registry(body.question,required=contract.required_figures)
-        data={"question":body.question,"tools":protocol.tool_descriptions(),
+        allowed=None if contract.allow_additional_tools else {r.tool for r in contract.steps}
+        from .research_runtime import scoped_tools,model_figures
+        allowed=scoped_tools(provider,contract,body.question,allowed)
+        figures=model_figures(provider,body.question,allowed,contract.required_figures)
+        data={"question":body.question,"tools":protocol.tool_descriptions(allowed),
               "requirements":contract.model_dump(mode="json"),
               "figure_registry":figures,
-              "tool_input_requirements":intelligence.input_requirements({}),
-              "schema":protocol.typed_schema(Design,figure_kinds=figures)}
+              "tool_input_requirements":{k:v for k,v in intelligence.input_requirements({}).items() if allowed is None or k in allowed},
+              "schema":protocol.typed_schema(Design,allowed_tools=allowed,figure_kinds=figures)}
         system=("Design a bounded geospatial experiment answering the question using only registered tools. "
                 "Return schema-valid JSON. Choose designed, clarification or unsupported. "
                 "Do not assume any inputs are available; the server derives missing requirements after planning. "
@@ -594,7 +600,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
         coverage_repaired=False
         for attempt in range(2):
             try:
-                raw=await requirements.complete(provider,system,prompt,deadline)
+                raw=await requirements.complete(provider,system,prompt,deadline,stage="design",output_limit=16384)
                 proposal=Design.model_validate(requirements.normalize_model_parameters(raw))
                 if proposal.plan is not None:
                     from .research_figure_selection import freeze_selection
@@ -615,6 +621,8 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                  "model":provider.settings.llm_model,"schema_repaired":schema_repaired}
         if proposal.plan is not None:planner["intent_coverage"]=requirements.receipt(contract,intent_source,coverage_repaired)
         return {**result,"planner":planner}
+    except requirements.PlanningOutputExhausted as error:raise HTTPException(status_code=502,detail=str(error)) from error
+    except requirements.PlanningDeadlineExceeded as error:raise HTTPException(status_code=504,detail=str(error)) from error
     except httpx.HTTPError as error:raise HTTPException(status_code=502,detail="Research model provider unavailable.") from error
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
 
@@ -744,7 +752,9 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
             if allowed is None and not contract.allow_additional_tools:
                 allowed = {row.tool for row in contract.steps}
             missing_inputs = intelligence.input_requirements(available)
-            figures=planning_registry(body.question,allowed,contract.required_figures)
+            from .research_runtime import scoped_tools,model_figures
+            allowed=scoped_tools(provider,contract,body.question,allowed)
+            figures=model_figures(provider,body.question,allowed,contract.required_figures)
             request_data={"question":body.question,"available":available,"tools":protocol.tool_descriptions(allowed),
                           "figure_registry":figures,
                           "unavailable_tool_inputs":{k:v for k,v in missing_inputs.items() if allowed is None or k in allowed},
@@ -853,11 +863,13 @@ async def review(project_id:str,run_id:str,body:ReviewRequest,request:Request,to
         prompt=json.dumps({"question":body.question,"evidence":intelligence.safe_evidence(document),
                            "decisions":intelligence.safe_decisions(document),"optimization":intelligence.safe_optimization(document),
                            "schema":intelligence.ReviewSelection.model_json_schema()},ensure_ascii=False)
-        selection=intelligence.ReviewSelection.model_validate(await provider.complete_json(system,prompt))
+        selection=intelligence.ReviewSelection.model_validate(await requirements.complete(provider,system,prompt,time.monotonic()+180,stage="review",output_limit=4096))
         current=await run_in_threadpool(intelligence.prior_evidence,project_id,run_id)
         if current["report_sha256"]!=document["report_sha256"]:
             raise ValueError("Research evidence changed during review.")
         return intelligence.materialize_review(current,selection)
+    except requirements.PlanningOutputExhausted as error:raise HTTPException(status_code=502,detail=str(error)) from error
+    except requirements.PlanningDeadlineExceeded as error:raise HTTPException(status_code=504,detail=str(error)) from error
     except httpx.HTTPError as error:
         _upstream_failure("scientific_model",error)
         raise HTTPException(status_code=502,detail="Research model provider unavailable.") from error
@@ -883,10 +895,10 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
         # One bounded repair attempt; never submit work for an invalid patch.
         # Do not echo arbitrary provider values, paths or raw validation errors.
         system=protocol.instructions(system,"revision")
-        deadline=time.monotonic()+1800
+        deadline=time.monotonic()+600
         prompt=json.dumps(data,ensure_ascii=False)
         for attempt in range(2):
-            raw=await requirements.complete(provider,system,prompt,deadline)
+            raw=await requirements.complete(provider,system,prompt,deadline,stage="revision",output_limit=8192)
             if isinstance(raw,dict) and raw.get("steps")==[]:
                 raise ValueError("Research model abstained: no supported revision proposed.")
             try:
@@ -915,6 +927,8 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
             run=await run_in_threadpool(revision.create,project_id,run_id,body.envelope,patch,proposal["plan_sha256"])
             return {"proposal":proposal,"run":run}
         return {"proposal":proposal,"run":None}
+    except requirements.PlanningOutputExhausted as error:raise HTTPException(status_code=502,detail=str(error)) from error
+    except requirements.PlanningDeadlineExceeded as error:raise HTTPException(status_code=504,detail=str(error)) from error
     except httpx.HTTPError as error:
         _upstream_failure("scientific_model",error)
         raise HTTPException(status_code=502,detail="Research model provider unavailable.") from error

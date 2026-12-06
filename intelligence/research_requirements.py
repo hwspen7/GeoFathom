@@ -207,21 +207,12 @@ async def complete(provider,system,prompt,deadline,*,stage="research",output_lim
     from .llm import research_request_timeout, research_response_schema, research_output_limit, research_progress, research_stage, ModelOutputError, ModelLengthError, OllamaProvider
     from .research_protocol import response_schema
     schema = response_schema(prompt)
-    native_extraction = (stage == "requirements" and output_limit is not None
-                         and isinstance(provider, OllamaProvider) and schema is not None
-                         and schema.get("title") == "IntentAssessment")
-    if native_extraction:
-        # Ollama receives the complete grammar separately through its native format field.
-        data = json.loads(prompt)
-        source = data.pop("schema")
-        data["status_values"] = source["properties"]["status"]["enum"]
-        data["response_fields"] = {
-            name: list(row["properties"]) for name, row in
-            [(source["title"], source), *source["$defs"].items()]
-            if name in {"IntentAssessment", "ResearchRequirements", "ScientificRequirement", "RequiredGate"}
-        }
-        system += " Return the shortest complete contract. Omit optional fields at default values. Give one short verbatim supporting quote per step."
-        prompt = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    native_provider=isinstance(provider,OllamaProvider) and schema is not None
+    if native_provider:
+        from .research_runtime import compact_native_prompt, stage_output_limit
+        prompt=compact_native_prompt(prompt)
+        output_limit=output_limit or stage_output_limit(stage)
+        system += " Return the shortest complete object. Omit optional default-valued fields; preserve every explicit requirement, ID, dependency and figure. Do not narrate."
     schema_token=research_response_schema.set(schema)
     limit_token=research_output_limit.set(output_limit)
     stage_token=research_stage.set(stage)
@@ -234,7 +225,7 @@ async def complete(provider,system,prompt,deadline,*,stage="research",output_lim
             logging.getLogger("uvicorn.error").info(
                 "Research model stage=%s attempt=%s prompt_bytes=%s remaining_seconds=%.1f",
                 stage, attempt + 1, len((system + prompt).encode()), remaining)
-            progress = {"phase":"reading_model_metadata","json_chars":0} if native_extraction else None
+            progress = {"phase":"reading_model_metadata","json_chars":0} if native_provider else None
             progress_token = research_progress.set(progress)
             token=research_request_timeout.set(remaining)
             try:
@@ -242,8 +233,11 @@ async def complete(provider,system,prompt,deadline,*,stage="research",output_lim
                 return await asyncio.wait_for(provider.complete_json(system+retry_instruction,prompt),timeout=remaining)
             except ModelOutputError as error:
                 if output_limit is not None and isinstance(error, ModelLengthError):
+                    if native_provider and not attempt and deadline-time.monotonic()>15:
+                        system += " The previous response exceeded its generation limit. Use only required keys and concise titles and verbatim quotes; do not emit defaults or optional illustrations. Preserve all explicit scientific operations."
+                        continue
                     raise PlanningOutputExhausted(f"Model reached a length limit during {stage} (provider attempt {attempt + 1}).") from error
-                if attempt:raise
+                if attempt:raise PlanningOutputExhausted(f"Model returned unusable structured output during {stage} after bounded recovery.") from error
             except (asyncio.TimeoutError, httpx.TimeoutException) as error:
                 if isinstance(error, httpx.TimeoutException) and time.monotonic() < deadline:
                     raise
@@ -312,7 +306,8 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None):
     # change the requested scientific objective. No project IDs or source bytes.
     exact = exact_tool_multiset(question)
     allowed = set(exact) if exact else None
-    figures=planning_registry(question,allowed)
+    from .research_runtime import model_figures
+    figures=model_figures(provider,question,allowed)
     data={"task":"extract_scientific_requirements","question":question,
           "tools":[{"name":row["name"],"description":row["description"],
                     "parameters":list(TOOLS[row["name"]][0].model_fields),
