@@ -111,3 +111,50 @@ def test_actual_ensemble_and_routing_spatial_evidence():
             f=result["figure_fields"]
             a,b,c=(native_preview_values(f[key],metrics["valid_pixels"]) for key in keys)
             np.testing.assert_allclose(a+c,b,atol=1e-12,equal_nan=True)
+
+
+def test_composite_mesh_never_bridges_invalid_cells():
+    from intelligence.research_atlas_composition import mesh_faces,bivariate_classes
+    a=np.arange(100.,dtype=float).reshape(10,10);a[4,4]=np.nan
+    faces,stride=mesh_faces(a,grid(a),max_faces=16)
+    assert len(faces)<=16 and stride>=2
+    for face in faces:
+        x=np.rint((face[:,0]-500000)/2-.5).astype(int)
+        y=np.rint((2700000-face[:,1])/3-.5).astype(int)
+        assert np.isfinite(a[y.min():y.max()+1,x.min():x.max()+1]).all()
+    classes,meta=bivariate_classes(a,a[::-1])
+    assert sum(meta["class_counts"])==np.isfinite(classes).sum()==98
+    flat=np.ones((3,3))
+    classes,meta=bivariate_classes(flat,flat)
+    assert np.all(classes==4) and meta["class_counts"][4]==9
+
+
+@pytest.mark.parametrize("tool",["terrain_morphology","hydrology_network","sensor_fusion","raster_kriging","raster_forecast","optical_change"])
+def test_composite_recipes_render_verified_spatial_fields(tool):
+    from intelligence.research_atlas_catalog import COMPOSITE
+    from intelligence.research_figures import render
+    from jobs.reproducibility import canonical_hash
+    area,all_results=fixtures();result,metrics=all_results[tool]
+    kinds=[k for k,v in COMPOSITE.items() if v[0]==tool]
+    doc=fixture_document(tool,area,result,metrics,kinds)
+    before=canonical_hash(result)
+    files,receipts=render(doc,{"atlas":result})
+    assert canonical_hash(result)==before
+    assert len(receipts)==len(kinds)
+    for r in receipts:
+        assert r["status"]=="rendered" and r["source_output_sha256"]==before
+        assert files[r["png"]].startswith(b"\x89PNG\r\n\x1a\n")
+        assert b"<svg" in files[r["svg"]]
+
+
+def test_temporal_atlas_evidence_common_support_and_invalid_dates():
+    from intelligence.research_atlas_evidence import capture_frames,read_frames
+    a=np.arange(64.,dtype=float).reshape(8,8);b=a.copy()+1;b[2,3]=np.nan
+    receipt=capture_frames([a,b],grid(a),["Observed","Forecast"],times=[10,20],unit="m")
+    fields,g=read_frames(receipt,64)
+    assert np.isfinite(fields[0]).sum()==63 and np.isnan(fields[0][2,3])
+    assert np.all((fields[1]-fields[0])[np.isfinite(fields[0])]==1)
+    with pytest.raises(ValueError,match="times"):
+        capture_frames([a,b],grid(a),["A","B"],times=[20,10],unit="m")
+    receipt["common_pixels"]=64
+    with pytest.raises(ValueError,match="support"):read_frames(receipt,64)

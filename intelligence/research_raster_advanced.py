@@ -94,6 +94,14 @@ def execute(op,stack,common,grid,cfg,opt,check):
                 "persistence_rmse":math.sqrt(base/pairs),"hindcast_rows":rows,"warning":meta["validation"],
                 "preview":make_preview(out,grid,"Forecast",cfg["unit"])}
         result["figure_fields"]={"uncertainty":make_preview(sd,grid,"Forecast standard deviation",cfg["unit"])}
+        from .research_atlas_evidence import capture_frames
+        ids=sorted({0,len(times)//2,len(times)-1})
+        selected_times=[float(times[j]) for j in ids]+[float(meta["forecast_time"])]
+        frames=capture_frames([*[stack[j] for j in ids],out],grid,
+                              ["Observed day "+format(times[j],"g") for j in ids]+["Forecast day "+format(meta["forecast_time"],"g")],
+                              times=selected_times,unit=cfg["unit"],
+                              existing_bytes=len(result["preview"].get("native_values",""))+len(result["figure_fields"]["uncertainty"].get("native_values","")))
+        if frames is not None:result["atlas_frames"]=frames
         if base>0:result["hindcast_skill"]=1-sse/base
     elif op=="raster_temporal_inference":
         from analysis.spacetime_modes import block_trend

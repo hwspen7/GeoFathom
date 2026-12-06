@@ -90,6 +90,11 @@ def _summarize(before,valid,covered,grid,qa,cell,other_result,payload,check):
         if not valid.any():raise ValueError("No common valid optical support across dates.")
         delta=second[valid]-before[valid];threshold=options["change_threshold"]
         result["preview"]=make_preview(np.where(valid,second-before,np.nan),grid,options["index"]+" change","index")
+        from .research_atlas_evidence import capture_frames
+        frames=capture_frames([np.where(valid,before,np.nan),np.where(valid,second,np.nan)],grid,
+                              ["Before acquisition","After acquisition"],unit="index",
+                              existing_bytes=len(result["preview"].get("native_values","")))
+        if frames is not None:result["atlas_frames"]=frames
         gain=int((delta>=threshold).sum());loss=int((delta<=-threshold).sum())
         result.update(before_mean=float(before[valid].mean()),after_mean=float(second[valid].mean()),
                       mean_change=float(delta.mean()),mean_absolute_change=float(np.abs(delta).mean()),

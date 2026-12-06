@@ -52,6 +52,17 @@ def fixtures():
         r,_=result[tool]
         if selector=="preview":r["preview"]=p
         else:r.setdefault("figure_fields",{})[selector.split(":",1)[1]]=p
+    from intelligence.research_atlas_evidence import capture_frames
+    from intelligence.research_preview import native_preview_values
+    r,m=result["optical_change"];delta=native_preview_values(r["preview"],m["valid_pixels"])
+    before=np.where(valid,.2+.001*x,np.nan)
+    # Rebind exact change to the independently declared pair.
+    after=before+delta
+    r["preview"]=make_preview(after-before,grid,"Optical index change","index")
+    r["atlas_frames"]=capture_frames([before,after],grid,["Before","After"],unit="index")
+    r,m=result["raster_forecast"];pred=native_preview_values(r["preview"],m["valid_pixels"])
+    r["atlas_frames"]=capture_frames([pred-3,pred-2,pred-1,pred],grid,
+        ["Observed day 0","Observed day 10","Observed day 20","Forecast day 30"],times=[0,10,20,30],unit=r["preview"]["unit"])
     basin=np.where(valid,(x>18).astype(float),np.nan)
     result["hydrology_network"]=({"preview":make_preview(basin,grid,"Dominant basin membership","fraction"),
         "figure_fields":{"stream_order":make_preview(np.where(valid,np.where(x>18,1.,0.),np.nan),grid,"Strahler order","order")}},

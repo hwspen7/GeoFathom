@@ -60,3 +60,28 @@ full-resolution point density, high-resolution imagery/footprint overlays
 and training-label classifications require their actual evidence fields.
 They must be added to their scientific source outputs before such maps
 can be claimed, and a figure recipe cannot create those missing data.
+
+
+## Advanced scientific composition
+
+Twelve additional composition recipes extend the 459 base atlas recipes
+(471 extended recipes, 553 including legacy). They provide native
+terrain meshes with NoData-safe faces and physical axis scales, exact
+row/column transects, down-gradient vectors, terrain detail insets,
+bivariate empirical rank maps, basin/stream overlays, co-registered
+before/after plates, observation/forecast plates and discrete dated
+space-time slices. They do not infer water velocity, building height,
+subsurface geology, or missing observations.
+
+Optical change and raster forecast now retain supplementary common-support
+native frames within an 8 MB encoded supplemental evidence budget and
+24 MB combined field budget. When data are too large or old, the
+supplemental renderer reports unavailable evidence instead of generating
+invented temporal fields. The original scientific result remains valid.
+The time cube is a static sampled native-cell display at actual approved
+times, not a continuous 4D simulator. All composite maps use matching
+native grid evidence from one verified source step; arbitrary cross-run
+overlay and mixed-resolution alignment remain separate capabilities.
+
+Every new recipe participates in the existing exhaustive atlas
+qualification, as well as targeted mesh, bivariate and evidence tests.

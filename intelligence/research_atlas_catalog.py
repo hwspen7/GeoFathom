@@ -83,6 +83,21 @@ SPECIAL={
     "atlas_lidar_north_section":("lidar_quality","LiDAR sample north–elevation projection","cloud","cloud_north"),
 }
 ATLAS.update(SPECIAL)
+COMPOSITE={
+    "atlas_terrain_bivariate_elevation_slope":("terrain_morphology","Bivariate elevation and slope","composition","terrain_bivariate"),
+    "atlas_terrain_surface_mesh":("terrain_morphology","Physical-scale three-dimensional terrain mesh","composition","terrain_mesh"),
+    "atlas_terrain_native_sections":("terrain_morphology","Native elevation transect plate","composition","terrain_sections"),
+    "atlas_terrain_gradient_vectors":("terrain_morphology","Down-gradient vector field over slope","composition","terrain_vectors"),
+    "atlas_terrain_detail_inset":("terrain_morphology","Elevation and steepest-neighborhood inset","composition","terrain_inset"),
+    "atlas_basin_stream_overlay":("hydrology_network","Dominant basin and native stream-order overlay","composition","basin_streams"),
+    "atlas_fusion_bivariate_uncertainty":("sensor_fusion","Fused estimate and uncertainty bivariate map","composition","estimate_uncertainty"),
+    "atlas_kriging_bivariate_uncertainty":("raster_kriging","Kriging estimate and uncertainty bivariate map","composition","estimate_uncertainty"),
+    "atlas_forecast_bivariate_uncertainty":("raster_forecast","Forecast and uncertainty bivariate map","composition","estimate_uncertainty"),
+    "atlas_optical_before_after_plate":("optical_change","Co-registered optical before, after and difference plate","composition","optical_before_after"),
+    "atlas_forecast_observation_plate":("raster_forecast","Dated observation and forecast map plate","composition","forecast_plate"),
+    "atlas_forecast_time_cube":("raster_forecast","Discrete observation and forecast space-time cube","composition","forecast_cube"),
+}
+ATLAS.update(COMPOSITE)
 
 # Explicit curated selections. The full registry is selectable, not blindly
 # appended to all_steps (which would break historical sealed reports).
@@ -109,6 +124,11 @@ for field,(tool,quantity,selector,unit) in FIELDS.items():
     if tool not in CURATED:CURATED[tool]=()
     if tool in ("sensor_fusion","raster_kriging","spatial_error_model","raster_forecast","distributed_runoff","sar_coherence","hyperspectral_absorption"):
         CURATED[tool]+=tuple("atlas_"+field+"_"+op for op in ("percentile","profiles","tail_patches"))
+
+# New studies favor spatially composed products. Keep existing sealed
+# report defaults unchanged, and make every composite explicitly selectable.
+for kind,(tool,_,_,_) in COMPOSITE.items():
+    CURATED[tool]=(*CURATED.get(tool,()),kind)
 
 def curated_specs(tool,step):
     return [{"kind":kind,"source_step":step} for kind in CURATED.get(tool,())]
