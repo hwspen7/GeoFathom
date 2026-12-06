@@ -1,0 +1,276 @@
+"""Run a geographic scientific result collection using automatically acquired public data.
+
+The command is explicit operator authorization for reviewed protocols, not a
+blind LLM planning benchmark. Missing input modalities remain in coverage.json.
+"""
+import argparse
+from datetime import date
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import traceback
+import uuid
+import zipfile
+
+import httpx
+import psutil
+from shapely.geometry import box,shape,mapping
+from core.config import get_settings
+from geometry.measure import measure_geometry
+from intelligence.research_plan import Plan,TOOLS,research_software,ResearchContext
+from intelligence.research_intelligence import capabilities,input_requirements
+from intelligence.research_optical import ROLES
+from intelligence.research_collection import verified_collection,safe_member
+from jobs.reproducibility import canonical_hash
+from scripts.research_live_acceptance import check_publication,source_hashes
+
+
+def require(ok,message):
+    if not ok:raise RuntimeError(message)
+
+
+def save(path,obj):
+    Path(path).write_text(json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf-8")
+
+
+class Study:
+    def __init__(self,c,project,area,out,memory,identity):
+        self.c=c;self.root="/projects/"+project+"/research";self.area=area
+        self.out=out;self.identity=identity
+        self.base={"area":area,"max_pixels":8_000_000,"memory_mb":memory}
+        self.rows=[];self.events=[];self.scenes={};self.contexts=[self.base]
+
+    def call(self,method,path,**kwargs):
+        r=self.c.request(method,path,**kwargs)
+        if r.is_error:raise RuntimeError("HTTP "+str(r.status_code)+" "+path+": "+r.text[:1000])
+        return r
+
+    def post(self,path,body):return self.call("POST",path,json=body).json()
+
+    def record(self,row):
+        self.events.append(row);save(self.out/"progress.json",self.events)
+        print(json.dumps(row,ensure_ascii=False),flush=True)
+
+    def dem(self,bbox):
+        d=self.post("/imagery/dem/fetch",{"bbox":bbox,"resolution_m":30})
+        save(self.out/"dem-acquisition.json",d)
+        require(d["valid_cells"]>0 and d["valid_coverage_pct"]>=95 and not d.get("missing_tiles"),
+                "Public DSM source coverage incomplete")
+        ctx={**self.base,"dem_id":d["asset"]["id"],"dem_meters_confirmed":True}
+        self.contexts.append(ctx);return ctx
+
+    def candidates(self,bbox,year):
+        result=[]
+        for a,b in (("05-01","07-31"),("08-01","10-31")):
+            try:
+                d=self.post(self.root+"/data/discover",{"bbox":bbox,"collection":"sentinel-2-l2a",
+                    "start_date":f"{year}-{a}","end_date":f"{year}-{b}",
+                    "max_cloud_percent":15,"min_bbox_overlap":.99,"limit":12})
+                save(self.out/f"discovery-{year}-{a}.json",d);result.extend(d["candidates"])
+            except Exception as e:self.record({"tool":"sentinel_discovery","status":"FAILED_OR_BLOCKED","detail":str(e)})
+        unique={r["id"]:r for r in result}
+        return sorted(unique.values(),key=lambda r:(r["reported_cloud_percent"],-date.fromisoformat(r["acquisition_day_utc"]).toordinal(),r["id"]))
+
+    def acquire(self,scene,role):
+        key=(scene["id"],role)
+        if key in self.scenes:return self.scenes[key]
+        request={"item":scene["id"],"role":role}
+        m=self.post(self.root+"/data/acquisition/resolve",request)
+        if role!="scl":require(m.get("catalog_calibration"),"Catalog reflectance calibration missing")
+        d=self.post(self.root+"/data/acquisition/download",{**request,"manifest_sha256":m["manifest_sha256"],"confirm_download":True})
+        folder=self.out/"acquisitions";folder.mkdir(exist_ok=True)
+        save(folder/(scene["id"]+"-"+role+".json"),{"manifest":m,"download":d})
+        a=d["asset"];b={"image_id":a["id"],"sha256":a["sha256"],"band":1}
+        if role!="scl":b.update(encoding="explicit",**m["catalog_calibration"])
+        self.scenes[key]=b;return b
+
+    def optical(self,bbox,scene,roles,template,label):
+        bindings={r:self.acquire(scene,r) for r in roles}
+        qa={**self.acquire(scene,"scl"),"scheme":"sentinel_clear"};t=bindings[template]
+        a=self.post(self.root+"/data/assemble",{"template_id":t["image_id"],"template_sha256":t["sha256"],
+                    "bbox":bbox,"bindings":bindings,"qa":qa,"minimum_valid_fraction":.85,
+                    "acquisition_date":scene["acquisition_day_utc"],"confirm_same_acquisition_and_calibration":True})
+        save(self.out/("assembly-"+label+".json"),a)
+        ctx={**self.base,"image_id":a["asset"]["id"],"optical_config":{**a["suggested_optical_config"],"reflectance_confirmed":True}}
+        self.contexts.append(ctx);return ctx
+
+    def run(self,label,title,ctx,tool,params=None):
+        folder=self.out/"runs"/label;folder.mkdir(parents=True)
+        try:
+            plan=Plan.model_validate({"title":title,"steps":[{"id":"result","tool":tool,"params":params or {}}],"figure_policy":"all_steps"}).model_dump(mode="json")
+            question=title+". Execute this explicitly authorized scientific protocol and produce evidence-bound results."
+            body={"question":question,"context":ctx,"plan":plan,"prepare":True}
+            save(folder/"request.json",body)
+            review=self.post(self.root+"/design/assess",body);save(folder/"assessment.json",review)
+            proposal=review.get("proposal")
+            require(proposal is not None,str(review.get("assessment")))
+            require(proposal["context"]["software"]==self.identity and proposal["plan"]==plan,"Scientific candidate changed")
+            run=self.post(self.root+"/runs",{"question":question,"context":ctx,"plan":proposal["plan"],
+                      "plan_sha256":proposal["plan_sha256"],"autonomous":False,"request_id":str(uuid.uuid4())})
+            save(folder/"run.json",run);root=self.root+"/runs/"+run["id"]
+            deadline=time.monotonic()+3600
+            while True:
+                require(time.monotonic()<deadline,"Scientific execution deadline exceeded")
+                state=self.call("POST",root+"/advance").json();save(folder/"state.json",state)
+                if state["status"]=="completed":break
+                require(state["status"] not in ("failed","cancelled"),"Scientific execution failed: "+str(state.get("steps"))[:800])
+                time.sleep(1)
+            report=self.call("GET",root+"/report").json();save(folder/"report.json",report)
+            require(report["complete"] and report["status"]=="completed","Incomplete report")
+            require(report["plan_sha256"]==proposal["plan_sha256"],"Plan identity differs")
+            require(report["context"]["software"]==self.identity and source_hashes(report["context"])==source_hashes(proposal["context"]),"Source/software identity differs")
+            require(canonical_hash({k:v for k,v in report.items() if k!="report_sha256"})==report["report_sha256"],"Report checksum differs")
+            require(len(report["sections"])==1 and report["sections"][0]["tool"]==tool,"Unexpected scientific scope")
+            for s in report["sections"]:
+                require(s["status"]=="completed" and s["verification"]=="contract_and_input_identity_checked" and s["evidence"]["execution_receipt"],"Unverified scientific step")
+            archive=folder/"research.zip"
+            with self.c.stream("GET",root+"/report",params={"format":"zip"}) as response:
+                response.raise_for_status();size=0
+                with archive.open("xb") as f:
+                    for chunk in response.iter_bytes():
+                        size+=len(chunk);require(size<=48_000_000,"Child archive limit exceeded");f.write(chunk)
+            quality=check_publication(archive.read_bytes(),report);save(folder/"publication-quality.json",quality)
+            self.rows.append({"label":label,"report":report,"archive":archive})
+            self.record({"tool":tool,"label":label,"status":"PASS","figures":quality["figure_count"]})
+        except Exception as e:
+            (folder/"error.log").write_text(traceback.format_exc(),encoding="utf-8")
+            self.record({"tool":tool,"label":label,"status":"FAILED_OR_BLOCKED","detail":str(e)[:1000]})
+
+    def terrain(self,ctx):
+        jobs=[
+            ("summary","Elevation and slope statistics","terrain_summary",{"gradient_method":"horn"}),
+            ("morphology","Horn native-grid geomorphology","terrain_morphology",{"gradient_method":"horn"}),
+            ("zt-morphology","Zevenbergen-Thorne geomorphology","terrain_morphology",{"gradient_method":"zevenbergen_thorne"}),
+            ("slope-methods","Slope method comparison","terrain_sensitivity",{}),
+            ("multiscale","Multiscale terrain structure","terrain_multiscale",{"radii":[1,2,4]}),
+            ("moran","Global terrain autocorrelation","terrain_autocorrelation",{"permutations":99,"seed":42}),
+            ("uncertainty","Assumed independent DEM error sensitivity","terrain_uncertainty",{"sigma_m":.5,"samples":32,"seed":42,"error_model":"independent"}),
+            ("conditioning","Filled DEM drainage conditioning","hydrology_conditioning",{"conditioning":"fill"}),
+            ("network","Drainage network and dominant basin","hydrology_network",{"conditioning":"fill","stream_cells":100,"order_scheme":"strahler"}),
+            ("routing-sensitivity","Routing method sensitivity","hydrology_sensitivity",{"conditioning":"fill","stream_cells":100}),
+            ("hand","Drainage-relative height screening","hydrology_hand",{"conditioning":"fill","stream_cells":100,"height_threshold_m":2.}),
+            ("runoff","Assumed 50 mm event runoff","hydrology_runoff_scenario",{"rainfall_mm":50.,"curve_number":75.,"conditioning":"fill"}),
+            ("diffusive-wave","Closed-domain assumed rainfall screening","hydrology_diffusive_wave",{"rainfall_mm":50.,"curve_number":75.,"steps":10}),
+        ]
+        for method in ("d8","dinf","mfd"):
+            jobs.append(("flow-"+method,"Global "+method+" contributing area","hydrology_flow",{"routing":method,"conditioning":"fill"}))
+        for label,title,tool,params in jobs:self.run(label,title,ctx,tool,params)
+
+    def optics(self,bbox,years):
+        groups=[("10m",("blue","green","red","nir"),"red"),
+                ("20m",("blue","green","red","nir","rededge","swir1","swir2"),"swir1")]
+        chosen={}
+        for year in years:
+            candidates=self.candidates(bbox,year)
+            for group,roles,template in groups:
+                for scene in candidates[:3]:
+                    try:
+                        ctx=self.optical(bbox,scene,roles,template,f"{year}-{group}")
+                        chosen[(year,group)]=(ctx,scene["acquisition_day_utc"])
+                        break
+                    except Exception as e:self.record({"tool":"sentinel_assembly","status":"FAILED_OR_BLOCKED","scene":scene["id"],"group":group,"detail":str(e)[:1000]})
+        for group,roles,_ in groups:
+            names=[name for name,req in ROLES.items() if set(req)<=set(roles) and
+                   (group=="10m" or not set(req)<={"blue","green","red","nir"})]
+            earlier=chosen.get((years[0],group));latest=chosen.get((years[1],group))
+            selected=latest or earlier
+            if selected is None:continue
+            ctx,day=selected
+            for name in names:
+                threshold=.3 if name in {"ndvi","evi","evi2","savi","msavi2","osavi","gndvi","ndre"} else 0.
+                self.run("index-"+name,name.upper()+" calibrated index "+day,ctx,"optical_profile",{"index":name,"threshold":threshold})
+                if earlier and latest and earlier[0]["optical_config"]==latest[0]["optical_config"]:
+                    pair={**earlier[0],"after_image_id":latest[0]["image_id"]}
+                    self.contexts.append(pair)
+                    self.run("change-"+name,name.upper()+" change "+earlier[1]+" to "+latest[1],pair,"optical_change",{"index":name,"change_threshold":.1})
+
+    def coverage(self):
+        rows=[]
+        for tool in sorted(TOOLS):
+            attempts=[r for r in self.events if r.get("tool")==tool]
+            if attempts:
+                passed=sum(r["status"]=="PASS" for r in attempts)
+                rows.append({"tool":tool,"status":"PASS" if passed==len(attempts) else ("PARTIAL" if passed else "FAILED_OR_BLOCKED"),
+                    "passed_variants":passed,"attempted_variants":len(attempts),"runs":attempts})
+            else:
+                missing=[input_requirements(capabilities(ResearchContext.model_validate(ctx)))[tool] for ctx in self.contexts]
+                required=min(missing,key=len)
+                rows.append({"tool":tool,"status":"NOT_EXECUTED","detail":
+                    ("Missing verified input capabilities: "+", ".join(required)) if required else
+                    "Inputs may exist but no qualified automatic protocol is registered."})
+        return rows
+
+
+def select_area(c,place,bbox,allow_envelope,out):
+    if place:
+        try:
+            r=c.get("/search",params={"q":place,"limit":5});r.raise_for_status()
+            rows=r.json()["results"];save(out/"geographic-search.json",rows)
+            guard=box(*bbox) if bbox else None
+            for row in rows:
+                geom=row.get("geometry")
+                if not geom or geom.get("type") not in ("Polygon","MultiPolygon"):continue
+                area=shape(geom)
+                if not area.is_valid or area.is_empty or area.area<=0:continue
+                if guard is not None and (not guard.buffer(.003).covers(area) or area.area<guard.area*.15):continue
+                try:measure_geometry(geom)
+                except ValueError:continue
+                return geom,{"mode":"mapped_place","place":row}
+        except Exception as e:save(out/"geographic-search-error.json",{"error":str(e)})
+    if bbox and allow_envelope:
+        return mapping(box(*bbox)),{"mode":"explicit_envelope","bbox":bbox,
+                    "qualification":"Bounding rectangle includes neighboring land and water; not an exact island outline."}
+    raise RuntimeError("No qualified mapped polygon; explicit --bbox --allow-envelope permits a labelled rectangle study.")
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--place");p.add_argument("--bbox",type=float,nargs=4)
+    p.add_argument("--allow-envelope",action="store_true")
+    p.add_argument("--output",required=True,type=Path)
+    p.add_argument("--years",type=int,nargs=2,default=[2024,2025])
+    p.add_argument("--execute",action="store_true")
+    args=p.parse_args()
+    if not args.execute:p.error("Use --execute to authorize public downloads and reviewed scientific execution.")
+    if not (args.place or args.bbox):p.error("Provide a geographic place or study envelope.")
+    if args.bbox and not (-180<=args.bbox[0]<args.bbox[2]<=180 and -90<=args.bbox[1]<args.bbox[3]<=90):p.error("Invalid study bounds.")
+    if not 2017<=args.years[0]<args.years[1]<date.today().year:p.error("Choose two completed Sentinel-2 L2A calendar years.")
+    get_settings();token=os.getenv("GEOFATHOM_MODEL_ADMIN_TOKEN")
+    require(token,"Missing model administrator token")
+    args.output.mkdir(parents=True,exist_ok=False)
+    from terrain.compute_resources import _cgroup_memory
+    host=psutil.virtual_memory();_,available=_cgroup_memory(int(host.total),int(host.available))
+    memory=min(512,available//(4*1024**2))
+    require(memory>=64,"Insufficient host memory for comprehensive native-grid study")
+    with httpx.Client(base_url="http://127.0.0.1:8000",headers={"X-GeoFathom-Admin-Token":token},
+                      timeout=httpx.Timeout(1800,connect=30)) as c:
+        area,origin=select_area(c,args.place,args.bbox,args.allow_envelope,args.output)
+        bbox=list(shape(area).bounds);save(args.output/"study-area.json",{"geometry":area,"origin":origin})
+        title=(args.place or "Geographic study")+(" — study envelope" if origin["mode"]=="explicit_envelope" else "")
+        r=c.post("/projects",json={"name":title[:160]});r.raise_for_status();project=r.json()["id"]
+        r=c.get("/projects/"+project+"/research/copilot/qualification-identity");r.raise_for_status();identity=r.json()["software"]
+        require(identity==research_software(),"Running API differs from local scientific candidate")
+        study=Study(c,project,area,args.output,int(memory),identity)
+        save(args.output/"identity.json",{"project_id":project,"software":identity,"memory_mb":memory})
+        study.run("area","Study area",study.base,"measure")
+        try:dem=study.dem(bbox)
+        except Exception as e:study.record({"tool":"dem_acquisition","status":"FAILED_OR_BLOCKED","detail":str(e)})
+        else:study.terrain(dem)
+        study.optics(bbox,args.years)
+        coverage=study.coverage()
+        archive=args.output/"research.zip"
+        index=verified_collection(archive,title,area,study.rows,coverage,identity=identity)
+        with zipfile.ZipFile(archive) as z:
+            for name in z.namelist():safe_member(name)
+            z.extractall(args.output/"publication")
+        index.update(figure_count=index["figures"],verified_tools=sum(r["status"]=="PASS" for r in coverage),
+                     registered_tools=len(TOOLS),visual_review="PENDING",independent_reference_accuracy="NOT_TESTED")
+        save(args.output/"summary.json",index)
+        print("Verified publications:",index["runs"],"Figures:",index["figures"],"Tools:",index["verified_tools"],"/",len(TOOLS),flush=True)
+        print("OUTPUT:",args.output.resolve(),flush=True)
+        return 0 if index["verified_tools"]==len(TOOLS) else 2
+
+
+if __name__=="__main__":sys.exit(main())

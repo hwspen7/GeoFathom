@@ -40,3 +40,21 @@ Grid admission is operation-specific and bounded by the approved memory
 estimate. Figure byte caps and archive caps still fail closed.
 This is not an out-of-core global hydrology solver; larger graph states and
 large array packing still need independently validated memory and disk limits.
+
+
+## Geographic result collection
+
+Run `python -m scripts.research_area_publication --place "Xiamen Island, China" --execute --output build/xiamen-study`.
+If the mapped island polygon is unavailable, a rectangle is only used with
+explicit --bbox and --allow-envelope, and is marked as an envelope study.
+The runner downloads a GLO-30 public DSM and calibrated Sentinel-2 L2A,
+keeps the ten-metre physical grid for 10m-only indices and uses a twenty-metre
+source template for indices requiring those bands. It verifies each child
+run and figure before producing a single checksummed result collection.
+The coverage ledger enumerates every registered tool and discloses missing
+data and unqualified protocols. Exit code 2 means not every tool passed.
+The command is a local operator-authorized protocol, not a blind LLM test.
+No LiDAR, SAR SLC, field reference or high-resolution building source is
+fabricated. Other automatic acquisition modalities, truly out-of-core
+global graph/field solvers, multi-worker hard resource arbitration and
+unbounded publication still need separate implementation and acceptance.
