@@ -637,6 +637,9 @@ def modis_temporal_cases(client,folder,identity):
                           "meaning":"NDVI","date":day.isoformat()})
         work=folder/name;work.mkdir()
         path,r=stack_rasters(bands,folder,work,capture_source)
+        from scripts.research_public_specialty import complete_multiscale_support
+        if name=="regular":
+            r["multiscale_support"]=complete_multiscale_support(path)
         save(work/"stack-receipt.json",r)
         cfg={"mode":"timeseries","bands":list(range(1,len(days)+1)),"unit":"NDVI",
              "semantics_confirmed":True,"times_days":[float((d-days[0]).days) for d in days]}

@@ -277,3 +277,36 @@ def test_temporal_fallback_only_unprepared_tools(monkeypatch,tmp_path):
     assert {k for r in rows for k in r["tools"]}==set(p.PUBLIC_TARGETS["temporal"])
     assert sum(len(r["tools"]) for r in rows)==5
     assert json.loads((tmp_path/"provider-selection.json").read_text())["remaining"]==[]
+
+
+def test_sst_multiscale_admission_uses_larger_extent_not_finer_cells(tmp_path):
+    import numpy as np
+    from rasterio.transform import from_origin
+    from scripts.research_public_specialty import (
+        SST_CENTER,SST_SIDE,SST_CELL,SST_EPSG,SST_QUERY_BOUNDS,
+        write_grid,project_bands,complete_multiscale_support,
+    )
+    from scripts.research_public_temporal import dates_for,query_for
+    from intelligence.research_atlas import analyze
+    import rasterio
+    assert SST_SIDE/SST_CELL==12 and SST_CELL==28000
+    assert SST_QUERY_BOUNDS in query_for(dates_for("regular"))
+    # Numerical regression fixture only; public acquisition remains mandatory.
+    y,x=np.indices((16,16),dtype=float)
+    raw=tmp_path/"fixture.tif";projected=tmp_path/"derived.tif"
+    write_grid(raw,np.stack([24+x*.1+y*.2,.2+x*.001]),"EPSG:4326",
+               from_origin(-52.5,12.5,.25,.25),["sst","error"])
+    project_bands(raw,projected,SST_CENTER,SST_SIDE,SST_CELL,SST_EPSG,["sst","error"])
+    receipt=complete_multiscale_support(projected)
+    assert receipt["grid_shape"]==[12,12] and receipt["complete_9x9_centers"]==16
+    with rasterio.open(projected) as ds:
+        grid={"shape":list(ds.shape),"affine":list(ds.transform),"crs":ds.crs.to_string()}
+        for band in ds.read():
+            result,meta=analyze(band,grid,"multiscale")
+            assert meta["window_cells"]==[3,9] and meta["valid_pixels"]==16
+    old=tmp_path/"old.tif"
+    project_bands(raw,old,SST_CENTER,224000,SST_CELL,SST_EPSG,["sst","error"])
+    with pytest.raises(ValueError,match="at least 9x9"):complete_multiscale_support(old)
+    gap=tmp_path/"gap.tif";values=np.ones((2,12,12));values[1,5,:]=np.nan
+    write_grid(gap,values,"EPSG:32622",from_origin(500000,1500000,SST_CELL,SST_CELL),["a","b"])
+    with pytest.raises(ValueError,match="Insufficient complete 9x9"):complete_multiscale_support(gap)

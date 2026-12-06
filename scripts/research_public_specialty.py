@@ -89,6 +89,30 @@ def csv_grid(raw,fields,day):
     return xs,ys,a,next(iter(times))
 
 
+# Keep the native-resolution analysis cell size, enlarge the actual AOI.
+SST_CENTER=(-50.5,10.5)
+SST_CELL=28000
+SST_SIDE=336000
+SST_EPSG=32622
+SST_QUERY_BOUNDS="[(8.625):(12.375)][(-52.375):(-48.625)]"
+
+
+def complete_multiscale_support(path):
+    """Require common finite full 9x9 support; never pad or fill observations."""
+    import rasterio
+    with rasterio.open(path) as ds:
+        shape=ds.shape
+        common=np.isfinite(ds.read()).all(axis=0)
+    if min(shape)<9:
+        raise ValueError(f"Multiscale source requires at least 9x9 actual cells; got {shape}")
+    windows=np.lib.stride_tricks.sliding_window_view(common,(9,9))
+    count=int(windows.all(axis=(-1,-2)).sum())
+    if count<4:
+        raise ValueError(f"Insufficient complete 9x9 common source windows: {count}")
+    return {"grid_shape":list(shape),"complete_common_cells":int(common.sum()),
+            "complete_9x9_centers":count,"required_window_cells":[3,9]}
+
+
 def fusion_cases(client,folder,identity):
     from scripts.research_public_sources import case,spec,save,metric_area
     import httpx
@@ -105,7 +129,7 @@ def fusion_cases(client,folder,identity):
     observed=[]
     with httpx.Client(timeout=httpx.Timeout(45,connect=10),follow_redirects=False) as http:
         for name,fields,clock,depth,servers in datasets:
-            suffix=f"[({day.isoformat()}T{clock})]"+depth+"[(9.125):(11.875)][(-51.875):(-49.125)]"
+            suffix=f"[({day.isoformat()}T{clock})]"+depth+SST_QUERY_BOUNDS
             query=",".join(k+suffix for k in fields);errors=[]
             for server in servers:
                 try:
@@ -126,11 +150,12 @@ def fusion_cases(client,folder,identity):
     names=["NOAA OISST","NASA MUR","OISST published error SD","MUR published error SD"]
     raw=folder/"native-sst.tif"
     write_grid(raw,stack,"EPSG:4326",from_origin(a[0][0]-.125,a[1][0]+.125,.25,.25),names)
-    target=folder/"sst-fusion.tif";center=(-50.5,10.5);side=140000;cell=28000;epsg=32622
+    target=folder/"sst-fusion.tif";center=SST_CENTER;side=SST_SIDE;cell=SST_CELL;epsg=SST_EPSG
     project_bands(raw,target,center,side,cell,epsg,names)
+    support=complete_multiscale_support(target)
     save(folder/"source-receipt.json",{"products":[{"id":r[5],"date":r[3],"csv_sha256":r[4]} for r in observed],
          "output_sha256":digest_file(target),"native_grid_degrees":.25,"derived_grid_m":cell,
-         "correlation":.5,"scope":"Same-day analysed SST comparison; correlation 0.5 is a declared scenario, not measured; shared sensors and definition differences may cause bias."})
+         "multiscale_support":support,"correlation":.5,"scope":"Same-day analysed SST comparison; correlation 0.5 is a declared scenario, not measured; shared sensors and definition differences may cause bias."})
     yield case("public-sst-fusion","fusion_uncertainty",metric_area(center,side,epsg),
                {"image":spec(target,"raster","NOAA OISST and NASA MUR daily analysed SST and published error standard deviations; conditional correlation")},
                {"raster_config":{"mode":"multiband","bands":[1,2,3,4],"unit":"degree_C","semantics_confirmed":True}},

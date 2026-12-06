@@ -15,10 +15,10 @@ import numpy as np
 DATASET="oisst_rclone_LonPM180"
 SERVERS=("https://upwell.pfeg.noaa.gov/erddap/griddap/",
          "https://coastwatch.pfeg.noaa.gov/erddap/griddap/")
-CENTER=(-50.5,10.5)
-SIDE=224000
-CELL=28000
-EPSG=32622
+from scripts.research_public_specialty import (
+    SST_CENTER as CENTER,SST_SIDE as SIDE,SST_CELL as CELL,
+    SST_EPSG as EPSG,SST_QUERY_BOUNDS,complete_multiscale_support,
+)
 REGULAR_TOOLS={"raster_trend","raster_forecast","raster_temporal_persistence","raster_temporal_inference"}
 SEASONAL_TOOL="raster_seasonal_break"
 
@@ -38,7 +38,7 @@ def query_for(days):
     if step<1 or any((b-a).days!=step for a,b in zip(days,days[1:])):
         raise ValueError("Explicit regular dates required")
     selection=f"[({days[0]}T12:00:00Z):{step}:({days[-1]}T12:00:00Z)]"
-    suffix=selection+"[(0)][(9.125):(11.875)][(-51.875):(-49.125)]"
+    suffix=selection+"[(0)]"+SST_QUERY_BOUNDS
     return "sst"+suffix+",err"+suffix
 
 
@@ -124,6 +124,7 @@ def oisst_temporal_cases(client,folder,identity,pending):
                 names=["NOAA OISST "+str(day) for day in days]
                 write_grid(native,stack,"EPSG:4326",from_origin(xs[0]-.125,ys[0]+.125,.25,.25),names)
                 project_bands(native,target,CENTER,SIDE,CELL,EPSG,names)
+                support=complete_multiscale_support(target)
                 with rasterio.open(target,"r+") as ds:
                     complete=np.isfinite(ds.read()).all(axis=0)
                     if complete.sum()<16:raise ValueError("Insufficient common complete NOAA projected support")
@@ -137,7 +138,7 @@ def oisst_temporal_cases(client,folder,identity,pending):
                     "dates":[str(day) for day in days],"time_semantics":"actual daily OISST analysis at 12 UTC",
                     "native_resolution_degrees":.25,"derived_cell_m":CELL,"resampling":"nearest",
                     "quality":"finite SST in [-3,45] C; finite published error SD in (0,10] C",
-                    "complete_projected_cells":int(complete.sum()),
+                    "complete_projected_cells":int(complete.sum()),"multiscale_support":support,
                     "scope":"Daily analysed SST; no time interpolation, no increased native resolution or independent field accuracy claim."})
                 src=spec(target,"raster","NOAA/NCEI OISST v2.1 final analysed SST; actual dated observations and published error screening")
                 cfg={"raster_config":{"mode":"timeseries","bands":list(range(1,len(days)+1)),
