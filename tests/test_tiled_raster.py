@@ -277,11 +277,16 @@ def test_disk_mask_preflight_and_top_k_polygonization(monkeypatch, tmp_path):
     ignored, was_truncated = tiled._disk_features(path, {2: "absent"},
                                                    max_features=1, min_pixels=1)
     assert ignored == [] and was_truncated is False
-    def fail_measurement(_):
+    def fail_measurement(polygon, *, coordinate_budget):
+        assert polygon.is_valid and not polygon.is_empty
+        assert coordinate_budget == tiled.MAX_GENERATED_COORDINATES
         raise ValueError("Invalid geodesy")
-    monkeypatch.setattr(tiled, "measure_geometry", fail_measurement)
-    with pytest.raises(RasterError, match="cannot be geodesically measured"):
-        tiled._disk_features(path, {1: "site"}, max_features=1, min_pixels=1)
+    with monkeypatch.context() as patch:
+        patch.setattr(tiled, "measure_generated_polygon", fail_measurement)
+        with pytest.raises(RasterError, match="Generated raster region cannot be measured: Invalid geodesy") as caught:
+            tiled._disk_features(path, {1: "site"}, max_features=1, min_pixels=1)
+        assert isinstance(caught.value.__cause__, ValueError)
+        assert str(caught.value.__cause__) == "Invalid geodesy"
     monkeypatch.setattr(tiled, "_transitions",
                         lambda _: tiled.MAX_BOUNDARY_TRANSITIONS + 1)
     with rasterio.open(path) as src:

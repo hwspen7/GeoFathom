@@ -18,7 +18,7 @@ TESTS=(
     "test_research_spatial_publication","test_research_spatial_extensions",
     "test_atlas_render_runtime","test_research_atlas_export_budget",
     "test_research_professional_maps","test_research_atlas_collection",
-    "test_research_atlas_advanced_scene","test_real_tool_coverage","test_research_real_protocols","test_research_campaign_inputs","test_spectral_complex_regions","test_cartography_qualification",
+    "test_research_atlas_advanced_scene","test_real_tool_coverage","test_research_real_protocols","test_research_campaign_inputs","test_spectral_complex_regions","test_tiled_raster","test_cartography_qualification",
 )
 NATIVE_TESTS=(
     "test_directional_pair_reduction_matches_reference[cpp]",
