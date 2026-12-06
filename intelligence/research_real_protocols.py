@@ -68,7 +68,7 @@ REQUIREMENTS={
     "sar_complex":"Four co-registered complex SLC bands: master real/imaginary, slave real/imaginary",
     "hyperspectral":"6-24 calibrated reflectance bands with ordered wavelengths in nm",
     "fusion_uncertainty":"Two estimates of the same physical quantity and two documented standard deviation bands",
-    "kriging_observations":"Finite target template and sparse independently sourced observations",
+    "kriging_observations":"Finite target template and sparse real observations; distinguish withheld samples from independent survey evidence",
     "spatial_regression":"Response and 1-4 aligned predictor bands with documented semantics",
 }
 # Assumed scenario parameters are explicitly labeled; they are not observations.

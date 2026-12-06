@@ -337,6 +337,45 @@ def landcover_cases(client,folder,identity):
                 "after_image":spec(aligned,"raster","ESA WorldCover 2021 explicit shared legend, nearest aligned")},common)
 
 
+def landcover_training_cases(client,folder,identity):
+    # Same-year observed surface reflectance and published map labels;
+    # the latter are comparison labels, not independently surveyed truth.
+    from imagery.harmonize import align
+    from imagery.store import image_file
+    folder.mkdir(parents=True,exist_ok=True)
+    area=metric_area(LAND,640);bbox=list(shape(area).bounds)
+    labels=folder/"classes.tif"
+    catalog_crop("io-lulc-annual-v02","data",area,"2021-01-01T00:00:00Z/2021-12-31T23:59:59Z",labels,
+                 classes=[1,2,4,5,7,8,9,10,11])
+    reviewed=folder/"reviewed-classes.tif"
+    recode(labels,reviewed,{k:k for k in (1,2,4,5,7,8,9,11)})
+    study=new_study(client,folder/"optical",area,identity)
+    scenes=study.post(study.root+"/data/discover",{"bbox":bbox,"collection":"sentinel-2-l2a",
+                "start_date":"2021-06-01","end_date":"2021-08-31","max_cloud_percent":35,
+                "min_bbox_overlap":.99,"limit":12})["candidates"]
+    errors=[]
+    for i,scene in enumerate(sorted(scenes,key=lambda x:(x["reported_cloud_percent"],x["id"]))[:3]):
+        try:
+            ctx=study.optical(bbox,scene,["blue","green","red","nir"],"red","training-"+str(i))
+            response=client.get("/imagery/"+ctx["image_id"]);response.raise_for_status();asset=response.json()
+            image=image_file(ctx["image_id"])
+            if digest_file(image)!=asset["sha256"]:raise ValueError("Local imagery differs from API catalog")
+            target=folder/"aligned-labels.tif"
+            receipt=align(reviewed,image,target,kind="categorical",method="nearest",minimum_valid_fraction=.5)
+            save(folder/"label-alignment.json",receipt)
+            yield case("public-landcover-training","landcover_training",area,
+                {"image":{"kind":"raster","asset_id":asset["id"],"sha256":asset["sha256"],
+                          "provenance":"Calibrated QA-screened 2021 Sentinel-2 reflectance"},
+                 "after_image":spec(target,"raster","Impact Observatory same-year mapped class labels; within-scene comparison only")},
+                {"optical_config":ctx["optical_config"],"raster_config":{"mode":"categorical","bands":[1],
+                 "unit":"Mapped class code","semantics_confirmed":True}},
+                parameters={"landcover_classification":{"block_cells":8,"folds":3,"buffer_cells":1}})
+            return
+        except Exception as e:
+            errors.append(str(e)[:1000]);save(folder/"rejected.json",errors)
+    raise ValueError("No admitted same-year reflectance and label pair: "+str(errors)[:1500])
+
+
 def recode(path,out,crosswalk):
     import rasterio
     with rasterio.open(path) as src:
@@ -414,7 +453,85 @@ def temporal_cases(client,folder,identity):
                parameters={"raster_seasonal_break":{"period":365.25}},tools=["raster_seasonal_break"])
 
 
-PROVIDERS={"buildings":building_cases,"roads":road_cases,"lidar":lidar_cases,"landcover":landcover_cases,"temporal":temporal_cases}
+def kriging_cases(client,folder,identity):
+    """Real DEM spatially withheld sampling, not an independent field survey."""
+    import rasterio
+    from imagery.store import image_file
+    folder.mkdir(parents=True,exist_ok=True)
+    area=metric_area(LAND,480)
+    study=new_study(client,folder/"dem",area,identity)
+    ctx=study.dem(list(shape(area).bounds))
+    r=client.get("/imagery/"+ctx["dem_id"]);r.raise_for_status();asset=r.json()
+    path=image_file(asset["id"])
+    if digest_file(path)!=asset["sha256"]:raise ValueError("Local DEM differs from registered bytes")
+    with rasterio.open(path) as ds:
+        z=ds.read(1,masked=True).astype(np.float64).filled(np.nan)
+        if not ds.crs.is_projected or z.size>10000:raise ValueError("Kriging requires bounded metric source")
+        valid=np.isfinite(z);yy,xx=np.indices(z.shape)
+        # Fixed deterministic sampling design; all other actual cells withheld.
+        known=valid&(yy%3==1)&(xx%3==1);n=int(known.sum())
+        if not 3<=n<=200:raise ValueError("Insufficient or excessive observed sampling support")
+        observations=np.where(known,z,np.nan)
+        sill=float(np.var(z[known],ddof=1))
+        if not np.isfinite(sill) or sill<=0:raise ValueError("Observed sample variance is not positive")
+        range_m=float(5*max(abs(ds.transform.a),abs(ds.transform.e)))
+        target=folder/"kriging-observations.tif"
+        profile=ds.profile.copy();profile.update(count=2,dtype="float64",nodata=np.nan,compress="deflate")
+        with rasterio.open(target,"w",**profile) as dst:
+            dst.write(np.where(valid,1.,np.nan),1);dst.write(observations,2)
+            dst.set_band_description(1,"Target validity only");dst.set_band_description(2,"Observed DEM sample")
+    save(folder/"sampling-receipt.json",{"source_sha256":asset["sha256"],"sample_count":n,
+         "withheld_cells":int(valid.sum())-n,"output_sha256":digest_file(target),
+         "design":"Every third native row and column, offset one; fixed before values are inspected",
+         "parameters":{"range_m":range_m,"sill":sill},"scope":"Spatially withheld real DEM observations; not independent survey accuracy"})
+    yield case("public-kriging","kriging_observations",area,
+               {"image":spec(target,"raster","Sparse actual DEM samples and disjoint withheld cell support; no invented elevations")},
+               {"raster_config":{"mode":"multiband","bands":[1,2],"unit":"m","semantics_confirmed":True}},
+               {"raster_kriging":{"range_m":range_m,"sill":sill}})
+
+
+def paired_lidar_cases(client,folder,identity):
+    """Discover separate overlapping survey intervals; never pair same-epoch tiles."""
+    from imagery.trusted_sources import search,download,instant
+    from imagery.research_acquisition import client as source_client
+    folder.mkdir(parents=True,exist_ok=True)
+    area=metric_area(LAND,40);accepted=[]
+    with source_client() as session:
+        found=search(session,"3dep-lidar-copc",list(shape(area).bounds))
+        save(folder/"discovery.json",found)
+        errors=[]
+        for i,item in enumerate(sorted(found["candidates"],key=lambda x:(x["start_datetime"],x["item"]))[:4]):
+            # A separate catalog interval is necessary, not sufficient for
+            # independent accuracy. Source receipts retain actual dates.
+            if not item.get("start_datetime") or not item.get("end_datetime"):continue
+            if accepted and not (instant(item["start_datetime"])>instant(accepted[0][0]["end_datetime"]) or
+                                 instant(item["end_datetime"])<instant(accepted[0][0]["start_datetime"])):continue
+            path=folder/f"epoch-{i}.laz"
+            try:
+                receipt=download(session,item,path,128);save(folder/f"epoch-{i}-receipt.json",receipt)
+                a,epsg,datum,main,ground,n,g=crop_cloud(path,LAND,folder/f"epoch-{i}")
+                if accepted and (epsg,datum)!=(accepted[0][2],accepted[0][3]):
+                    raise ValueError("Survey CRS or vertical datum differs")
+                accepted.append((item,a,epsg,datum,main,n))
+                save(folder/f"epoch-{i}-crop.json",{"parent_sha256":digest_file(path),"output_sha256":digest_file(main),
+                     "area":a,"points":n,"epsg":epsg,"datum":datum})
+                if len(accepted)==2:break
+            except Exception as e:
+                errors.append({"item":item["item"],"error":str(e)[:1000]});save(folder/"rejected.json",errors)
+    if len(accepted)!=2:raise ValueError("No two distinct overlapping metric survey intervals")
+    a,b=accepted
+    def cloud(row):
+        return spec(row[4],"cloud","USGS 3DEP real crop from separate catalog observation interval "+row[0]["start_datetime"],
+                    epsg=row[2],vertical_datum=row[3])
+    yield case("public-lidar-pair","cloud_pair",a[1],{"cloud":cloud(b),"reference_cloud":cloud(a)},
+               tools=["lidar_surface_change","lidar_registration"])
+    # Covariance requires documented survey-specific uncertainty. It is
+    # deliberately not inferred from catalogue dates or nominal point spacing.
+
+
+PROVIDERS={"buildings":building_cases,"roads":road_cases,"lidar":lidar_cases,"landcover":landcover_cases,
+           "landcover-training":landcover_training_cases,"temporal":temporal_cases,"kriging":kriging_cases,
+           "lidar-pair":paired_lidar_cases}
 
 
 def prepare(client,folder,identity,groups=None):
