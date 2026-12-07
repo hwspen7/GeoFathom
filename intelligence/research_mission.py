@@ -131,7 +131,11 @@ _QUALIFIED=re.compile(r"(?<!\w)"+_NAME+r"(?:,[ \t]+"+_NAME+r"){1,3}")
 
 
 def qualified_place_mentions(question):
-    return list(dict.fromkeys(m.group(0).strip() for m in _QUALIFIED.finditer(question)))
+    # A sentence-initial imperative or preposition is not part of its place
+    # name. Remove only a leading grammatical word, preserving a verbatim
+    # contiguous substring and every explicit comma qualifier.
+    leading=re.compile(r"^(?:At|In|Near|Around|Within|From|For|Study|Compare|Analyze|Analyse|Investigate|Examine|Assess|Map|Measure|Evaluate|Survey|Use)\s+")
+    return list(dict.fromkeys(leading.sub("",m.group(0).strip()) for m in _QUALIFIED.finditer(question)))
 
 
 async def locate(body,provider):
