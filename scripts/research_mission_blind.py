@@ -99,7 +99,7 @@ def choose_sources(preview):
     require(not preview["conflicts"],"Incompatible scientific source roles.")
     selected={}
     for a in preview["actions"]:
-        require(a["status"] in ("ready_for_download_approval","candidates_found"),"Source unavailable: "+a["role"]+" / "+a["status"]+" / "+json.dumps({k:a.get(k) for k in ("attempts","rejected","alternative_dates","coverage","provider_diagnostics")},ensure_ascii=False))
+        require(a["status"] in ("ready_for_download_approval","candidates_found"),"Source unavailable: "+a["role"]+" / "+a["status"]+" / "+json.dumps({k:a.get(k) for k in ("attempts","rejected","alternative_dates","coverage","provider_diagnostics","reason","steps","keys")},ensure_ascii=False))
         if a["mode"]=="paired_optical_scenes":
             pair=a["pairs"][0];selected.update(optical_item=pair["before"],optical_after_item=pair["after"])
             valid={(p["before"],p["after"]) for p in a["pairs"]}

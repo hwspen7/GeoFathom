@@ -493,17 +493,17 @@ def _download_bytes(session,href,path,*,max_bytes=None,deadline=None):
 def _validate_native(path,current):
     import laspy
     import numpy as np
-    from scripts.research_public_sources import cloud_crs
+    from .research_lidar_crs import components,metric_lattice
     with laspy.open(path) as reader:
         h=reader.header
-        epsg,datum=cloud_crs(h)
+        crs,horizontal,vertical=components(h)
+        lattice=metric_lattice(h)
+        epsg,datum=horizontal.to_epsg(),vertical.name
         if not h.are_points_compressed or not 0<h.point_count<=100_000_000:
             raise ValueError("Unsupported native USGS point cloud header.")
         # The WESM EPSG declarations must agree with the actual LAS header.
         evidence=current.get("work_unit_evidence",{})
-        crs=h.parse_crs()
-        vertical=next((c for c in crs.sub_crs_list if c.is_vertical),None)
-        for key,actual in (("horiz_crs",epsg),("vert_crs",vertical.to_epsg() if vertical else None)):
+        for key,actual in (("horiz_crs",epsg),("vert_crs",vertical.to_epsg())):
             declared=evidence.get(key,"")
             if re.fullmatch(r"[0-9]+",declared) and int(declared)!=actual:
                 raise ValueError("Native USGS CRS conflicts with WESM "+key+".")
@@ -513,7 +513,8 @@ def _validate_native(path,current):
                 raise ValueError("Nonfinite native USGS point coordinates.")
             total+=len(points)
         if total!=h.point_count:raise ValueError("Incomplete native USGS point cloud.")
-    return {"points":total,"horizontal_epsg":epsg,"vertical_datum":datum}
+    return {"points":total,"horizontal_epsg":epsg,"vertical_datum":datum,
+            **({"coordinate_normalization":lattice.evidence()} if lattice.changed else {})}
 
 
 def native_cache_root():

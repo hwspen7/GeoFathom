@@ -152,7 +152,7 @@ def explicit_observation_schedule(question):
     return count,cadence
 
 
-def normalize_candidate_document(document, contract=None, question=""):
+def normalize_candidate_document(document, contract=None, question="",*,normalize_schedule=True):
     """Repair only model-authored transport bindings before strict validation.
 
     Explicit soil parameters and ambiguous figure bindings are never changed.
@@ -168,7 +168,7 @@ def normalize_candidate_document(document, contract=None, question=""):
     for step in plan["steps"]:
         if not isinstance(step,dict):continue
         tool=step.get("tool");params=step.get("params")
-        if tool=="raster_forecast" and isinstance(params,dict):
+        if normalize_schedule and tool=="raster_forecast" and isinstance(params,dict):
             frozen={k for row in contract.steps if row.tool==tool for k in row.params} if contract else set()
             # Preserve explicitly specified scientific settings. Only repair
             # infeasible unapproved defaults; the execution gate remains strict.
@@ -176,7 +176,7 @@ def normalize_candidate_document(document, contract=None, question=""):
             current=params.get("minimum_observations")
             if (count is not None and 5<=count<=24 and type(current) is int and
                 current>count-2 and not explicit_training and "minimum_observations" not in frozen):
-                params["minimum_observations"]=TOOLS[tool][0].model_fields["minimum_observations"].default
+                params["minimum_observations"]=min(count-2,TOOLS[tool][0].model_fields["minimum_observations"].default)
                 changes.append({"type":"infeasible_unapproved_training_window","step":step.get("id"),"from":current,"to":params["minimum_observations"],"observation_count":count})
             if (cadence is not None and 1<=cadence<=366 and "horizon" not in frozen
                 and re.search(r"\b(?:next observation|next scheduled observation)\b",question,re.I)

@@ -59,3 +59,41 @@ def test_multi_tile_crop_rejects_fractional_coordinate_lattice(tmp_path):
     with pytest.raises(ValueError,match="exact coordinate lattice"):
         crop_tiles([a,b],area(),tmp_path,True)
     assert not (tmp_path/"returns.las").exists()
+
+
+def test_single_tile_survey_foot_lattice_preserves_native_records(tmp_path):
+    import laspy
+    import numpy as np
+    from pyproj import CRS,Transformer
+    from shapely.geometry import box,mapping
+    from intelligence.research_public_adapters import crop_lidar
+    h=laspy.LasHeader(point_format=6,version="1.4")
+    h.scales=[.01,.01,.01];h.offsets=[6500000,2000000,0]
+    h.add_crs(CRS.from_user_input("EPSG:2227+6360"))
+    data=laspy.LasData(h)
+    x,y=np.meshgrid(np.arange(6500000,6500011),np.arange(2000000,2000011))
+    data.x=x.ravel();data.y=y.ravel();data.z=np.full(x.size,100.)
+    data.gps_time=np.arange(x.size,dtype=float)+1
+    data.classification=np.where((y.ravel()-2000000)%2==0,2,1)
+    source=tmp_path/"source.las";data.write(source)
+    from shapely.ops import transform
+    geom=mapping(transform(Transformer.from_crs(2227,4326,always_xy=True).transform,
+                          box(6500000.1,2000000.1,6500009.9,2000009.9)))
+    receipt={}
+    main,ground,epsg,datum,n,g=crop_lidar(source,geom,tmp_path,True,normalization_receipt=receipt)
+    assert epsg==26943 and "NAVD88" in datum and n==81 and g==36
+    out=laspy.read(main);keep=((x.ravel()>6500000)&(x.ravel()<6500010)&(y.ravel()>2000000)&(y.ravel()<2000010))
+    assert np.array_equal(out.X,data.X[keep]) and np.array_equal(out.Z,data.Z[keep])
+    tx,ty=Transformer.from_crs(2227,26943,always_xy=True).transform(x.ravel()[keep],y.ravel()[keep])
+    assert np.allclose(out.x,tx,rtol=0,atol=1e-6) and np.allclose(out.y,ty,rtol=0,atol=1e-6)
+    assert np.allclose(out.z,100*1200/3937,rtol=0,atol=1e-9)
+    assert receipt["source_horizontal_epsg"]==2227 and receipt["source_vertical_epsg"]==6360
+    assert receipt["output_vertical_epsg"]==5703 and receipt["resampling"]=="none"
+
+
+def test_missing_vertical_datum_is_never_inferred():
+    from types import SimpleNamespace
+    from pyproj import CRS
+    from imagery.research_lidar_crs import metric_lattice
+    with pytest.raises(ValueError,match="vertical datum"):
+        metric_lattice(SimpleNamespace(parse_crs=lambda:CRS.from_epsg(2227)))

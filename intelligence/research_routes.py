@@ -1047,7 +1047,7 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
                 from .research_runtime import is_live_provider
                 if is_live_provider(provider):
                     from .research_contract_completion import normalize_candidate_document
-                    normalized,_=normalize_candidate_document(normalized,question=data["original_question"])
+                    normalized,_=normalize_candidate_document(normalized,question=data["original_question"],normalize_schedule=False)
                     normalized=revision.bind_referenced_checkpoints(normalized,data)
                     normalized,checkpoint_aliases=revision.reuse_identical_completed_steps(normalized,data)
                     normalized=revision.bind_referenced_checkpoints(normalized,data)

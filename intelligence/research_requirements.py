@@ -412,6 +412,7 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None,r
                         normalized["requirements"][key]=list(dict.fromkeys(values))
             assessment=IntentAssessment.model_validate(normalized)
             if assessment.requirements and is_live_provider(provider) and exact is None:
+                verify_quotes(assessment.requirements,question,required=True)
                 # Identical extracted rows quoting the SAME source text are
                 # transport duplicates, not independent scientific variants.
                 # Preserve distinct quotes, explicit multiplicities and every

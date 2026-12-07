@@ -335,19 +335,27 @@ def discover_lidar(bbox,start,end):
             "status":"candidates_found" if chosen else "no_verified_candidate"}
 
 
-def crop_lidar(source,area,folder,ground=False,max_points=100000):
+def crop_lidar(source,area,folder,ground=False,max_points=100000,*,normalization_receipt=None):
     import laspy
+    from copy import deepcopy
     from pyproj import Transformer
     from shapely import intersects_xy
-    from scripts.research_public_sources import cloud_crs
+    from imagery.research_lidar_crs import metric_lattice
     with laspy.open(source) as reader:
-        epsg,datum=cloud_crs(reader.header)
-        geom=transform(Transformer.from_crs(4326,epsg,always_xy=True).transform,shape(area))
-        header=reader.header;w,s,e,n=geom.bounds
+        header=reader.header;lattice=metric_lattice(header)
+        epsg=lattice.target_horizontal.to_epsg();datum=lattice.target_vertical.name
+        geom=transform(Transformer.from_crs(4326,lattice.source_horizontal,always_xy=True).transform,shape(area))
+        w,s,e,n=geom.bounds
         if not (header.mins[0]<=w<e<=header.maxs[0] and header.mins[1]<=s<n<=header.maxs[1]):
             raise ValueError("Reviewed AOI is not covered by the native survey bounds.")
-        dst=laspy.LasHeader(point_format=header.point_format.id,version=str(header.version))
-        dst.scales=header.scales.copy();dst.offsets=header.offsets.copy();dst.add_crs(header.parse_crs())
+        if header.point_format.id in (4,5,9,10):
+            raise ValueError("Waveform-bearing LiDAR requires a dedicated packet-preserving crop.")
+        dst=laspy.LasHeader(point_format=deepcopy(header.point_format),version="1.4" if lattice.changed else str(header.version))
+        dst.scales=header.scales*lattice.factors
+        dst.offsets=header.offsets*lattice.factors+lattice.translation
+        if not np.all(np.isfinite(dst.scales)&(dst.scales>0)) or not np.isfinite(dst.offsets).all():
+            raise ValueError("Invalid native point-coordinate lattice.")
+        dst.add_crs(lattice.output_crs,keep_compatibility=False if lattice.changed else True)
         main=folder/"returns.las";bare=folder/"ground.las";count=ground_count=0
         with laspy.open(main,mode="w",header=dst) as full,laspy.open(bare,mode="w",header=dst) as reference:
             for rec in reader.chunk_iterator(100000):
@@ -357,14 +365,16 @@ def crop_lidar(source,area,folder,ground=False,max_points=100000):
                 if not keep.any():continue
                 selected=rec[keep]
                 points=laspy.ScaleAwarePointRecord.zeros(len(selected),header=dst)
-                # Preserve every standard point-format dimension, including return
-                # numbers and intensity, not just XYZ. Extra VLRs are not retained.
-                for name in dst.point_format.dimension_names:points[name]=selected[name]
+                if points.array.dtype!=selected.array.dtype:
+                    raise ValueError("Native point format cannot be copied exactly.")
+                points.array[:]=selected.array
+                lattice.verify(selected,points)
                 full.write_points(points)
                 if ground:
                     g=np.asarray(points.classification)==2
                     if g.any():reference.write_points(points[g]);ground_count+=int(g.sum())
         if count<30 or (ground and not 3<=ground_count<count):raise ValueError("Insufficient native return or class-2 ground support.")
+        if normalization_receipt is not None:normalization_receipt.update(lattice.evidence())
     return main,bare if ground else None,epsg,datum,count,ground_count
 
 
@@ -402,7 +412,9 @@ def acquire_lidar(project,area,selected,start,end,ground):
                 # transfer class, not the former 128 MiB raster-sized cap.
                 receipt=download(session,current,raw,1024)
             if selected.get("collection")!="native-lidar-mosaic":
-                main,bare,epsg,datum,n,g=crop_lidar(raw,area,folder,ground)
+                normalization={}
+                main,bare,epsg,datum,n,g=crop_lidar(raw,area,folder,ground,normalization_receipt=normalization)
+                receipt["coordinate_normalization"]=normalization
         results={}
         for role,path in (("cloud",main),("reference_cloud",bare)):
             if path is None:continue
