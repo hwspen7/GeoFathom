@@ -39,6 +39,7 @@ class SourceRequest(Strict):
     sst_start: str | None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
     sst_count: int=Field(default=16,ge=4,le=24)
     sst_interval_days: int=Field(default=16,ge=1,le=366)
+    alignment_policy: Literal["none","coarsest_nearest"]="none"
     minimum_valid_fraction: float=Field(default=.95,ge=.5,le=1)
 
 
@@ -122,7 +123,8 @@ def identity(project,body):
           "minimum_valid_fraction":body.minimum_valid_fraction,
           "aerial_start":body.aerial_start,"aerial_end":body.aerial_end,
           "lidar_start":body.lidar_start,"lidar_end":body.lidar_end,
-          "sst_start":body.sst_start,"sst_count":body.sst_count,"sst_interval_days":body.sst_interval_days}
+          "sst_start":body.sst_start,"sst_count":body.sst_count,"sst_interval_days":body.sst_interval_days,
+          "alignment_policy":body.alignment_policy}
     return base,frozen["area"],list(shape(frozen["area"]).bounds)
 
 
@@ -293,7 +295,7 @@ async def acquire(project,body,request,token):
                 import rasterio
                 from imagery.store import image_file
                 with rasterio.open(image_file(result["asset"]["id"])) as first_ds, rasterio.open(image_file(other["asset"]["id"])) as second_ds:
-                    if (first_ds.crs,first_ds.transform,first_ds.shape)!=(second_ds.crs,second_ds.transform,second_ds.shape):
+                    if body.alignment_policy=="none" and (first_ds.crs,first_ds.transform,first_ds.shape)!=(second_ds.crs,second_ds.transform,second_ds.shape):
                         raise ValueError("Paired optical source grids differ; explicit common-grid alignment is required.")
                 updated["after_image_id"]=other["asset"]["id"]
                 receipts.append({"role":"after_image",**other_details})
@@ -317,6 +319,14 @@ async def acquire(project,body,request,token):
             asset,cfg,evidence=await run_in_threadpool(public.acquire_sst,area,approved,body.minimum_valid_fraction)
             updated.update(image_id=asset["id"],raster_config=cfg)
             receipts.append({"role":"image","asset":asset,"acquisition":evidence})
+    if body.alignment_policy=="coarsest_nearest":
+        from .research_mission_alignment import align_assets
+        tools={s.tool for s in body.plan.steps};roles=set()
+        if "terrain_optical_association" in tools:roles.update(("image","dem"))
+        if "optical_change" in tools:roles.update(("image","after_image"))
+        if roles and all(updated.get(role+"_id") for role in roles):
+            changes,evidence=await run_in_threadpool(align_assets,area,sorted(roles),updated,body.minimum_valid_fraction)
+            updated.update(changes);receipts.extend(evidence)
     context=ResearchContext.model_validate(updated)
     # Never execute work here. Recheck the unchanged plan with the acquired
     # assets; a remaining manual or incompatible role stays visible.

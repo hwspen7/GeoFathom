@@ -61,7 +61,11 @@ export default function ResearchAgentPanel(p:Props){
  const [clouds,setClouds]=useState<ResearchCloud[]>([]),[cloud,setCloud]=useState(''),[referenceCloud,setReferenceCloud]=useState(''),[cloudFile,setCloudFile]=useState<File|null>(null),[cloudEpsg,setCloudEpsg]=useState(''),[cloudDatum,setCloudDatum]=useState('');
  useEffect(()=>{setCloud('');setReferenceCloud('');setClouds([]);setCloudFile(null);if(!p.projectId||!token||!open)return;let disposed=false;listResearchClouds(p.projectId,token).then(x=>{if(!disposed)setClouds(x);}).catch(e=>{if(!disposed)setError(message(e));});return()=>{disposed=true;};},[p.projectId,token,open]);
  const [rasterConfirmed,setRasterConfirmed]=useState(false),[rasterMode,setRasterMode]=useState<'categorical'|'continuous'|'timeseries'|'multiband'>('categorical'),[rasterBands,setRasterBands]=useState('1'),[rasterUnit,setRasterUnit]=useState('class code'),[rasterTimes,setRasterTimes]=useState(''),[wavelengths,setWavelengths]=useState('');
- useEffect(()=>{setRasterConfirmed(false);},[image,after]);
+ const preparedRaster=useRef<NonNullable<ResearchContext['raster_config']>|null>(null);
+ useEffect(()=>{const cfg=preparedRaster.current;preparedRaster.current=null;
+   if(cfg){setRasterMode(cfg.mode);setRasterBands(cfg.bands.join(','));setRasterUnit(cfg.unit);setRasterTimes(cfg.times_days.join(','));setWavelengths((cfg.wavelengths_nm??[]).join(','));setRasterConfirmed(true);}
+   else setRasterConfirmed(false);
+ },[image,after]);
  const [opticalConfirmed,setOpticalConfirmed]=useState(false),[opticalBands,setOpticalBands]=useState<Record<string,string>>({}),[qaBand,setQaBand]=useState(''),[qaScheme,setQaScheme]=useState<'sentinel_clear'|'landsat_clear'|'binary'>('binary'),[clearAttested,setClearAttested]=useState(false);
  const preparedOptical=useRef<{image:string;config:NonNullable<ResearchContext['optical_config']>}|null>(null);
  useEffect(()=>{
@@ -318,7 +322,14 @@ export default function ResearchAgentPanel(p:Props){
           getContext={context} disabled={busy} onPrepared={async(value,input)=>{
             if(!alive.current||question.trim()!==input.question||JSON.stringify(context())!==JSON.stringify(input.context))return;
             const generation=revision.current;const c=value.context;const availableAssets=await listImagery();if(!alive.current||revision.current!==generation)return;setAssets(availableAssets);
-            if(c.image_id&&c.image_id!==image&&c.optical_config){preparedOptical.current={image:c.image_id,config:c.optical_config};setImage(c.image_id);}
+            if(c.image_id&&c.image_id!==image){
+              if(c.optical_config)preparedOptical.current={image:c.image_id,config:c.optical_config};
+              if(c.raster_config)preparedRaster.current=c.raster_config;
+              setImage(c.image_id);
+            }
+            if(c.after_image_id&&c.after_image_id!==after)setAfter(c.after_image_id);
+            if(c.model_ids.length)setModelIds(c.model_ids);
+            if(c.cloud_id||c.reference_cloud_id){const available=await listResearchClouds(p.projectId!,token);if(!alive.current||revision.current!==generation)return;setClouds(available);setCloud(c.cloud_id??'');setReferenceCloud(c.reference_cloud_id??'');}
             if(c.dem_id&&c.dem_id!==dem){setDem(c.dem_id);setMeter(c.dem_meters_confirmed);}
             invalidate();setInputTab('sources');
           }}/>}

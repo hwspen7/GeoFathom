@@ -126,7 +126,12 @@ def _ollama_think(metadata):
 
 def request_timeout():
     seconds=research_request_timeout.get()
-    return 40 if seconds is None else httpx.Timeout(seconds,connect=min(30.,seconds),pool=min(30.,seconds))
+    if seconds is None:return 40
+    # Round down to microseconds: Windows monotonic arithmetic can produce a
+    # sub-picosecond overshoot at exact stage boundaries (e.g. 600.0000000000002).
+    import math
+    seconds=max(1e-6,math.floor(seconds*1e6)/1e6)
+    return httpx.Timeout(seconds,connect=min(30.,seconds),pool=min(30.,seconds))
 
 _SYSTEM = (
     "You are a geospatial intent parser. Respond ONLY with a JSON object with "
