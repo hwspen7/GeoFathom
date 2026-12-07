@@ -84,3 +84,37 @@ def test_requirement_retry_preserves_counts_and_deduplicates_sets():
     assert len(calls)==2 and len(result.requirements.steps)==2
     assert result.requirements.required_figures==["native_aoi_geometry"]
     assert "counts" in calls[1]["validation_error"]
+
+
+@pytest.mark.parametrize("question,steps,expected",[
+    ("Required exact tool multiset: measure, measure.",
+     [{"tool":"measure","quote":"Invented request"}],"not grounded"),
+    ("Required tools: measure, spatial_select.",
+     [{"tool":"measure","quote":"measure"}],"spatial_select"),
+    ("Measure area.",
+     [{"tool":"measure","quote":"Invented request"}],"not grounded"),
+])
+def test_semantic_extraction_rejection_does_not_retry(question,steps,expected):
+    from intelligence.research_requirements import extract
+    calls=[]
+    class Model:
+        async def complete_json(self,system,prompt):
+            calls.append(json.loads(prompt))
+            return {"status":"supported","requirements":{"steps":steps}}
+    with pytest.raises(ValueError,match=expected):
+        asyncio.run(extract(Model(),question,time.monotonic()+30))
+    assert len(calls)==1
+
+
+def test_structural_extraction_error_still_has_bounded_recovery():
+    from intelligence.research_requirements import extract
+    calls=[]
+    class Model:
+        async def complete_json(self,system,prompt):
+            calls.append(json.loads(prompt))
+            if len(calls)==1:return {"status":"supported","requirements":{"steps":[]}}
+            return {"status":"supported","requirements":{"steps":[{"tool":"measure","quote":"Measure"}]}}
+    result,source=asyncio.run(extract(Model(),"Measure the area.",time.monotonic()+30))
+    assert len(calls)==2 and source=="independent_model_extraction"
+    assert result.requirements.steps[0].tool=="measure"
+    assert calls[1]["original_request"]==calls[0]

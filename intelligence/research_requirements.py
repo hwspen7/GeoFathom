@@ -15,7 +15,7 @@ import httpx
 from functools import lru_cache
 from copy import deepcopy
 from typing import get_args, get_origin
-from pydantic import Field,model_validator
+from pydantic import Field,model_validator,ValidationError
 from typing import Literal
 
 from .research_plan import Strict, ResearchRequirements, TOOLS, catalog
@@ -359,13 +359,21 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None):
                 verify_quotes(assessment.requirements,question,required=True)
                 verify_declared_tools(assessment.requirements,question)
             return assessment,"independent_model_extraction"
-        except ValueError as error:
+        except CoverageError as error:
+            # Only a mismatched exact multiset is eligible for bounded
+            # extraction repair. Ordinary required-tool omissions are
+            # terminal, as are ungrounded quotations (plain ValueError).
+            if attempt or not exact or any(issue["type"]!="exact_tool_multiset" for issue in error.issues):
+                raise
+            failure=str(error)
+        except ValidationError as error:
             if attempt:raise
-            # Keep the original question and schema intact. No missing tool
-            # parameters or gates are invented during recovery.
-            prompt=json.dumps({"original_request":data,"validation_error":str(error)[:600],
-                "instruction":"Return a complete corrected intent contract; preserve the exact tool counts and explicit parameters."},
-                ensure_ascii=False,separators=(",",":"))
+            failure=str(error)
+        # Keep the original question and schema intact. No missing tool
+        # parameters or gates are invented during recovery.
+        prompt=json.dumps({"original_request":data,"validation_error":failure[:600],
+            "instruction":"Return a complete corrected intent contract; preserve the exact tool counts and explicit parameters."},
+            ensure_ascii=False,separators=(",",":"))
 
 
 def attach(plan,requirements):
