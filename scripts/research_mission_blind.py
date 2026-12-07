@@ -102,9 +102,23 @@ def choose_sources(preview):
         require(a["status"] in ("ready_for_download_approval","candidates_found"),"Source unavailable: "+a["role"]+" / "+a["status"]+" / "+json.dumps({k:a.get(k) for k in ("attempts","rejected","alternative_dates","coverage","provider_diagnostics")},ensure_ascii=False))
         if a["mode"]=="paired_optical_scenes":
             pair=a["pairs"][0];selected.update(optical_item=pair["before"],optical_after_item=pair["after"])
+            valid={(p["before"],p["after"]) for p in a["pairs"]}
+            before=[pair["before"]];after=[pair["after"]]
+            for row in a["candidates"]:
+                uid=row["id"]
+                if uid not in before and len(before)<3 and all((uid,x) in valid for x in after):
+                    before.append(uid)
+            for row in a["after_candidates"]:
+                uid=row["id"]
+                if uid not in after and len(after)<3 and all((x,uid) in valid for x in before):
+                    after.append(uid)
+            if len(before)>1:selected["optical_fallback_items"]=before[1:]
+            if len(after)>1:selected["optical_after_fallback_items"]=after[1:]
         elif a["mode"] in ("single_optical_scene","naip_rgb","native_lidar"):
             key={"single_optical_scene":"optical_item","naip_rgb":"aerial_item","native_lidar":"lidar_item"}[a["mode"]]
             selected[key]=a["candidates"][0]["id"]
+            if a["mode"]=="single_optical_scene" and len(a["candidates"])>1:
+                selected["optical_fallback_items"]=[r["id"] for r in a["candidates"][1:3]]
             # Explicit benchmark approval of reviewed equivalent candidates,
             # never a different date or unsupported data role.
             if len(a["candidates"])>1 and a["mode"] in ("naip_rgb","native_lidar"):

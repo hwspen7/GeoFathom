@@ -48,6 +48,8 @@ class SourceApproval(SourceRequest):
     selection: dict=Field(max_length=20)
     optical_item: str | None=Field(default=None,max_length=64)
     optical_after_item: str | None=Field(default=None,max_length=64)
+    optical_fallback_items: list[str]=Field(default_factory=list,max_length=2)
+    optical_after_fallback_items: list[str]=Field(default_factory=list,max_length=2)
     aerial_item: str | None=Field(default=None,max_length=250)
     lidar_item: str | None=Field(default=None,max_length=250)
     aerial_fallback_items: list[str]=Field(default_factory=list,max_length=2)
@@ -295,6 +297,54 @@ async def acquire_reviewed_candidates(rows,operation):
     raise ValueError("All explicitly approved source candidates unavailable: "+json.dumps(attempts,ensure_ascii=False))
 
 
+def reviewed_optical_orders(action,primary,after,fallback,after_fallback):
+    before_rows=reviewed_source_order(action,primary,fallback)
+    if action["mode"]!="paired_optical_scenes":
+        if after_fallback:raise ValueError("No reviewed after-scene action for fallback.")
+        return before_rows,[]
+    after_rows=reviewed_source_order({"candidates":action["after_candidates"]},after,after_fallback)
+    approved={(r["before"],r["after"]) for r in action["pairs"]}
+    if any((a["id"],b["id"]) not in approved or a["id"]==b["id"] for a in before_rows for b in after_rows):
+        raise ValueError("An optical fallback pair is outside the reviewed disjoint acquisition pairs.")
+    return before_rows,after_rows
+
+
+async def acquire_optical_candidates(rows,operation):
+    """Retry independent, reviewed acquisitions only for candidate failures.
+
+    Each successful assembly still enforces the original physical support
+    threshold. Storage, authorization and unexpected errors are terminal.
+    Verified individual band assets may remain in the managed library; no
+    rejected assembly is inserted into the research context.
+    """
+    from fastapi import HTTPException
+    attempts=[]
+    for row in rows:
+        try:
+            result=await operation(row)
+            attempts.append({"id":row["id"],"status":"acquired"})
+            return result,attempts
+        except HTTPException as error:
+            detail=str(error.detail)
+            candidate_error=(error.status_code in (429,502,503,504) or
+                (error.status_code==422 and detail.startswith((
+                    "Common QA-valid reflectance support below approved minimum",
+                    "Requested target envelope is outside the template",
+                    "Catalog manifest changed; resolve again.",
+                    "Public source did not return a complete successful response."))))
+            if not candidate_error:raise
+            reason=detail[:500]
+        except (httpx.HTTPError,asyncio.TimeoutError) as error:
+            reason=type(error).__name__
+        except ValueError as error:
+            if str(error) not in ("Optical catalog identity changed; preview again.",
+                                  "Optical observation lies outside approved interval."):
+                raise
+            reason=str(error)
+        attempts.append({"id":row["id"],"status":"rejected","reason":reason})
+    raise ValueError("All explicitly approved optical scenes unavailable: "+json.dumps(attempts,ensure_ascii=False))
+
+
 async def acquire(project,body,request,token):
     from starlette.concurrency import run_in_threadpool
     from . import research_routes as routes
@@ -302,6 +352,7 @@ async def acquire(project,body,request,token):
     area,bbox,actions=await run_in_threadpool(approved_selection,project,body)
     updated=body.context.model_dump(mode="json");receipts=[]
     # Validate selections before the first download, not after acquiring DEM.
+    optical_orders=None
     for action in actions:
         if action["mode"] in ("single_optical_scene","paired_optical_scenes") and action.get("status")=="candidates_found":
             if sum(r["id"]==body.optical_item for r in action["candidates"])!=1:
@@ -313,6 +364,10 @@ async def acquire(project,body,request,token):
                     raise ValueError("Selected optical pair is not in the reviewed candidate set.")
                 if optical_dates(body)[1]>=optical_dates(body,True)[0]:
                     raise ValueError("Before and after intervals must be disjoint.")
+            optical_orders=reviewed_optical_orders(action,body.optical_item,body.optical_after_item,
+                                                   body.optical_fallback_items,body.optical_after_fallback_items)
+    if (body.optical_fallback_items or body.optical_after_fallback_items) and optical_orders is None:
+        raise ValueError("No reviewed optical source action for fallback.")
     source_orders={}
     for action in actions:
         if action["mode"] in ("naip_rgb","native_lidar") and action.get("status")=="candidates_found":
@@ -334,11 +389,13 @@ async def acquire(project,body,request,token):
             updated.update(dem_id=result["asset"]["id"],dem_meters_confirmed=True)
             receipts.append({"role":"dem","acquisition":result})
         elif action["mode"] in ("single_optical_scene","paired_optical_scenes") and action.get("status")=="candidates_found":
-            first=next(r for r in action["candidates"] if r["id"]==body.optical_item)
-            result,config,details=await _assemble_scene(project,body,request,token,area,bbox,action,first,body.optical_item,*optical_dates(body))
+            async def before_operation(selected):
+                return await _assemble_scene(project,body,request,token,area,bbox,action,selected,selected["id"],*optical_dates(body))
+            (result,config,details),before_attempts=await acquire_optical_candidates(optical_orders[0],before_operation)
             if action["mode"]=="paired_optical_scenes":
-                second=next(r for r in action["after_candidates"] if r["id"]==body.optical_after_item)
-                other,other_config,other_details=await _assemble_scene(project,body,request,token,area,bbox,action,second,body.optical_after_item,*optical_dates(body,True))
+                async def after_operation(selected):
+                    return await _assemble_scene(project,body,request,token,area,bbox,action,selected,selected["id"],*optical_dates(body,True))
+                (other,other_config,other_details),after_attempts=await acquire_optical_candidates(optical_orders[1],after_operation)
                 if config!=other_config:raise ValueError("Paired optical role and QA bindings differ.")
                 import rasterio
                 from imagery.store import image_file
@@ -346,9 +403,9 @@ async def acquire(project,body,request,token):
                     if body.alignment_policy=="none" and (first_ds.crs,first_ds.transform,first_ds.shape)!=(second_ds.crs,second_ds.transform,second_ds.shape):
                         raise ValueError("Paired optical source grids differ; explicit common-grid alignment is required.")
                 updated["after_image_id"]=other["asset"]["id"]
-                receipts.append({"role":"after_image",**other_details})
+                receipts.append({"role":"after_image",**other_details,"candidate_attempts":after_attempts})
             updated.update(image_id=result["asset"]["id"],optical_config=config)
-            receipts.append({"role":"image",**details})
+            receipts.append({"role":"image",**details,"candidate_attempts":before_attempts})
         elif action["mode"]=="naip_rgb" and action.get("status")=="candidates_found":
             choices=await run_in_threadpool(public.compatible_models,body.plan,body.context)
             if choices!=action["model_ids"]:raise ValueError("Reviewed compatible model choices changed.")

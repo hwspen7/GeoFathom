@@ -253,3 +253,35 @@ def test_optical_high_scene_cloud_does_not_preclude_local_qa(monkeypatch):
     assert result["status"]=="candidates_found"
     assert result["candidates"][0]["reported_cloud_percent"]==75
     assert "AOI SCL" in result["attempts"][0]["qa_policy"]
+
+
+def test_optical_fallback_preserves_reviewed_pair_matrix():
+    from intelligence.research_source_preparation import reviewed_optical_orders
+    action={"mode":"paired_optical_scenes","candidates":[{"id":"b1"},{"id":"b2"}],
+            "after_candidates":[{"id":"a1"},{"id":"a2"}],
+            "pairs":[{"before":"b1","after":"a1"},{"before":"b2","after":"a1"}]}
+    before,after=reviewed_optical_orders(action,"b1","a1",["b2"],[])
+    assert [r["id"] for r in before]==["b1","b2"] and after==[{"id":"a1"}]
+    with pytest.raises(ValueError,match="outside the reviewed"):
+        reviewed_optical_orders(action,"b1","a1",["b2"],["a2"])
+
+
+def test_optical_fallback_rejects_low_qa_and_keeps_storage_errors_terminal():
+    from intelligence.research_source_preparation import acquire_optical_candidates
+    from fastapi import HTTPException
+    calls=[]
+    async def operation(row):
+        calls.append(row["id"])
+        if row["id"]=="first":
+            raise HTTPException(422,"Common QA-valid reflectance support below approved minimum: 0.3")
+        return "verified"
+    rows=[{"id":"first"},{"id":"second"}]
+    result,attempts=asyncio.run(acquire_optical_candidates(rows,operation))
+    assert result=="verified" and calls==["first","second"]
+    assert [a["status"] for a in attempts]==["rejected","acquired"]
+    calls.clear()
+    async def storage(row):
+        calls.append(row["id"])
+        raise HTTPException(422,"Insufficient assembly snapshot and output budget")
+    with pytest.raises(HTTPException):asyncio.run(acquire_optical_candidates(rows,storage))
+    assert calls==["first"]
