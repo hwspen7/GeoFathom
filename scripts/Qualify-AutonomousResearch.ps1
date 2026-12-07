@@ -1,0 +1,31 @@
+[CmdletBinding()]
+param([Parameter(Mandatory=$true)][string]$PreviousCampaign,
+      [string]$ModelId='local-saluki', [string]$Manifest='',
+      [ValidateRange(0,3)][int]$FollowupRounds=2,
+      [switch]$Execute, [switch]$UseRunningApi)
+$ErrorActionPreference='Stop'
+Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..'))
+if (!$Execute) { throw 'Specify -Execute to authorize actual source downloads and bounded scientific computation.' }
+$previous=(Resolve-Path -LiteralPath $PreviousCampaign).Path
+$python=(Resolve-Path '.venv\Scripts\python.exe').Path
+$env:GEOFATHOM_NATIVE_LIBRARY=(Resolve-Path 'build/native-cartography-cuda/Release/geofathom_native.dll').Path
+$env:GEOFATHOM_REQUIRE_NATIVE='1'
+$env:GEOFATHOM_LOCAL_RASTER_IMPORT='1'
+$env:MPLBACKEND='Agg'
+if (!$env:GEOFATHOM_MODEL_ADMIN_TOKEN) {
+    if ($UseRunningApi) { throw 'Existing API requires its original administrator token.' }
+    $env:GEOFATHOM_MODEL_ADMIN_TOKEN=[Guid]::NewGuid().ToString('N')+[Guid]::NewGuid().ToString('N')
+}
+& $python -m pytest -q tests/test_research_mission.py tests/test_research_source_preparation.py tests/test_research_transport_regression.py tests/test_research_agent.py
+if ($LASTEXITCODE -ne 0) { throw 'Autonomous research regression failed.' }
+if (!$UseRunningApi) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\scripts\Local-Research.ps1' -Mode Start
+    if ($LASTEXITCODE -ne 0) { throw 'API startup failed; close older server windows.' }
+}
+$out="build\autonomous-research-$(Get-Date -Format yyyyMMdd-HHmmss)"
+$arguments=@('-u','-m','scripts.research_mission_blind','--campaign',$previous,'--output',$out,'--model-id',$ModelId,'--followup-rounds',"$FollowupRounds",'--execute')
+if ($Manifest) { $arguments+=@('--manifest',(Resolve-Path -LiteralPath $Manifest).Path) }
+& $python @arguments
+$code=$LASTEXITCODE
+Write-Host "Evidence directory: $out"
+exit $code
