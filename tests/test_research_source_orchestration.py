@@ -65,3 +65,41 @@ def test_equal_area_coverage_is_location_independent(lon,lat):
     other=mapping(box(lon+.01,lat,lon+.02,lat+.02))
     assert .499<coverage_fraction(target,[half])<.501
     assert coverage_fraction(target,[half,other])==pytest.approx(1.,abs=1e-7)
+
+
+def test_native_rgb_cache_revalidates_identity_bytes_and_minimum(tmp_path,monkeypatch):
+    import json
+    from imagery import store
+    from imagery.research_source_orchestration import cached_native_rgb
+    from jobs.reproducibility import canonical_hash
+    monkeypatch.setenv("GEOFATHOM_IMAGERY_DIR",str(tmp_path/"library"))
+    target=aoi()
+    left=raster(tmp_path/"left.tif",500000,17)
+    right=raster(tmp_path/"right.tif",500004,93)
+    output=tmp_path/"out.tif"
+    with rasterio.open(left) as a,rasterio.open(right) as b:
+        details=assemble_native_rgb([a,b],target,1.,output)
+    current={"id":"mosaic","collection":"naip","area_sha256":canonical_hash(target),
+             "manifest_sha256":"a"*64}
+    receipt={**current,**details,"assembly_schema":"geofathom-native-rgb-1",
+             "output_bytes":output.stat().st_size,"output_sha256":store.file_sha256(output)}
+    asset=store.store_upload(output,"native.tif",provenance=json.dumps(receipt))
+    hit=cached_native_rgb(current,target,1.)
+    assert hit[0]["id"]==asset["id"] and hit[1]["cache"]["status"]=="verified_hit"
+    assert cached_native_rgb({**current,"manifest_sha256":"b"*64},target,1.) is None
+    file=store.image_file(asset["id"])
+    with file.open("r+b") as stream:
+        stream.seek(-1,2);byte=stream.read(1);stream.seek(-1,2);stream.write(bytes([byte[0]^1]))
+    assert cached_native_rgb(current,target,1.) is None
+
+
+def test_range_readers_have_independent_registered_object_names(tmp_path):
+    import httpx
+    from imagery.fusion_ranges import RangeReader
+    def handle(request):
+        return httpx.Response(206,headers={"Content-Range":"bytes 0-0/1","ETag":'"one"'},stream=httpx.ByteStream(b"x"))
+    with httpx.Client(transport=httpx.MockTransport(handle)) as session:
+        name="approved-object-"+"a"*32+".tif"
+        with RangeReader(session,"https://example.invalid/tile.tif",tmp_path,object_name=name) as reader:
+            with reader.opener(name) as view:assert view.seek(0)==0
+            with pytest.raises(FileNotFoundError):reader.opener("approved-object.tif")

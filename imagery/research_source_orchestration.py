@@ -164,3 +164,55 @@ def assemble_native_rgb(datasets,area,minimum,output):
             "valid_fraction":fraction,"overlap_policy":"first_valid_in_manifest_order",
             "source_windows":details,"grid":{"width":width,"height":height,
             "affine":list(dest),"resolution_m":[affine.a,-affine.e]}}
+
+
+def cached_native_rgb(current,area,minimum):
+    """Reuse an exact historical acquisition, after local hash and mask checks.
+
+    The caller re-resolves every catalog manifest before this lookup. Reuse is
+    not a fresh network acquisition or an assertion of unchanged remote bytes.
+    """
+    import hashlib
+    import json
+    from uuid import UUID
+    import numpy as np
+    import rasterio
+    from rasterio.features import geometry_mask
+    from rasterio.enums import ColorInterp
+    from rasterio.warp import transform_geom
+    from imagery.store import imagery_dir,describe,catalog_limits
+    from imagery.raster import RasterError
+    root=imagery_dir();limit,_=catalog_limits()
+    for sidecar in sorted(root.glob("*.json"))[:limit]:
+        try:
+            if sidecar.is_symlink() or str(UUID(sidecar.stem))!=sidecar.stem or sidecar.stat().st_size>1024**2:
+                continue
+            doc=json.loads(sidecar.read_text(encoding="utf-8"))
+            receipt=json.loads(doc.get("provenance") or "null")
+            if not isinstance(receipt,dict) or receipt.get("assembly_schema")!="geofathom-native-rgb-1":
+                continue
+            if any(receipt.get(k)!=v for k,v in current.items()) or receipt.get("resampling")!="none":continue
+            path=root/(sidecar.stem+".tif")
+            if path.is_symlink() or not path.is_file() or path.stat().st_size!=receipt.get("output_bytes"):continue
+            digest=hashlib.sha256()
+            with path.open("rb") as stream:
+                for block in iter(lambda:stream.read(1024**2),b""):digest.update(block)
+            if digest.hexdigest()!=receipt.get("output_sha256") or digest.hexdigest()!=doc.get("sha256"):continue
+            with rasterio.open(path) as ds:
+                if (not ds.crs or not ds.crs.is_projected or ds.count!=3 or ds.dtypes!=("uint8",)*3
+                    or tuple(ds.colorinterp)!=(ColorInterp.red,ColorInterp.green,ColorInterp.blue)
+                    or not 0<ds.width*ds.height<=MAX_CELLS):continue
+                a=ds.transform
+                grid={"width":ds.width,"height":ds.height,"affine":list(a),"resolution_m":[a.a,-a.e]}
+                if receipt.get("grid")!=grid or receipt.get("crs")!=str(ds.crs):continue
+                geom=transform_geom("EPSG:4326",ds.crs,area)
+                inside=geometry_mask([geom],out_shape=ds.shape,transform=a,invert=True)
+                if not inside.any():continue
+                valid=np.all(ds.read_masks([1,2,3])>0,axis=0)
+                fraction=float((valid&inside).sum()/inside.sum())
+                if fraction<minimum or abs(fraction-receipt["valid_fraction"])>1e-12:continue
+            return describe(sidecar.stem),{**receipt,"cache":{"status":"verified_hit",
+                "manifest_sha256":current["manifest_sha256"],
+                "verification":"Fresh local bytes and native grid/mask; retained original range evidence."}}
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,RasterError):continue
+    return None

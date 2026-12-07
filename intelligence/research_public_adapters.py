@@ -192,6 +192,7 @@ def discover_naip(area,bbox,start,end):
 def acquire_naip(area,selected,start,end,minimum):
     import rasterio
     from contextlib import ExitStack
+    from uuid import uuid4
     from imagery.trusted_sources import API,document,signed_href,IDENTIFIER
     from imagery.research_acquisition import client
     from imagery.fusion_ranges import RangeReader
@@ -218,23 +219,29 @@ def acquire_naip(area,selected,start,end,minimum):
             raise ValueError("Reviewed NAIP source set does not cover the AOI.")
         current=mosaic_manifest(area,rows) if len(rows)>1 else rows[0]
         if current!=selected:raise ValueError("NAIP source-set manifest changed.")
+        from imagery.research_source_orchestration import cached_native_rgb
+        cached=cached_native_rgb(current,area,minimum)
+        if cached is not None:return cached
         path=Path(work)/"rgb.tif"
         with ExitStack() as stack:
             datasets=[];readers=[]
             for i,row in enumerate(rows):
                 href=signed_href(session,row["href"])
+                name="approved-object-"+uuid4().hex+".tif"
                 reader=stack.enter_context(RangeReader(session,href,Path(work)/("ranges-"+str(i)),
-                    byte_budget=MAX_RANGE_BYTES//len(rows),block_bytes=1048576))
+                    byte_budget=MAX_RANGE_BYTES//len(rows),block_bytes=1048576,object_name=name))
                 readers.append(reader)
-                datasets.append(stack.enter_context(rasterio.open("approved-object.tif",opener=reader.opener)))
+                datasets.append(stack.enter_context(rasterio.open(name,opener=reader.opener)))
             details=assemble_native_rgb(datasets,area,minimum,path)
             ranges=[reader.receipt() for reader in readers]
             receipt={**current,**details,"output_sha256":file_sha256(path),
+                     "assembly_schema":"geofathom-native-rgb-1",
+                     "output_bytes":path.stat().st_size,
                      "range_receipts":ranges,"total_transferred_bytes":sum(r["transferred_bytes"] for r in ranges)}
             if len(ranges)==1:receipt["range_receipt"]=ranges[0]
             if receipt["total_transferred_bytes"]>MAX_RANGE_BYTES:raise ValueError("NAIP source-set transfer exceeds byte budget.")
         asset=store_upload(path,"mission-naip-rgb.tif",provenance=json.dumps(receipt,allow_nan=False,sort_keys=True))
-    return asset,receipt
+    return asset,{**receipt,"cache":{"status":"stored_in_imagery_library"}}
 
 
 def discover_lidar(bbox,start,end):

@@ -17,8 +17,10 @@ import os
 
 
 class RangeReader(io.RawIOBase):
-    def __init__(self,client,href,cache,*,byte_budget=64*1024**2,expected_size=None,require_etag=True,block_bytes=65536,check=lambda:None):
-        super().__init__();self.name="approved-object.tif";self.mode="rb";self.client=client;self.href=href;self.position=0;self.check=check
+    def __init__(self,client,href,cache,*,byte_budget=64*1024**2,expected_size=None,require_etag=True,block_bytes=65536,check=lambda:None,object_name="approved-object.tif"):
+        if not isinstance(object_name,str) or not re.fullmatch(r"approved-object(?:-[a-f0-9]{32})?\.tif",object_name):
+            raise ValueError("Invalid internal range object name.")
+        super().__init__();self.name=object_name;self.mode="rb";self.client=client;self.href=href;self.position=0;self.check=check
         if block_bytes not in (65536,262144,1048576):raise ValueError('Unsupported bounded range block size.')
         self.block_bytes=block_bytes
         self.transferred=0;self.cached=0;self.used={};self.budget=byte_budget;self.deadline=time.monotonic()+180
@@ -117,7 +119,7 @@ class RangeReader(io.RawIOBase):
     def opener(self,path,mode='rb'):
         # GDAL probes size/existence with short-lived handles. Each handle owns
         # its cursor and closing a probe must not close the entity/cache owner.
-        if path!='approved-object.tif' or mode not in ('r','rb'):raise FileNotFoundError(path)
+        if path!=self.name or mode not in ('r','rb'):raise FileNotFoundError(path)
         return _RangeView(self)
 
     def receipt(self):

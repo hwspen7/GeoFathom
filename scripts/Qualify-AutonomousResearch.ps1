@@ -16,7 +16,7 @@ if (!$env:GEOFATHOM_MODEL_ADMIN_TOKEN) {
     if ($UseRunningApi) { throw 'Existing API requires its original administrator token.' }
     $env:GEOFATHOM_MODEL_ADMIN_TOKEN=[Guid]::NewGuid().ToString('N')+[Guid]::NewGuid().ToString('N')
 }
-& $python -m pytest -q tests/test_research_mission.py tests/test_research_source_preparation.py tests/test_research_transport_regression.py tests/test_research_agent.py
+& $python -m pytest -q tests/test_research_mission.py tests/test_research_source_preparation.py tests/test_research_source_orchestration.py tests/test_trusted_sources.py tests/test_research_transport_regression.py tests/test_research_agent.py
 if ($LASTEXITCODE -ne 0) { throw 'Autonomous research regression failed.' }
 if (!$UseRunningApi) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\scripts\Local-Research.ps1' -Mode Start
