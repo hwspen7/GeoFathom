@@ -214,18 +214,24 @@ def compile_frozen_obligations(plan, contract):
                   "building_reference_validation":"building_extraction",
                   "spatial_statistics":"spatial_select"}
     dependencies={r.tool:set(r.depends_on_tools) for r in rows}
+    from .research_plan import ScientificRequirement
+    # The schema-defined prerequisite is necessary to execute the required
+    # operation even if independent intent extraction did not name it.
+    # A closed or explicitly forbidden scope must still fail closed.
     for tool in tuple(required):
         source=source_tools.get(tool)
         if source:
             if source not in required:
-                # No new method outside the independently frozen contract.
-                return plan
+                if not contract.allow_additional_tools or source in contract.forbidden_tools:
+                    return plan
+                required[source]=ScientificRequirement(tool=source,unconditional=True)
+                dependencies[source]=set()
             dependencies[tool].add(source)
-    if any(not ds<=set(required) for ds in dependencies.values()):
+    if len(required)>24 or any(not ds<=set(required) for ds in dependencies.values()):
         return plan
     ids={tool:f"required_{i+1}" for i,tool in enumerate(required)}
     steps=[];done=set()
-    while len(done)<len(rows):
+    while len(done)<len(required):
         ready=[tool for tool in required if tool not in done and dependencies[tool]<=done]
         if not ready:return plan
         for tool in ready:

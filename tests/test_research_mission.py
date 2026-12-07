@@ -226,3 +226,18 @@ def test_contract_compiler_does_not_collapse_ambiguous_variants():
         {"id":"b","tool":"building_extraction","params":{"probability_threshold":.7}}]})
     contract=ResearchRequirements.model_validate({"steps":[{"tool":"building_extraction"},{"tool":"building_statistics"}]})
     assert compile_frozen_obligations(plan,contract)==plan
+
+
+def test_contract_compiler_supplies_schema_required_prerequisite_in_open_scope():
+    from intelligence.research_contract_completion import compile_frozen_obligations
+    from intelligence.research_plan import ResearchRequirements
+    from intelligence.research_requirements import require_coverage
+    candidate=Plan.model_validate({"title":"Incomplete","steps":[{"id":"aoi","tool":"measure"}]})
+    contract=ResearchRequirements.model_validate({"steps":[
+        {"tool":"building_statistics","unconditional":True},
+        {"tool":"building_terrain","unconditional":True}]})
+    result=compile_frozen_obligations(candidate,contract)
+    require_coverage(result,contract)
+    assert {s.tool for s in result.steps}=={"building_extraction","building_statistics","building_terrain"}
+    closed=contract.model_copy(update={"allow_additional_tools":False})
+    assert compile_frozen_obligations(candidate,closed)==candidate
