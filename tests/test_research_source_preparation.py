@@ -98,5 +98,23 @@ def test_paired_preview_preserves_distinct_dates(monkeypatch):
     result=asyncio.run(preview("project",body))
     assert result["actions"][0]["pairs"]==[{"before":"2024-06-01","after":"2025-06-01"}]
     assert len(calls)==2
+    # Isolate overlap from the independent 366-day interval length limit.
     body.optical_after_start="2024-06-15"
-    with pytest.raises(ValueError,match="disjoint"):asyncio.run(preview("project",body))
+    body.optical_after_end="2024-07-01"
+    with pytest.raises(ValueError,match="disjoint"):
+        asyncio.run(preview("project",body))
+    assert len(calls)==2  # Reject overlap before any catalog request.
+
+    # Independently reject an overlong, non-overlapping interval.
+    body.optical_after_start="2025-06-01"
+    body.optical_after_end="2026-06-30"
+    with pytest.raises(ValueError,match="at most 366 days"):
+        asyncio.run(preview("project",body))
+    assert len(calls)==2
+
+    # Inclusive acquisition dates cannot touch at the interval boundary.
+    body.optical_after_start="2024-06-30"
+    body.optical_after_end="2024-07-01"
+    with pytest.raises(ValueError,match="disjoint"):
+        asyncio.run(preview("project",body))
+    assert len(calls)==2
