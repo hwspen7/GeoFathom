@@ -316,7 +316,7 @@ def deduplicate_extracted_transport(contract,question):
         return contract
     # Repeated measurements may legitimately share a supporting quote and
     # parameters. Preserve them when the request explicitly says to repeat.
-    if re.search(r"\b(?:twice|repeat(?:ed|edly)?|replicat(?:e|ion)|separate variants|two runs|three runs)\b|重复|两次|三次",question,re.I):
+    if re.search(r"\b(?:twice|repeat(?:ed|edly)?|replicat(?:e|ion)|separate variants|two runs|three runs)\b|\u91cd\u590d|\u4e24\u6b21|\u4e09\u6b21",question,re.I):
         return contract
     seen=set();unique=[]
     for row in contract.steps:
@@ -342,6 +342,7 @@ def deduplicate_extracted_transport(contract,question):
         "steps":[row.model_dump(mode="json") for row in cleaned]})
 
 
+# Multilingual runtime input patterns use explicit Unicode codepoints; project text stays English.
 # Aerial photographs and quantitative calibrated reflectance are different
 # physical roles. The lexical guard below is intentionally narrow: it only
 # identifies a cross-role interpretation of an explicitly building/terrain
@@ -354,12 +355,12 @@ _OPTICAL_EVIDENCE=re.compile(
     r"infrared|nir|swir|red[- ]edge|bands?|indices|index|"
     r"sentinel[- ]?2|landsat|cloud[- ]screen|cloud[- ]mask|"
     r"albedo|leaf area|photosynth\w*|plant health|vegetation health)\b"
-    r"|光谱|植被|反射率|近红外|红边|波段|叶绿素|遥感指数|水体指数",
+    r"|\u5149\u8c31|\u690d\u88ab|\u53cd\u5c04\u7387|\u8fd1\u7ea2\u5916|\u7ea2\u8fb9|\u6ce2\u6bb5|\u53f6\u7eff\u7d20|\u9065\u611f\u6307\u6570|\u6c34\u4f53\u6307\u6570",
     re.I)
-_BUILDING_EVIDENCE=re.compile(r"\b(?:building|buildings|footprint|footprints)\b|建筑|楼宇",re.I)
-_TERRAIN_EVIDENCE=re.compile(r"\b(?:ground elevation|elevation|terrain|slope|slopes|topography|relief)\b|地形|高程|坡度",re.I)
-_AERIAL_EVIDENCE=re.compile(r"\b(?:aerial|orthophoto|orthophotograph|photograph|photographs)\b|航空影像|航拍|正射影像",re.I)
-_REPORT_EVIDENCE=re.compile(r"\b(?:report|illustrated|evidence|limitations)\b|报告|证据|局限",re.I)
+_BUILDING_EVIDENCE=re.compile(r"\b(?:building|buildings|footprint|footprints)\b|\u5efa\u7b51|\u697c\u5b87",re.I)
+_TERRAIN_EVIDENCE=re.compile(r"\b(?:ground elevation|elevation|terrain|slope|slopes|topography|relief)\b|\u5730\u5f62|\u9ad8\u7a0b|\u5761\u5ea6",re.I)
+_AERIAL_EVIDENCE=re.compile(r"\b(?:aerial|orthophoto|orthophotograph|photograph|photographs)\b|\u822a\u7a7a\u5f71\u50cf|\u822a\u62cd|\u6b63\u5c04\u5f71\u50cf",re.I)
+_REPORT_EVIDENCE=re.compile(r"\b(?:report|illustrated|evidence|limitations)\b|\u62a5\u544a|\u8bc1\u636e|\u5c40\u9650",re.I)
 
 
 def review_building_optical_intent(contract,question):
