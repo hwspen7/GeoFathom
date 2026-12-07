@@ -17,8 +17,8 @@ from jobs.reproducibility import canonical_hash
 from .research_plan import Strict, Plan, ResearchContext, freeze_context
 from .research_design import requirements
 
-OPTICAL={"optical_profile","terrain_optical_association"}
-IMAGE_ONLY={"optical_profile","terrain_optical_association"}
+OPTICAL={"optical_profile","terrain_optical_association","optical_change"}
+IMAGE_ONLY=OPTICAL
 SUPPORTED_OPTICAL=("sentinel-2-c1-l2a","sentinel-2-l2a")
 
 
@@ -29,6 +29,8 @@ class SourceRequest(Strict):
     dem_resolution_m: Literal[1,3,10,30,90] | None=None
     optical_start: str | None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
     optical_end: str | None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
+    optical_after_start: str | None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
+    optical_after_end: str | None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
     minimum_valid_fraction: float=Field(default=.95,ge=.5,le=1)
 
 
@@ -36,6 +38,7 @@ class SourceApproval(SourceRequest):
     preview_sha256: str=Field(pattern=r"^[0-9a-f]{64}$")
     selection: dict=Field(max_length=20)
     optical_item: str | None=Field(default=None,max_length=64)
+    optical_after_item: str | None=Field(default=None,max_length=64)
     confirm_download: Literal[True]
     confirm_physical_semantics: Literal[True]
 
@@ -60,10 +63,11 @@ def schedule(plan,context):
                             "physical_choices":["USGS 3DEP bare-earth DEM, requested 1/3/10 m grid",
                                                 "Copernicus DSM, requested 30/90 m grid"]})
     optical=bool(tools&OPTICAL)
-    keys=sorted(k for k in pending if k in ("image","optical_config") or k.startswith("optical_role:"))
-    if optical and keys and not context.image_id and image_tools<=IMAGE_ONLY and not missing["conflicts"]:
+    paired="optical_change" in tools
+    keys=sorted(k for k in pending if k in ("image","optical_config") or k.startswith("optical_role:") or (paired and k=="after_image"))
+    if optical and keys and not context.image_id and (not paired or not context.after_image_id) and image_tools<=IMAGE_ONLY and not missing["conflicts"]:
         roles=sorted({role for s in plan.steps if s.tool in OPTICAL for role in ROLES[s.params["index"]]})
-        actions.append({"role":"image","mode":"single_optical_scene","keys":keys,"band_roles":roles,
+        actions.append({"role":"image","mode":"paired_optical_scenes" if paired else "single_optical_scene","keys":keys,"band_roles":roles,
                         "qa_role":"scl","catalogs":list(SUPPORTED_OPTICAL),
                         "physical_choices":["Calibrated Sentinel-2 reflectance and same-acquisition QA"]})
     assigned={key for action in actions for key in action["keys"]}
@@ -90,14 +94,16 @@ def identity(project,body):
           "context":body.context.model_dump(mode="json"),"area_sha256":frozen["area_sha256"],
           "software":frozen["software"],"dem_resolution_m":body.dem_resolution_m,
           "optical_start":body.optical_start,"optical_end":body.optical_end,
+          "optical_after_start":body.optical_after_start,"optical_after_end":body.optical_after_end,
           "minimum_valid_fraction":body.minimum_valid_fraction}
     return base,frozen["area"],list(shape(frozen["area"]).bounds)
 
 
-def optical_dates(body):
-    if not body.optical_start or not body.optical_end:
+def optical_dates(body,after=False):
+    first,last=(body.optical_after_start,body.optical_after_end) if after else (body.optical_start,body.optical_end)
+    if not first or not last:
         raise ValueError("Explicit optical acquisition date interval required.")
-    start,end=date.fromisoformat(body.optical_start),date.fromisoformat(body.optical_end)
+    start,end=date.fromisoformat(first),date.fromisoformat(last)
     if start>end or (end-start).days>366:
         raise ValueError("Optical interval must be ordered and at most 366 days.")
     return start,end
@@ -156,12 +162,26 @@ async def preview(project,body):
                 _grid(bbox,body.dem_resolution_m)
                 action["status"]="ready_for_download_approval"
                 action["resolution_m"]=body.dem_resolution_m
-        elif action["mode"]=="single_optical_scene":
-            if body.optical_start is None or body.optical_end is None:action["status"]="dates_required"
+        elif action["mode"] in ("single_optical_scene","paired_optical_scenes"):
+            paired=action["mode"]=="paired_optical_scenes"
+            if body.optical_start is None or body.optical_end is None or (paired and (body.optical_after_start is None or body.optical_after_end is None)):
+                action["status"]="dates_required"
             else:
                 start,end=optical_dates(body)
                 try:
-                    action.update(await asyncio.wait_for(discover_optical(bbox,start,end,action["band_roles"]),timeout=120))
+                    if paired:
+                        later_start,later_end=optical_dates(body,True)
+                        if end>=later_start:raise ValueError("Before and after acquisition intervals must be disjoint and ordered.")
+                        before,after=await asyncio.wait_for(asyncio.gather(
+                            discover_optical(bbox,start,end,action["band_roles"]),
+                            discover_optical(bbox,later_start,later_end,action["band_roles"])),timeout=120)
+                        pairs=[{"before":a["id"],"after":b["id"]} for a in before["candidates"] for b in after["candidates"]
+                               if a["id"]!=b["id"] and a["acquisition_day_utc"]<b["acquisition_day_utc"]]
+                        action.update(candidates=before["candidates"],after_candidates=after["candidates"],
+                                      pairs=pairs,attempts=before["attempts"]+after["attempts"],
+                                      status="candidates_found" if pairs else "no_verified_pair")
+                    else:
+                        action.update(await asyncio.wait_for(discover_optical(bbox,start,end,action["band_roles"]),timeout=120))
                 except asyncio.TimeoutError:
                     action.update(status="catalog_timeout",candidates=[],attempts=[])
         else:action["status"]="operator_input_required"
@@ -198,9 +218,16 @@ async def acquire(project,body,request,token):
     updated=body.context.model_dump(mode="json");receipts=[]
     # Validate selections before the first download, not after acquiring DEM.
     for action in actions:
-        if action["mode"]=="single_optical_scene" and action.get("status")=="candidates_found":
+        if action["mode"] in ("single_optical_scene","paired_optical_scenes") and action.get("status")=="candidates_found":
             if sum(r["id"]==body.optical_item for r in action["candidates"])!=1:
                 raise ValueError("Select one reviewed optical scene.")
+            if action["mode"]=="paired_optical_scenes":
+                if body.optical_item==body.optical_after_item or sum(r["id"]==body.optical_after_item for r in action["after_candidates"])!=1:
+                    raise ValueError("Select a distinct reviewed after scene.")
+                if {"before":body.optical_item,"after":body.optical_after_item} not in action["pairs"]:
+                    raise ValueError("Selected optical pair is not in the reviewed candidate set.")
+                if optical_dates(body)[1]>=optical_dates(body,True)[0]:
+                    raise ValueError("Before and after intervals must be disjoint.")
     for action in actions:
         if action["mode"]=="public_dem" and action.get("status")=="ready_for_download_approval":
             if body.dem_resolution_m is None or action["resolution_m"]!=body.dem_resolution_m:
@@ -210,36 +237,22 @@ async def acquire(project,body,request,token):
                 raise ValueError("Elevation source coverage is below approved minimum.")
             updated.update(dem_id=result["asset"]["id"],dem_meters_confirmed=True)
             receipts.append({"role":"dem","acquisition":result})
-        elif action["mode"]=="single_optical_scene" and action.get("status")=="candidates_found":
-            matches=[r for r in action["candidates"] if r["id"]==body.optical_item]
-            if len(matches)!=1:raise ValueError("Select one reviewed optical scene.")
-            start,end=optical_dates(body)
-            roles=action["band_roles"];selected=matches[0]
-            async with httpx.AsyncClient(timeout=httpx.Timeout(20,connect=8),follow_redirects=False) as session:
-                manifests=await asyncio.wait_for(_manifests(session,body.optical_item,roles),timeout=45)
-            if manifests!=selected["manifests"] or canonical_hash(manifests)!=selected["manifest_sha256"]:
-                raise ValueError("Optical catalog identity changed; preview again.")
-            acquired=datetime.fromisoformat(manifests["scl"]["acquired_at"]).astimezone(timezone.utc).date()
-            if not start<=acquired<=end:raise ValueError("Optical observation lies outside approved interval.")
-            downloads={};bindings={}
-            for role,manifest in manifests.items():
-                data=await run_in_threadpool(routes.download_acquisition,project,
-                    routes.AcquisitionApproval(item=body.optical_item,role=role,
-                        manifest_sha256=manifest["manifest_sha256"],confirm_download=True),request,token)
-                downloads[role]=data;asset=data["asset"]
-                bindings[role]={"image_id":asset["id"],"sha256":asset["sha256"],"band":1}
-                if role!="scl":bindings[role].update(encoding="explicit",**manifest["catalog_calibration"])
-            qa=bindings.pop("scl");qa["scheme"]="sentinel_clear"
-            # Use the coarsest requested spectral band as the analysis grid;
-            # QA resampling never increases reflectance source resolution.
-            template=bindings[next((r for r in roles if r in ("rededge","swir1","swir2")),roles[0])]
-            result=await run_in_threadpool(routes.assemble_data,project,routes.AssemblyRequest(
-                template_id=template["image_id"],template_sha256=template["sha256"],bbox=bbox,area=area,
-                bindings=bindings,qa=qa,minimum_valid_fraction=body.minimum_valid_fraction,
-                acquisition_date=acquired.isoformat(),confirm_same_acquisition_and_calibration=True),request,token)
-            config={**result["suggested_optical_config"],"reflectance_confirmed":True}
+        elif action["mode"] in ("single_optical_scene","paired_optical_scenes") and action.get("status")=="candidates_found":
+            first=next(r for r in action["candidates"] if r["id"]==body.optical_item)
+            result,config,details=await _assemble_scene(project,body,request,token,area,bbox,action,first,body.optical_item,*optical_dates(body))
+            if action["mode"]=="paired_optical_scenes":
+                second=next(r for r in action["after_candidates"] if r["id"]==body.optical_after_item)
+                other,other_config,other_details=await _assemble_scene(project,body,request,token,area,bbox,action,second,body.optical_after_item,*optical_dates(body,True))
+                if config!=other_config:raise ValueError("Paired optical role and QA bindings differ.")
+                import rasterio
+                from imagery.store import image_file
+                with rasterio.open(image_file(result["asset"]["id"])) as first_ds, rasterio.open(image_file(other["asset"]["id"])) as second_ds:
+                    if (first_ds.crs,first_ds.transform,first_ds.shape)!=(second_ds.crs,second_ds.transform,second_ds.shape):
+                        raise ValueError("Paired optical source grids differ; explicit common-grid alignment is required.")
+                updated["after_image_id"]=other["asset"]["id"]
+                receipts.append({"role":"after_image",**other_details})
             updated.update(image_id=result["asset"]["id"],optical_config=config)
-            receipts.append({"role":"image","downloads":downloads,"assembly":result})
+            receipts.append({"role":"image",**details})
     context=ResearchContext.model_validate(updated)
     # Never execute work here. Recheck the unchanged plan with the acquired
     # assets; a remaining manual or incompatible role stays visible.
@@ -250,3 +263,33 @@ async def acquire(project,body,request,token):
             "source_preview_sha256":body.preview_sha256,"receipts":receipts,
             "assessment":assessment["assessment"],"execution_authorized":False}
     return {**result,"receipt_sha256":canonical_hash(result)}
+
+
+async def _assemble_scene(project,body,request,token,area,bbox,action,selected,item,start,end):
+    from starlette.concurrency import run_in_threadpool
+    from . import research_routes as routes
+    roles=action["band_roles"]
+    async with httpx.AsyncClient(timeout=httpx.Timeout(20,connect=8),follow_redirects=False) as session:
+        manifests=await asyncio.wait_for(_manifests(session,item,roles),timeout=45)
+    if manifests!=selected["manifests"] or canonical_hash(manifests)!=selected["manifest_sha256"]:
+        raise ValueError("Optical catalog identity changed; preview again.")
+    acquired=datetime.fromisoformat(manifests["scl"]["acquired_at"]).astimezone(timezone.utc).date()
+    if not start<=acquired<=end:raise ValueError("Optical observation lies outside approved interval.")
+    downloads={};bindings={}
+    for role,manifest in manifests.items():
+        data=await run_in_threadpool(routes.download_acquisition,project,
+            routes.AcquisitionApproval(item=item,role=role,
+                manifest_sha256=manifest["manifest_sha256"],confirm_download=True),request,token)
+        downloads[role]=data;asset=data["asset"]
+        bindings[role]={"image_id":asset["id"],"sha256":asset["sha256"],"band":1}
+        if role!="scl":bindings[role].update(encoding="explicit",**manifest["catalog_calibration"])
+    qa=bindings.pop("scl");qa["scheme"]="sentinel_clear"
+    # Use the coarsest requested spectral band as the analysis grid;
+    # QA resampling never increases reflectance source resolution.
+    template=bindings[next((r for r in roles if r in ("rededge","swir1","swir2")),roles[0])]
+    result=await run_in_threadpool(routes.assemble_data,project,routes.AssemblyRequest(
+        template_id=template["image_id"],template_sha256=template["sha256"],bbox=bbox,area=area,
+        bindings=bindings,qa=qa,minimum_valid_fraction=body.minimum_valid_fraction,
+        acquisition_date=acquired.isoformat(),confirm_same_acquisition_and_calibration=True),request,token)
+    config={**result["suggested_optical_config"],"reflectance_confirmed":True}
+    return result,config,{"downloads":downloads,"assembly":result}

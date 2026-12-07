@@ -61,6 +61,8 @@ class MissionPreparation(Strict):
     dem_resolution_m:Literal[1,3,10,30,90]|None=None
     optical_start:str|None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
     optical_end:str|None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
+    optical_after_start:str|None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
+    optical_after_end:str|None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
     minimum_valid_fraction:float=Field(default=.95,ge=.5,le=1)
 
 

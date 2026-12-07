@@ -25,7 +25,7 @@ def test_source_schedule_derives_all_roles_without_assuming_data():
 
 def test_does_not_substitute_incompatible_imagery_or_reference():
     ctx=ResearchContext(area=AREA)
-    for study in (plan({"tool":"optical_change"}),plan({"tool":"sar_coherence"}),
+    for study in (plan({"tool":"sar_coherence"}),
                   plan({"tool":"sensor_fusion"}),plan({"tool":"raster_forecast"})):
         tasks=schedule(study,ctx)
         assert all(a["mode"]=="requires_approved_input" for a in tasks["actions"])
@@ -71,3 +71,32 @@ def test_preview_binding_rejects_changed_context_and_invented_actions(monkeypatc
     altered={**core,"actions":[{**core["actions"][0],"mode":"single_optical_scene"}]}
     with pytest.raises(ValueError,match="differs"):
         approved_selection("project",approval(altered,canonical_hash(altered)))
+
+
+def test_paired_optical_schedule_never_replaces_existing_inputs():
+    study=plan({"tool":"optical_change"})
+    tasks=schedule(study,ResearchContext(area=AREA))
+    assert tasks["actions"][0]["mode"]=="paired_optical_scenes"
+    assert "after_image" in tasks["actions"][0]["keys"]
+    for context in (ResearchContext(area=AREA,image_id="existing"),ResearchContext(area=AREA,after_image_id="existing")):
+        assert not any(a["mode"]=="paired_optical_scenes" for a in schedule(study,context)["actions"])
+
+
+def test_paired_preview_preserves_distinct_dates(monkeypatch):
+    from intelligence import research_source_preparation as source
+    study=plan({"tool":"optical_change"})
+    ctx=ResearchContext(area=AREA)
+    monkeypatch.setattr(source,"identity",lambda p,b:({},AREA,[-83.1,40.1,-83.,40.2]))
+    calls=[]
+    async def discover(bbox,start,end,roles):
+        calls.append((start,end,roles))
+        return {"candidates":[{"id":str(start),"acquisition_day_utc":str(start)}],"attempts":[],"status":"candidates_found"}
+    monkeypatch.setattr(source,"discover_optical",discover)
+    body=SourceRequest(question="Compare vegetation.",plan=study,context=ctx,
+                      optical_start="2024-06-01",optical_end="2024-06-30",
+                      optical_after_start="2025-06-01",optical_after_end="2025-06-30")
+    result=asyncio.run(preview("project",body))
+    assert result["actions"][0]["pairs"]==[{"before":"2024-06-01","after":"2025-06-01"}]
+    assert len(calls)==2
+    body.optical_after_start="2024-06-15"
+    with pytest.raises(ValueError,match="disjoint"):asyncio.run(preview("project",body))
