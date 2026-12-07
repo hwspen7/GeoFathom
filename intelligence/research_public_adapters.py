@@ -1,0 +1,267 @@
+"""Bounded operational public-source adapters for arbitrary reviewed AOIs.
+
+Catalog and native data checks are independent of model output. No fixture
+coordinates, arbitrary URLs, fabricated dates, or implicit physical substitutions.
+"""
+from datetime import date,datetime,timedelta,timezone
+import hashlib
+import json
+import math
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import quote,urlencode,urlsplit
+
+import numpy as np
+from shapely.geometry import shape
+from shapely.ops import transform
+from jobs.reproducibility import canonical_hash
+
+NAIP_HOST="naipblobs.blob.core.windows.net"
+TEMPORAL_TOOLS={"raster_trend","raster_forecast","raster_temporal_inference",
+                "raster_temporal_persistence","raster_seasonal_break"}
+BUILDING_TOOLS={"building_extraction","building_statistics","building_terrain",
+                "building_sensitivity","building_reference_validation"}
+SINGLE_CLOUD={"lidar_quality","lidar_geometry","lidar_stream_radius","lidar_canopy"}
+
+
+def interval(start,end):
+    if not start or not end:raise ValueError("Explicit source date interval required.")
+    lo,hi=date.fromisoformat(start),date.fromisoformat(end)
+    if lo>hi or (hi-lo).days>366:raise ValueError("Use an ordered interval of at most 366 days.")
+    return lo,hi
+
+
+def compatible_models(plan,context):
+    from vision.semantic import models
+    info=models()
+    choices=sorted(m["id"] for m in info["models"] if m.get("task")=="building_extraction"
+        and m.get("classes")==["background","building"] and m.get("bands")
+        and max(m["bands"])<=3 and m.get("output_type") in ("binary_logits","binary_probability"))
+    count=max(max(2 if s.params["strategy"]=="ensemble" else 1,(s.params.get("model_index") or 0)+1)
+              for s in plan.steps if s.tool=="building_extraction")
+    chosen=list(context.model_ids) or choices[:count]
+    if not info["runtime_available"] or len(chosen)<count or not set(chosen)<=set(choices):
+        raise ValueError("Install or select compatible approved RGB building models.")
+    return chosen
+
+
+def naip_manifest(item,area,start,end):
+    from imagery.trusted_sources import IDENTIFIER,instant
+    uid=item["id"]
+    if item.get("collection")!="naip" or not IDENTIFIER.fullmatch(uid) or ".." in uid:
+        raise ValueError("Unexpected NAIP catalog item.")
+    day=instant(item["properties"]["datetime"]).date()
+    if not start<=day<=end or not shape(item["geometry"]).covers(shape(area)):
+        raise ValueError("NAIP item does not cover the original AOI and date interval.")
+    href=item["assets"]["image"]["href"];u=urlsplit(href)
+    if u.scheme!="https" or u.netloc!=NAIP_HOST or u.query or u.fragment or not u.path.startswith("/naip/") or not u.path.lower().endswith((".tif",".tiff")) or any(p in ("",".","..") for p in u.path.split("/")[1:]):
+        raise ValueError("NAIP asset outside registered source origin.")
+    result={"collection":"naip","id":uid,"href":href,"acquisition_day_utc":str(day),
+            "quantity":"USDA NAIP native RGB aerial imagery","area_sha256":canonical_hash(area)}
+    return {**result,"manifest_sha256":canonical_hash(result)}
+
+
+def discover_naip(area,bbox,start,end):
+    from imagery.trusted_sources import API,document
+    from imagery.research_acquisition import client
+    params={"collections":"naip","bbox":",".join(map(str,bbox)),
+            "datetime":str(start)+"T00:00:00Z/"+str(end)+"T23:59:59Z","limit":12}
+    with client() as session:
+        raw=document(session,API+"/search?"+urlencode(params))
+    features=raw.get("features",[])
+    if not isinstance(features,list) or len(features)>12:raise ValueError("NAIP catalog page exceeds budget.")
+    candidates=[];rejected=[]
+    for item in features:
+        try:candidates.append(naip_manifest(item,area,start,end))
+        except (ValueError,KeyError,TypeError) as error:rejected.append(str(error)[:180])
+    candidates.sort(key=lambda x:(x["acquisition_day_utc"],x["id"]),reverse=True)
+    return {"candidates":candidates[:3],"rejected":rejected,"status":"candidates_found" if candidates else "no_verified_candidate"}
+
+
+def acquire_naip(area,selected,start,end,minimum):
+    import rasterio
+    from rasterio.features import geometry_window,geometry_mask
+    from rasterio.enums import ColorInterp
+    from rasterio.warp import transform_geom
+    from imagery.trusted_sources import API,document,signed_href,IDENTIFIER
+    from imagery.research_acquisition import client
+    from imagery.fusion_ranges import RangeReader
+    from imagery.store import imagery_dir,store_upload,file_sha256
+    uid=selected["id"]
+    if not IDENTIFIER.fullmatch(uid) or ".." in uid:raise ValueError("Invalid NAIP item.")
+    root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
+    with client() as session,TemporaryDirectory(prefix=".mission-naip-",dir=root) as work:
+        current=naip_manifest(document(session,API+"/collections/naip/items/"+uid),area,start,end)
+        if current!=selected:raise ValueError("NAIP source manifest changed.")
+        href=signed_href(session,current["href"]);path=Path(work)/"rgb.tif"
+        with RangeReader(session,href,Path(work)/"ranges",byte_budget=128*1024**2,block_bytes=1048576) as reader:
+            with rasterio.open("approved-object.tif",opener=reader.opener) as ds:
+                if not ds.crs or ds.count<3 or ds.dtypes[:3]!=("uint8",)*3 or tuple(ds.colorinterp[:3])!=(ColorInterp.red,ColorInterp.green,ColorInterp.blue):
+                    raise ValueError("Native NAIP RGB band semantics are not verified.")
+                geom=transform_geom("EPSG:4326",ds.crs,area);win=geometry_window(ds,[geom],pad_x=1,pad_y=1,boundless=True)
+                if win.col_off<0 or win.row_off<0 or win.col_off+win.width>ds.width or win.row_off+win.height>ds.height or not 0<win.width*win.height<=4_000_000:
+                    raise ValueError("NAIP AOI outside native source or over cell budget.")
+                values=ds.read([1,2,3],window=win);valid=np.all(ds.read_masks([1,2,3],window=win)>0,axis=0)
+                affine=ds.window_transform(win)
+                inside=geometry_mask([geom],out_shape=valid.shape,transform=affine,invert=True)
+                if not inside.any() or (valid&inside).sum()/inside.sum()<minimum:
+                    raise ValueError("NAIP native AOI valid coverage below approved minimum.")
+                with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True),rasterio.open(path,"w",driver="GTiff",count=3,width=int(win.width),height=int(win.height),
+                        dtype="uint8",crs=ds.crs,transform=affine,compress="deflate") as dst:
+                    dst.write(values);dst.write_mask(valid.astype(np.uint8)*255);dst.colorinterp=(ColorInterp.red,ColorInterp.green,ColorInterp.blue)
+                receipt={**current,"window":list(win.flatten()),"crs":str(ds.crs),"resampling":"none",
+                         "valid_fraction":float((valid&inside).sum()/inside.sum()),"output_sha256":file_sha256(path)}
+            receipt["range_receipt"]=reader.receipt()
+        asset=store_upload(path,"mission-naip-rgb.tif",provenance=json.dumps(receipt,allow_nan=False,sort_keys=True))
+    return asset,receipt
+
+
+def discover_lidar(bbox,start,end):
+    from imagery.trusted_sources import search
+    from imagery.research_acquisition import client
+    with client() as session:
+        result=search(session,"3dep-lidar-copc",bbox,start=str(start)+"T00:00:00Z",end=str(end)+"T23:59:59Z")
+    # Metadata overlap is not complete survey coverage.
+    candidates=[{**m,"id":m["item"]} for m in result["candidates"]]
+    candidates.sort(key=lambda x:(x["start_datetime"],x["id"]),reverse=True)
+    return {"candidates":candidates[:3],"rejected":result["rejected"],"status":"candidates_found" if candidates else "no_verified_candidate"}
+
+
+def crop_lidar(source,area,folder,ground=False,max_points=100000):
+    import laspy
+    from pyproj import Transformer
+    from shapely import intersects_xy
+    from scripts.research_public_sources import cloud_crs
+    with laspy.open(source) as reader:
+        epsg,datum=cloud_crs(reader.header)
+        geom=transform(Transformer.from_crs(4326,epsg,always_xy=True).transform,shape(area))
+        header=reader.header;w,s,e,n=geom.bounds
+        if not (header.mins[0]<=w<e<=header.maxs[0] and header.mins[1]<=s<n<=header.maxs[1]):
+            raise ValueError("Reviewed AOI is not covered by the native survey bounds.")
+        dst=laspy.LasHeader(point_format=header.point_format.id,version=str(header.version))
+        dst.scales=header.scales.copy();dst.offsets=header.offsets.copy();dst.add_crs(header.parse_crs())
+        main=folder/"returns.las";bare=folder/"ground.las";count=ground_count=0
+        with laspy.open(main,mode="w",header=dst) as full,laspy.open(bare,mode="w",header=dst) as reference:
+            for rec in reader.chunk_iterator(100000):
+                keep=intersects_xy(geom,np.asarray(rec.x),np.asarray(rec.y))
+                count+=int(keep.sum())
+                if count>max_points:raise ValueError("Exact point crop exceeds tool budget; no thinning permitted.")
+                if not keep.any():continue
+                selected=rec[keep]
+                points=laspy.ScaleAwarePointRecord.zeros(len(selected),header=dst)
+                # Preserve every standard point-format dimension, including return
+                # numbers and intensity, not just XYZ. Extra VLRs are not retained.
+                for name in dst.point_format.dimension_names:points[name]=selected[name]
+                full.write_points(points)
+                if ground:
+                    g=np.asarray(points.classification)==2
+                    if g.any():reference.write_points(points[g]);ground_count+=int(g.sum())
+        if count<30 or (ground and not 3<=ground_count<count):raise ValueError("Insufficient native return or class-2 ground support.")
+    return main,bare if ground else None,epsg,datum,count,ground_count
+
+
+def acquire_lidar(project,area,selected,start,end,ground):
+    from imagery.trusted_sources import resolve,download,instant
+    from imagery.research_acquisition import client
+    from imagery.store import imagery_dir
+    from intelligence.research_cloud import upload_stream
+    from storage.database import _connect
+    from imagery.store import file_sha256
+    root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
+    with client() as session,TemporaryDirectory(prefix=".mission-lidar-",dir=root) as work:
+        folder=Path(work);raw=folder/"source.copc.laz"
+        current=resolve(session,"3dep-lidar-copc",selected["id"],"data")
+        if {**current,"id":current["item"]}!=selected:raise ValueError("LiDAR catalog manifest changed.")
+        if instant(current["start_datetime"]).date()<start or instant(current["end_datetime"]).date()>end:
+            raise ValueError("LiDAR observation interval not fully inside approved dates.")
+        receipt=download(session,current,raw,128)
+        main,bare,epsg,datum,n,g=crop_lidar(raw,area,folder,ground)
+        results={}
+        for role,path in (("cloud",main),("reference_cloud",bare)):
+            if path is None:continue
+            checksum=file_sha256(path)
+            with path.open("rb") as stream:asset=upload_stream(project,stream,path.name,epsg,datum)
+            if asset["sha256"]!=checksum:raise ValueError("Stored cloud digest differs.")
+            evidence={"schema":"geofathom-mission-lidar-1","acquisition":receipt,
+                      "area_sha256":canonical_hash(area),"crop_sha256":checksum,
+                      "source_count":n,"class_2_ground_count":g,"role":role,
+                      "qualification":"Exact native point crop; class 2 is provider classification, not independently verified bare ground."}
+            with _connect() as conn:
+                conn.execute("CREATE TABLE IF NOT EXISTS research_cloud_acquisitions (cloud_id TEXT PRIMARY KEY REFERENCES research_clouds(id) ON DELETE CASCADE, receipt TEXT NOT NULL)")
+                conn.execute("INSERT INTO research_cloud_acquisitions VALUES (?,?)",(asset["id"],json.dumps(evidence,allow_nan=False,sort_keys=True)))
+            results[role]={"asset":asset,"acquisition":evidence}
+    return results
+
+
+def sst_request(bbox,start,count,interval_days,plan):
+    """Derive native coordinate window and fixed actual observation dates."""
+    from datetime import timedelta
+    if not start or type(count) is not int or not 4<=count<=24 or type(interval_days) is not int or not 1<=interval_days<=366:
+        raise ValueError("Approve 4–24 explicit regularly spaced OISST dates.")
+    days=[date.fromisoformat(start)+timedelta(days=i*interval_days) for i in range(count)]
+    if days[0]<date(1981,9,1) or days[-1]>=date.today():raise ValueError("OISST dates outside historical observation range.")
+    for s in plan.steps:
+        if s.tool=="raster_forecast" and count<s.params["minimum_observations"]+2:raise ValueError("Insufficient holdout observations.")
+        if s.tool=="raster_temporal_inference" and (count<12 or s.params["block_length"]>count//3):raise ValueError("Insufficient temporal blocks.")
+        if s.tool=="raster_seasonal_break" and (count<2*s.params["min_segment"] or (days[-1]-days[0]).days<2*s.params["period"]):raise ValueError("Insufficient full seasonal periods.")
+    w,s,e,n=bbox
+    if not -179<w<e<179 or not -70<s<n<70 or min(e-w,n-s)<1 or max(e-w,n-s)>6:
+        raise ValueError("Use an explicit local open-ocean AOI 1–6 degrees across, away from poles and dateline.")
+    def bounds(lo,hi):
+        return math.floor((lo-.125)*4)/4+.125-.25,math.ceil((hi-.125)*4)/4+.125+.25
+    x0,x1=bounds(w,e);y0,y1=bounds(s,n)
+    selector=f"[({days[0]}T12:00:00Z):{interval_days}:({days[-1]}T12:00:00Z)][(0)][({y0}):({y1})][({x0}):({x1})]"
+    return {"dates":[str(d) for d in days],"native_bounds":[x0,y0,x1,y1],"query":"sst"+selector+",err"+selector,
+            "quantity":"NOAA OISST v2.1 analysed sea surface temperature","unit":"degree_C","native_resolution_degrees":.25,
+            "derived_cell_m":28000,"resampling":"nearest"}
+
+
+def acquire_sst(area,approved,minimum):
+    import httpx
+    import rasterio
+    from rasterio.transform import from_origin
+    from rasterio.warp import transform_bounds,reproject,Resampling
+    from rasterio.features import geometry_mask
+    from rasterio.warp import transform_geom
+    from scripts.research_public_temporal import DATASET,SERVERS,parse_series
+    from scripts.research_public_specialty import fetch,write_grid
+    from imagery.store import imagery_dir,store_upload,file_sha256
+    days=[date.fromisoformat(d) for d in approved["dates"]]
+    failures=[]
+    for server in SERVERS:
+        try:
+            with httpx.Client(timeout=httpx.Timeout(45,connect=10),follow_redirects=False) as session:
+                raw=fetch(session,server+DATASET+".csv?"+quote(approved["query"],safe=":,"),8_000_000)
+            (xs,ys),stack=parse_series(raw,days)
+            if not np.allclose([xs[0],ys[-1],xs[-1],ys[0]],approved["native_bounds"],rtol=0,atol=1e-9):
+                raise ValueError("Actual OISST coordinate window differs.")
+            break
+        except (ValueError,OSError,httpx.HTTPError) as error:failures.append({"server":server,"reason":str(error)[:160]})
+    else:raise ValueError("No verified OISST source: "+str(failures))
+    w,s,e,n=shape(area).bounds;lon=(w+e)/2;lat=(s+n)/2
+    epsg=(32600 if lat>=0 else 32700)+min(60,max(1,math.floor((lon+180)/6)+1))
+    crs=f"EPSG:{epsg}";x0,y0,x1,y1=transform_bounds("EPSG:4326",crs,w,s,e,n,densify_pts=21);cell=approved["derived_cell_m"]
+    x0=math.floor(x0/cell)*cell;y1=math.ceil(y1/cell)*cell
+    width=math.ceil((x1-x0)/cell);height=math.ceil((y1-y0)/cell)
+    if not 3<=min(width,height)<=max(width,height)<=40:raise ValueError("OISST AOI lacks bounded native-resolution spatial support.")
+    affine=from_origin(x0,y1,cell,cell);native=from_origin(xs[0]-.125,ys[0]+.125,.25,.25)
+    values=np.full((len(days),height,width),np.nan)
+    for i,frame in enumerate(stack):
+        reproject(frame,values[i],src_transform=native,src_crs="EPSG:4326",dst_transform=affine,dst_crs=crs,
+                  src_nodata=np.nan,dst_nodata=np.nan,resampling=Resampling.nearest)
+    inside=geometry_mask([transform_geom("EPSG:4326",crs,area)],out_shape=(height,width),transform=affine,invert=True)
+    common=np.isfinite(values).all(axis=0)&inside
+    if common.sum()<9 or common.sum()/inside.sum()<minimum:raise ValueError("OISST common observed support below approved minimum.")
+    root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
+    with TemporaryDirectory(prefix=".mission-sst-",dir=root) as work:
+        path=Path(work)/"sst.tif";write_grid(path,values,crs,affine,approved["dates"])
+        with rasterio.open(path,"r+") as ds:
+            for i,day in enumerate(days,1):ds.update_tags(i,date=str(day));ds.set_band_unit(i,"degree_C")
+        receipt={**approved,"dataset":DATASET,"endpoint":server,"csv_sha256":hashlib.sha256(raw).hexdigest(),
+                 "output_sha256":file_sha256(path),"common_valid_fraction":float(common.sum()/inside.sum()),
+                 "failed_requests":failures,"area_sha256":canonical_hash(area),
+                 "qualification":"Quality-screened actual OISST analysed values, not direct in situ observations or independent accuracy."}
+        asset=store_upload(path,"mission-oisst-timeseries.tif",provenance=json.dumps(receipt,allow_nan=False,sort_keys=True))
+    cfg={"mode":"timeseries","bands":list(range(1,len(days)+1)),"unit":"degree_C","semantics_confirmed":True,
+         "times_days":[float((d-days[0]).days) for d in days]}
+    return asset,cfg,receipt

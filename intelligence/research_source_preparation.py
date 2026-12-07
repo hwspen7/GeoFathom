@@ -16,6 +16,7 @@ from shapely.geometry import shape
 from jobs.reproducibility import canonical_hash
 from .research_plan import Strict, Plan, ResearchContext, freeze_context
 from .research_design import requirements
+from . import research_public_adapters as public
 
 OPTICAL={"optical_profile","terrain_optical_association","optical_change"}
 IMAGE_ONLY=OPTICAL
@@ -31,6 +32,13 @@ class SourceRequest(Strict):
     optical_end: str | None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
     optical_after_start: str | None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
     optical_after_end: str | None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
+    aerial_start: str | None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
+    aerial_end: str | None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
+    lidar_start: str | None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
+    lidar_end: str | None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
+    sst_start: str | None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
+    sst_count: int=Field(default=16,ge=4,le=24)
+    sst_interval_days: int=Field(default=16,ge=1,le=366)
     minimum_valid_fraction: float=Field(default=.95,ge=.5,le=1)
 
 
@@ -39,11 +47,13 @@ class SourceApproval(SourceRequest):
     selection: dict=Field(max_length=20)
     optical_item: str | None=Field(default=None,max_length=64)
     optical_after_item: str | None=Field(default=None,max_length=64)
+    aerial_item: str | None=Field(default=None,max_length=250)
+    lidar_item: str | None=Field(default=None,max_length=250)
     confirm_download: Literal[True]
     confirm_physical_semantics: Literal[True]
 
 
-def schedule(plan,context):
+def schedule(plan,context,options=None):
     """Group missing roles without treating a catalog hint as approved data."""
     from .research_intelligence import input_requirements
     from .research_optical import ROLES
@@ -70,6 +80,20 @@ def schedule(plan,context):
         actions.append({"role":"image","mode":"paired_optical_scenes" if paired else "single_optical_scene","keys":keys,"band_roles":roles,
                         "qa_role":"scl","catalogs":list(SUPPORTED_OPTICAL),
                         "physical_choices":["Calibrated Sentinel-2 reflectance and same-acquisition QA"]})
+    if "building_extraction" in tools and image_tools<=public.BUILDING_TOOLS and not context.image_id:
+        building_keys=sorted(k for k in pending if k in ("image","building_models") or k.startswith("building_models_at_least:"))
+        if building_keys:
+            actions.append({"role":"image","mode":"naip_rgb","keys":building_keys,
+                            "physical_choices":["USDA NAIP native RGB; compatible local building models"]})
+    cloud_tools={s.tool for s in plan.steps if "cloud" in required_inputs[s.tool]}
+    if cloud_tools and cloud_tools<=public.SINGLE_CLOUD and not context.cloud_id and not context.reference_cloud_id:
+        keys=sorted(k for k in pending if k in ("cloud","reference_cloud"))
+        if keys:actions.append({"role":"cloud","mode":"native_lidar","keys":keys,"class_2_ground":"lidar_canopy" in cloud_tools,
+                                "physical_choices":["USGS 3DEP COPC native returns; embedded metric CRS and vertical datum"]})
+    if options is not None and options.sst_start and image_tools and image_tools<=public.TEMPORAL_TOOLS and not context.image_id and not context.raster_config:
+        keys=sorted(k for k in pending if k in ("image","raster_timeseries"))
+        if keys:actions.append({"role":"image","mode":"oisst_timeseries","keys":keys,
+                               "physical_choices":["NOAA OISST v2.1 analysed sea surface temperature; actual regular historical observations"]})
     assigned={key for action in actions for key in action["keys"]}
     for row in rows:
         if row["status"]=="missing" and row["key"] not in assigned:
@@ -95,7 +119,10 @@ def identity(project,body):
           "software":frozen["software"],"dem_resolution_m":body.dem_resolution_m,
           "optical_start":body.optical_start,"optical_end":body.optical_end,
           "optical_after_start":body.optical_after_start,"optical_after_end":body.optical_after_end,
-          "minimum_valid_fraction":body.minimum_valid_fraction}
+          "minimum_valid_fraction":body.minimum_valid_fraction,
+          "aerial_start":body.aerial_start,"aerial_end":body.aerial_end,
+          "lidar_start":body.lidar_start,"lidar_end":body.lidar_end,
+          "sst_start":body.sst_start,"sst_count":body.sst_count,"sst_interval_days":body.sst_interval_days}
     return base,frozen["area"],list(shape(frozen["area"]).bounds)
 
 
@@ -153,7 +180,7 @@ async def discover_optical(bbox,start,end,roles):
 async def preview(project,body):
     from starlette.concurrency import run_in_threadpool
     base,area,bbox=await run_in_threadpool(identity,project,body)
-    tasks=schedule(body.plan,body.context)
+    tasks=schedule(body.plan,body.context,body)
     for action in tasks["actions"]:
         if action["mode"]=="public_dem":
             if body.dem_resolution_m is None:action["status"]="resolution_required"
@@ -184,6 +211,20 @@ async def preview(project,body):
                         action.update(await asyncio.wait_for(discover_optical(bbox,start,end,action["band_roles"]),timeout=120))
                 except asyncio.TimeoutError:
                     action.update(status="catalog_timeout",candidates=[],attempts=[])
+        elif action["mode"]=="naip_rgb":
+            if not body.aerial_start or not body.aerial_end:action["status"]="dates_required"
+            else:
+                lo,hi=public.interval(body.aerial_start,body.aerial_end)
+                action["model_ids"]=await run_in_threadpool(public.compatible_models,body.plan,body.context)
+                action.update(await run_in_threadpool(public.discover_naip,area,bbox,lo,hi))
+        elif action["mode"]=="native_lidar":
+            if not body.lidar_start or not body.lidar_end:action["status"]="dates_required"
+            else:
+                lo,hi=public.interval(body.lidar_start,body.lidar_end)
+                action.update(await run_in_threadpool(public.discover_lidar,bbox,lo,hi))
+        elif action["mode"]=="oisst_timeseries":
+            action["observation_request"]=public.sst_request(bbox,body.sst_start,body.sst_count,body.sst_interval_days,body.plan)
+            action["status"]="ready_for_download_approval"
         else:action["status"]="operator_input_required"
     core={"schema":"geofathom-source-preparation-1","identity":base,"bbox":bbox,**tasks}
     return {**core,"preview_sha256":canonical_hash(core)}
@@ -197,7 +238,7 @@ def approved_selection(project,body):
         raise ValueError("Source preview digest differs.")
     if receipt.get("schema")!="geofathom-source-preparation-1" or receipt.get("identity")!=base or receipt.get("bbox")!=bbox:
         raise ValueError("Source preview inputs or software changed.")
-    current=schedule(body.plan,body.context)
+    current=schedule(body.plan,body.context,body)
     if current["conflicts"]:raise ValueError("Resolve incompatible scientific input roles before acquisition.")
     actions=receipt.get("actions")
     if not isinstance(actions,list) or len(actions)!=len(current["actions"]):
@@ -229,6 +270,11 @@ async def acquire(project,body,request,token):
                 if optical_dates(body)[1]>=optical_dates(body,True)[0]:
                     raise ValueError("Before and after intervals must be disjoint.")
     for action in actions:
+        if action["mode"] in ("naip_rgb","native_lidar") and action.get("status")=="candidates_found":
+            item=body.aerial_item if action["mode"]=="naip_rgb" else body.lidar_item
+            if sum(r["id"]==item for r in action["candidates"])!=1:
+                raise ValueError("Select one reviewed public source item.")
+    for action in actions:
         if action["mode"]=="public_dem" and action.get("status")=="ready_for_download_approval":
             if body.dem_resolution_m is None or action["resolution_m"]!=body.dem_resolution_m:
                 raise ValueError("DEM resolution differs from the reviewed request.")
@@ -253,6 +299,24 @@ async def acquire(project,body,request,token):
                 receipts.append({"role":"after_image",**other_details})
             updated.update(image_id=result["asset"]["id"],optical_config=config)
             receipts.append({"role":"image",**details})
+        elif action["mode"]=="naip_rgb" and action.get("status")=="candidates_found":
+            choices=await run_in_threadpool(public.compatible_models,body.plan,body.context)
+            if choices!=action["model_ids"]:raise ValueError("Reviewed compatible model choices changed.")
+            selected=next(r for r in action["candidates"] if r["id"]==body.aerial_item)
+            asset,evidence=await run_in_threadpool(public.acquire_naip,area,selected,*public.interval(body.aerial_start,body.aerial_end),body.minimum_valid_fraction)
+            updated.update(image_id=asset["id"],model_ids=choices)
+            receipts.append({"role":"image","asset":asset,"acquisition":evidence})
+        elif action["mode"]=="native_lidar" and action.get("status")=="candidates_found":
+            selected=next(r for r in action["candidates"] if r["id"]==body.lidar_item)
+            results=await run_in_threadpool(public.acquire_lidar,project,area,selected,*public.interval(body.lidar_start,body.lidar_end),action["class_2_ground"])
+            for role,result in results.items():
+                updated[role+"_id"]=result["asset"]["id"];receipts.append({"role":role,**result})
+        elif action["mode"]=="oisst_timeseries" and action.get("status")=="ready_for_download_approval":
+            approved=public.sst_request(bbox,body.sst_start,body.sst_count,body.sst_interval_days,body.plan)
+            if approved!=action["observation_request"]:raise ValueError("OISST reviewed observation request changed.")
+            asset,cfg,evidence=await run_in_threadpool(public.acquire_sst,area,approved,body.minimum_valid_fraction)
+            updated.update(image_id=asset["id"],raster_config=cfg)
+            receipts.append({"role":"image","asset":asset,"acquisition":evidence})
     context=ResearchContext.model_validate(updated)
     # Never execute work here. Recheck the unchanged plan with the acquired
     # assets; a remaining manual or incompatible role stays visible.

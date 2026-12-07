@@ -53,17 +53,11 @@ class MissionSelection(Strict):
     confirm_area:Literal[True]
 
 
-class MissionPreparation(Strict):
-    question:str=Field(min_length=2,max_length=2000)
+from .research_source_preparation import SourceRequest
+
+
+class MissionPreparation(SourceRequest):
     model_id:str|None=Field(default=None,max_length=63)
-    plan:Plan
-    context:ResearchContext
-    dem_resolution_m:Literal[1,3,10,30,90]|None=None
-    optical_start:str|None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
-    optical_end:str|None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
-    optical_after_start:str|None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
-    optical_after_end:str|None=Field(default=None,pattern=r"^\d{4}-\d{2}-\d{2}$")
-    minimum_valid_fraction:float=Field(default=.95,ge=.5,le=1)
 
 
 class MissionReview(Strict):
