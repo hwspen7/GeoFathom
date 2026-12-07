@@ -269,7 +269,7 @@ def main():
     parser.add_argument("--count",type=int,choices=range(1,101),default=100)
     parser.add_argument("--seed",type=int,default=42)
     parser.add_argument("--distinct-regions",action="store_true")
-    parser.add_argument("--planning-mode",choices=("auto","model_generated"),default="auto")
+    parser.add_argument("--planning-mode",choices=("auto","model_generated"),default="model_generated")
     parser.add_argument("--execute",action="store_true")
     parser.add_argument("--execution-timeout",type=int,choices=range(30,3601),default=1800)
     return run(parser.parse_args())

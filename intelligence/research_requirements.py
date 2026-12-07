@@ -349,6 +349,7 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None):
             normalized=normalize_model_parameters(raw)
             # Deduplicate unordered sets only. Never merge scientific steps.
             if isinstance(normalized,dict) and isinstance(normalized.get("requirements"),dict):
+                if exact:normalized["requirements"]["allow_additional_tools"]=False
                 for key in ("forbidden_tools","required_figures"):
                     values=normalized["requirements"].get(key)
                     if isinstance(values,list) and all(isinstance(v,str) for v in values):

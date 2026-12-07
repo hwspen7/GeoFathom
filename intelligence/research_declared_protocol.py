@@ -146,7 +146,7 @@ def require_exact_graph(candidate,declared):
         raise ValueError("Generated DAG added an undeclared experimental policy.")
     actual=Counter((f["kind"],a[f["source_step"]]) for f in resolved_specs(candidate.model_dump(mode="json")))
     required=Counter((f["kind"],b[f["source_step"]]) for f in resolved_specs(declared.model_dump(mode="json")))
-    if required-actual:raise ValueError("Generated figure bindings differ from the explicit declaration.")
+    if required!=actual:raise ValueError("Generated figure bindings differ from the explicit declaration.")
 
 
 def constrain_plan_schema(schema,contract,exact=None,declared=None):
@@ -162,11 +162,24 @@ def constrain_plan_schema(schema,contract,exact=None,declared=None):
         if contract.figure_policy!="selected":
             schema["required"]=list(dict.fromkeys(schema.get("required",[])+["figure_policy"]))
     node=schema.get("$defs",{}).get("Step",{})
-    if (declared and all(s.when is None for s in declared.steps)) or (
+    if (exact and len(exact)==1) or (declared and all(s.when is None for s in declared.steps)) or (
         not contract.allow_additional_tools and all(r.unconditional for r in contract.steps)):
         if "when" in node.get("properties",{}):
             node["properties"]["when"]={"type":"null","default":None}
+    if exact and len(exact)==1 and "depends_on" in node.get("properties",{}):
+        node["properties"]["depends_on"]={"type":"array","maxItems":0,"default":[]}
     if declared:
+        # Additional unsolicited figures can introduce scientifically
+        # unsupported products. Explicit requests already bind figure kinds
+        # to steps; professional defaults are materialized by the server.
+        if "figures" in props:
+            if not declared.figures:
+                props["figures"]={"type":"array","maxItems":0,"default":[]}
+            else:
+                figure=schema.get("$defs",{}).get("FigureRequest",{})
+                if "kind" in figure.get("properties",{}):
+                    figure["properties"]["kind"]["enum"]=sorted({f.kind for f in declared.figures})
+                props["figures"]["maxItems"]=len(declared.figures)
         for key in ("hypotheses","model_selection","optimization","holdout"):
             if key in props:
                 props[key]={"type":"array","maxItems":0} if key=="hypotheses" else (

@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory=$true)][string]$PreviousCampaign,
       [string]$ModelId='local-saluki', [ValidateRange(1,100)][int]$Count=100,
-      [int]$Seed=42, [ValidateSet("auto","model_generated")][string]$PlanningMode="auto", [switch]$DistinctRegions, [switch]$Execute,
+      [int]$Seed=42, [ValidateSet("auto","model_generated")][string]$PlanningMode="model_generated", [switch]$DistinctRegions, [switch]$Execute,
       [switch]$UseRunningApi)
 $ErrorActionPreference='Stop'
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..'))

@@ -3206,3 +3206,39 @@ def test_full_figure_library_project_access_and_supplement(client):
         assert ext in response.headers["content-disposition"]
     assert get(client,base+"/report")==before
     assert client.get(base+"/figure-library/area/sar_coherence_map",headers=TOKEN).status_code==422
+
+
+@pytest.mark.parametrize("mode",["auto","model_generated"])
+def test_explicit_protocol_api_keeps_compiler_modes_separate(client,monkeypatch,mode):
+    from scripts.research_live_replay import question_for
+    from intelligence.research_declared_protocol import require_exact_graph
+    original=Plan.model_validate({"title":"Measure","steps":[{"id":"area","tool":"measure"}],
+                                  "figure_policy":"professional"})
+    q=question_for({"request":{"question":"Measure the area.","plan":original.model_dump(mode="json")}},0)
+    calls=[]
+    class Provider:
+        settings=SimpleNamespace(llm_provider="fixture",llm_model="scope")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt);calls.append(data)
+            if mode=="auto":
+                assert "declared_steps" in data
+                return {"title":"Explicit area calculation"}
+            if len(calls)==1:
+                assert data["plan_schema"]["$defs"]["Step"]["properties"]["when"]["type"]=="null"
+                return {"title":"Invalid","steps":[{"id":"area","tool":"measure",
+                        "when":{"source_step":"area","metric":"area_m2","operator":"gt","threshold":0.}}],
+                        "figure_policy":"professional"}
+            assert "Conditional gate" in data["validation_issues"][0]["message"]
+            return {"title":"Generated area calculation","steps":[{"id":"area","tool":"measure"}],
+                    "figure_policy":"professional"}
+    monkeypatch.setattr("intelligence.research_routes._provider",lambda _:Provider())
+    pid=project(client)
+    draft=post(client,root(pid)+"/plan",{"question":q,"context":{"area":region()},"planning_mode":mode})
+    assert draft["planner"]["compilation_mode"]==("explicit_protocol" if mode=="auto" else "model_generated_dag")
+    assert draft["planner"]["autonomous_planning"]==(mode=="model_generated")
+    require_exact_graph(Plan.model_validate(draft["plan"]),original)
+    assert len(calls)==(1 if mode=="auto" else 2)
+    assert get(client,root(pid)+"/runs")=={"runs":[]}
+    approved=post(client,root(pid)+"/runs",{"question":q,"context":{"area":region()},
+        "plan":draft["plan"],"plan_sha256":draft["plan_sha256"]},201)
+    assert drive(client,pid,approved["id"])["status"]=="completed"

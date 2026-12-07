@@ -787,6 +787,9 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                               "plan_schema":protocol.typed_schema(Plan,allowed_tools=allowed,figure_kinds=figures)}
                 from .research_declared_protocol import constrain_plan_schema,require_exact_graph
                 request_data["plan_schema"]=constrain_plan_schema(request_data["plan_schema"],contract,exact,declared)
+                if exact:
+                    from collections import Counter
+                    request_data["exact_tool_counts"]=dict(Counter(exact))
                 if declared is not None:
                     request_data["declared_operations"]=[s.model_dump(mode="json") for s in declared.steps]
                     request_data["declared_figures"]=[f.model_dump(mode="json") for f in declared.figures]
