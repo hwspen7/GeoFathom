@@ -66,6 +66,7 @@ export function MissionResults(p:{projectId:string;token:string;runId:string;mod
    <button type="button" disabled={busy||!p.question} onClick={()=>void work(async()=>{const r=await reviewMission(p.projectId,p.token,p.runId,p.question,p.modelId);setReview(r);setAudit(r.audit);})}>Review results and select figures</button>
    {audit&&<><p>{audit.steps.filter(s=>s.verified).length}/{audit.steps.length} verified steps</p><p>{audit.qualification}</p></>}
    {review?.interpretation&&<><p>{review.interpretation.facts.length} verified observations</p><pre>{review.interpretation.markdown}</pre></>}
+   {review?.synthesis_markdown&&<details><summary>Scientific synthesis</summary><pre>{review.synthesis_markdown}</pre></details>}
    {review?.figures&&<p>{review.figures.recommended.length} verified additional figures; {review.figures.blocked.length} blocked.</p>}
    {error&&<p role="alert">{error}</p>}
  </section>;

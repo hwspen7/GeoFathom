@@ -1768,7 +1768,7 @@ export interface MissionPlace {place_id:string;name:string;source:string;area:Ge
 export interface MissionLocation {stage:string;location_quote?:string;clarification?:string;context?:ResearchContext;candidates:MissionPlace[];blocked:{place_id:string;name:string;reason:string}[];mission_sha256:string}
 export interface MissionDesign {stage:string;context:ResearchContext;area_sha256:string;design:ResearchDesign;mission_sha256:string}
 export interface MissionAudit {stage:string;complete:boolean;requirements_bound:boolean;independent_accuracy:string;steps:{step:string;tool:string;verified:boolean;status:string}[];qualification:string;mission_sha256:string}
-export interface MissionReview {stage:string;audit:MissionAudit;interpretation?:ResearchReview;figures?:EvidenceFigureRecommendations;revision_status?:string;mission_sha256:string}
+export interface MissionReview {stage:string;audit:MissionAudit;interpretation?:ResearchReview;figures?:EvidenceFigureRecommendations;revision_status?:string;synthesis_markdown?:string;mission_sha256:string}
 export function locateMission(projectId:string,token:string,body:MissionRequest):Promise<MissionLocation>{
  return request(researchPath(projectId)+'/mission/locate',{method:'POST',headers:researchHeaders(token),body:JSON.stringify(body)});
 }

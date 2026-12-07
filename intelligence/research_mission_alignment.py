@@ -64,6 +64,8 @@ def align_assets(area,roles,updated,minimum):
                     if grid_identity(src)!=metadata[role]["grid"]:raise ValueError("Source identity changed.")
                     if src.count>24 or any(s!=1 for s in src.scales) or any(o!=0 for o in src.offsets):
                         raise ValueError("Mission alignment requires calibrated physical source bands.")
+                    if src.count*shape[0]*shape[1]*8>48*1024**2:
+                        raise ValueError("Derived grid exceeds mission memory budget.")
                     arrays=np.full((src.count,*shape),np.nan,dtype=np.float64)
                     for b in range(src.count):
                         raw=src.read(b+1,masked=True).astype(np.float64).filled(np.nan)

@@ -6,10 +6,8 @@ silently move a study area, manufacture source metadata or approve execution.
 """
 import asyncio
 import json
-import math
 import time
 from typing import Literal
-from uuid import uuid4
 
 from pydantic import Field, model_validator
 from pyproj import Geod
@@ -28,7 +26,7 @@ class MissionRequest(Strict):
     question:str=Field(min_length=2,max_length=2000)
     model_id:str|None=Field(default=None,max_length=63)
     context:ResearchContext|None=None
-    radius_m:float|None=Field(default=None,ge=50,le=1000000)
+    radius_m:float|None=Field(default=None,ge=10,le=1000000)
 
 
 class PlaceIntent(Strict):
@@ -67,6 +65,15 @@ class MissionReview(Strict):
     max_new_jobs:int=Field(default=3,ge=1,le=6)
     max_model_passes:int=Field(default=0,ge=0,le=12)
     request_revision:bool=False
+
+
+class MissionFollowup(Strict):
+    model_id:str|None=Field(default=None,max_length=63)
+    allowed_tools:list[str]=Field(min_length=1,max_length=56)
+    round_limit:int=Field(default=2,ge=1,le=3)
+    total_new_jobs:int=Field(default=6,ge=1,le=12)
+    total_model_passes:int=Field(default=0,ge=0,le=12)
+    confirm_revision:Literal[True]
 
 
 def receipt(data):
@@ -184,13 +191,14 @@ async def audit(project,run,request,token):
             evidence=await run_in_threadpool(routes.step_evidence,project,run,row["step"],request,token)
             if evidence["output_sha256"]!=row["source_output_sha256"]:
                 raise ValueError("Scientific output identity changed.")
+    sources=await run_in_threadpool(source_inventory,document["context"])
     findings=await run_in_threadpool(assess,project,run)
     current=await run_in_threadpool(report,project,run)
     if current["report_sha256"]!=document["report_sha256"]:
         raise ValueError("Research report changed during audit.")
     return receipt({"schema":VERSION,"stage":"audited","run_id":run,
          "report_sha256":document["report_sha256"],"area_sha256":document["context"]["area_sha256"],
-         "requirements_bound":plan.intent_requirements is not None,"steps":rows,
+         "requirements_bound":plan.intent_requirements is not None,"steps":rows,"sources":sources,
          "complete":bool(document["complete"] and all(r["verified"] for r in rows)),
          "assessment":findings,"independent_accuracy":"not_established",
          "qualification":"Contract, immutable evidence and scientific diagnostics verified; independent external accuracy and semantic completeness are not implied."})
@@ -214,11 +222,81 @@ async def review_mission(project,run,body,request,token):
     if body.request_revision:
         if not body.allowed_tools:raise ValueError("A revision requires an explicitly reviewed tool allowlist.")
         envelope=Envelope(allowed_tools=body.allowed_tools,max_new_jobs=body.max_new_jobs,max_model_passes=body.max_model_passes)
-        revision=await routes.replan(project,run,routes.RevisionRequest(envelope=envelope,model_id=body.model_id,execute=False),request,token)
-        revision_status="requires_approval"
+        from fastapi import HTTPException
+        try:
+            revision=await routes.replan(project,run,routes.RevisionRequest(envelope=envelope,model_id=body.model_id,execute=False),request,token)
+            revision_status="requires_approval"
+        except HTTPException as error:
+            if error.status_code!=422 or "abstained" not in str(error.detail):raise
+            revision_status="no_supported_revision"
     current=await run_in_threadpool(report,project,run)
     if current["report_sha256"]!=audited["report_sha256"]:
         raise ValueError("Research evidence changed during mission review.")
     return receipt({"schema":VERSION,"stage":"reviewed","audit":audited,
                     "interpretation":interpretation,"figures":figures,"revision":revision,
+                    "synthesis_markdown":synthesis(document,audited,interpretation,figures),
                     "revision_status":revision_status,"execution_authorized":False})
+
+
+def source_inventory(context):
+    """Check present raster bytes against the immutable approved input identity."""
+    from imagery.store import image_file
+    from .research_plan import verified_digest
+    rows=[]
+    for role,asset in sorted(context.get("assets",{}).items()):
+        if verified_digest(image_file(asset["id"]))!=asset["sha256"]:
+            raise ValueError("Approved raster bytes changed: "+role)
+        rows.append({"role":role,"id":asset["id"],"sha256":asset["sha256"],
+                     "crs":asset.get("crs"),"verification":"current_bytes_match_approved_digest"})
+    for role,asset in sorted(context.get("cloud_assets",{}).items()):
+        rows.append({"role":role,"id":asset["id"],"sha256":asset["sha256"],
+                     "verification":"frozen_identity_and_step_evidence"})
+    return rows
+
+
+def synthesis(document,audited,interpretation,figures):
+    """Assemble a scientific narrative from validated observations, never invented numbers."""
+    lines=["# Scientific research synthesis","","## Research question",document["context"]["question"],
+           "","## Evidence identity","Report SHA-256: "+document["report_sha256"],
+           "AOI SHA-256: "+document["context"]["area_sha256"],"","## Input sources"]
+    for row in audited["sources"]:
+        lines.append("- "+row["role"]+": "+row["sha256"]+" ("+row["verification"]+")")
+    lines.extend(["","## Methods and dependencies"])
+    for s in document["plan"]["steps"]:
+        lines.append("- "+s["id"]+" — "+s["tool"]+"; parameters: "+json.dumps(s["params"],sort_keys=True,ensure_ascii=False)+
+                     "; dependencies: "+(", ".join(s.get("depends_on",[])) or "none"))
+    lines.extend(["","## Coverage",f'{sum(r["verified"] for r in audited["steps"])}/{len(audited["steps"])} verified operations.',
+                  "","## Evidence-based interpretation",interpretation["markdown"],"","## Supplemental visual evidence"])
+    for row in figures["recommended"]:
+        lines.append("- "+row["kind"]+" from "+row["source_step"]+" (output SHA-256: "+row["source_output_sha256"]+")")
+    for row in figures["blocked"]:
+        lines.append("- Not produced: "+row["kind"]+" from "+row["source_step"]+".")
+    lines.extend(["","## Scientific qualification",audited["qualification"],
+                  "External independent accuracy remains unestablished unless separately measured."])
+    return "\n".join(lines)+"\n"
+
+
+async def followup(project,run,body,request,token):
+    """One append-only round inside a bounded, explicitly approved lineage envelope."""
+    from fastapi import HTTPException
+    from . import research_routes as routes
+    from .research_revision import Envelope
+    from .research_executor import report
+    document=await run_in_threadpool(report,project,run)
+    prior=document["context"].get("revision_receipt",{})
+    rounds=prior.get("round",0)
+    remaining=body.total_new_jobs-prior.get("cumulative_new_jobs",0)
+    passes=body.total_model_passes-prior.get("cumulative_model_passes",0)
+    if rounds>=body.round_limit or remaining<=0 or passes<0:
+        return receipt({"stage":"stopped","reason":"approved_lineage_budget","run":None})
+    audited=await audit(project,run,request,token)
+    if not audited["complete"]:
+        return receipt({"stage":"stopped","reason":"incomplete_verified_evidence","run":None})
+    envelope=Envelope(allowed_tools=body.allowed_tools,max_new_jobs=min(6,remaining),max_model_passes=passes)
+    try:
+        result=await routes.replan(project,run,routes.RevisionRequest(envelope=envelope,model_id=body.model_id,execute=True),request,token)
+    except HTTPException as error:
+        if error.status_code==422 and "abstained" in str(error.detail):
+            return receipt({"stage":"stopped","reason":"no_supported_revision","run":None})
+        raise
+    return receipt({"stage":"revision_submitted","parent_run_id":run,"run":result["run"],"proposal":result["proposal"]})

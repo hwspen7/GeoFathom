@@ -597,7 +597,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 "Return schema-valid JSON. Choose designed, clarification or unsupported. "
                 "Do not assume any inputs are available; the server derives missing requirements after planning. "
                 "Do not substitute unrelated tasks for the requested goal or claim outcomes, causal effects or accuracy. "
-                "Declare real dependencies, conditional metrics and preregistered criteria when applicable. "
+                "Declare real dependencies and preregistered criteria when applicable. Only create conditional gates when explicitly required; root steps are unconditional. "
                 "The design is a preview, not execution approval; locked holdout is not permitted. "
                 "If one shared image or raster configuration cannot serve all required physical roles, "
                 "ask for clarification or abstain instead of inventing additional inputs.")
@@ -1242,7 +1242,7 @@ async def recommend_result_figures(project_id:str,run_id:str,body:ReviewRequest,
 
 # Mission orchestration is a staged composition of the existing project-scoped
 # scientific routes, not a second calculation engine.
-from .research_mission import MissionRequest,MissionSelection,MissionPreparation,MissionReview
+from .research_mission import MissionRequest,MissionSelection,MissionPreparation,MissionReview,MissionFollowup
 
 
 @router.post("/mission/locate")
@@ -1316,4 +1316,13 @@ async def mission_review(project_id:str,run_id:str,body:MissionReview,request:Re
     _operator(request,token)
     from .research_mission import review_mission
     try:return await review_mission(project_id,run_id,body,request,token)
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
+@router.post("/mission/runs/{run_id}/followup")
+async def mission_followup(project_id:str,run_id:str,body:MissionFollowup,request:Request,
+                           token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_mission import followup
+    try:return await followup(project_id,run_id,body,request,token)
     except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error

@@ -327,7 +327,7 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None):
             "Use params only for explicitly specified method, number or option values, never guessed defaults. "
             "Copy canonical parameter enumeration values from string_enums exactly. "
             "Use depends_on_tools for explicit upstream tool dependencies; do not use hypothetical step IDs. "
-            "Use unconditional only when the request requires it; encode explicit verified-metric gates when present. "
+            "Affirmatively requested operations are unconditional unless the user explicitly requests a verified-metric gate. Never invent conditional execution. "
             "Distinguish required operations from optional alternatives and negated requests. "
             "Only prohibit extra tools when the user explicitly limits the scope. "
             "Record a requested comprehensive illustrated report as figure_policy professional (spatial-first); use all_steps only for an explicitly requested historical report; record specifically requested registered figure kinds. "
