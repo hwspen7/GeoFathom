@@ -49,7 +49,13 @@ def typed_schema(model, *, proposal=True, allowed_tools=None, figure_kinds=None)
             if node.get("title")=="FigureRequest" and "kind" in props:
                 props["kind"]["enum"]=sorted(allowed)
             if "required_figures" in props:
-                props["required_figures"]["items"]["enum"]=sorted(allowed)
+                if allowed:
+                    props["required_figures"]["items"]["enum"]=sorted(allowed)
+                else:
+                    # An empty enum is invalid JSON Schema. A general report
+                    # with no named figures still permits a professional policy.
+                    props["required_figures"]={"type":"array","items":{"type":"string"},
+                                                "maxItems":0,"default":[]}
     for name,partial in (("Step",False),("ScientificRequirement",True)):
         node=defs.get(name)
         if node is None and schema.get("title")==name:

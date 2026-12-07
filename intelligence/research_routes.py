@@ -484,7 +484,8 @@ def _operator(request,token):
 
 def _fail(error):
     if isinstance(error,requirements.CoverageError):
-        return HTTPException(status_code=422,detail={"message":str(error),"issues":error.issues})
+        # Keep the existing public detail-string API; include every issue.
+        return HTTPException(status_code=422,detail=str(error))
     return HTTPException(status_code=404 if "not found" in str(error).lower() else 422,
                          detail=str(error)[:500])
 
@@ -581,7 +582,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 "model":provider.settings.llm_model,**provenance,
                 "intent_coverage":requirements.receipt(contract,"explicit_protocol",False)}}
         started=time.monotonic();deadline=started+900
-        from .research_contract_completion import reviewed_area,complete_candidate
+        from .research_contract_completion import reviewed_area,complete_candidate,geographic_clarification
         area_evidence=reviewed_area(body.context)
         intent,intent_source=await requirements.extract(provider,body.question,started+300,body.requirements,output_limit=4096,reviewed_area=area_evidence)
         if intent.status!="supported":
@@ -625,7 +626,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 raw=await requirements.complete(provider,system,prompt,deadline,stage="design",output_limit=16384)
                 normalized=requirements.normalize_model_parameters(raw)
                 proposal=Design(status="designed",plan=Plan.model_validate(normalized)) if plan_only_repair else Design.model_validate(normalized)
-                if proposal.plan is None and proposal.status=="clarification" and area_evidence is not None and is_live_provider(provider) and not attempt:
+                if proposal.plan is None and proposal.status=="clarification" and area_evidence is not None and geographic_clarification(proposal.clarification) and is_live_provider(provider) and not attempt:
                     # A supported independent contract and an existing AOI
                     # deserve one bounded typed-plan recovery, not an invented AOI.
                     raise ValueError("Clarification after supported intent and supplied AOI")

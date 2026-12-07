@@ -5,6 +5,7 @@ variants, incompatible parameters and gated alternatives are left to the
 model's bounded repair; the original strict Plan and coverage checks apply.
 """
 from copy import deepcopy
+import re
 
 from .research_plan import Plan, TOOLS
 from .research_figure_catalog import REGISTRY, resolved_specs
@@ -18,11 +19,21 @@ def reviewed_area(context):
     from shapely.geometry import shape
     from jobs.reproducibility import canonical_hash
     geometry=shape(context.area)
-    if geometry.is_empty or not geometry.is_valid:
+    if geometry.geom_type not in ("Polygon","MultiPolygon") or geometry.is_empty or not geometry.is_valid:
         return None
     return {"status":"supplied_geometry","crs":"EPSG:4326",
             "bounds":list(geometry.bounds),"area_sha256":canonical_hash(context.area),
             "instruction":"Use this supplied AOI; no geographic clarification is needed."}
+
+
+def geographic_clarification(question):
+    """Recognize a renewed request for geographic extent, not science choices."""
+    return bool(question and re.search(
+        r"\b(?:which|what|where|specify|provide|define|identify|clarify|confirm)\b.{0,100}"
+        r"\b(?:area|region|location|coordinates|bounds|extent|bounding box|study site|aoi|geographic boundary)\b",
+        question, re.IGNORECASE) and not re.search(
+        r"\b(?:method|variable|threshold|dates?|temporal|units?|resolution|dataset|data source)\b",
+        question, re.IGNORECASE))
 
 
 def complete_candidate(plan, contract):

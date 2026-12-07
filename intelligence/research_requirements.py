@@ -374,6 +374,13 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None,r
                 verify_declared_tools(assessment.requirements,question)
                 if is_live_provider(provider) and not set(assessment.requirements.required_figures)<=set(figures):
                     raise ValueError("Requirement contains an ungrounded mandatory figure; distinguish named figures from optional recommendations.")
+            if reviewed_area is not None and assessment.status=="clarification":
+                from .research_contract_completion import geographic_clarification
+                if geographic_clarification(assessment.clarification):
+                    if attempt:return assessment,"independent_model_extraction"
+                    failure="The supplied reviewed_area already defines the geographic extent. Extract the scientific requirements without asking for another location."
+                    prompt=json.dumps({"original_request":data,"validation_error":failure},ensure_ascii=False,separators=(",",":"))
+                    continue
             return assessment,"independent_model_extraction"
         except CoverageError as error:
             # Only a mismatched exact multiset is eligible for bounded

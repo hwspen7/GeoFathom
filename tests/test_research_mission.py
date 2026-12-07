@@ -137,4 +137,20 @@ def test_reviewed_open_water_geometry_evidence_is_not_a_geocoder_guess():
     result=reviewed_area(context)
     assert result["bounds"]==[-146.5,13.5,-143.5,16.5]
     assert result["area_sha256"]==canonical_hash(context.area)
-    assert reviewed_area(ResearchContext()) is None
+    assert reviewed_area(ResearchContext(feature_id="stored-feature")) is None
+
+
+def test_geographic_clarification_does_not_replace_scientific_clarification():
+    from intelligence.research_contract_completion import geographic_clarification
+    assert geographic_clarification("Which specific open-water area should be analyzed?")
+    assert geographic_clarification("What coordinates define the study region?")
+    assert not geographic_clarification("Which dates should be compared?")
+    assert not geographic_clarification("Which method should be used in the area?")
+
+
+def test_empty_named_figure_scope_is_valid_schema():
+    from intelligence.research_protocol import typed_schema
+    from intelligence.research_requirements import IntentAssessment
+    schema=typed_schema(IntentAssessment,proposal=False,figure_kinds={})
+    spec=schema["$defs"]["ResearchRequirements"]["properties"]["required_figures"]
+    assert spec["maxItems"]==0 and "enum" not in spec["items"]

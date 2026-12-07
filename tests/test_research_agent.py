@@ -3296,3 +3296,46 @@ def test_live_design_malformed_clarification_recovers_with_typed_plan(client,mon
     assert result["plan"]["steps"][0]["tool"]=="raster_forecast"
     assert len(calls)==3
     assert get(client,root(pid)+"/runs")=={"runs":[]}
+
+
+def test_live_reviewed_area_geographic_clarification_recovers_without_changing_aoi(client,monkeypatch):
+    calls=[]
+    area=region()
+    class Provider:
+        settings=SimpleNamespace(llm_provider="ollama",llm_model="fixture")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt);calls.append(data)
+            if len(calls)==1:
+                assert data["reviewed_area"]["status"]=="supplied_geometry"
+                return {"status":"supported","requirements":{"steps":[{"tool":"raster_forecast","quote":"forecast"}]}}
+            if len(calls)==2:
+                assert data["reviewed_area"]==calls[0]["reviewed_area"]
+                return {"status":"clarification","clarification":"Which specific open-water area should be analyzed?"}
+            assert data["original_request"]["schema"]["title"]=="Plan"
+            assert data["original_request"]["reviewed_area"]==calls[0]["reviewed_area"]
+            return {"title":"Forecast study","steps":[{"id":"forecast","tool":"raster_forecast"}]}
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Provider())
+    monkeypatch.setattr("intelligence.research_runtime.is_live_provider",lambda _:True)
+    pid=project(client)
+    result=post(client,root(pid)+"/design",{"question":"Estimate a forecast from observations.","context":{"area":area}})
+    assert result["status"]=="designed" and result["planner"]["plan_only_repair"]
+    assert len(calls)==3 and get(client,root(pid)+"/runs")=={"runs":[]}
+
+
+def test_live_general_illustration_does_not_require_unrequested_recipes(client,monkeypatch):
+    calls=[]
+    class Provider:
+        settings=SimpleNamespace(llm_provider="ollama",llm_model="fixture")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt);calls.append(data)
+            if len(calls)==1:
+                assert data["figure_registry"]=={}
+                return {"status":"supported","requirements":{"steps":[{"tool":"optical_change","quote":"NDVI change","params":{"index":"ndvi"}}],"figure_policy":"professional"}}
+            return {"status":"designed","plan":{"title":"NDVI","steps":[{"id":"change","tool":"optical_change","params":{"index":"ndvi"}}]}}
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Provider())
+    monkeypatch.setattr("intelligence.research_runtime.is_live_provider",lambda _:True)
+    pid=project(client)
+    result=post(client,root(pid)+"/design",{"question":"Quantify NDVI change and produce a professional illustrated scientific report.","context":{"area":region()}})
+    assert result["status"]=="designed" and result["plan"]["figure_policy"]=="professional"
+    assert result["plan"]["intent_requirements"]["required_figures"]==[]
+    assert len(calls)==2
