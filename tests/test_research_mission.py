@@ -92,7 +92,7 @@ def test_model_place_quote_expands_only_existing_qualifiers(monkeypatch):
 
 def test_design_accepts_real_chinese_question_but_not_declaration():
     from intelligence.research_design import Design
-    assert Design(status="clarification",clarification="需要哪个研究时期？").status=="clarification"
+    assert Design(status="clarification",clarification="\u9700\u8981\u54ea\u4e2a\u7814\u7a76\u65f6\u671f\uff1f").status=="clarification"
     with pytest.raises(ValueError,match="Clarification must be a question"):
         Design(status="clarification",clarification="Estimate the temperature.")
 
@@ -154,3 +154,27 @@ def test_empty_named_figure_scope_is_valid_schema():
     schema=typed_schema(IntentAssessment,proposal=False,figure_kinds={})
     spec=schema["$defs"]["ResearchRequirements"]["properties"]["required_figures"]
     assert spec["maxItems"]==0 and "enum" not in spec["items"]
+
+
+def test_model_transport_repairs_optical_and_figure_source_without_changing_method():
+    from intelligence.research_contract_completion import normalize_candidate_document
+    from intelligence.research_plan import ResearchRequirements
+    contract=ResearchRequirements.model_validate({"steps":[{"tool":"optical_profile","params":{"index":"ndvi"}},{"tool":"optical_change","params":{"index":"ndvi"}}],"required_figures":["optical_change_map"]})
+    raw={"title":"Optical study","steps":[{"id":"profile","tool":"optical_profile","params":{"index":"ndvi","soil_l":0.0}},{"id":"change","tool":"optical_change","params":{"index":"ndvi","soil_l":0.0}}],"figures":[{"kind":"optical_change_map","source_step":"profile"}]}
+    fixed,changes=normalize_candidate_document(raw,contract,"NDVI change")
+    plan=Plan.model_validate(fixed)
+    assert len(changes)==3 and plan.figures[0].source_step=="change"
+    assert all(s.params["index"]=="ndvi" and s.params["soil_l"]==.5 for s in plan.steps)
+    assert raw["steps"][0]["params"]["soil_l"]==0.0
+    explicit,_=normalize_candidate_document(raw,contract,"NDVI with soil L 0")
+    with pytest.raises(ValueError,match="Soil L"):Plan.model_validate(explicit)
+
+
+def test_revision_reuse_binds_only_verified_completed_dependencies():
+    from intelligence.research_revision import bind_referenced_checkpoints,safe_repair_reason
+    raw={"steps":[{"id":"new","depends_on":["old","failed","unknown"]}],"reuse":[]}
+    data={"previous_steps":[{"step":{"id":"old"},"status":"completed"},{"step":{"id":"failed"},"status":"failed"}]}
+    assert bind_referenced_checkpoints(raw,data)["reuse"]==["old"]
+    assert raw["reuse"]==[]
+    assert "repeats" in safe_repair_reason("Revision repeats a previously planned computation; reuse completed evidence or change parameters.")
+    assert "private malformed provider content" not in safe_repair_reason("private malformed provider content")

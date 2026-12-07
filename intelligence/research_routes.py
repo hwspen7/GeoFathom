@@ -621,10 +621,16 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
         schema_repaired=False
         coverage_repaired=False
         plan_only_repair=False
+        transport_repairs=[]
         for attempt in range(2):
             try:
                 raw=await requirements.complete(provider,system,prompt,deadline,stage="design",output_limit=16384)
                 normalized=requirements.normalize_model_parameters(raw)
+                if is_live_provider(provider):
+                    from .research_contract_completion import normalize_candidate_document
+                    normalized,changes=normalize_candidate_document(normalized,contract,body.question)
+                    transport_repairs.extend(changes)
+                    schema_repaired=schema_repaired or bool(changes)
                 proposal=Design(status="designed",plan=Plan.model_validate(normalized)) if plan_only_repair else Design.model_validate(normalized)
                 if proposal.plan is None and proposal.status=="clarification" and area_evidence is not None and geographic_clarification(proposal.clarification) and is_live_provider(provider) and not attempt:
                     # A supported independent contract and an existing AOI
@@ -667,7 +673,8 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                         "instruction":"Return a complete design satisfying every unchanged requirement, or explicitly abstain. Missing input data is assessed after design."},ensure_ascii=False)
         result=await run_in_threadpool(preview,proposal,body.context,project_id,body.question)
         planner={"mode":"data_independent_design","provider":provider.settings.llm_provider,
-                 "model":provider.settings.llm_model,"schema_repaired":schema_repaired,"plan_only_repair":plan_only_repair}
+                 "model":provider.settings.llm_model,"schema_repaired":schema_repaired,"plan_only_repair":plan_only_repair,
+                 "transport_repairs":transport_repairs}
         if proposal.plan is not None:planner["intent_coverage"]=requirements.receipt(contract,intent_source,coverage_repaired)
         return {**result,"planner":planner}
     except requirements.PlanningOutputExhausted as error:raise HTTPException(status_code=502,detail=str(error)) from error
@@ -862,7 +869,12 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                                 generation_strategy="operation_slots"
                             else:
                                 raw = await requirements.complete(provider, system, prompt, compiler_deadline, stage=stage, output_limit=16384)
-                                candidate = Plan.model_validate(requirements.normalize_model_parameters(raw))
+                                normalized=requirements.normalize_model_parameters(raw)
+                                if is_live_provider(provider) and declared is None:
+                                    from .research_contract_completion import normalize_candidate_document
+                                    normalized,changes=normalize_candidate_document(normalized,contract,body.question)
+                                    schema_repaired=schema_repaired or bool(changes)
+                                candidate = Plan.model_validate(normalized)
                         except (requirements.PlanningOutputExhausted,requirements.PlanningDeadlineExceeded) as error:
                             if declared is not None and is_live_provider(provider) and not attempt and time.monotonic()+15<deadline:
                                 slot_issues=[{"type":"generation_budget","message":str(error)[:240]}]
@@ -1000,7 +1012,8 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
                 "Use evaluated criteria and optimization stop reasons as evidence when available. "
                 "For non-building research, compare approved parameter variants or independent numerical methods; sensitivity is not accuracy. "
                 "Do not lower original reference criteria, invent evidence, change the research question, or claim success. "
-                "Reason is an untested proposal, not a scientific finding. If no useful revision is possible, return an empty steps list.")
+                "Reason is an untested proposal, not a scientific finding. If no useful revision is possible, return an empty steps list. "
+                "Use the effective limits, not the global maximum. Use only permitted tool variants and explicitly cite the actual previous step IDs. A computation with identical tool and parameters is not new; choose a scientifically useful changed parameter, not an ID-only change.")
         # One bounded repair attempt; never submit work for an invalid patch.
         # Do not echo arbitrary provider values, paths or raw validation errors.
         system=protocol.instructions(system,"revision")
@@ -1011,17 +1024,23 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
             if isinstance(raw,dict) and raw.get("steps")==[]:
                 raise ValueError("Research model abstained: no supported revision proposed.")
             try:
-                patch=revision.Patch.model_validate(requirements.normalize_model_parameters(raw))
+                normalized=requirements.normalize_model_parameters(raw)
+                from .research_runtime import is_live_provider
+                if is_live_provider(provider):
+                    from .research_contract_completion import normalize_candidate_document
+                    normalized,_=normalize_candidate_document(normalized,question=data["original_question"])
+                    normalized=revision.bind_referenced_checkpoints(normalized,data)
+                patch=revision.Patch.model_validate(normalized)
                 proposal,_=await run_in_threadpool(revision.prepare,project_id,run_id,body.envelope,patch,snapshot)
                 break
             except StorageError:
                 raise
             except ValueError as error:
-                if attempt:raise ValueError("Research revision remains invalid after one repair.") from error
+                if attempt:raise ValueError("Research revision remains invalid after one repair. "+revision.safe_repair_reason(error)) from error
                 if isinstance(error,ValidationError):
-                    issues=[{"path":list(e["loc"]),"type":e["type"]} for e in error.errors(include_input=False,include_context=False,include_url=False)][:20]
+                    issues=[{"path":list(e["loc"]),"type":e["type"],"message":revision.safe_repair_reason(e["msg"])} for e in error.errors(include_input=False,include_context=False,include_url=False)][:20]
                 else:
-                    issues=[{"type":"invalid_revision","message":"Check the evidence, frozen inputs, dependency graph, allowed tools, unique identities and remaining budgets."}]
+                    issues=[{"type":"invalid_revision","message":revision.safe_repair_reason(error)}]
                 prompt=json.dumps({"original_request":data,"validation_issues":issues,
                     "instruction":"Return a corrected complete patch within the original envelope, or empty steps to abstain."},ensure_ascii=False)
         # Even a preview must be bound to the same current parent evidence.

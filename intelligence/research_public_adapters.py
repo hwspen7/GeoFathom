@@ -119,12 +119,29 @@ def acquire_naip(area,selected,start,end,minimum):
 def discover_lidar(bbox,start,end):
     from imagery.trusted_sources import search
     from imagery.research_acquisition import client
+    from imagery.trusted_sources import instant
+    attempts=[];rejected=[];candidates={}
     with client() as session:
-        result=search(session,"3dep-lidar-copc",bbox,start=str(start)+"T00:00:00Z",end=str(end)+"T23:59:59Z")
-    # Metadata overlap is not complete survey coverage.
-    candidates=[{**m,"id":m["item"]} for m in result["candidates"]]
-    candidates.sort(key=lambda x:(x["start_datetime"],x["id"]),reverse=True)
-    return {"candidates":candidates[:3],"rejected":result["rejected"],"status":"candidates_found" if candidates else "no_verified_candidate"}
+        for dated in (True,False):
+            # Some catalogs index a single datetime rather than their full
+            # survey interval. A spatial-only retry never changes approved dates:
+            # every returned manifest is independently screened below.
+            result=search(session,"3dep-lidar-copc",bbox,
+                start=str(start)+"T00:00:00Z" if dated else None,
+                end=str(end)+"T23:59:59Z" if dated else None,max_pages=4)
+            attempts.append({"mode":"date_and_space" if dated else "space_then_verify_dates",
+                "pages":result.get("pages"),"catalog_items":result.get("catalog_items"),
+                "continuation":result.get("continuation")})
+            rejected.extend(result["rejected"])
+            for m in result["candidates"]:
+                if not start<=instant(m["start_datetime"]).date()<=instant(m["end_datetime"]).date()<=end:
+                    rejected.append({"id":m["item"],"reason":"Survey interval not fully inside approved dates."})
+                    continue
+                candidates[m["item"]]={**m,"id":m["item"]}
+            if candidates:break
+    ranked=sorted(candidates.values(),key=lambda x:(x["start_datetime"],x["id"]),reverse=True)
+    return {"candidates":ranked[:3],"rejected":rejected,"attempts":attempts,
+            "status":"candidates_found" if ranked else "no_verified_candidate"}
 
 
 def crop_lidar(source,area,folder,ground=False,max_points=100000):

@@ -120,21 +120,40 @@ def resolve(client, collection, item, role):
     return manifest(collection, item, role, document(client, selection(collection, item, role)))
 
 
-def search(client, collection, bbox, start=None, end=None, limit=12):
+def search(client, collection, bbox, start=None, end=None, limit=12, max_pages=1):
     from intelligence.research_discovery import _bbox
     w, s, e, n = _bbox(bbox)
     if collection not in SOURCES or e-w > 3 or n-s > 3 or type(limit) is not int or not 1 <= limit <= 12:
         raise ValueError('Unsupported or unbounded source discovery.')
+    if type(max_pages) is not int or not 1 <= max_pages <= 4:
+        raise ValueError("Invalid catalog page budget.")
     query = {'collections': collection, 'bbox': ','.join(map(str, bbox)), 'limit': limit}
     if start is not None or end is not None:
         a, b = instant(start), instant(end)
         if a > b or (b-a).total_seconds() > 366*86400:
             raise ValueError('Observation interval must be ordered and at most 366 days.')
         query['datetime'] = a.isoformat()+'/'+b.isoformat()
-    doc = document(client, API+'/search?'+urlencode(query))
-    items = doc.get('features') if isinstance(doc, dict) else None
-    if not isinstance(items, list) or len(items) > limit:
-        raise ValueError('Catalog exceeded requested page budget.')
+    url=API+'/search?'+urlencode(query)
+    items=[];visited=set();pages=0;continuation="none"
+    from urllib.parse import urljoin
+    for _ in range(max_pages):
+        if url in visited:break
+        visited.add(url);pages+=1
+        doc=document(client,url)
+        page=doc.get("features") if isinstance(doc,dict) else None
+        if not isinstance(page,list) or len(page)>limit:
+            raise ValueError("Catalog exceeded requested page budget.")
+        items.extend(page)
+        links=doc.get("links",[])
+        nxt=next((row for row in links if isinstance(row,dict) and row.get("rel")=="next"),None) if isinstance(links,list) else None
+        if not nxt:break
+        continuation="available"
+        href=nxt.get("href")
+        if not isinstance(href,str) or nxt.get("method","GET")!="GET":break
+        target=urlsplit(urljoin(url,href));origin=urlsplit(API+"/search")
+        if (target.scheme,target.netloc,target.path,target.fragment)!=(origin.scheme,origin.netloc,origin.path,""):
+            continuation="rejected";break
+        url=target.geturl()
     candidates, rejected, seen = [], [], set()
     for item in items:
         try:
@@ -142,7 +161,14 @@ def search(client, collection, bbox, start=None, end=None, limit=12):
             if key in seen:
                 raise ValueError('Duplicate catalog item.')
             seen.add(key)
-            bounds = _bbox(item['bbox'])
+            raw_bounds=item['bbox']
+            # STAC permits a six-value 3D extent: west,south,zmin,east,north,zmax.
+            if collection=="3dep-lidar-copc" and isinstance(raw_bounds,list) and len(raw_bounds)==6:
+                import math
+                if any(type(v) not in (int,float) or not math.isfinite(v) for v in raw_bounds) or raw_bounds[2]>raw_bounds[5]:
+                    raise ValueError("Invalid 3D catalog extent.")
+                raw_bounds=[raw_bounds[i] for i in (0,1,3,4)]
+            bounds = _bbox(raw_bounds)
             if min(e, bounds[2]) <= max(w, bounds[0]) or min(n, bounds[3]) <= max(s, bounds[1]):
                 raise ValueError('Catalog item does not overlap the request.')
             for role in sorted(SOURCES[collection][2]):
@@ -153,7 +179,8 @@ def search(client, collection, bbox, start=None, end=None, limit=12):
         except (ValueError, TypeError, KeyError) as error:
             rejected.append({'id': item.get('id') if isinstance(item, dict) else None, 'reason': str(error)})
     return {'candidates': candidates, 'rejected': rejected, 'exhaustive': False,
-            'research_approval': False, 'qualification': 'Single bounded catalog page; no valid-pixel coverage or independent accuracy attested.'}
+            'pages':pages,'catalog_items':len(items),'continuation':continuation,
+            'research_approval': False, 'qualification': 'Bounded catalog discovery; no valid-pixel coverage or independent accuracy attested.'}
 
 
 def signed_href(client, href):

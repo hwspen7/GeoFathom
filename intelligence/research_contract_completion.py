@@ -127,3 +127,55 @@ def complete_candidate(plan, contract):
     if set(map(identity,after))-set(map(identity,before)):
         return plan
     return candidate
+
+
+def normalize_candidate_document(document, contract=None, question=""):
+    """Repair only model-authored transport bindings before strict validation.
+
+    Explicit soil parameters and ambiguous figure bindings are never changed.
+    The operator's Plan schema, physical checks and frozen coverage stay strict.
+    """
+    from .research_figure_selection import explicit_kinds
+    value=deepcopy(document)
+    if not isinstance(value,dict):return value,[]
+    plan=value.get("plan",value)
+    if not isinstance(plan,dict) or not isinstance(plan.get("steps"),list):return value,[]
+    changes=[]
+    for step in plan["steps"]:
+        if not isinstance(step,dict):continue
+        tool=step.get("tool");params=step.get("params")
+        if tool not in ("optical_profile","optical_change","terrain_optical_association") or not isinstance(params,dict):continue
+        if params.get("index","ndvi")=="savi" or "soil_l" not in params or params["soil_l"]==.5:continue
+        if re.search(r"\bsoil(?:[ _-]+l|[ _-]+adjustment)\b|\bSAVI\b",question,re.IGNORECASE):continue
+        if contract and any(r.tool==tool and "soil_l" in r.params for r in contract.steps):continue
+        # This parameter is physically inactive outside SAVI; use its
+        # canonical neutral default without changing the selected index.
+        del params["soil_l"]
+        changes.append({"type":"inactive_parameter","step":step.get("id"),"parameter":"soil_l"})
+    by_id={s.get("id"):s.get("tool") for s in plan["steps"] if isinstance(s,dict) and isinstance(s.get("id"),str)}
+    mandatory=set(explicit_kinds(question))
+    if contract:mandatory.update(contract.required_figures)
+    figures=plan.get("figures",[])
+    if not isinstance(figures,list):return value,changes
+    out=[];seen=set()
+    for figure in figures:
+        if not isinstance(figure,dict) or not isinstance(figure.get("kind"),str) or figure["kind"] not in REGISTRY:
+            out.append(figure);continue
+        kind=figure["kind"];tool=REGISTRY[kind][0];source=figure.get("source_step")
+        if by_id.get(source)!=tool:
+            matching=[sid for sid,t in by_id.items() if t==tool]
+            if len(matching)==1:
+                figure["source_step"]=matching[0]
+                changes.append({"type":"figure_source_binding","kind":kind,"source_step":matching[0]})
+            elif not matching and kind not in mandatory and plan.get("figure_policy","selected")=="professional":
+                # An unsolicited illustration has no scientific output;
+                # retain the omission in the planner receipt, not a fake plot.
+                changes.append({"type":"unsupported_optional_figure","kind":kind})
+                continue
+        key=(kind,figure.get("source_step"))
+        if key in seen:
+            changes.append({"type":"duplicate_figure_binding","kind":kind})
+            continue
+        seen.add(key);out.append(figure)
+    if "figures" in plan:plan["figures"]=out
+    return value,changes

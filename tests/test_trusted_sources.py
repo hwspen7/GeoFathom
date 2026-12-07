@@ -147,3 +147,17 @@ def test_legacy_rtc_catalog_without_optional_product_property_is_still_bound_to_
     assert t.manifest('sentinel-1-rtc',RADAR,'vv',d)['quantity']=='gamma0'
     d['assets']['vv']['href']=d['assets']['vv']['href'].replace('ABCDEF_1234','ABCDEF_12XX')
     with pytest.raises(ValueError):t.manifest('sentinel-1-rtc',RADAR,'vv',d)
+
+
+def test_lidar_discovery_accepts_3d_extent_and_bounded_same_origin_page():
+    first=scene("3dep-lidar-copc")
+    first["bbox"]=[-84,39,200,-83,40,500]
+    second=copy.deepcopy(first)
+    second["id"]=first["id"]+"_second"
+    second["assets"]["data"]["href"]=first["assets"]["data"]["href"].replace(first["id"]+".copc.laz",second["id"]+".copc.laz")
+    replies=[{"features":[first],"links":[{"rel":"next","href":t.API+"/search?token=next"}]},{"features":[second]}]
+    def handle(request):
+        return httpx.Response(200,stream=httpx.ByteStream(json.dumps(replies.pop(0)).encode()))
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        result=t.search(client,"3dep-lidar-copc",[-83.9,39.1,-83.8,39.2],max_pages=2)
+    assert result["pages"]==2 and len(result["candidates"])==2

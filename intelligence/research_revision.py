@@ -214,9 +214,20 @@ def prompt_data(project,parent_id,envelope):
             row["failure_class"]="scientific_verification" if err.startswith("Scientific verification:") else "dependency" if n["status"]=="blocked" else "execution_or_input_failure"
         rows.append(row)
     from .research_protocol import typed_schema, tool_descriptions
+    effective_passes=min(remaining_passes,envelope.max_model_passes)
+    allowed=[t for t in envelope.allowed_tools if t!="building_extraction" or effective_passes>0]
+    schema=typed_schema(Patch,allowed_tools=allowed or envelope.allowed_tools)
+    fields=schema["properties"]
+    fields["steps"]["minItems"]=0  # transport-level explicit abstention only; Patch itself stays strict
+    fields["steps"]["maxItems"]=min(remaining_jobs,envelope.max_new_jobs) if allowed else 0
+    completed_ids=[row["step"]["id"] for row in rows if row["status"]=="completed"]
+    evidence_ids=[row["step"]["id"] for row in rows if row["status"] in ("completed","failed","blocked")]
+    if completed_ids:fields["reuse"]["items"]["enum"]=completed_ids
+    else:fields["reuse"]["maxItems"]=0
+    if evidence_ids:fields["evidence_steps"]["items"]["enum"]=evidence_ids
     data={"original_question":parent["context"]["question"],"previous_steps":rows,
           "previous_decisions":safe_decisions(document),"previous_optimization":safe_optimization(document),
-          "available":available,"tools":tool_descriptions(envelope.allowed_tools),
+          "available":available,"tools":tool_descriptions(allowed),
           "envelope":envelope.model_dump(mode="json"),"remaining_lineage_jobs":remaining_jobs,
           "remaining_lineage_model_passes":remaining_passes,
           "effective_new_job_limit":min(remaining_jobs,envelope.max_new_jobs),
@@ -224,7 +235,7 @@ def prompt_data(project,parent_id,envelope):
           "historical_step_ids":sorted(set(prior.get("historical_step_ids",[]))|{s.id for s in old.steps}),
           "original_reference_thresholds":prior.get("reference_thresholds") or sorted({s.params["iou_threshold"] for s in old.steps if s.tool=="building_reference_validation"}),
           "unavailable_tool_inputs":input_requirements(available),
-          "patch_schema":typed_schema(Patch)}
+          "patch_schema":schema}
     return data,(parent,document)
 
 def create(project,parent_id,envelope,patch,approved_hash,autonomous=True):
@@ -279,3 +290,49 @@ def verify_run(project,record,plan):
                 raise ValueError("New revision job identity changed.")
             if node["status"]=="completed":
                 _checkpoint(project,step,record["context"],record["steps"],record["id"],record["plan_sha256"])
+
+
+# Only fixed server-authored diagnostics are sent back to a provider.
+_SAFE_REPAIR_REASONS=(
+    "Revision exceeds approved new-job budget.",
+    "Revision lineage job budget exhausted.",
+    "Revision must cite existing completed, failed or blocked steps.",
+    "Duplicate checkpoint.",
+    "Only verified completed steps can be reused.",
+    "New steps must have fresh identities across the revision lineage.",
+    "Revision tool not allowed by the operator.",
+    "Revision repeats a previously planned computation; reuse completed evidence or change parameters.",
+    "Revision changes the original reference IoU standard.",
+    "Revision exceeds authorized model-pass budget.",
+    "Unknown or self dependency.",
+    "Cyclic research plan.",
+    "Duplicate step ID.",
+    "Duplicate dependency.",
+    "Statistics requires the matching upstream result.",
+    "Conditional gate must reference a verified metric of a direct dependency.",
+    "Soil L applies only to SAVI.",
+)
+
+def safe_repair_reason(error):
+    message=str(error)
+    for known in _SAFE_REPAIR_REASONS:
+        if message==known or message=="Value error, "+known:return known
+    return "Check the evidence, frozen inputs, dependency graph, allowed tools, unique identities and remaining budgets."
+
+
+def bind_referenced_checkpoints(raw,data):
+    """Reuse only actual completed checkpoints referenced by new operations."""
+    if not isinstance(raw,dict) or not isinstance(raw.get("steps"),list):return raw
+    from copy import deepcopy
+    result=deepcopy(raw)
+    reuse=result.get("reuse",[])
+    if not isinstance(reuse,list) or not all(isinstance(s,str) for s in reuse):return raw
+    completed={row["step"]["id"] for row in data["previous_steps"] if row["status"]=="completed"}
+    for step in result["steps"]:
+        if not isinstance(step,dict):continue
+        deps=step.get("depends_on",[])
+        if not isinstance(deps,list):continue
+        for dep in deps:
+            if isinstance(dep,str) and dep in completed and dep not in reuse:reuse.append(dep)
+    result["reuse"]=reuse
+    return result
