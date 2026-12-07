@@ -196,6 +196,8 @@ def run(args):
                       distinct_passed_targets=len({x["target"] for x in rr if x["passed"]}),
                       explicit_protocol_passed=sum(x["passed"] and x.get("compilation_mode")=="explicit_protocol" for x in rr),
                       model_generated_passed=sum(x["passed"] and x.get("compilation_mode")=="model_generated_dag" for x in rr),
+                      operation_slots_passed=sum(x["passed"] and x.get("model_generation_strategy")=="operation_slots" for x in rr),
+                      full_dag_generated_passed=sum(x["passed"] and x.get("model_generation_strategy")=="full_dag" for x in rr),
                       manifest_sha256=canonical_hash(manifest))
         save(output/"summary.json",result)
     checkpoint()
@@ -220,6 +222,8 @@ def run(args):
                 provenance=proposal.get("planner",{})
                 status["compilation_mode"]=provenance.get("compilation_mode")
                 status["model_role"]=provenance.get("model_role","dag_generation")
+                status["model_generation_strategy"]=provenance.get("model_generation_strategy")
+                status["autonomous_planning"]=provenance.get("autonomous_planning",False)
                 required_mode="model_generated_dag" if args.planning_mode=="model_generated" else "explicit_protocol"
                 require(status["compilation_mode"]==required_mode,"Unexpected compiler provenance; refusing to mix benchmark modes.")
                 plan=checked_plan(row,proposal,software,args.model_id)
@@ -256,6 +260,7 @@ def run(args):
             result["results"].append(status);checkpoint()
             print(f"{i}/{len(chosen)} {row['target']}: {'PASS' if status['passed'] else 'FAIL'} {status.get('reason','')}",flush=True)
     print(f"Explicit protocol passes: {result['explicit_protocol_passed']}; model-generated DAG passes: {result['model_generated_passed']}",flush=True)
+    print(f"Full DAG generated passes: {result['full_dag_generated_passed']}; constrained operation-slot recovery passes: {result['operation_slots_passed']}",flush=True)
     print(f"LIVE KNOWN-CASE REPLAY: {result['passed']}/{len(chosen)}; planning={result['planning_passed']}; execution={result['execution_passed']}",flush=True)
     return int(result["passed"]!=len(chosen))
 

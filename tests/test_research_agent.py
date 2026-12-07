@@ -3235,10 +3235,39 @@ def test_explicit_protocol_api_keeps_compiler_modes_separate(client,monkeypatch,
     pid=project(client)
     draft=post(client,root(pid)+"/plan",{"question":q,"context":{"area":region()},"planning_mode":mode})
     assert draft["planner"]["compilation_mode"]==("explicit_protocol" if mode=="auto" else "model_generated_dag")
-    assert draft["planner"]["autonomous_planning"]==(mode=="model_generated")
+    assert draft["planner"]["autonomous_planning"] is False  # fully declared protocol, not blind planning
     require_exact_graph(Plan.model_validate(draft["plan"]),original)
     assert len(calls)==(1 if mode=="auto" else 2)
     assert get(client,root(pid)+"/runs")=={"runs":[]}
     approved=post(client,root(pid)+"/runs",{"question":q,"context":{"area":region()},
         "plan":draft["plan"],"plan_sha256":draft["plan_sha256"]},201)
     assert drive(client,pid,approved["id"])["status"]=="completed"
+
+
+def test_live_explicit_protocol_recovers_missing_tool_with_model_slots(client,monkeypatch):
+    from scripts.research_live_replay import question_for
+    from intelligence.research_declared_protocol import require_exact_graph
+    original=Plan.model_validate({"title":"Measure twice","steps":[{"id":"first","tool":"measure"},
+        {"id":"second","tool":"measure"}],"figure_policy":"professional"})
+    q=question_for({"request":{"question":"Measure twice.","plan":original.model_dump(mode="json")}},0)
+    calls=[]
+    class Provider:
+        settings=SimpleNamespace(llm_provider="ollama",llm_model="fixture")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt);calls.append(data)
+            if len(calls)==1:
+                return {"title":"Omitted operation","steps":[{"id":"first","tool":"measure"}],"figure_policy":"professional"}
+            assert data["schema"]["title"]=="ScientificOperationSlots"
+            return {"title":"Two measurements","operations":data["declared_operations"],
+                    "figure_policy":"professional","figures":[]}
+    monkeypatch.setattr("intelligence.research_routes._provider",lambda _:Provider())
+    monkeypatch.setattr("intelligence.research_runtime.is_live_provider",lambda _:True)
+    pid=project(client)
+    draft=post(client,root(pid)+"/plan",{"question":q,"context":{"area":region()},"planning_mode":"model_generated"})
+    assert len(calls)==2
+    assert draft["planner"]["compilation_mode"]=="model_generated_dag"
+    assert draft["planner"]["model_generation_strategy"]=="operation_slots"
+    assert draft["planner"]["model_role"]=="constrained_dag_generation"
+    assert draft["planner"]["autonomous_planning"] is False
+    require_exact_graph(Plan.model_validate(draft["plan"]),original)
+    assert get(client,root(pid)+"/runs")=={"runs":[]}

@@ -118,3 +118,76 @@ def test_structural_extraction_error_still_has_bounded_recovery():
     assert len(calls)==2 and source=="independent_model_extraction"
     assert result.requirements.steps[0].tool=="measure"
     assert calls[1]["original_request"]==calls[0]
+
+
+def slot_response(p):
+    return {"title":"Model scientific study","operations":{
+        s.id:{"tool":s.tool,"params":dict(s.params),"depends_on":list(s.depends_on),
+              "when":s.when.model_dump(mode="json") if s.when else None} for s in p.steps},
+        "figure_policy":p.figure_policy,"figures":[f.model_dump(mode="json") for f in p.figures]}
+
+
+def test_operation_slot_grammar_preserves_two_variants_and_dependency_references():
+    from intelligence.research_declared_protocol import operation_slot_schema,decode_operation_slots
+    from intelligence.research_protocol import response_schema
+    p=Plan.model_validate({"title":"Sensitivity study","steps":[
+        {"id":"extract","tool":"building_extraction","params":{"probability_threshold":.5}},
+        {"id":"alternate","tool":"building_extraction","params":{"probability_threshold":.6}},
+        {"id":"result","tool":"building_sensitivity","params":{"source_step":"extract","comparison_step":"alternate"},
+         "depends_on":["extract","alternate"]}],"figure_policy":"professional"})
+    schema=operation_slot_schema(p)
+    native=response_schema(json.dumps({"schema":schema}))
+    assert native==schema
+    slots=schema["properties"]["operations"]
+    assert slots["required"]==["extract","alternate","result"]
+    props=slots["properties"]
+    assert props["extract"]["properties"]["params"]["properties"]["probability_threshold"]["const"]==.5
+    assert props["alternate"]["properties"]["params"]["properties"]["probability_threshold"]["const"]==.6
+    assert props["result"]["properties"]["params"]["properties"]["comparison_step"]["const"]=="alternate"
+    assert props["result"]["properties"]["depends_on"]["const"]==["extract","alternate"]
+    require_exact_graph(decode_operation_slots(slot_response(p),p),p)
+    for edit in (
+        lambda x:x["operations"].pop("alternate"),
+        lambda x:x["operations"]["result"]["params"].pop("source_step"),
+        lambda x:x["operations"]["alternate"]["params"].update(probability_threshold=.7),
+        lambda x:x["operations"]["result"].update(depends_on=["extract"]),
+        lambda x:x["operations"]["result"]["params"].update(comparison_step="extract"),
+    ):
+        result=slot_response(p);edit(result)
+        with pytest.raises(ValueError):decode_operation_slots(result,p)
+
+
+@pytest.mark.parametrize("tool,params",[
+    ("hydrology_flow",{"conditioning":"fill","routing":"mfd"}),
+    ("terrain_optical_association",{"index":"ndvi"}),
+    ("hydrology_diffusive_wave",{"rainfall_mm":50.,"curve_number":75.,"steps":10}),
+])
+def test_slot_numeric_parameters_are_not_filled_or_changed(tool,params):
+    from intelligence.research_declared_protocol import operation_slot_schema,decode_operation_slots
+    p=Plan.model_validate({"title":"Study","steps":[{"id":"result","tool":tool,"params":params}],
+                          "figure_policy":"professional"})
+    schema=operation_slot_schema(p)
+    keys=schema["properties"]["operations"]["properties"]["result"]["properties"]["params"]["required"]
+    assert set(keys)==set(p.steps[0].params)
+    response=slot_response(p)
+    require_exact_graph(decode_operation_slots(response,p),p)
+    response["operations"]["result"]["params"].pop(next(iter(params)))
+    with pytest.raises(ValueError,match="parameter fields"):decode_operation_slots(response,p)
+
+
+def test_slot_recovery_requires_actual_complete_model_response():
+    from intelligence.research_declared_protocol import generate_operation_slots
+    p=sample();q=declared(p);calls=[]
+    class Model:
+        async def complete_json(self,system,prompt):
+            calls.append(json.loads(prompt))
+            assert calls[-1]["schema"]["title"]=="ScientificOperationSlots"
+            return slot_response(p)
+    result=asyncio.run(generate_operation_slots(Model(),p,q,time.monotonic()+30,
+                   [{"type":"exact_tool_multiset","message":"Model omitted a prerequisite."}]))
+    assert len(calls)==1
+    require_exact_graph(result,p)
+    class EmptyModel:
+        async def complete_json(self,system,prompt):return {"title":"Title only"}
+    with pytest.raises(ValueError,match="complete"):
+        asyncio.run(generate_operation_slots(EmptyModel(),p,q,time.monotonic()+30,[]))

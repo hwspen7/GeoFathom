@@ -185,3 +185,90 @@ def constrain_plan_schema(schema,contract,exact=None,declared=None):
                 props[key]={"type":"array","maxItems":0} if key=="hypotheses" else (
                     {"type":"boolean","const":False} if key=="holdout" else {"type":"null"})
     return schema
+
+
+def operation_slot_schema(declared):
+    """One named output slot per explicitly declared scientific operation.
+
+    Native grammars can otherwise emit the same anyOf tool branch repeatedly
+    even with a correct array length. Each slot is required, including full
+    parameter values and reference fields; the model emits the entire object.
+    This is constrained protocol generation, not unconstrained task discovery.
+    """
+    def object_schema(properties):
+        return {"type":"object","properties":properties,
+                "required":list(properties),"additionalProperties":False}
+    def exact_value(value):
+        if isinstance(value,dict):
+            return object_schema({key:exact_value(v) for key,v in value.items()})
+        # Literal array constraints preserve order as well as multiplicity
+        # (notably wavelength, radii and source dependency arrays).
+        return {"const":value}
+    slots={}
+    for step in declared.steps:
+        slots[step.id]=object_schema({
+            "tool":{"type":"string","const":step.tool},
+            "params":exact_value(step.params),
+            "depends_on":exact_value(step.depends_on),
+            "when":exact_value(step.when.model_dump(mode="json") if step.when else None)})
+    schema=object_schema({
+        "title":{"type":"string","minLength":1,"maxLength":180},
+        "operations":object_schema(slots),
+        "figure_policy":{"type":"string","const":declared.figure_policy},
+        "figures":exact_value([f.model_dump(mode="json") for f in declared.figures])})
+    schema["title"]="ScientificOperationSlots"
+    return schema
+
+
+def decode_operation_slots(raw,declared):
+    """Decode model-emitted nodes without supplying any missing scientific fields."""
+    if not isinstance(raw,dict) or set(raw)!={"title","operations","figure_policy","figures"}:
+        raise ValueError("Model must return the complete scientific operation slot document.")
+    slots=raw["operations"]
+    expected={s.id:s for s in declared.steps}
+    if not isinstance(slots,dict) or set(slots)!=set(expected):
+        missing=set(expected)-set(slots) if isinstance(slots,dict) else set(expected)
+        extra=set(slots)-set(expected) if isinstance(slots,dict) else set()
+        raise ValueError("Model operation slots differ: missing="+", ".join(sorted(missing))+
+                         "; extra="+", ".join(sorted(extra)))
+    steps=[]
+    # Read slots in declaration order for stable serialization; every
+    # scientific operation and its values must come from the model response.
+    for sid,reference in expected.items():
+        row=slots[sid]
+        if not isinstance(row,dict) or set(row)!={"tool","params","depends_on","when"}:
+            raise ValueError("Incomplete model operation slot: "+sid)
+        if not isinstance(row["params"],dict) or set(row["params"])!=set(reference.params):
+            raise ValueError("Missing or unexpected model parameter fields: "+sid)
+        steps.append({"id":sid,**row})
+    candidate=Plan.model_validate({"title":raw["title"],"steps":steps,
+                                  "figure_policy":raw["figure_policy"],"figures":raw["figures"]})
+    require_exact_graph(candidate,declared)
+    return candidate
+
+
+async def generate_operation_slots(provider,declared,question,deadline,issues):
+    """Bounded recovery from malformed full-DAG generation, using a slot grammar.
+
+    No fallback to compile_declared or historical benchmark result is allowed.
+    The selected model must produce all nodes, parameters, edges and figures.
+    """
+    operations={s.id:{"tool":s.tool,"params":s.params,"depends_on":s.depends_on,
+                     "when":s.when.model_dump(mode="json") if s.when else None}
+                for s in declared.steps}
+    data={"question":question,"declared_operations":operations,
+          "figure_policy":declared.figure_policy,
+          "declared_figures":[f.model_dump(mode="json") for f in declared.figures],
+          "previous_validation_issues":issues,
+          "response_shape":{"title":"scientific title","operations":"object keyed by every declared operation ID",
+                            "figure_policy":"declared policy","figures":"complete declared figure list"},
+          "schema":operation_slot_schema(declared)}
+    system=("Generate a complete scientific DAG in the named-operation representation. "
+            "Output every declared operation exactly once under its own ID. Each operation must contain "
+            "tool, all params, depends_on and when (null when unconditional). Preserve all numeric values, "
+            "enumerations, reference IDs, dependency arrays, repeated tool instances, and figure bindings. "
+            "Return title, operations, figure_policy and figures only. This is a constrained compilation "
+            "of explicit user instructions, not a request to invent experiments or results.")
+    raw=await complete(provider,system,json.dumps(data,ensure_ascii=False,separators=(",",":")),
+                       deadline,stage="plan repair",output_limit=8192)
+    return decode_operation_slots(raw,declared)

@@ -785,7 +785,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                               "unavailable_tool_inputs":{k:v for k,v in missing_inputs.items() if allowed is None or k in allowed},
                               "requirements":contract.model_dump(mode="json"),
                               "plan_schema":protocol.typed_schema(Plan,allowed_tools=allowed,figure_kinds=figures)}
-                from .research_declared_protocol import constrain_plan_schema,require_exact_graph
+                from .research_declared_protocol import constrain_plan_schema,require_exact_graph,generate_operation_slots
                 request_data["plan_schema"]=constrain_plan_schema(request_data["plan_schema"],contract,exact,declared)
                 if exact:
                     from collections import Counter
@@ -806,9 +806,10 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                 schema_repaired=False
                 coverage_repaired=False
                 partitioned=False;partition_attempted=False
+                generation_strategy="full_dag";slot_issues=None
                 from .research_partitioned import partitions,compile_partitions
                 from .research_runtime import is_live_provider
-                groups=partitions(contract,body.question,exact) if is_live_provider(provider) and not parent else []
+                groups=partitions(contract,body.question,exact) if is_live_provider(provider) and not parent and declared is None else []
                 compiler_deadline=min(deadline,time.monotonic()+360) if groups else deadline
                 # Separate extraction plus at most two compiler attempts within
                 # one wall-clock budget; no job or approval exists during repair.
@@ -816,9 +817,17 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                     try:
                         stage = "plan repair" if attempt else "plan generation"
                         try:
-                            raw = await requirements.complete(provider, system, prompt, compiler_deadline, stage=stage, output_limit=16384)
-                            candidate = Plan.model_validate(requirements.normalize_model_parameters(raw))
-                        except (requirements.PlanningOutputExhausted,requirements.PlanningDeadlineExceeded):
+                            if slot_issues is not None:
+                                candidate=await generate_operation_slots(provider,declared,body.question,deadline,slot_issues)
+                                generation_strategy="operation_slots"
+                            else:
+                                raw = await requirements.complete(provider, system, prompt, compiler_deadline, stage=stage, output_limit=16384)
+                                candidate = Plan.model_validate(requirements.normalize_model_parameters(raw))
+                        except (requirements.PlanningOutputExhausted,requirements.PlanningDeadlineExceeded) as error:
+                            if declared is not None and is_live_provider(provider) and not attempt and time.monotonic()+15<deadline:
+                                slot_issues=[{"type":"generation_budget","message":str(error)[:240]}]
+                                schema_repaired=True
+                                continue
                             if not groups or partition_attempted or time.monotonic()+15>=deadline:raise
                             partition_attempted=True
                             candidate=await compile_partitions(provider,system,body.question,available,contract,groups,deadline)
@@ -844,10 +853,16 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                         else:
                             issues=[{"type":"invalid_or_unavailable_plan","message":str(error)[:240]}]
                             schema_repaired=True
-                        prompt=json.dumps({"original_request":request_data,"validation_issues":issues,
-                            "instruction":"Return a complete corrected DAG satisfying the unchanged requirements or empty steps if unsupported."},ensure_ascii=False)
+                        if declared is not None and is_live_provider(provider):
+                            slot_issues=issues
+                        else:
+                            prompt=json.dumps({"original_request":request_data,"validation_issues":issues,
+                                "instruction":"Return a complete corrected DAG satisfying the unchanged requirements or empty steps if unsupported."},ensure_ascii=False)
                 planner={"mode":"language_model","model_id":body.model_id,"provider":provider.settings.llm_provider,
-                         "model":provider.settings.llm_model,"compilation_mode":"model_generated_dag","autonomous_planning":True,"schema_repaired":schema_repaired,"partitioned_compilation":partitioned,
+                         "model":provider.settings.llm_model,"compilation_mode":"model_generated_dag",
+                         "model_role":"constrained_dag_generation" if declared is not None else "dag_generation",
+                         "model_generation_strategy":generation_strategy,"autonomous_planning":declared is None,
+                         "schema_repaired":schema_repaired,"partitioned_compilation":partitioned,
                          "intent_coverage":requirements.receipt(contract,intent_source,coverage_repaired)}
         if candidate.holdout and body.preset!="building_holdout":
             raise ValueError("Use the explicit locked holdout workflow; a language model cannot design its parameters.")
