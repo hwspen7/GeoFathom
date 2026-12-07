@@ -1742,16 +1742,17 @@ export async function renderScientificSupplement(projectId:string,token:string,r
 }
 
 
-export interface ResearchSourceAction {role:string;mode:string;status:string;keys:string[];physical_choices?:string[];band_roles?:string[];reason?:string;resolution_m?:number;candidates?:{id:string;collection:string;acquisition_day_utc:string;bbox_overlap_fraction:number;reported_cloud_percent:number;manifest_sha256:string;manifests:Record<string,unknown>}[]}
-export interface ResearchSourceRequest {question:string;plan:ResearchPlan;context:ResearchContext;dem_resolution_m:number|null;optical_start:string|null;optical_end:string|null;minimum_valid_fraction:number}
+export interface ResearchSourceAction {role:string;mode:string;status:string;keys:string[];physical_choices?:string[];band_roles?:string[];reason?:string;resolution_m?:number;candidates?:ResearchSourceCandidate[];after_candidates?:ResearchSourceCandidate[];pairs?:{before:string;after:string}[]}
+export interface ResearchSourceCandidate {id:string;collection:string;acquisition_day_utc:string;bbox_overlap_fraction:number;reported_cloud_percent:number;manifest_sha256:string;manifests:Record<string,unknown>}
+export interface ResearchSourceRequest {question:string;plan:ResearchPlan;context:ResearchContext;dem_resolution_m:number|null;optical_start:string|null;optical_end:string|null;optical_after_start?:string|null;optical_after_end?:string|null;minimum_valid_fraction:number}
 export interface ResearchSourcePreview {schema:string;identity:Record<string,unknown>;bbox:number[];actions:ResearchSourceAction[];conflicts:string[];execution_authorized:false;qualification:string;preview_sha256:string}
 export interface ResearchSourceResult {schema:string;context:ResearchContext;source_preview_sha256:string;receipts:unknown[];assessment:NonNullable<ResearchDesign['assessment']>;execution_authorized:false;receipt_sha256:string}
 export function previewResearchSources(projectId:string,token:string,value:ResearchSourceRequest):Promise<ResearchSourcePreview>{
  return request(researchPath(projectId)+'/data/prepare-preview',{method:'POST',headers:researchHeaders(token),body:JSON.stringify(value)});
 }
-export function acquireResearchSources(projectId:string,token:string,value:ResearchSourceRequest,preview:ResearchSourcePreview,item:string|null):Promise<ResearchSourceResult>{
+export function acquireResearchSources(projectId:string,token:string,value:ResearchSourceRequest,preview:ResearchSourcePreview,item:string|null,afterItem:string|null=null):Promise<ResearchSourceResult>{
  const {preview_sha256,...selection}=preview;
- return request(researchPath(projectId)+'/data/prepare-approved',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({...value,selection,preview_sha256,optical_item:item,confirm_download:true,confirm_physical_semantics:true})});
+ return request(researchPath(projectId)+'/data/prepare-approved',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({...value,selection,preview_sha256,optical_item:item,optical_after_item:afterItem,confirm_download:true,confirm_physical_semantics:true})});
 }
 
 
@@ -1759,4 +1760,27 @@ export interface EvidenceFigureRecommendation {kind:string;source_step:string;ti
 export interface EvidenceFigureRecommendations {parent:{run_id:string;report_sha256:string;area_sha256:string};recommended:EvidenceFigureRecommendation[];blocked:{kind:string;source_step:string;status:string;reason:string}[];candidate_count:number;recommendation_sha256:string;qualification:string;execution_authorized:false}
 export function recommendResultFigures(projectId:string,token:string,runId:string,question:string,modelId:string):Promise<EvidenceFigureRecommendations>{
  return request(researchPath(projectId)+'/runs/'+encodeURIComponent(runId)+'/figure-recommendations',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,model_id:modelId||null})});
+}
+
+
+export interface MissionRequest {question:string;model_id:string|null;context:ResearchContext|null;radius_m:number|null}
+export interface MissionPlace {place_id:string;name:string;source:string;area:GeoJSON.Geometry;bbox:number[];scope:string;radius_m:number|null;place_sha256:string}
+export interface MissionLocation {stage:string;location_quote?:string;clarification?:string;context?:ResearchContext;candidates:MissionPlace[];blocked:{place_id:string;name:string;reason:string}[];mission_sha256:string}
+export interface MissionDesign {stage:string;context:ResearchContext;area_sha256:string;design:ResearchDesign;mission_sha256:string}
+export interface MissionAudit {stage:string;complete:boolean;requirements_bound:boolean;independent_accuracy:string;steps:{step:string;tool:string;verified:boolean;status:string}[];qualification:string;mission_sha256:string}
+export interface MissionReview {stage:string;audit:MissionAudit;interpretation?:ResearchReview;figures?:EvidenceFigureRecommendations;revision_status?:string;mission_sha256:string}
+export function locateMission(projectId:string,token:string,body:MissionRequest):Promise<MissionLocation>{
+ return request(researchPath(projectId)+'/mission/locate',{method:'POST',headers:researchHeaders(token),body:JSON.stringify(body)});
+}
+export function designMission(projectId:string,token:string,body:MissionRequest,location:MissionLocation,place:MissionPlace|null):Promise<MissionDesign>{
+ return request(researchPath(projectId)+'/mission/design',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({request:body,place_id:place?.place_id??null,place_sha256:place?.place_sha256??null,location_quote:location.location_quote??null,confirm_area:true})});
+}
+export function sealMission(projectId:string,token:string,question:string,context:ResearchContext,plan:ResearchPlan):Promise<{stage:string;assessment:ResearchDesign['assessment'];proposal:ResearchProposal|null}>{
+ return request(researchPath(projectId)+'/mission/seal',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,context,plan,prepare:true})});
+}
+export function auditMission(projectId:string,token:string,runId:string):Promise<MissionAudit>{
+ return request(researchPath(projectId)+'/mission/runs/'+encodeURIComponent(runId)+'/audit',{headers:researchHeaders(token)});
+}
+export function reviewMission(projectId:string,token:string,runId:string,question:string,modelId:string):Promise<MissionReview>{
+ return request(researchPath(projectId)+'/mission/runs/'+encodeURIComponent(runId)+'/review',{method:'POST',headers:researchHeaders(token),body:JSON.stringify({question,model_id:modelId||null})});
 }
