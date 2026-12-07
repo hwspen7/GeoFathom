@@ -50,7 +50,7 @@ def manifest(bbox,tiles):
 
 def candidates(bbox,tiles):
     """Bounded deterministic same-survey covers; not exhaustive enumeration."""
-    if len(tiles)>100:raise ValueError("Point-cloud catalog tile budget exceeded.")
+    if len(tiles)>120:raise ValueError("Point-cloud catalog tile budget exceeded.")
     target=box(*_bbox(bbox));groups=defaultdict(list);result=[];coverage=[]
     for row in tiles:
         geom=box(*_bbox(row["bbox"]))

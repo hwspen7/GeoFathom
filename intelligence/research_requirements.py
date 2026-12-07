@@ -310,6 +310,23 @@ def verify_declared_tools(contract,question):
         raise CoverageError([{"type":"missing_declared_tool","message":"Explicit required tools omitted from intent contract: "+", ".join(sorted(missing))}])
 
 
+def deduplicate_extracted_transport(contract,question):
+    """Remove identical provider rows, not explicit repeated experiments."""
+    if exact_tool_multiset(question) is not None:
+        return contract
+    # Repeated measurements may legitimately share a supporting quote and
+    # parameters. Preserve them when the request explicitly says to repeat.
+    if re.search(r"\b(?:twice|repeat(?:ed|edly)?|replicat(?:e|ion)|separate variants|two runs|three runs)\b|重复|两次|三次",question,re.I):
+        return contract
+    seen=set();unique=[]
+    for row in contract.steps:
+        key=canonical_hash(row.model_dump(mode="json"))
+        if key not in seen:unique.append(row);seen.add(key)
+    if len(unique)==len(contract.steps):return contract
+    return ResearchRequirements.model_validate({**contract.model_dump(mode="json"),
+        "steps":[row.model_dump(mode="json") for row in unique]})
+
+
 async def extract(provider,question,deadline,explicit=None,*,output_limit=None,reviewed_area=None):
     if explicit is not None:
         verify_quotes(explicit,question)
@@ -384,15 +401,9 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None,r
                 # transport duplicates, not independent scientific variants.
                 # Preserve distinct quotes, explicit multiplicities and every
                 # different parameter, edge, gate or condition.
-                seen=set();unique=[]
-                for row in assessment.requirements.steps:
-                    key=canonical_hash(row.model_dump(mode="json"))
-                    if key not in seen:unique.append(row);seen.add(key)
-                if len(unique)!=len(assessment.requirements.steps):
-                    assessment=IntentAssessment.model_validate({
-                        **assessment.model_dump(mode="json"),
-                        "requirements":{**assessment.requirements.model_dump(mode="json"),
-                                        "steps":[row.model_dump(mode="json") for row in unique]}})
+                unique=deduplicate_extracted_transport(assessment.requirements,question)
+                if unique!=assessment.requirements:
+                    assessment=IntentAssessment(status="supported",requirements=unique)
             if assessment.requirements:
                 verify_quotes(assessment.requirements,question,required=True)
                 verify_declared_tools(assessment.requirements,question)

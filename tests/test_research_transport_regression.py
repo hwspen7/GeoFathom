@@ -78,3 +78,16 @@ def test_optional_incompatible_image_role_does_not_obstruct_required_building_pl
     assert [s.id for s in repaired.steps]==["extract"]
     both=ResearchRequirements.model_validate({"steps":[{"tool":"building_extraction"},{"tool":"optical_profile"}]})
     assert prune_incompatible_optional_steps(plan,both,ResearchContext())==plan
+
+
+def test_identical_intent_transport_rows_only_are_deduplicated():
+    from intelligence.research_plan import ResearchRequirements
+    from intelligence.research_requirements import deduplicate_extracted_transport
+    row={"tool":"optical_profile","quote":"NDVI distribution","params":{"index":"ndvi"},"unconditional":True}
+    contract=ResearchRequirements.model_validate({"steps":[row,row,
+        {"tool":"optical_change","quote":"NDVI change","params":{"index":"ndvi"},"unconditional":True}]})
+    repaired=deduplicate_extracted_transport(contract,"Compute NDVI distribution and NDVI change.")
+    assert len(repaired.steps)==2
+    assert len(deduplicate_extracted_transport(contract,"Repeat NDVI distribution twice and compute NDVI change.").steps)==3
+    distinct=ResearchRequirements.model_validate({"steps":[row,{**row,"quote":"spatial NDVI distribution"}]})
+    assert deduplicate_extracted_transport(distinct,"Compare NDVI distribution and spatial NDVI distribution.")==distinct
