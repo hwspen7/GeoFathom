@@ -95,3 +95,46 @@ def test_design_accepts_real_chinese_question_but_not_declaration():
     assert Design(status="clarification",clarification="需要哪个研究时期？").status=="clarification"
     with pytest.raises(ValueError,match="Clarification must be a question"):
         Design(status="clarification",clarification="Estimate the temperature.")
+
+
+def test_frozen_contract_completion_preserves_unique_edges_and_figure_policy():
+    from intelligence.research_plan import ResearchRequirements
+    from intelligence.research_contract_completion import complete_candidate
+    from intelligence.research_requirements import require_coverage
+    from intelligence.research_figure_catalog import resolved_specs
+    contract=ResearchRequirements.model_validate({"steps":[
+        {"tool":"building_extraction","unconditional":True},
+        {"tool":"building_statistics","depends_on_tools":["building_extraction"],"unconditional":True},
+        {"tool":"building_terrain","depends_on_tools":["building_extraction"],"unconditional":True}],
+        "figure_policy":"professional","required_figures":["atlas_building_centroid_density"]})
+    plan=Plan.model_validate({"title":"Building survey","steps":[{"id":"extraction","tool":"building_extraction"}]})
+    completed=complete_candidate(plan,contract)
+    require_coverage(completed,contract)
+    assert completed.figure_policy=="professional"
+    assert all(s.depends_on==["extraction"] and s.params["source_step"]=="extraction" for s in completed.steps[1:])
+    assert "atlas_building_centroid_density" in {f["kind"] for f in resolved_specs(completed.model_dump(mode="json"))}
+    assert len(plan.steps)==1 and plan.figure_policy=="selected"
+
+
+def test_frozen_contract_completion_never_guesses_variant_binding():
+    from intelligence.research_plan import ResearchRequirements
+    from intelligence.research_contract_completion import complete_candidate
+    from intelligence.research_requirements import coverage_issues
+    plan=Plan.model_validate({"title":"Variants","steps":[
+        {"id":"a","tool":"building_extraction","params":{"probability_threshold":.3}},
+        {"id":"b","tool":"building_extraction","params":{"probability_threshold":.6}}]})
+    contract=ResearchRequirements.model_validate({"steps":[{"tool":"building_statistics",
+        "depends_on_tools":["building_extraction"]}],"required_figures":["atlas_building_centroid_density"]})
+    result=complete_candidate(plan,contract)
+    assert len(result.steps)==2 and not result.figures
+    assert {i["type"] for i in coverage_issues(result,contract)}=={"missing_requirement","missing_figures"}
+
+
+def test_reviewed_open_water_geometry_evidence_is_not_a_geocoder_guess():
+    from intelligence.research_contract_completion import reviewed_area
+    from jobs.reproducibility import canonical_hash
+    context=ResearchContext(area=mapping(box(-146.5,13.5,-143.5,16.5)))
+    result=reviewed_area(context)
+    assert result["bounds"]==[-146.5,13.5,-143.5,16.5]
+    assert result["area_sha256"]==canonical_hash(context.area)
+    assert reviewed_area(ResearchContext()) is None

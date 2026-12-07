@@ -87,7 +87,7 @@ class CoverageError(ValueError):
     def __init__(self,issues):
         self.issues=issues
         super().__init__("Scientific requirement coverage failed: "+"; ".join(
-            issue["message"] for issue in issues)[:440])
+            issue["message"] for issue in issues))
 
 
 def verify_quotes(contract,question,*,required=False):
@@ -300,7 +300,7 @@ def verify_declared_tools(contract,question):
         raise CoverageError([{"type":"missing_declared_tool","message":"Explicit required tools omitted from intent contract: "+", ".join(sorted(missing))}])
 
 
-async def extract(provider,question,deadline,explicit=None,*,output_limit=None):
+async def extract(provider,question,deadline,explicit=None,*,output_limit=None,reviewed_area=None):
     if explicit is not None:
         verify_quotes(explicit,question)
         verify_declared_tools(explicit,question)
@@ -310,14 +310,28 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None):
     # change the requested scientific objective. No project IDs or source bytes.
     exact = exact_tool_multiset(question)
     allowed = set(exact) if exact else None
-    from .research_runtime import model_figures
+    from .research_runtime import model_figures,is_live_provider
     figures=model_figures(provider,question,allowed)
+    if is_live_provider(provider):
+        # Discovery/recommendation is not a mandatory deliverable. Only expose
+        # named or title-grounded recipes to independent requirement extraction;
+        # general visual semantics are handled by tools and professional policy.
+        from .research_figure_selection import explicit_kinds
+        from .research_figure_catalog import public_registry
+        named=set(explicit_kinds(question))
+        q=question.casefold()
+        for kind,entry in public_registry(allowed).items():
+            if re.search(r"(?<!\w)"+re.escape(entry["title"].casefold())+r"(?!\w)",q):
+                named.add(kind)
+        figures=public_registry(allowed,kinds=named)
     data={"task":"extract_scientific_requirements","question":question,
           "tools":[{"name":row["name"],"description":row["description"],
                     "parameters":list(TOOLS[row["name"]][0].model_fields),
                     "string_enums":parameter_literals(row["name"])}
                    for row in catalog() if allowed is None or row["name"] in allowed],
           "figure_registry":figures,"schema":typed_schema(IntentAssessment,proposal=False,allowed_tools=allowed,figure_kinds=figures)}
+    if reviewed_area is not None:
+        data["reviewed_area"]=reviewed_area
     if exact:
         data["exact_tool_multiset"] = exact
     system=("Independently decompose the ORIGINAL question into a scientific requirements contract, not an execution plan. "
@@ -330,7 +344,7 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None):
             "Affirmatively requested operations are unconditional unless the user explicitly requests a verified-metric gate. Never invent conditional execution. "
             "Distinguish required operations from optional alternatives and negated requests. "
             "Only prohibit extra tools when the user explicitly limits the scope. "
-            "Record a requested comprehensive illustrated report as figure_policy professional (spatial-first); use all_steps only for an explicitly requested historical report; record specifically requested registered figure kinds. "
+            "Record a requested comprehensive illustrated report as figure_policy professional (spatial-first); use all_steps only for an explicitly requested historical report; record specifically requested registered figure kinds. A general illustrated report does not require each retrieved candidate or every derivative; those are optional recommendations. If reviewed_area is supplied, the geographic extent is already confirmed; do not ask for it again. "
             "If the question is ambiguous or requests unsupported operations, return clarification or unsupported rather than a partial contract. "
             "Do not invent data, scientific results, or claims of accuracy.")
     declared=declared_tools(question)
@@ -358,6 +372,8 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None):
             if assessment.requirements:
                 verify_quotes(assessment.requirements,question,required=True)
                 verify_declared_tools(assessment.requirements,question)
+                if is_live_provider(provider) and not set(assessment.requirements.required_figures)<=set(figures):
+                    raise ValueError("Requirement contains an ungrounded mandatory figure; distinguish named figures from optional recommendations.")
             return assessment,"independent_model_extraction"
         except CoverageError as error:
             # Only a mismatched exact multiset is eligible for bounded
@@ -368,6 +384,9 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None):
             failure=str(error)
         except ValidationError as error:
             if attempt:raise
+            failure=str(error)
+        except ValueError as error:
+            if attempt or not str(error).startswith("Requirement contains an ungrounded mandatory figure"):raise
             failure=str(error)
         # Keep the original question and schema intact. No missing tool
         # parameters or gates are invented during recovery.

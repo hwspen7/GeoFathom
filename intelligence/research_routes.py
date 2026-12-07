@@ -483,6 +483,8 @@ def _operator(request,token):
         raise HTTPException(status_code=403,detail=str(error)) from error
 
 def _fail(error):
+    if isinstance(error,requirements.CoverageError):
+        return HTTPException(status_code=422,detail={"message":str(error),"issues":error.issues})
     return HTTPException(status_code=404 if "not found" in str(error).lower() else 422,
                          detail=str(error)[:500])
 
@@ -579,7 +581,9 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 "model":provider.settings.llm_model,**provenance,
                 "intent_coverage":requirements.receipt(contract,"explicit_protocol",False)}}
         started=time.monotonic();deadline=started+900
-        intent,intent_source=await requirements.extract(provider,body.question,started+300,body.requirements,output_limit=4096)
+        from .research_contract_completion import reviewed_area,complete_candidate
+        area_evidence=reviewed_area(body.context)
+        intent,intent_source=await requirements.extract(provider,body.question,started+300,body.requirements,output_limit=4096,reviewed_area=area_evidence)
         if intent.status!="supported":
             return await run_in_threadpool(preview,Design(status=intent.status,clarification=intent.clarification),body.context,project_id,body.question)
         contract=intent.requirements
@@ -595,6 +599,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
               "schema":protocol.typed_schema(Design,allowed_tools=allowed,figure_kinds=figures)}
         # The original request and frozen intent determine the design;
         # current data availability is deliberately not a planning gate.
+        if area_evidence is not None:data["reviewed_area"]=area_evidence
         data["design_semantics"]={"missing_inputs":"declare a plan; server derives missing inputs after planning",
             "forecast_validation":"raster_forecast performs expanding-window future hindcast against persistence; this is not the separate locked Plan.holdout workflow",
             "clarification":"only for a genuinely unresolved scientific objective, quantity or explicit conflicting instruction; ask one actual question ending in ?"}
@@ -609,7 +614,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 "If one shared image or raster configuration cannot serve all required physical roles, "
                 "ask for clarification or abstain instead of inventing additional inputs.")
         system+=" For a comprehensive illustrated report set plan.figure_policy to professional unless the frozen contract specifies another policy. Prefer thematic maps, spatial composites, 3D and temporal plates with real source support. For specific plots use plan.figures with registered kinds and compatible source step IDs; never invent data or figure types."
-        system+=" Satisfy the unchanged requirements contract; never author intent_requirements."
+        system+=" Satisfy the unchanged requirements contract; never author intent_requirements. The supplied reviewed_area is authoritative when present; do not request its coordinates or location. Return a plan for the independently supported objective, even when data is missing."
         system=protocol.instructions(system,"design")
         prompt=json.dumps(data,ensure_ascii=False)
         schema_repaired=False
@@ -620,9 +625,18 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 raw=await requirements.complete(provider,system,prompt,deadline,stage="design",output_limit=16384)
                 normalized=requirements.normalize_model_parameters(raw)
                 proposal=Design(status="designed",plan=Plan.model_validate(normalized)) if plan_only_repair else Design.model_validate(normalized)
+                if proposal.plan is None and proposal.status=="clarification" and area_evidence is not None and is_live_provider(provider) and not attempt:
+                    # A supported independent contract and an existing AOI
+                    # deserve one bounded typed-plan recovery, not an invented AOI.
+                    raise ValueError("Clarification after supported intent and supplied AOI")
                 if proposal.plan is not None:
                     from .research_figure_selection import freeze_selection
-                    proposal=Design(status="designed",plan=requirements.attach(freeze_selection(proposal.plan,body.question),contract))
+                    candidate=proposal.plan
+                    if is_live_provider(provider):
+                        completed=complete_candidate(candidate,contract)
+                        coverage_repaired=coverage_repaired or completed!=candidate
+                        candidate=completed
+                    proposal=Design(status="designed",plan=requirements.attach(freeze_selection(candidate,body.question),contract))
                 break
             except ValueError as error:
                 if attempt:raise
@@ -636,7 +650,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 # intent is a response-structure failure. Recover by compiling
                 # the unchanged scientific contract directly as a typed Plan.
                 # Valid clarification/unsupported responses remain terminal.
-                if "Clarification must be a question" in str(error) and is_live_provider(provider):
+                if ("Clarification must be a question" in str(error) or str(error)=="Clarification after supported intent and supplied AOI") and is_live_provider(provider):
                     plan_only_repair=True
                     repair_data={**data,"schema":protocol.typed_schema(Plan,allowed_tools=allowed,figure_kinds=figures)}
                     repair_data["schema"]["properties"]["holdout"]={"type":"boolean","const":False,"default":False}
@@ -859,6 +873,11 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                             partitioned=True
                         if exact:
                             requirements.verify_declared_tools(candidate,body.question)
+                        if declared is None and is_live_provider(provider):
+                            from .research_contract_completion import complete_candidate
+                            completed=complete_candidate(candidate,contract)
+                            coverage_repaired=coverage_repaired or completed!=candidate
+                            candidate=completed
                         intelligence.validate_capability(candidate,available)
                         from .research_figure_selection import freeze_selection
                         if declared is not None:

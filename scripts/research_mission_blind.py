@@ -122,7 +122,10 @@ def run(args):
     with httpx.Client(base_url=args.url,headers={"X-GeoFathom-Admin-Token":token},timeout=httpx.Timeout(1200,connect=15),follow_redirects=False) as client:
         def post(path,data=None):
             r=client.post(path,json=data) if data is not None else client.post(path)
-            require(r.is_success,"HTTP "+str(r.status_code)+": "+r.text[:600]);return r.json()
+            if not r.is_success:
+                save(folder/"http-error.json",{"path":path,"status":r.status_code,"response":r.text})
+                raise RuntimeError("HTTP "+str(r.status_code)+": "+r.text)
+            return r.json()
         def get(path):
             r=client.get(path);r.raise_for_status();return r.json()
         def drive(root,uid):
@@ -212,7 +215,8 @@ def run(args):
                         require(child["complete"],"Follow-up evidence audit failed.")
                 status["stage"]="completed";status["passed"]=True
             except (httpx.HTTPError,ValueError,KeyError,TypeError,OSError,RuntimeError) as error:
-                status["reason"]=str(error)[:1000]
+                status["reason"]=str(error)
+                if (folder/"http-error.json").exists():status["error_evidence"]="http-error.json"
                 if root and uid:
                     try:client.post(root+"/runs/"+uid+"/cancel")
                     except httpx.HTTPError:pass
