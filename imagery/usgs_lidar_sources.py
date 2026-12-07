@@ -163,6 +163,24 @@ def _registered_lpc_directory(value,project,unit):
     return False
 
 
+def wesm_collection_date(value):
+    """Accept only complete, unambiguous year-first WESM calendar dates.
+
+    The public CSV uses YYYY/MM/DD as well as ISO YYYY-MM-DD. Do not
+    infer missing precision, reinterpret month/day order or substitute a
+    publication date. Preserve the source string in the evidence receipt.
+    """
+    if not isinstance(value,str):
+        raise ValueError("Missing WESM collection date.")
+    match=re.fullmatch(r"([0-9]{4})([-/])([0-9]{2})\2([0-9]{2})",value.strip())
+    if not match:
+        raise ValueError("WESM collection date must be YYYY/MM/DD or YYYY-MM-DD.")
+    try:
+        return date(int(match[1]),int(match[3]),int(match[4]))
+    except ValueError as error:
+        raise ValueError("Invalid WESM collection calendar date.") from error
+
+
 def work_unit_evidence(session,metadata,href,cache):
     project,unit=metadata_directory(metadata)
     data_project,data_unit=laz_work_unit(href)
@@ -178,7 +196,7 @@ def work_unit_evidence(session,metadata,href,cache):
     fields=("project","workunit","project_id","workunit_id","collect_start","collect_end",
             "lpc_link","metadata_link","horiz_crs","vert_crs","geoid","ql","p_method")
     evidence={k:row.get(k,"") for k in fields}
-    lo,hi=date.fromisoformat(evidence["collect_start"]),date.fromisoformat(evidence["collect_end"])
+    lo,hi=wesm_collection_date(evidence["collect_start"]),wesm_collection_date(evidence["collect_end"])
     if lo>hi:raise ValueError("WESM work-unit observation interval is inverted.")
     # Hash the stable, selected record rather than the daily updated national
     # table, so unrelated projects cannot invalidate the approved source.

@@ -194,7 +194,8 @@ def test_usgs_registered_download_alias_fallback_and_safe_diagnostics():
     assert "secret" not in describe_url("https://user:secret@example.invalid/tile.laz?token=secret")
 
 
-def test_usgs_tnm_metadata_directory_uses_bound_wesm_collection_dates(monkeypatch):
+@pytest.mark.parametrize("separator",["-","/"])
+def test_usgs_tnm_metadata_directory_uses_bound_wesm_collection_dates(monkeypatch,separator):
     from datetime import date
     from imagery import usgs_lidar_sources as u
     project="CO_Example_2020_B20";unit="CO_Example_1_2020"
@@ -202,7 +203,7 @@ def test_usgs_tnm_metadata_directory_uses_bound_wesm_collection_dates(monkeypatc
     folder="https://prd-tnm.s3.amazonaws.com/index.html?prefix=StagedProducts/Elevation/metadata/"+project+"/"+unit
     item={"format":"LAZ","downloadURL":base+"/LAZ/tile.laz","vendorMetaUrl":folder,
           "boundingBox":{"minX":-84,"minY":39,"maxX":-83,"maxY":40}}
-    row={"project":project,"workunit":unit,"collect_start":"2020-04-08","collect_end":"2020-05-04",
+    row={"project":project,"workunit":unit,"collect_start":"2020-05-29".replace("-",separator),"collect_end":"2020-06-04".replace("-",separator),
          "lpc_link":base+"/","lpc_pub_date":"2022-01-01","horiz_crs":"26917","vert_crs":"5703"}
     calls=[]
     def wesm(session):
@@ -211,8 +212,9 @@ def test_usgs_tnm_metadata_directory_uses_bound_wesm_collection_dates(monkeypatc
     monkeypatch.setattr(u,"load_wesm",wesm)
     cache={};bbox=[-83.9,39.1,-83.8,39.2]
     a=u.manifest(None,item,bbox,date(2020,1,1),date(2020,12,31),wesm_cache=cache)
-    assert a["start_datetime"]=="2020-04-08T00:00:00Z"
-    assert a["end_datetime"]=="2020-05-04T23:59:59Z"
+    assert a["start_datetime"]=="2020-05-29T00:00:00Z"
+    assert a["end_datetime"]=="2020-06-04T23:59:59Z"
+    assert a["work_unit_evidence"]["collect_start"]==row["collect_start"]
     assert a["metadata_href"]==u.WESM_URL and a["time_semantics"]=="usgs_wesm_work_unit_collection_interval"
     assert u.manifest(None,item,bbox,date(2020,1,1),date(2020,12,31),wesm_cache=cache)==a
     assert len(calls)==1
@@ -239,3 +241,16 @@ def test_usgs_wesm_csv_reads_documented_fields(monkeypatch):
         out.write(raw)
     monkeypatch.setattr(u,"_stream",stream)
     assert u.load_wesm(None)[0]["collect_start"]=="2020-01-01"
+
+
+@pytest.mark.parametrize("value",["2020/02/30","2019/02/29","2020-05/29","05/29/2020","2020/05","2020","2020/05/29T00:00:00Z","",None])
+def test_wesm_collection_date_rejects_ambiguous_or_invalid_calendar_dates(value):
+    from imagery.usgs_lidar_sources import wesm_collection_date
+    with pytest.raises(ValueError):wesm_collection_date(value)
+
+
+def test_wesm_collection_date_accepts_leap_day():
+    from datetime import date
+    from imagery.usgs_lidar_sources import wesm_collection_date
+    assert wesm_collection_date("2020/02/29")==date(2020,2,29)
+    assert wesm_collection_date("2020-02-29")==date(2020,2,29)
