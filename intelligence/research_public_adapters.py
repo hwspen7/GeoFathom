@@ -61,21 +61,80 @@ def naip_manifest(item,area,start,end):
     return {**result,"manifest_sha256":canonical_hash(result)}
 
 
-def discover_naip(area,bbox,start,end):
+def _naip_catalog(session,bbox,start,end,max_pages=4):
     from imagery.trusted_sources import API,document
+    from urllib.parse import urljoin
+    params={"collections":"naip","bbox":",".join(map(str,bbox)),"limit":12}
+    if start is not None:
+        params["datetime"]=str(start)+"T00:00:00Z/"+str(end)+"T23:59:59Z"
+    url=API+"/search?"+urlencode(params)
+    origin=urlsplit(API+"/search")
+    items=[];seen=set();pages=0;continuation="none"
+    for _ in range(max_pages):
+        if url in seen:
+            continuation="cycle";break
+        seen.add(url);pages+=1
+        raw=document(session,url)
+        features=raw.get("features") if isinstance(raw,dict) else None
+        if not isinstance(features,list) or len(features)>12:
+            raise ValueError("NAIP catalog page exceeds budget.")
+        items.extend(features)
+        links=raw.get("links",[])
+        nxt=next((r for r in links if isinstance(r,dict) and r.get("rel")=="next"),None) if isinstance(links,list) else None
+        if not nxt:
+            continuation="none";break
+        href=nxt.get("href")
+        if not isinstance(href,str) or nxt.get("method","GET")!="GET":
+            continuation="unsupported";break
+        target=urlsplit(urljoin(url,href))
+        if (target.scheme,target.netloc,target.path,target.fragment)!=(origin.scheme,origin.netloc,origin.path,""):
+            continuation="rejected";break
+        continuation="available";url=target.geturl()
+    return items,{"pages":pages,"catalog_items":len(items),"continuation":continuation}
+
+
+def discover_naip(area,bbox,start,end):
+    """Search the approved interval; nearby dates are diagnostics only."""
     from imagery.research_acquisition import client
-    params={"collections":"naip","bbox":",".join(map(str,bbox)),
-            "datetime":str(start)+"T00:00:00Z/"+str(end)+"T23:59:59Z","limit":12}
+    from intelligence.research_discovery import _bbox
+    import httpx
+    w,s,e,n=_bbox(bbox)
+    if e-w>3 or n-s>3 or start>end or (end-start).days>366:
+        raise ValueError("Unbounded NAIP source discovery.")
+    candidates={};alternatives={};rejected=[];attempts=[]
     with client() as session:
-        raw=document(session,API+"/search?"+urlencode(params))
-    features=raw.get("features",[])
-    if not isinstance(features,list) or len(features)>12:raise ValueError("NAIP catalog page exceeds budget.")
-    candidates=[];rejected=[]
-    for item in features:
-        try:candidates.append(naip_manifest(item,area,start,end))
-        except (ValueError,KeyError,TypeError) as error:rejected.append(str(error)[:180])
-    candidates.sort(key=lambda x:(x["acquisition_day_utc"],x["id"]),reverse=True)
-    return {"candidates":candidates[:3],"rejected":rejected,"status":"candidates_found" if candidates else "no_verified_candidate"}
+        queries=[("approved_interval",start,end),("spatial_verify_dates",None,None)]
+        for mode,lo,hi in queries:
+            try:items,stats=_naip_catalog(session,bbox,lo,hi)
+            except (ValueError,KeyError,TypeError,httpx.HTTPError) as error:
+                attempts.append({"mode":mode,"status":"unavailable","reason":str(error)[:240]});continue
+            attempts.append({"mode":mode,**stats})
+            for item in items:
+                try:
+                    row=naip_manifest(item,area,start,end)
+                    candidates[row["id"]]=row
+                except (ValueError,KeyError,TypeError) as error:
+                    rejected.append({"id":item.get("id") if isinstance(item,dict) else None,"reason":str(error)[:180]})
+            if candidates:break
+        if not candidates:
+            for year in sorted({start.year-1,end.year+1}):
+                if not 2003<=year<=date.today().year:continue
+                lo,hi=date(year,1,1),date(year,12,31)
+                try:items,stats=_naip_catalog(session,bbox,lo,hi,max_pages=2)
+                except (ValueError,KeyError,TypeError,httpx.HTTPError) as error:
+                    attempts.append({"mode":"alternative_year","year":year,"status":"unavailable","reason":str(error)[:240]});continue
+                attempts.append({"mode":"alternative_year","year":year,**stats})
+                for item in items:
+                    try:
+                        row=naip_manifest(item,area,lo,hi)
+                        alternatives[row["id"]]={"id":row["id"],"acquisition_day_utc":row["acquisition_day_utc"],
+                            "requires_new_date_approval":True}
+                    except (ValueError,KeyError,TypeError):continue
+    ranked=sorted(candidates.values(),key=lambda x:(x["acquisition_day_utc"],x["id"]),reverse=True)
+    nearby=sorted(alternatives.values(),key=lambda x:(x["acquisition_day_utc"],x["id"]),reverse=True)
+    return {"candidates":ranked[:3],"rejected":rejected[:48],"attempts":attempts,
+            "alternative_dates":nearby[:6],"exhaustive":False,
+            "status":"candidates_found" if ranked else "no_verified_candidate"}
 
 
 def acquire_naip(area,selected,start,end,minimum):

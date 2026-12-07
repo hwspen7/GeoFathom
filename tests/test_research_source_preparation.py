@@ -118,3 +118,39 @@ def test_paired_preview_preserves_distinct_dates(monkeypatch):
     with pytest.raises(ValueError,match="disjoint"):
         asyncio.run(preview("project",body))
     assert len(calls)==2
+
+
+def test_naip_nearby_year_is_never_an_approved_candidate(monkeypatch):
+    from intelligence import research_public_adapters as a
+    from contextlib import nullcontext
+    monkeypatch.setattr("imagery.research_acquisition.client",lambda:nullcontext(None))
+    calls=[]
+    def query(session,bbox,start,end,max_pages=4):
+        calls.append((start,end))
+        years=[2022,2024] if start is None else [start.year] if start.year in (2022,2024) else []
+        rows=[{"id":f"tile_{year}","collection":"naip","geometry":AREA,
+               "properties":{"datetime":f"{year}-06-01T12:00:00Z"},
+               "assets":{"image":{"href":f"https://naipblobs.blob.core.windows.net/naip/tile_{year}.tif"}}}
+              for year in years]
+        return rows,{"pages":1,"catalog_items":len(rows),"continuation":"none"}
+    monkeypatch.setattr(a,"_naip_catalog",query)
+    result=a.discover_naip(AREA,[-83.1,40.1,-83.,40.2],date(2023,1,1),date(2023,12,31))
+    assert result["status"]=="no_verified_candidate" and not result["candidates"]
+    assert {r["acquisition_day_utc"] for r in result["alternative_dates"]}=={"2022-06-01","2024-06-01"}
+    assert all(r["requires_new_date_approval"] for r in result["alternative_dates"])
+    assert len(calls)==4
+
+
+def test_naip_spatial_fallback_still_checks_exact_date(monkeypatch):
+    from intelligence import research_public_adapters as a
+    from contextlib import nullcontext
+    monkeypatch.setattr("imagery.research_acquisition.client",lambda:nullcontext(None))
+    def query(session,bbox,start,end,max_pages=4):
+        rows=[] if start is not None else [{"id":"tile_2023","collection":"naip","geometry":AREA,
+               "properties":{"datetime":"2023-06-01T12:00:00Z"},
+               "assets":{"image":{"href":"https://naipblobs.blob.core.windows.net/naip/tile_2023.tif"}}}]
+        return rows,{"pages":1,"catalog_items":len(rows),"continuation":"none"}
+    monkeypatch.setattr(a,"_naip_catalog",query)
+    result=a.discover_naip(AREA,[-83.1,40.1,-83.,40.2],date(2023,1,1),date(2023,12,31))
+    assert result["status"]=="candidates_found" and len(result["candidates"])==1
+    assert not result["alternative_dates"] and len(result["attempts"])==2

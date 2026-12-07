@@ -30,6 +30,7 @@ NATIVE_LAZ_TOTAL_SECONDS=1800
 NATIVE_LAZ_PROGRESS_SECONDS=10
 NATIVE_LAZ_HASH_BLOCK=1024**2
 NATIVE_LAZ_ATTEMPTS=3
+NATIVE_LAZ_CACHE_ENTRIES=8
 LOG=logging.getLogger(__name__)
 DIRECTORY_PREFIX="StagedProducts/Elevation/metadata/"
 DATA_PREFIXES={
@@ -449,35 +450,154 @@ def _download_bytes(session,href,path):
         raise
     raise AssertionError("Unreachable USGS transfer retry state")
 
-def download(session,selected,bbox,start,end,path):
+def _validate_native(path,current):
+    import laspy
+    import numpy as np
+    from scripts.research_public_sources import cloud_crs
+    with laspy.open(path) as reader:
+        h=reader.header
+        epsg,datum=cloud_crs(h)
+        if not h.are_points_compressed or not 0<h.point_count<=100_000_000:
+            raise ValueError("Unsupported native USGS point cloud header.")
+        # The WESM EPSG declarations must agree with the actual LAS header.
+        evidence=current.get("work_unit_evidence",{})
+        crs=h.parse_crs()
+        vertical=next((c for c in crs.sub_crs_list if c.is_vertical),None)
+        for key,actual in (("horiz_crs",epsg),("vert_crs",vertical.to_epsg() if vertical else None)):
+            declared=evidence.get(key,"")
+            if re.fullmatch(r"[0-9]+",declared) and int(declared)!=actual:
+                raise ValueError("Native USGS CRS conflicts with WESM "+key+".")
+        total=0
+        for points in reader.chunk_iterator(100_000):
+            if not all(np.isfinite(np.asarray(getattr(points,k))).all() for k in ("x","y","z")):
+                raise ValueError("Nonfinite native USGS point coordinates.")
+            total+=len(points)
+        if total!=h.point_count:raise ValueError("Incomplete native USGS point cloud.")
+    return {"points":total,"horizontal_epsg":epsg,"vertical_datum":datum}
+
+
+def native_cache_root():
+    from imagery.store import imagery_dir
+    return imagery_dir()/".native-laz-cache"
+
+
+def _cache_entry(root,current):
+    from pathlib import Path
+    key=current["manifest_sha256"]
+    if not isinstance(key,str) or not re.fullmatch(r"[a-f0-9]{64}",key):
+        raise ValueError("Invalid native cache manifest identity.")
+    return Path(root)/key
+
+
+def _copy_verified(source,target,expected_size,expected_hash):
+    """Exclusive, disk-bounded copy and fresh hash, never trust file mtime."""
+    from pathlib import Path
+    source=Path(source);target=Path(target)
+    if source.is_symlink() or not source.is_file() or source.stat().st_size!=expected_size:
+        raise ValueError("Native LAZ cache source size or type differs.")
+    if type(expected_size) is not int or not 0<expected_size<=native_laz_budget(target):
+        raise ValueError("Native LAZ cache copy exceeds disk budget.")
+    if not isinstance(expected_hash,str) or not re.fullmatch(r"[a-f0-9]{64}",expected_hash):
+        raise ValueError("Invalid native LAZ cache digest.")
+    created=False;count=0;digest=hashlib.sha256()
+    try:
+        with source.open("rb") as src,target.open("xb") as dst:
+            created=True
+            for block in iter(lambda:src.read(NATIVE_LAZ_HASH_BLOCK),b""):
+                count+=len(block)
+                if count>expected_size:raise ValueError("Native LAZ cache source grew.")
+                digest.update(block);dst.write(block)
+        if count!=expected_size or digest.hexdigest()!=expected_hash:
+            raise ValueError("Native LAZ cache digest or byte count differs.")
+    except BaseException:
+        if created:target.unlink(missing_ok=True)
+        raise
+
+
+def _restore_cached(root,current,path):
+    entry=_cache_entry(root,current)
+    if not entry.exists():return None
+    sidecar=entry/"receipt.json";source=entry/"source.laz"
+    if entry.is_symlink() or not entry.is_dir() or sidecar.is_symlink() or not sidecar.is_file() or sidecar.stat().st_size>1024**2:
+        raise ValueError("Invalid native LAZ cache entry.")
+    receipt=json.loads(sidecar.read_text(encoding="utf-8"))
+    if (not isinstance(receipt,dict) or any(receipt.get(k)!=v for k,v in current.items()) or
+            receipt.get("research_approval") is not False):
+        raise ValueError("Native LAZ cache receipt differs from the freshly verified manifest.")
+    _copy_verified(source,path,receipt.get("bytes"),receipt.get("source_sha256"))
+    try:
+        native=_validate_native(path,current)
+        if native!=receipt.get("native"):
+            raise ValueError("Native LAZ cached point metadata differs.")
+        return {**receipt,"cache":{"status":"verified_hit","manifest_sha256":current["manifest_sha256"]}}
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _publish_cache(root,current,path,receipt):
+    """Publish a complete receipt/LAZ pair atomically on the cache filesystem.
+
+    The cache is opportunistic: full or unavailable cache storage does not
+    invalidate a successful source download. Only complete entries are reused.
+    """
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import os
+    root=Path(root);root.mkdir(parents=True,exist_ok=True)
+    entry=_cache_entry(root,current)
+    if entry.exists():return "already_present"
+    # Serialize publication with an exclusive lock directory. No automatic
+    # eviction or removal of another process's entry is permitted.
+    lock=root/".publish-lock"
+    try:lock.mkdir()
+    except FileExistsError:return "publication_busy"
+    try:
+        if entry.exists():return "already_present"
+        if sum(1 for p in root.iterdir() if p.is_dir() and re.fullmatch(r"[a-f0-9]{64}",p.name))>=NATIVE_LAZ_CACHE_ENTRIES:
+            return "capacity_reached"
+        with TemporaryDirectory(prefix=".pending-",dir=root) as temp:
+            staged=Path(temp)/"entry";staged.mkdir()
+            _copy_verified(path,staged/"source.laz",receipt["bytes"],receipt["source_sha256"])
+            (staged/"receipt.json").write_text(json.dumps(receipt,allow_nan=False,sort_keys=True),encoding="utf-8")
+            os.rename(staged,entry)
+        return "stored"
+    finally:
+        lock.rmdir()
+
+
+def download(session,selected,bbox,start,end,path,*,cache_root=None):
     result=discover(session,bbox,start,end)
     current=next((x for x in result["candidates"] if x["id"]==selected["id"]),None)
     if current!=selected:raise ValueError("USGS source manifest changed or is unavailable.")
     from pathlib import Path
     path=Path(path)
+    if path.exists():raise FileExistsError(str(path))
+    root=Path(cache_root) if cache_root is not None else native_cache_root()
+    try:
+        cached=_restore_cached(root,current,path)
+    except (ValueError,OSError) as error:
+        # Do not silently accept corrupt data, nor delete arbitrary cache
+        # contents. Reacquire the exact source if the provider allows it.
+        LOG.warning("USGS native LAZ cache rejected: %s",error)
+        cached=None
+    if cached is not None:
+        LOG.info("USGS native LAZ verified cache hit: %s",current["id"])
+        return cached
     count,digest,retries=_download_bytes(session,current["href"],path)
     try:
-        import laspy
-        import numpy as np
-        from scripts.research_public_sources import cloud_crs
-        with laspy.open(path) as reader:
-            h=reader.header
-            epsg,datum=cloud_crs(h)
-            if not h.are_points_compressed or not 0<h.point_count<=100_000_000:
-                raise ValueError("Unsupported native USGS point cloud header.")
-            total=0
-            for points in reader.chunk_iterator(100_000):
-                if not all(np.isfinite(np.asarray(getattr(points,k))).all() for k in ("x","y","z")):
-                    raise ValueError("Nonfinite native USGS point coordinates.")
-                total+=len(points)
-            if total!=h.point_count:raise ValueError("Incomplete native USGS point cloud.")
-        return {**current,"source_sha256":digest,"bytes":count,
-                "native":{"points":total,"horizontal_epsg":epsg,"vertical_datum":datum},
-                "transfer":{"href":current["href"],"retries":retries,
-                            "max_bytes":NATIVE_LAZ_MAX_BYTES,
-                            "disk_reserve_bytes":NATIVE_LAZ_DISK_RESERVE,
-                            "total_budget_seconds":NATIVE_LAZ_TOTAL_SECONDS},
-                "research_approval":False}
+        native=_validate_native(path,current)
+        receipt={**current,"source_sha256":digest,"bytes":count,"native":native,
+                 "transfer":{"href":current["href"],"retries":retries,
+                             "max_bytes":NATIVE_LAZ_MAX_BYTES,
+                             "disk_reserve_bytes":NATIVE_LAZ_DISK_RESERVE,
+                             "total_budget_seconds":NATIVE_LAZ_TOTAL_SECONDS},
+                 "research_approval":False}
+        try:status=_publish_cache(root,current,path,receipt)
+        except (ValueError,OSError) as error:
+            LOG.warning("USGS native LAZ cache publication failed: %s",error)
+            status="publication_failed"
+        return {**receipt,"cache":{"status":status,"manifest_sha256":current["manifest_sha256"]}}
     except BaseException:
         path.unlink(missing_ok=True)
         raise

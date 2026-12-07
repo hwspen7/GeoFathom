@@ -484,3 +484,61 @@ def test_native_laz_terminal_time_budget_removes_incomplete_output(tmp_path,monk
         with pytest.raises(ValueError,match="4 of 10 bytes received"):
             u._download_bytes(session,"https://rockyweb.usgs.gov/example.laz",path)
     assert not path.exists()
+
+
+def test_native_laz_persistent_cache_reuses_exact_verified_bytes(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    import hashlib
+    from datetime import date
+    payload=b"native complete tile"
+    current={"id":"tile","href":"https://rockyweb.usgs.gov/example.laz","manifest_sha256":"a"*64}
+    calls=[]
+    monkeypatch.setattr(u,"discover",lambda *a:{"candidates":[current]})
+    native={"points":100,"horizontal_epsg":6342,"vertical_datum":"NAVD88 height"}
+    monkeypatch.setattr(u,"_validate_native",lambda path,manifest:native)
+    def transfer(session,href,path):
+        calls.append(href)
+        path.write_bytes(payload)
+        return len(payload),hashlib.sha256(payload).hexdigest(),[]
+    monkeypatch.setattr(u,"_download_bytes",transfer)
+    root=tmp_path/"cache";lo=date(2020,1,1);hi=date(2020,12,31)
+    first=tmp_path/"first.laz";second=tmp_path/"second.laz"
+    receipt=u.download(None,current,[],lo,hi,first,cache_root=root)
+    assert receipt["cache"]["status"]=="stored"
+    first.unlink()
+    reused=u.download(None,current,[],lo,hi,second,cache_root=root)
+    assert reused["cache"]["status"]=="verified_hit" and second.read_bytes()==payload
+    assert len(calls)==1 and reused["source_sha256"]==receipt["source_sha256"]
+    assert reused["research_approval"] is False
+
+
+def test_native_laz_corrupt_cache_is_not_accepted(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    import hashlib
+    from datetime import date
+    payload=b"native complete tile";current={"id":"tile","href":"https://rockyweb.usgs.gov/example.laz","manifest_sha256":"b"*64}
+    monkeypatch.setattr(u,"discover",lambda *a:{"candidates":[current]})
+    monkeypatch.setattr(u,"_validate_native",lambda *a:{"points":100})
+    calls=[]
+    def transfer(session,href,path):
+        calls.append(href);path.write_bytes(payload)
+        return len(payload),hashlib.sha256(payload).hexdigest(),[]
+    monkeypatch.setattr(u,"_download_bytes",transfer)
+    root=tmp_path/"cache";lo=date(2020,1,1);hi=date(2020,12,31)
+    u.download(None,current,[],lo,hi,tmp_path/"first.laz",cache_root=root)
+    (root/("b"*64)/"source.laz").write_bytes(b"x"*len(payload))
+    out=tmp_path/"second.laz"
+    receipt=u.download(None,current,[],lo,hi,out,cache_root=root)
+    assert len(calls)==2 and out.read_bytes()==payload
+    assert receipt["cache"]["status"]!="verified_hit"
+
+
+def test_native_laz_cache_cannot_bypass_changed_catalog(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    from datetime import date
+    current={"id":"tile","manifest_sha256":"a"*64}
+    monkeypatch.setattr(u,"discover",lambda *a:{"candidates":[{**current,"manifest_sha256":"c"*64}]})
+    out=tmp_path/"tile.laz"
+    with pytest.raises(ValueError,match="manifest changed"):
+        u.download(None,current,[],date(2020,1,1),date(2020,12,31),out,cache_root=tmp_path/"cache")
+    assert not out.exists()
