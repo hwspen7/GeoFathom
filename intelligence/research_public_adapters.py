@@ -278,7 +278,8 @@ def discover_lidar(bbox,start,end):
     from imagery.trusted_sources import search
     from imagery.research_acquisition import client
     from imagery.trusted_sources import instant
-    attempts=[];rejected=[];candidates={}
+    attempts=[];rejected=[];candidates={};coverage_tiles={};alternatives={}
+    from imagery.research_lidar_mosaic import candidates as mosaic_candidates
     with client() as session:
         for dated in (True,False):
             # A failed provider cannot suppress an independent registered one.
@@ -295,13 +296,21 @@ def discover_lidar(bbox,start,end):
                 "pages":result.get("pages"),"catalog_items":result.get("catalog_items"),
                 "continuation":result.get("continuation")})
             rejected.extend(result["rejected"])
+            for row in result.get("coverage_tiles",[]):
+                m=row["manifest"]
+                lo=instant(m["start_datetime"]).date();hi=instant(m["end_datetime"]).date()
+                if start<=lo<=hi<=end:
+                    coverage_tiles[m["id"]]=row
+                else:
+                    alternatives[m["id"]]={"id":m["id"],"start":str(lo),"end":str(hi),"bbox":row["bbox"],
+                                           "requires_new_date_approval":True}
             for m in result["candidates"]:
                 if not start<=instant(m["start_datetime"]).date()<=instant(m["end_datetime"]).date()<=end:
                     rejected.append({"id":m["item"],"reason":"Survey interval not fully inside approved dates."})
                     continue
                 candidates[m["item"]]={**m,"id":m["item"]}
             if candidates:break
-        if not candidates:
+        if len(candidates)<3:
             from imagery.usgs_lidar_sources import discover
             from imagery.research_acquisition import PublicResponseError
             import httpx
@@ -310,11 +319,20 @@ def discover_lidar(bbox,start,end):
                 attempts.append(other["attempt"])
                 rejected.extend(other["rejected"])
                 candidates.update({m["id"]:m for m in other["candidates"]})
+                coverage_tiles.update({row["manifest"]["id"]:row for row in other.get("coverage_tiles",[])})
+                alternatives.update({row["id"]:row for row in other.get("alternative_dates",[])})
             except (ValueError,KeyError,TypeError,httpx.HTTPError,PublicResponseError) as error:
                 attempts.append({"mode":"usgs_tnm_vendor_metadata","status":"unavailable","reason":str(error)[:240]})
+    mosaics,coverage=mosaic_candidates(bbox,list(coverage_tiles.values()))
     ranked=sorted(candidates.values(),key=lambda x:(x["start_datetime"],x["id"]),reverse=True)
-    return {"candidates":ranked[:3],"rejected":rejected,"attempts":attempts,
-            "status":"candidates_found" if ranked else "no_verified_candidate"}
+    mosaics.sort(key=lambda x:(len(x["tiles"]),x["id"]))
+    # Reserve one alternative for an independently verified tile union where
+    # present. Retain at least the best complete singleton.
+    chosen=ranked[:2]+mosaics[:1] if ranked and mosaics else (ranked or mosaics)[:3]
+    if len(chosen)<3:chosen.extend(r for r in ranked[2:] if r not in chosen)
+    return {"candidates":chosen[:3],"rejected":rejected,"attempts":attempts,
+            "coverage":coverage,"alternative_dates":list(alternatives.values())[:12],
+            "status":"candidates_found" if chosen else "no_verified_candidate"}
 
 
 def crop_lidar(source,area,folder,ground=False,max_points=100000):
@@ -361,7 +379,16 @@ def acquire_lidar(project,area,selected,start,end,ground):
     with client() as session,TemporaryDirectory(prefix=".mission-lidar-",dir=root) as work:
         folder=Path(work)
         with candidate_validation():
-            if selected.get("collection")=="usgs-tnm-laz":
+            if selected.get("collection")=="native-lidar-mosaic":
+                from imagery.research_lidar_mosaic import acquire_tiles,crop_tiles
+                bbox=list(shape(area).bounds)
+                refreshed=discover_lidar(bbox,start,end)
+                if selected not in refreshed["candidates"]:
+                    raise ValueError("Reviewed native point-cloud source-set changed; preview again.")
+                sources,receipt=acquire_tiles(session,selected,bbox,start,end,folder)
+                main,bare,epsg,datum,n,g,merge=crop_tiles(sources,area,folder,ground)
+                receipt["native_merge"]=merge
+            elif selected.get("collection")=="usgs-tnm-laz":
                 from imagery.usgs_lidar_sources import download as download_usgs
                 raw=folder/"source.laz"
                 receipt=download_usgs(session,selected,list(shape(area).bounds),start,end,raw)
@@ -374,7 +401,8 @@ def acquire_lidar(project,area,selected,start,end,ground):
                 # COPC is native point-cloud data as well; use its bounded
                 # transfer class, not the former 128 MiB raster-sized cap.
                 receipt=download(session,current,raw,1024)
-            main,bare,epsg,datum,n,g=crop_lidar(raw,area,folder,ground)
+            if selected.get("collection")!="native-lidar-mosaic":
+                main,bare,epsg,datum,n,g=crop_lidar(raw,area,folder,ground)
         results={}
         for role,path in (("cloud",main),("reference_cloud",bare)):
             if path is None:continue

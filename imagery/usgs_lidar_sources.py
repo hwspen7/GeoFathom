@@ -234,7 +234,13 @@ def work_unit_evidence(session,metadata,href,cache):
                   "time_semantics":"usgs_wesm_work_unit_collection_interval"}
 
 
-def manifest(session,item,bbox,start,end,*,wesm_cache=None):
+class ObservationOutsideInterval(ValueError):
+    def __init__(self,lo,hi,bounds):
+        self.lo=lo;self.hi=hi;self.bounds=bounds
+        super().__init__("Vendor observation interval not fully inside approved dates: "+lo.isoformat()+" to "+hi.isoformat())
+
+
+def manifest(session,item,bbox,start,end,*,wesm_cache=None,allow_partial=False):
     from intelligence.research_discovery import _bbox
     if item.get("format","").upper()!="LAZ":
         raise ValueError("USGS product is not a native LAZ.")
@@ -246,7 +252,9 @@ def manifest(session,item,bbox,start,end,*,wesm_cache=None):
     b=item["boundingBox"]
     w,s,e,n=_bbox([b["minX"],b["minY"],b["maxX"],b["maxY"]])
     aw,as_,ae,an=_bbox(bbox)
-    if not (w<=aw<ae<=e and s<=as_<an<=n):
+    complete=w<=aw<ae<=e and s<=as_<an<=n
+    intersects=min(e,ae)>max(w,aw) and min(n,an)>max(s,as_)
+    if not complete and (not allow_partial or not intersects):
         raise ValueError("USGS tile metadata does not cover the original AOI.")
     if isinstance(metadata,str) and urlsplit(metadata).path=="/index.html":
         lo,hi,proof=work_unit_evidence(session,metadata,href,wesm_cache if wesm_cache is not None else {})
@@ -263,7 +271,7 @@ def manifest(session,item,bbox,start,end,*,wesm_cache=None):
                "metadata_digest_kind":"vendor_xml_bytes_sha256",
                "time_semantics":"vendor_ground_condition_observation_interval"}
     if not start<=lo<=hi<=end:
-        raise ValueError("Vendor observation interval not fully inside approved dates.")
+        raise ObservationOutsideInterval(lo,hi,[w,s,e,n])
     result={"schema":"geofathom-usgs-tnm-lidar-1","collection":"usgs-tnm-laz",
             "item":uid,"role":"data","href":href,"quantity":"point_cloud",
             "start_datetime":lo.isoformat()+"T00:00:00Z","end_datetime":hi.isoformat()+"T23:59:59Z",
@@ -280,17 +288,29 @@ def discover(session,bbox,start,end):
     doc=json.loads(_bytes(session,API+"?"+urlencode(query)))
     items=doc.get("items") if isinstance(doc,dict) else None
     if not isinstance(items,list) or len(items)>24:raise ValueError("Invalid or unbounded USGS product page.")
-    candidates={};rejected=[];wesm_cache={}
+    candidates={};coverage_tiles={};alternatives=[];rejected=[];wesm_cache={}
     from .research_acquisition import PublicResponseError
     import httpx
     for item in items:
         try:
-            row=manifest(session,item,bbox,start,end,wesm_cache=wesm_cache)
-            candidates[row["item"]]={**row,"id":row["item"]}
+            row=manifest(session,item,bbox,start,end,wesm_cache=wesm_cache,allow_partial=True)
+            row={**row,"id":row["item"]}
+            coverage_tiles[row["id"]]={"manifest":row,"bbox":row["bbox"]}
+            a,b,c,d=row["bbox"]
+            if a<=w and b<=s and c>=e and d>=n:
+                candidates[row["id"]]=row
+            else:
+                rejected.append({"id":row["id"],"reason":"USGS tile metadata does not cover the original AOI; eligible only for a verified same-survey union."})
+        except ObservationOutsideInterval as error:
+            alternatives.append({"id":str(item.get("sourceId","unknown"))[:100],
+                "start":error.lo.isoformat(),"end":error.hi.isoformat(),"bbox":error.bounds,
+                "requires_new_date_approval":True})
+            rejected.append({"id":str(item.get("sourceId","unknown"))[:100],"reason":str(error)})
         except (ValueError,KeyError,TypeError,AttributeError,ET.ParseError,httpx.HTTPError,PublicResponseError) as error:
             rejected.append({"id":str(item.get("sourceId","unknown"))[:100] if isinstance(item,dict) else None,
                              "reason":str(error)[:1800]})
     return {"candidates":list(candidates.values()),"rejected":rejected,
+            "coverage_tiles":list(coverage_tiles.values()),"alternative_dates":alternatives,
             "attempt":{"mode":"usgs_tnm_vendor_metadata","catalog_items":len(items),"exhaustive":False}}
 
 def retry_delay(error,attempt):
@@ -412,7 +432,7 @@ def _native_attempt(session,href,output,limit,state,deadline):
         return count
 
 
-def _download_bytes(session,href,path,*,max_bytes=None):
+def _download_bytes(session,href,path,*,max_bytes=None,deadline=None):
     """Bounded sequential transfer; resume only under a strong HTTP validator.
 
     All attempts share one wall-clock budget. A healthy slow transfer is not
@@ -429,7 +449,8 @@ def _download_bytes(session,href,path,*,max_bytes=None):
         if type(max_bytes) is not int or not 0<max_bytes<=NATIVE_LAZ_MAX_BYTES:
             raise ValueError("Invalid native transfer byte budget.")
         limit=min(limit,max_bytes)
-    deadline=time.monotonic()+NATIVE_LAZ_TOTAL_SECONDS
+    local_deadline=time.monotonic()+NATIVE_LAZ_TOTAL_SECONDS
+    deadline=min(local_deadline,deadline) if deadline is not None else local_deadline
     history=[];state={};created=False
     try:
         with path.open("x+b") as output:
@@ -585,9 +606,10 @@ def _publish_cache(root,current,path,receipt):
         lock.rmdir()
 
 
-def download(session,selected,bbox,start,end,path,*,cache_root=None):
+def download(session,selected,bbox,start,end,path,*,cache_root=None,allow_partial=False,max_bytes=None,deadline=None):
     result=discover(session,bbox,start,end)
-    current=next((x for x in result["candidates"] if x["id"]==selected["id"]),None)
+    available=result["candidates"] if not allow_partial else [r["manifest"] for r in result.get("coverage_tiles",[])]
+    current=next((x for x in available if x["id"]==selected["id"]),None)
     if current!=selected:raise ValueError("USGS source manifest changed or is unavailable.")
     from pathlib import Path
     path=Path(path)
@@ -601,9 +623,15 @@ def download(session,selected,bbox,start,end,path,*,cache_root=None):
         LOG.warning("USGS native LAZ cache rejected: %s",error)
         cached=None
     if cached is not None:
+        if max_bytes is not None and cached["bytes"]>max_bytes:
+            path.unlink(missing_ok=True)
+            raise ValueError("Native LAZ cache exceeds aggregate transfer byte budget.")
         LOG.info("USGS native LAZ verified cache hit: %s",current["id"])
         return cached
-    count,digest,retries=_download_bytes(session,current["href"],path)
+    options={}
+    if max_bytes is not None:options["max_bytes"]=max_bytes
+    if deadline is not None:options["deadline"]=deadline
+    count,digest,retries=_download_bytes(session,current["href"],path,**options)
     try:
         native=_validate_native(path,current)
         receipt={**current,"source_sha256":digest,"bytes":count,"native":native,

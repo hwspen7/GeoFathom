@@ -155,6 +155,7 @@ def search(client, collection, bbox, start=None, end=None, limit=12, max_pages=1
             continuation="rejected";break
         url=target.geturl()
     candidates, rejected, seen = [], [], set()
+    coverage_tiles=[];alternative_dates=[]
     for item in items:
         try:
             key = item['id']
@@ -171,17 +172,21 @@ def search(client, collection, bbox, start=None, end=None, limit=12, max_pages=1
             bounds = _bbox(raw_bounds)
             if min(e, bounds[2]) <= max(w, bounds[0]) or min(n, bounds[3]) <= max(s, bounds[1]):
                 raise ValueError('Catalog item does not overlap the request.')
-            if require_complete_bbox and not (bounds[0]<=w and bounds[1]<=s and bounds[2]>=e and bounds[3]>=n):
-                raise ValueError('Catalog item does not cover the complete approved AOI bounds.')
+            complete=bounds[0]<=w and bounds[1]<=s and bounds[2]>=e and bounds[3]>=n
             for role in sorted(SOURCES[collection][2]):
                 entry = manifest(collection, key, role, item)
                 if start is not None and collection != 'cop-dem-glo-30' and (instant(entry['end_datetime']) < a or instant(entry['start_datetime']) > b):
                     raise ValueError('Catalog observation lies outside requested interval.')
+                if collection=="3dep-lidar-copc":
+                    coverage_tiles.append({"manifest":{**entry,"id":entry["item"]},"bbox":list(bounds)})
+                if require_complete_bbox and not complete:
+                    raise ValueError('Catalog item does not cover the complete approved AOI bounds.')
                 candidates.append(entry)
         except (ValueError, TypeError, KeyError) as error:
             rejected.append({'id': item.get('id') if isinstance(item, dict) else None, 'reason': str(error)})
     return {'candidates': candidates, 'rejected': rejected, 'exhaustive': False,
             'pages':pages,'catalog_items':len(items),'continuation':continuation,
+            **({'coverage_tiles':coverage_tiles} if collection=="3dep-lidar-copc" else {}),
             'research_approval': False, 'qualification': 'Bounded catalog discovery; no valid-pixel coverage or independent accuracy attested.'}
 
 
@@ -232,7 +237,7 @@ def validate_file(path, approved):
             return {'crs': str(ds.crs), 'shape': [ds.height, ds.width], 'affine': list(ds.transform), 'dtype': ds.dtypes[0]}
 
 
-def download(client, approved, output, byte_budget_mb=512):
+def download(client, approved, output, byte_budget_mb=512, *, transfer_deadline=None):
     if type(byte_budget_mb) is not int or not 16 <= byte_budget_mb <= 2048:
         raise ValueError('Transfer byte budget must be 16–2048 MiB.')
     current = resolve(client, approved['collection'], approved['item'], approved['role'])
@@ -244,10 +249,10 @@ def download(client, approved, output, byte_budget_mb=512):
         # The data credential is transient and never enters the receipt or logs.
         url = signed_href(client, current['href'])
         if current['quantity']=='point_cloud':
-            from .usgs_lidar_sources import _download_bytes, NATIVE_LAZ_MAX_BYTES, native_laz_budget
+            from .usgs_lidar_sources import _download_bytes, NATIVE_LAZ_MAX_BYTES
             # Reuse the same native large-object transfer, including secure
             # Range resumption, without recording signed credentials.
-            size,digest,retries=_download_bytes(client,url,path,max_bytes=min(byte_budget_mb*1024**2,NATIVE_LAZ_MAX_BYTES))
+            size,digest,retries=_download_bytes(client,url,path,max_bytes=min(byte_budget_mb*1024**2,NATIVE_LAZ_MAX_BYTES),deadline=transfer_deadline)
             created=True
         else:
             with path.open('xb') as stream:

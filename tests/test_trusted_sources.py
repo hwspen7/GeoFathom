@@ -566,3 +566,18 @@ def test_lidar_full_bbox_policy_rejects_partial_catalog_tile():
     with httpx.Client(transport=httpx.MockTransport(lambda _:httpx.Response(200,stream=httpx.ByteStream(json.dumps({"features":[doc]}).encode())))) as client:
         result=t.search(client,"3dep-lidar-copc",[-83.5,39.1,-82.9,39.2],require_complete_bbox=True)
     assert not result["candidates"] and "complete approved AOI" in result["rejected"][0]["reason"]
+
+
+def test_tnm_partial_catalog_tile_keeps_verified_date_and_coverage(monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    from datetime import date
+    base="https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/"
+    item={"format":"LAZ","sourceId":"tile","downloadURL":base+"project/laz/tile.laz",
+          "vendorMetaUrl":"https://thor-f5.er.usgs.gov/ngtoc/metadata/waf/elevation/lidar_point_cloud/laz/project/tile_meta.xml",
+          "boundingBox":{"minX":-84,"minY":39,"maxX":-83.5,"maxY":40}}
+    xml=b"<metadata><idinfo><timeperd><timeinfo><sngdate><caldate>20200601</caldate></sngdate></timeinfo><current>ground condition</current></timeperd></idinfo></metadata>"
+    monkeypatch.setattr(u,"_bytes",lambda session,url:json.dumps({"items":[item]}).encode() if url.startswith(u.API) else xml)
+    result=u.discover(None,[-83.9,39.1,-83.2,39.2],date(2020,1,1),date(2020,12,31))
+    assert not result["candidates"] and len(result["coverage_tiles"])==1
+    result=u.discover(None,[-83.9,39.1,-83.2,39.2],date(2021,1,1),date(2021,12,31))
+    assert not result["coverage_tiles"] and result["alternative_dates"][0]["start"]=="2020-06-01"
