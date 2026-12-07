@@ -74,10 +74,15 @@ def test_optional_incompatible_image_role_does_not_obstruct_required_building_pl
         {"id":"extract","tool":"building_extraction"},
         {"id":"extra","tool":"optical_profile"}]})
     contract=ResearchRequirements.model_validate({"steps":[{"tool":"building_extraction","unconditional":True}]})
-    repaired=prune_incompatible_optional_steps(plan,contract,ResearchContext())
+    from shapely.geometry import box,mapping
+    context=ResearchContext(area=mapping(box(-83.001,39.961,-83.000,39.962)))
+    repaired=prune_incompatible_optional_steps(plan,contract,context)
     assert [s.id for s in repaired.steps]==["extract"]
     both=ResearchRequirements.model_validate({"steps":[{"tool":"building_extraction"},{"tool":"optical_profile"}]})
-    assert prune_incompatible_optional_steps(plan,both,ResearchContext())==plan
+    assert prune_incompatible_optional_steps(plan,both,context)==plan
+    # Missing AOI must still be rejected by the production context schema.
+    with pytest.raises(ValueError,match="Provide exactly one drawn AOI or saved project feature"):
+        ResearchContext()
 
 
 def test_identical_intent_transport_rows_only_are_deduplicated():
