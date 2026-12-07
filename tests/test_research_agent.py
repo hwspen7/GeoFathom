@@ -3271,3 +3271,27 @@ def test_live_explicit_protocol_recovers_missing_tool_with_model_slots(client,mo
     assert draft["planner"]["autonomous_planning"] is False
     require_exact_graph(Plan.model_validate(draft["plan"]),original)
     assert get(client,root(pid)+"/runs")=={"runs":[]}
+
+
+def test_live_design_malformed_clarification_recovers_with_typed_plan(client,monkeypatch):
+    calls=[]
+    class Provider:
+        settings=SimpleNamespace(llm_provider="ollama",llm_model="fixture")
+        async def complete_json(self,system,prompt):
+            data=json.loads(prompt);calls.append(data)
+            if len(calls)==1:
+                return {"status":"supported","requirements":{"steps":[{"tool":"raster_forecast","quote":"forecast"}]}}
+            if len(calls)==2:
+                return {"status":"clarification","clarification":"Estimate a forecast from the observations."}
+            assert data["original_request"]["schema"]["title"]=="Plan"
+            return {"title":"Forecast study","steps":[{"id":"forecast","tool":"raster_forecast"}]}
+    monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Provider())
+    monkeypatch.setattr("intelligence.research_runtime.is_live_provider",lambda _:True)
+    pid=project(client)
+    result=post(client,root(pid)+"/design",{"question":"Estimate a forecast from observations.","context":{"area":region()}})
+    assert result["status"]=="designed"
+    assert result["planner"]["plan_only_repair"] is True
+    assert result["assessment"]["status"]=="needs_inputs"
+    assert result["plan"]["steps"][0]["tool"]=="raster_forecast"
+    assert len(calls)==3
+    assert get(client,root(pid)+"/runs")=={"runs":[]}

@@ -40,3 +40,58 @@ def test_audit_distinguishes_missing_results():
     p=Plan.model_validate({"title":"Measure","steps":[{"id":"a","tool":"measure"}]})
     rows=coverage_matrix(p,{"sections":[]})
     assert rows[0]["verified"] is False
+
+
+def test_place_intent_compaction_preserves_root_fields():
+    import json
+    from intelligence.research_mission import PlaceIntent
+    from intelligence.research_runtime import compact_native_prompt
+    raw=json.loads(compact_native_prompt(json.dumps({"schema":PlaceIntent.model_json_schema(),"question":"Study Lyon, France."})))
+    assert set(raw["response_fields"]["PlaceIntent"])=={"place_quote","status","clarification"}
+    assert set(raw["status_values"])=={"located","clarification"}
+
+
+def test_unique_qualified_place_recovery_is_grounded_and_not_model_success(monkeypatch):
+    from intelligence.research_mission import locate,MissionRequest,qualified_place_mentions
+    import places.geocoding
+    q="Analyze elevation at Lyon, France, and report results."
+    calls=[]
+    class Provider:
+        async def complete_json(self,system,prompt):
+            return {"status":"clarification","clarification":"Which area?"}
+    async def search(query,settings,limit=5):
+        calls.append(query)
+        return [{"id":"osm:node:123","display_name":"Lyon, France","source":"fixture","longitude":4.83,"latitude":45.75}]
+    monkeypatch.setattr(places.geocoding,"search_places",search)
+    result=asyncio.run(locate(MissionRequest(question=q,radius_m=100),Provider()))
+    assert result["stage"]=="area_review"
+    assert result["location_resolution"]=="explicit_qualified_text_recovery"
+    assert calls==["Lyon, France"]
+    assert len(result["location_attempts"])==3
+    assert qualified_place_mentions("Compare Lyon, France, with Porto, Portugal.")==["Lyon, France","Porto, Portugal"]
+    calls.clear()
+    result=asyncio.run(locate(MissionRequest(question="Compare Lyon, France, with Porto, Portugal.",radius_m=100),Provider()))
+    assert result["stage"]=="clarification" and not calls
+
+
+def test_model_place_quote_expands_only_existing_qualifiers(monkeypatch):
+    from intelligence.research_mission import locate,MissionRequest
+    import places.geocoding
+    class Provider:
+        async def complete_json(self,system,prompt):
+            return {"status":"located","place_quote":"Lyon"}
+    async def search(query,settings,limit=5):
+        assert query=="Lyon, France"
+        return []
+    monkeypatch.setattr(places.geocoding,"search_places",search)
+    result=asyncio.run(locate(MissionRequest(question="At Lyon, France, map slopes.",radius_m=100),Provider()))
+    assert result["stage"]=="area_unavailable"
+    assert result["location_resolution"]=="model_extracted_place"
+    assert result["location_attempts"][-1]["candidate_count"]==0
+
+
+def test_design_accepts_real_chinese_question_but_not_declaration():
+    from intelligence.research_design import Design
+    assert Design(status="clarification",clarification="需要哪个研究时期？").status=="clarification"
+    with pytest.raises(ValueError,match="Clarification must be a question"):
+        Design(status="clarification",clarification="Estimate the temperature.")

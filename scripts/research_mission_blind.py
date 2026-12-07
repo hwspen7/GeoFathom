@@ -66,6 +66,7 @@ def preregister(campaign,seed,manifest=None):
     rng=random.Random(seed)
     if manifest:
         cases=json.loads(Path(manifest).read_bytes())
+        if isinstance(cases,dict):cases=cases.get("cases")
         require(isinstance(cases,list) and 1<=len(cases)<=100,"Supply 1–100 separately preregistered cases.")
     else:
         cases=[]
@@ -83,7 +84,7 @@ def preregister(campaign,seed,manifest=None):
 def verify_design(case,design):
     planner=design.get("planner",{})
     require(planner.get("mode")=="data_independent_design" and planner.get("provider") and planner.get("model"),"Missing live model design provenance.")
-    require(design.get("status")=="designed" and design.get("plan"),"Model did not design the scientific mission.")
+    require(design.get("status")=="designed" and design.get("plan"),"Model did not design the scientific mission: "+str(design.get("status"))+" / "+str(design.get("clarification"))[:300])
     plan=Plan.model_validate(design["plan"])
     require(plan.intent_requirements is not None,"Missing frozen intent contract.")
     require(plan.figure_policy=="professional","Professional figure policy omitted.")
@@ -150,7 +151,7 @@ def run(args):
                 require(get(root+"/copilot/qualification-identity")["software"]==software,"Restart API on the candidate software.")
                 body={"question":case["question"],"model_id":args.model_id,"context":case["context"],"radius_m":case["radius_m"]}
                 location=post(root+"/mission/locate",body);save(folder/"location.json",location)
-                require(location["stage"]=="area_review","Location resolution failed.")
+                require(location["stage"]=="area_review","Location resolution failed: "+json.dumps({k:location.get(k) for k in ("stage","clarification","location_quote","location_attempts","blocked")},ensure_ascii=False)[:900])
                 selection={"request":body,"confirm_area":True}
                 if case["context"]:
                     area=shape(case["context"]["area"])
@@ -161,7 +162,7 @@ def run(args):
                     require(len(matches)==1,"Ambiguous or incorrect independent place match.")
                     chosen=matches[0];area=shape(chosen["area"])
                     selection.update(place_id=chosen["place_id"],place_sha256=chosen["place_sha256"],location_quote=location["location_quote"])
-                    status["geography_mode"]="live_model_geocoding"
+                    status["geography_mode"]=location.get("location_resolution","unknown")
                 require(not any(area.intersects(a) for a in seen),"AOI overlaps prior known or current qualification region.")
                 seen.append(area)
                 status["stage"]="planning"

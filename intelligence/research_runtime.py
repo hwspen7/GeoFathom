@@ -21,12 +21,13 @@ def compact_native_prompt(prompt):
         schema=body.get(key)
         if not isinstance(schema,dict):continue
         body.pop(key)
-        if schema.get("title")=="IntentAssessment":body["status_values"]=schema["properties"]["status"]["enum"]
+        status=schema.get("properties",{}).get("status",{})
+        if "enum" in status:body["status_values"]=status["enum"]
         names={"IntentAssessment","ResearchRequirements","ScientificRequirement","RequiredGate",
                "Plan","Step","FigureRequest","Condition","Design","Patch","ReviewSelection","FactRef","ProtocolTitle","ScientificOperationSlots"}
         body["response_fields"]={name:list(node["properties"])
             for name,node in [(schema.get("title",""),schema),*schema.get("$defs",{}).items()]
-            if name in names and isinstance(node.get("properties"),dict)}
+            if (name in names or name==schema.get("title")) and isinstance(node.get("properties"),dict)}
         body["response_schema_transport"]="Native format grammar; return only registered fields."
         break
     if isinstance(body.get("figure_registry"),dict):

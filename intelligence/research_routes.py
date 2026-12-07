@@ -585,7 +585,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
         contract=intent.requirements
         from .research_figure_catalog import planning_registry
         allowed=None if contract.allow_additional_tools else {r.tool for r in contract.steps}
-        from .research_runtime import scoped_tools,model_figures
+        from .research_runtime import scoped_tools,model_figures,is_live_provider
         allowed=scoped_tools(provider,contract,body.question,allowed)
         figures=model_figures(provider,body.question,allowed,contract.required_figures)
         data={"question":body.question,"tools":protocol.tool_descriptions(allowed),
@@ -593,9 +593,16 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
               "figure_registry":figures,
               "tool_input_requirements":{k:v for k,v in intelligence.input_requirements({}).items() if allowed is None or k in allowed},
               "schema":protocol.typed_schema(Design,allowed_tools=allowed,figure_kinds=figures)}
+        # The original request and frozen intent determine the design;
+        # current data availability is deliberately not a planning gate.
+        data["design_semantics"]={"missing_inputs":"declare a plan; server derives missing inputs after planning",
+            "forecast_validation":"raster_forecast performs expanding-window future hindcast against persistence; this is not the separate locked Plan.holdout workflow",
+            "clarification":"only for a genuinely unresolved scientific objective, quantity or explicit conflicting instruction; ask one actual question ending in ?"}
         system=("Design a bounded geospatial experiment answering the question using only registered tools. "
                 "Return schema-valid JSON. Choose designed, clarification or unsupported. "
-                "Do not assume any inputs are available; the server derives missing requirements after planning. "
+                "Do not assume any inputs are available; the server derives missing requirements after planning. Missing assets, dates required only for source acquisition, or absent metadata are not by themselves grounds for clarification at this design stage. "
+                "If the request specifies historical holdout testing of a time-series forecast, use the forecast tool internal hindcast; do not confuse it with the separate locked external holdout workflow. "
+                "When returning clarification, use a genuine short question ending in ?; do not put a statement of the requested scientific task in clarification. "
                 "Do not substitute unrelated tasks for the requested goal or claim outcomes, causal effects or accuracy. "
                 "Declare real dependencies and preregistered criteria when applicable. Only create conditional gates when explicitly required; root steps are unconditional. "
                 "The design is a preview, not execution approval; locked holdout is not permitted. "
@@ -607,10 +614,12 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
         prompt=json.dumps(data,ensure_ascii=False)
         schema_repaired=False
         coverage_repaired=False
+        plan_only_repair=False
         for attempt in range(2):
             try:
                 raw=await requirements.complete(provider,system,prompt,deadline,stage="design",output_limit=16384)
-                proposal=Design.model_validate(requirements.normalize_model_parameters(raw))
+                normalized=requirements.normalize_model_parameters(raw)
+                proposal=Design(status="designed",plan=Plan.model_validate(normalized)) if plan_only_repair else Design.model_validate(normalized)
                 if proposal.plan is not None:
                     from .research_figure_selection import freeze_selection
                     proposal=Design(status="designed",plan=requirements.attach(freeze_selection(proposal.plan,body.question),contract))
@@ -623,11 +632,27 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 else:
                     issues=[{"type":"invalid_design","message":str(error)[:240]}]
                     schema_repaired=True
-                prompt=json.dumps({"original_request":data,"validation_issues":issues,
-                    "instruction":"Return a complete design satisfying every unchanged requirement, or explicitly abstain."},ensure_ascii=False)
+                # A malformed clarification after an independently supported
+                # intent is a response-structure failure. Recover by compiling
+                # the unchanged scientific contract directly as a typed Plan.
+                # Valid clarification/unsupported responses remain terminal.
+                if "Clarification must be a question" in str(error) and is_live_provider(provider):
+                    plan_only_repair=True
+                    repair_data={**data,"schema":protocol.typed_schema(Plan,allowed_tools=allowed,figure_kinds=figures)}
+                    repair_data["schema"]["properties"]["holdout"]={"type":"boolean","const":False,"default":False}
+                    system=("Compile the independently supported scientific requirements into a complete typed research Plan. "
+                            "Do not return a Design wrapper, a clarification statement, or an execution claim. "
+                            "Missing data is handled later; preserve all requested methods, explicit parameters, dependencies, figure policy and limits. "
+                            "For forecasting use the registered method's internal historical hindcast. Do not invent scientific findings.")
+                    system=protocol.instructions(system,"plan generation")
+                    prompt=json.dumps({"original_request":repair_data,"validation_issues":issues,
+                        "instruction":"Return the full Plan object with title, steps and figure policy."},ensure_ascii=False)
+                else:
+                    prompt=json.dumps({"original_request":data,"validation_issues":issues,
+                        "instruction":"Return a complete design satisfying every unchanged requirement, or explicitly abstain. Missing input data is assessed after design."},ensure_ascii=False)
         result=await run_in_threadpool(preview,proposal,body.context,project_id,body.question)
         planner={"mode":"data_independent_design","provider":provider.settings.llm_provider,
-                 "model":provider.settings.llm_model,"schema_repaired":schema_repaired}
+                 "model":provider.settings.llm_model,"schema_repaired":schema_repaired,"plan_only_repair":plan_only_repair}
         if proposal.plan is not None:planner["intent_coverage"]=requirements.receipt(contract,intent_source,coverage_repaired)
         return {**result,"planner":planner}
     except requirements.PlanningOutputExhausted as error:raise HTTPException(status_code=502,detail=str(error)) from error

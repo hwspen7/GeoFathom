@@ -18,7 +18,7 @@ class Design(Strict):
         if self.plan is not None and self.plan.holdout:
             raise ValueError("Locked holdout cannot be designed by a language model.")
         if self.status=="clarification":
-            if not self.clarification or not self.clarification.strip().endswith("?"):
+            if not self.clarification or not self.clarification.strip().endswith(("?","？")):
                 raise ValueError("Clarification must be a question.")
         elif self.clarification is not None:
             raise ValueError("Unexpected clarification.")

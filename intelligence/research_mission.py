@@ -6,10 +6,11 @@ silently move a study area, manufacture source metadata or approve execution.
 """
 import asyncio
 import json
+import re
 import time
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_validator, ValidationError
 from pyproj import Geod
 from shapely.geometry import Polygon, shape, mapping
 from starlette.concurrency import run_in_threadpool
@@ -121,22 +122,71 @@ async def locate_candidates(quote,question,radius_m):
     return candidates,blocked
 
 
+# Recover a unique, explicitly comma-qualified place name from the original
+# text. No coordinates, catalog identities or geographic knowledge are inferred.
+# Ambiguous lists of multiple qualified locations are never collapsed.
+_CAP_WORD=r"[A-ZÀ-ÖØ-Þ][^\W\d_]*(?:[-'’][^\W\d_]+)*"
+_NAME=_CAP_WORD+r"(?:[ \t]+"+_CAP_WORD+r")*"
+_QUALIFIED=re.compile(r"(?<!\w)"+_NAME+r"(?:,[ \t]+"+_NAME+r"){1,3}")
+
+
+def qualified_place_mentions(question):
+    return list(dict.fromkeys(m.group(0).strip() for m in _QUALIFIED.finditer(question)))
+
+
 async def locate(body,provider):
     if body.context:
         return receipt({"schema":VERSION,"stage":"area_review","context":body.context.model_dump(mode="json"),
-                        "candidates":[],"blocked":[],"execution_authorized":False})
-    data={"question":body.question,"schema":PlaceIntent.model_json_schema()}
+                        "candidates":[],"blocked":[],"execution_authorized":False,
+                        "location_resolution":"operator_reviewed_geometry"})
+    qualified=qualified_place_mentions(body.question)
+    data={"question":body.question,"schema":PlaceIntent.model_json_schema(),
+          "task":"extract_place_name_only",
+          "explicit_place_name_candidates":qualified,
+          "response_fields_example":{"status":"located","place_quote":"exact place name from question","clarification":None}}
     system=("Extract ONE explicitly named geographic place as an exact verbatim substring of the question. "
-            "Do not infer coordinates, boundaries, country, radius, missing dates or substitute a city. "
-            "If no unambiguous single place is named, return clarification. Output only JSON.")
-    intent=PlaceIntent.model_validate(await complete(provider,system,json.dumps(data,ensure_ascii=False),
-                               time.monotonic()+90,stage="intent",output_limit=1024))
-    if intent.status=="clarification":
-        return receipt({"schema":VERSION,"stage":"clarification","clarification":intent.clarification,
-                        "candidates":[],"blocked":[],"execution_authorized":False})
-    candidates,blocked=await locate_candidates(intent.place_quote,body.question,body.radius_m)
+            "Return its full name including any contiguous region and country qualifiers, without surrounding prose. "
+            "This task extracts a search string only; the geocoder resolves coordinates and boundaries later. "
+            "A named city is sufficient, even when no radius, dates, coordinates or input data are provided. "
+            "If genuinely no single place is identifiable, return clarification with a specific question. "
+            "Use status located with place_quote and null clarification, or status clarification with null place_quote. Output only JSON.")
+    deadline=time.monotonic()+90
+    diagnostics=[];intent=None;quote=None
+    for attempt in range(2):
+        prompt=data if not attempt else {"original_request":data,"previous_location_attempt":diagnostics[-1],
+                "instruction":"Re-read the original wording. Extract the geographic name only, including the stated region and country. Missing scientific inputs do not prevent geographic name extraction."}
+        raw=await complete(provider,system,json.dumps(prompt,ensure_ascii=False),deadline,stage="intent",output_limit=1024)
+        try:
+            intent=PlaceIntent.model_validate(raw)
+            if intent.status=="located":
+                q=intent.place_quote.strip()
+                if not q or q not in body.question:
+                    raise ValueError("Model place quotation is not grounded in the original question.")
+                quote=q
+                # Extend a verbatim city-only quotation to its explicit
+                # contiguous geographic qualifiers; never guess a country.
+                if len(qualified)==1 and q in qualified[0]:
+                    quote=qualified[0]
+                diagnostics.append({"status":"located","model_quote":q,"search_quote":quote})
+                break
+            diagnostics.append({"status":"clarification","clarification":intent.clarification})
+        except (ValidationError,ValueError) as error:
+            diagnostics.append({"status":"invalid_model_location","reason":str(error)[:300]})
+    resolution="model_extracted_place"
+    if quote is None and len(qualified)==1:
+        # This is textual recovery, not a model inference or a geocoder
+        # fallback. Report it separately so tests do not inflate model success.
+        quote=qualified[0];resolution="explicit_qualified_text_recovery"
+    if quote is None:
+        return receipt({"schema":VERSION,"stage":"clarification","clarification":
+                        intent.clarification if intent and intent.status=="clarification" else "Which geographic place should be studied?",
+                        "candidates":[],"blocked":[],"location_attempts":diagnostics,"execution_authorized":False})
+    candidates,blocked=await locate_candidates(quote,body.question,body.radius_m)
+    diagnostics.append({"status":"geocoder_results","search_quote":quote,"candidate_count":len(candidates),
+                        "rejected_count":len(blocked)})
     return receipt({"schema":VERSION,"stage":"area_review" if candidates else "area_unavailable",
-                    "location_quote":intent.place_quote,"candidates":candidates,"blocked":blocked,
+                    "location_quote":quote,"candidates":candidates,"blocked":blocked,
+                    "location_resolution":resolution,"location_attempts":diagnostics,
                     "execution_authorized":False})
 
 
