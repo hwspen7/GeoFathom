@@ -582,7 +582,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 "model":provider.settings.llm_model,**provenance,
                 "intent_coverage":requirements.receipt(contract,"explicit_protocol",False)}}
         started=time.monotonic();deadline=started+900
-        from .research_contract_completion import reviewed_area,complete_candidate,geographic_clarification
+        from .research_contract_completion import reviewed_area,complete_candidate,compile_frozen_obligations,geographic_clarification
         area_evidence=reviewed_area(body.context)
         intent,intent_source=await requirements.extract(provider,body.question,started+300,body.requirements,output_limit=4096,reviewed_area=area_evidence)
         if intent.status!="supported":
@@ -622,6 +622,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
         coverage_repaired=False
         plan_only_repair=False
         transport_repairs=[]
+        contract_compiled=False
         for attempt in range(2):
             try:
                 raw=await requirements.complete(provider,system,prompt,deadline,stage="design",output_limit=16384)
@@ -643,6 +644,11 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                         completed=complete_candidate(candidate,contract)
                         coverage_repaired=coverage_repaired or completed!=candidate
                         candidate=completed
+                        if attempt and requirements.coverage_issues(candidate,contract):
+                            fallback=compile_frozen_obligations(candidate,contract)
+                            contract_compiled=fallback!=candidate
+                            coverage_repaired=coverage_repaired or contract_compiled
+                            candidate=fallback
                     proposal=Design(status="designed",plan=requirements.attach(freeze_selection(candidate,body.question),contract))
                 break
             except ValueError as error:
@@ -674,7 +680,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
         result=await run_in_threadpool(preview,proposal,body.context,project_id,body.question)
         planner={"mode":"data_independent_design","provider":provider.settings.llm_provider,
                  "model":provider.settings.llm_model,"schema_repaired":schema_repaired,"plan_only_repair":plan_only_repair,
-                 "transport_repairs":transport_repairs}
+                 "transport_repairs":transport_repairs,"contract_compiled":contract_compiled}
         if proposal.plan is not None:planner["intent_coverage"]=requirements.receipt(contract,intent_source,coverage_repaired)
         return {**result,"planner":planner}
     except requirements.PlanningOutputExhausted as error:raise HTTPException(status_code=502,detail=str(error)) from error
@@ -887,8 +893,10 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                         if exact:
                             requirements.verify_declared_tools(candidate,body.question)
                         if declared is None and is_live_provider(provider):
-                            from .research_contract_completion import complete_candidate
+                            from .research_contract_completion import complete_candidate,compile_frozen_obligations
                             completed=complete_candidate(candidate,contract)
+                            if attempt and requirements.coverage_issues(completed,contract):
+                                completed=compile_frozen_obligations(completed,contract)
                             coverage_repaired=coverage_repaired or completed!=candidate
                             candidate=completed
                         intelligence.validate_capability(candidate,available)

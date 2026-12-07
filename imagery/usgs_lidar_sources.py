@@ -37,6 +37,37 @@ def trusted_url(value,prefixes,suffix):
         raise ValueError("USGS source URL outside registered origin or path.")
     return value
 
+def describe_url(value):
+    """Describe rejected public URL structure without credentials or query."""
+    if not isinstance(value,str):return "missing"
+    try:
+        u=urlsplit(value)
+        path=u.path[:350] if re.fullmatch(r"[A-Za-z0-9_./%-]*",u.path) else "[noncanonical path]"
+        return f"scheme={u.scheme}, host={u.hostname}, path={path}, query_present={bool(u.query)}"
+    except ValueError:return "malformed URL"
+
+
+def registered_download(item):
+    # TNM publishes multiple aliases for a download. Validate each alias,
+    # do not let a stale primary link mask a valid registered alternative.
+    urls=item.get("urls")
+    fields=[("downloadLazURL",item.get("downloadLazURL")),
+            ("downloadURL",item.get("downloadURL")),
+            ("urls.LAZ",urls.get("LAZ") if isinstance(urls,dict) else None)]
+    valid=set();rejected=[]
+    for name,value in fields:
+        if not value:continue
+        try:valid.add(trusted_url(value,DATA_PREFIXES,".laz"))
+        except ValueError:rejected.append(name+": "+describe_url(value))
+    if not valid:
+        raise ValueError("No registered LAZ download alias: "+"; ".join(rejected))
+    # Equivalent mirror links must identify the same tile, never a different
+    # scientific source. Prefer the registered Rockyweb origin when present.
+    if len({PurePosixPath(urlsplit(u).path).stem for u in valid})!=1:
+        raise ValueError("Conflicting USGS LAZ download identities.")
+    return sorted(valid,key=lambda u:(urlsplit(u).hostname!="rockyweb.usgs.gov",u))[0]
+
+
 def _bytes(session,url):
     buf=BytesIO()
     _stream(session,url,MAX_METADATA,buf)
@@ -69,11 +100,14 @@ def manifest(session,item,bbox,start,end):
     from intelligence.research_discovery import _bbox
     if item.get("format","").upper()!="LAZ":
         raise ValueError("USGS product is not a native LAZ.")
-    href=trusted_url(item.get("downloadLazURL") or item.get("downloadURL"),DATA_PREFIXES,".laz")
+    href=registered_download(item)
     uid=PurePosixPath(urlsplit(href).path).stem
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,220}",uid) or ".." in uid:
         raise ValueError("Invalid USGS point cloud identity.")
-    metadata=trusted_url(item.get("vendorMetaUrl"),METADATA_PREFIXES,".xml")
+    try:
+        metadata=trusted_url(item.get("vendorMetaUrl"),METADATA_PREFIXES,".xml")
+    except ValueError as error:
+        raise ValueError("vendorMetaUrl: "+str(error)+" "+describe_url(item.get("vendorMetaUrl"))) from error
     meta_name=PurePosixPath(urlsplit(metadata).path).stem
     if meta_name not in (uid,uid+"_meta",uid+"_metadata"):
         raise ValueError("Vendor metadata does not identify the selected LAZ tile.")
@@ -111,7 +145,7 @@ def discover(session,bbox,start,end):
             candidates[row["item"]]={**row,"id":row["item"]}
         except (ValueError,KeyError,TypeError,AttributeError,ET.ParseError,httpx.HTTPError,PublicResponseError) as error:
             rejected.append({"id":str(item.get("sourceId","unknown"))[:100] if isinstance(item,dict) else None,
-                             "reason":str(error)[:240]})
+                             "reason":str(error)[:1800]})
     return {"candidates":list(candidates.values()),"rejected":rejected,
             "attempt":{"mode":"usgs_tnm_vendor_metadata","catalog_items":len(items),"exhaustive":False}}
 

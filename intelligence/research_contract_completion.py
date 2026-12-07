@@ -191,3 +191,76 @@ def normalize_candidate_document(document, contract=None, question=""):
         seen.add(key);out.append(figure)
     if "figures" in plan:plan["figures"]=out
     return value,changes
+
+
+def compile_frozen_obligations(plan, contract):
+    """Conservative independent fallback for unambiguous frozen contracts.
+
+    No benchmark, place or expected result enters this compiler. A unique
+    required operation can use its registered defaults when the user did not
+    specify a value. Ambiguous variants, gates and explicit experimental
+    policies are not simplified. The full coverage validator still decides.
+    """
+    if not coverage_issues(plan,contract):
+        return plan
+    if plan.intent_requirements is not None or plan.holdout or plan.optimization or plan.model_selection or plan.hypotheses:
+        return plan
+    rows=contract.steps
+    required={r.tool:r for r in rows}
+    if len(required)!=len(rows) or any(r.gate for r in rows):
+        return plan
+    source_tools={"building_statistics":"building_extraction",
+                  "building_terrain":"building_extraction",
+                  "building_reference_validation":"building_extraction",
+                  "spatial_statistics":"spatial_select"}
+    dependencies={r.tool:set(r.depends_on_tools) for r in rows}
+    for tool in tuple(required):
+        source=source_tools.get(tool)
+        if source:
+            if source not in required:
+                # No new method outside the independently frozen contract.
+                return plan
+            dependencies[tool].add(source)
+    if any(not ds<=set(required) for ds in dependencies.values()):
+        return plan
+    ids={tool:f"required_{i+1}" for i,tool in enumerate(required)}
+    steps=[];done=set()
+    while len(done)<len(rows):
+        ready=[tool for tool in required if tool not in done and dependencies[tool]<=done]
+        if not ready:return plan
+        for tool in ready:
+            row=required[tool]
+            matches=[s for s in plan.steps if s.tool==tool and
+                     all(k in s.params and _equal(s.params[k],v) for k,v in row.params.items())]
+            # Keep a unique matching model method; multiple distinct method
+            # variants require review and must not be silently discarded.
+            variants={repr(sorted(s.params.items())) for s in matches}
+            if len(variants)>1:return plan
+            params=dict(matches[0].params) if matches else {}
+            params.update(row.params)
+            if source_tools.get(tool):params["source_step"]=ids[source_tools[tool]]
+            if "comparison_step" in params or ("source_step" in params and tool not in source_tools):return plan
+            try:
+                params=TOOLS[tool][0].model_validate(params).model_dump(mode="json")
+            except ValueError:return plan
+            steps.append({"id":ids[tool],"tool":tool,"params":params,
+                          "depends_on":[ids[d] for d in sorted(dependencies[tool])]})
+            done.add(tool)
+    policy=contract.figure_policy or plan.figure_policy
+    raw={"title":plan.title,"steps":steps,"figure_policy":policy}
+    # Preserve model-selected figures when their source tool survives.
+    old_by_id={s.id:s.tool for s in plan.steps}
+    figures=[]
+    for fig in plan.figures:
+        tool=old_by_id[fig.source_step]
+        if tool in ids:figures.append({"kind":fig.kind,"source_step":ids[tool]})
+    for kind in contract.required_figures:
+        tool=REGISTRY[kind][0]
+        if tool not in ids:return plan
+        figures.append({"kind":kind,"source_step":ids[tool]})
+    raw["figures"]=[dict(t) for t in dict.fromkeys(tuple(f.items()) for f in figures)]
+    try:
+        result=Plan.model_validate(raw)
+        if coverage_issues(result,contract):return plan
+    except ValueError:return plan
+    return result

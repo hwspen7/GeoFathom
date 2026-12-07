@@ -198,3 +198,31 @@ def test_frozen_unique_requirement_overrides_unapproved_default_and_invented_gat
     require_coverage(result,contract)
     assert result.steps[1].when is None and plan.steps[1].when is not None
     assert result.steps[2].params["buffer_m"]==20.0 and "stats" in result.steps[2].depends_on
+
+
+def test_contract_compiler_rebuilds_required_only_graph_without_optional_dependency_conflict():
+    from intelligence.research_contract_completion import compile_frozen_obligations
+    from intelligence.research_plan import ResearchRequirements
+    from intelligence.research_requirements import require_coverage
+    plan=Plan.model_validate({"title":"Candidate","steps":[
+        {"id":"extract","tool":"building_extraction"},
+        {"id":"optional","tool":"terrain_summary"}]})
+    contract=ResearchRequirements.model_validate({"steps":[
+        {"tool":"building_extraction","unconditional":True},
+        {"tool":"building_statistics","unconditional":True},
+        {"tool":"building_terrain","unconditional":True}],"allow_additional_tools":False})
+    result=compile_frozen_obligations(plan,contract)
+    require_coverage(result,contract)
+    assert {s.tool for s in result.steps}=={"building_extraction","building_statistics","building_terrain"}
+    extract=next(s for s in result.steps if s.tool=="building_extraction")
+    assert all(s.params["source_step"]==extract.id for s in result.steps if s.tool!="building_extraction")
+
+
+def test_contract_compiler_does_not_collapse_ambiguous_variants():
+    from intelligence.research_contract_completion import compile_frozen_obligations
+    from intelligence.research_plan import ResearchRequirements
+    plan=Plan.model_validate({"title":"Candidate","steps":[
+        {"id":"a","tool":"building_extraction","params":{"probability_threshold":.3}},
+        {"id":"b","tool":"building_extraction","params":{"probability_threshold":.7}}]})
+    contract=ResearchRequirements.model_validate({"steps":[{"tool":"building_extraction"},{"tool":"building_statistics"}]})
+    assert compile_frozen_obligations(plan,contract)==plan

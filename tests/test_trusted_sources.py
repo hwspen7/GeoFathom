@@ -183,3 +183,12 @@ def test_usgs_independent_catalog_requires_tile_and_verified_dates(monkeypatch):
     assert row["item"]=="tile" and row["collection"]=="usgs-tnm-laz"
     with pytest.raises(ValueError,match="approved dates"):usgs.manifest(None,item,[-83.9,39.1,-83.8,39.2],date(2021,1,1),date(2021,12,31))
     with pytest.raises(ValueError,match="original AOI"):usgs.manifest(None,item,[-85,39.1,-83.8,39.2],date(2020,1,1),date(2020,12,31))
+
+
+def test_usgs_registered_download_alias_fallback_and_safe_diagnostics():
+    from imagery.usgs_lidar_sources import registered_download,describe_url
+    good="https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/test/laz/tile.laz"
+    assert registered_download({"downloadLazURL":"https://example.invalid/stale.laz","urls":{"LAZ":good}})==good
+    with pytest.raises(ValueError,match="Conflicting"):
+        registered_download({"downloadLazURL":good,"downloadURL":good.replace("tile.laz","other.laz")})
+    assert "secret" not in describe_url("https://user:secret@example.invalid/tile.laz?token=secret")
