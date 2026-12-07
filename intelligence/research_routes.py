@@ -1238,3 +1238,82 @@ async def recommend_result_figures(project_id:str,run_id:str,body:ReviewRequest,
     except requirements.PlanningDeadlineExceeded as error:raise HTTPException(504,str(error)) from error
     except httpx.HTTPError as error:raise HTTPException(502,"Research model provider unavailable.") from error
     except (StorageError,ValueError,KeyError,TypeError,OSError,RuntimeError) as error:raise _fail(error) from error
+
+
+# Mission orchestration is a staged composition of the existing project-scoped
+# scientific routes, not a second calculation engine.
+from .research_mission import MissionRequest,MissionSelection,MissionPreparation,MissionReview
+
+
+@router.post("/mission/locate")
+async def mission_locate(project_id:str,body:MissionRequest,request:Request,
+                         token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from storage.database import get_project
+    from starlette.concurrency import run_in_threadpool
+    from .research_mission import locate
+    try:
+        await run_in_threadpool(get_project,project_id)
+        return await locate(body,_provider(body.model_id) if not body.context else None)
+    except requirements.PlanningDeadlineExceeded as error:raise HTTPException(504,str(error)) from error
+    except (httpx.HTTPError,TimeoutError) as error:raise HTTPException(502,"Geographic or model service unavailable.") from error
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
+@router.post("/mission/design")
+async def mission_design(project_id:str,body:MissionSelection,request:Request,
+                         token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_mission import select_area,receipt,VERSION
+    try:
+        context,frozen=await select_area(project_id,body)
+        result=await design_research(project_id,CopilotRequest(question=body.request.question,context=context,
+                         model_id=body.request.model_id),request,token)
+        return receipt({"schema":VERSION,"stage":"design_review","context":context.model_dump(mode="json"),
+                        "area_sha256":frozen["area_sha256"],"design":result,"execution_authorized":False})
+    except (httpx.HTTPError,TimeoutError) as error:raise HTTPException(502,"Geographic source unavailable.") from error
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
+@router.post("/mission/prepare")
+async def mission_prepare(project_id:str,body:MissionPreparation,request:Request,
+                          token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_mission import receipt,VERSION
+    try:
+        source=SourceRequest.model_validate(body.model_dump(mode="json",exclude={"model_id"}))
+        preview=await prepare_source_preview(project_id,source,request,token)
+        selected=next((a["candidates"][0]["id"] for a in preview["actions"]
+                       if a["mode"]=="single_optical_scene" and a.get("candidates")),None)
+        return receipt({"schema":VERSION,"stage":"source_review","preview":preview,
+                        "recommended_optical_item":selected,"execution_authorized":False})
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
+@router.post("/mission/seal")
+def mission_seal(project_id:str,body:DesignAssessmentRequest,request:Request,
+                   token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_mission import receipt,VERSION
+    result=assess_design(project_id,DesignAssessmentRequest(question=body.question,
+                      context=body.context,plan=body.plan,prepare=True),request,token)
+    return receipt({"schema":VERSION,"stage":"execution_review" if result["proposal"] else "input_blocked",
+                    "assessment":result["assessment"],"proposal":result["proposal"],"execution_authorized":False})
+
+
+@router.get("/mission/runs/{run_id}/audit")
+async def mission_audit(project_id:str,run_id:str,request:Request,
+                         token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_mission import audit
+    try:return await audit(project_id,run_id,request,token)
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
+
+
+@router.post("/mission/runs/{run_id}/review")
+async def mission_review(project_id:str,run_id:str,body:MissionReview,request:Request,
+                         token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from .research_mission import review_mission
+    try:return await review_mission(project_id,run_id,body,request,token)
+    except (StorageError,ValueError,TypeError,KeyError,OSError) as error:raise _fail(error) from error
