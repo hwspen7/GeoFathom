@@ -3284,6 +3284,7 @@ def test_live_design_malformed_clarification_recovers_with_typed_plan(client,mon
             if len(calls)==2:
                 return {"status":"clarification","clarification":"Estimate a forecast from the observations."}
             assert data["original_request"]["schema"]["title"]=="Plan"
+            assert "Scientific protocol stage: plan\n" in system
             return {"title":"Forecast study","steps":[{"id":"forecast","tool":"raster_forecast"}]}
     monkeypatch.setattr("intelligence.research_routes.get_provider",lambda *_:Provider())
     monkeypatch.setattr("intelligence.research_runtime.is_live_provider",lambda _:True)

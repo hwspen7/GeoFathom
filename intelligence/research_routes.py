@@ -644,7 +644,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                             "Do not return a Design wrapper, a clarification statement, or an execution claim. "
                             "Missing data is handled later; preserve all requested methods, explicit parameters, dependencies, figure policy and limits. "
                             "For forecasting use the registered method's internal historical hindcast. Do not invent scientific findings.")
-                    system=protocol.instructions(system,"plan generation")
+                    system=protocol.instructions(system,"plan")
                     prompt=json.dumps({"original_request":repair_data,"validation_issues":issues,
                         "instruction":"Return the full Plan object with title, steps and figure policy."},ensure_ascii=False)
                 else:
