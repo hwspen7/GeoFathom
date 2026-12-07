@@ -376,6 +376,20 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None,r
                     if isinstance(values,list) and all(isinstance(v,str) for v in values):
                         normalized["requirements"][key]=list(dict.fromkeys(values))
             assessment=IntentAssessment.model_validate(normalized)
+            if assessment.requirements and is_live_provider(provider) and exact is None:
+                # Identical extracted rows quoting the SAME source text are
+                # transport duplicates, not independent scientific variants.
+                # Preserve distinct quotes, explicit multiplicities and every
+                # different parameter, edge, gate or condition.
+                seen=set();unique=[]
+                for row in assessment.requirements.steps:
+                    key=canonical_hash(row.model_dump(mode="json"))
+                    if key not in seen:unique.append(row);seen.add(key)
+                if len(unique)!=len(assessment.requirements.steps):
+                    assessment=IntentAssessment.model_validate({
+                        **assessment.model_dump(mode="json"),
+                        "requirements":{**assessment.requirements.model_dump(mode="json"),
+                                        "steps":[row.model_dump(mode="json") for row in unique]}})
             if assessment.requirements:
                 verify_quotes(assessment.requirements,question,required=True)
                 verify_declared_tools(assessment.requirements,question)

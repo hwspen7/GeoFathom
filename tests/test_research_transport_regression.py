@@ -50,3 +50,18 @@ def test_native_window_geographic_bbox():
     win=native_window(src,[-74.8,41.2,-74.7,41.3])
     assert 99<=win.width<=102 and 99<=win.height<=102
     with pytest.raises(ValueError,match="cover"):native_window(src,[-76,41.2,-74.7,41.3])
+
+
+def test_model_transport_drops_only_inapplicable_building_optimization():
+    from intelligence.research_contract_completion import normalize_candidate_document
+    from intelligence.research_plan import ResearchRequirements
+    raw={"status":"designed","plan":{"title":"SST","steps":[{"id":"trend","tool":"raster_trend"}],
+         "optimization":{"validation_steps":["trend","trend"],"max_trials":4}}}
+    contract=ResearchRequirements.model_validate({"steps":[{"tool":"raster_trend","unconditional":True}]})
+    result,changes=normalize_candidate_document(raw,contract,"Analyze SST with historical holdout testing.")
+    assert result["plan"]["optimization"] is None
+    assert changes[0]["type"]=="inapplicable_building_policy"
+    assert raw["plan"]["optimization"] is not None
+    raw["plan"]["steps"].append({"id":"validate","tool":"building_reference_validation"})
+    result,_=normalize_candidate_document(raw,contract,"Optimize building extraction.")
+    assert result["plan"]["optimization"] is not None

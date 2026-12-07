@@ -165,6 +165,21 @@ def normalize_candidate_document(document, contract=None, question=""):
         del params["soil_l"]
         changes.append({"type":"inactive_parameter","step":step.get("id"),"parameter":"soil_l"})
     by_id={s.get("id"):s.get("tool") for s in plan["steps"] if isinstance(s,dict) and isinstance(s.get("id"),str)}
+    # ModelSelection/OptimizationPolicy are building-reference protocols,
+    # not general-purpose forecasting controls. Remove an unsolicited
+    # incompatible model-generated policy before typed validation only.
+    # Explicit experimental policies or frozen building validation stay strict.
+    requested_policy=bool(re.search(r"\\b(?:optimi[sz]ation|optimi[sz]e|calibrat(?:e|ion)|model[ _-]+selection|trial[ _-]+budget|patience|holdout)\\b",question,re.I))
+    # A forecast's internal historical holdout is not a request for the
+    # separate building-reference optimization protocol.
+    building_policy=("building_reference_validation" in by_id.values() or
+        bool(contract and any(r.tool=="building_reference_validation" for r in contract.steps)))
+    explicit_building_policy=bool(re.search(r"\\b(?:building|footprint)\\b",question,re.I)) and requested_policy
+    if not building_policy and not explicit_building_policy:
+        for key in ("optimization","model_selection"):
+            if plan.get(key) is not None:
+                plan[key]=None
+                changes.append({"type":"inapplicable_building_policy","parameter":key})
     mandatory=set(explicit_kinds(question))
     if contract:mandatory.update(contract.required_figures)
     figures=plan.get("figures",[])

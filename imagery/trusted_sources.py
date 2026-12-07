@@ -120,7 +120,7 @@ def resolve(client, collection, item, role):
     return manifest(collection, item, role, document(client, selection(collection, item, role)))
 
 
-def search(client, collection, bbox, start=None, end=None, limit=12, max_pages=1):
+def search(client, collection, bbox, start=None, end=None, limit=12, max_pages=1, *, require_complete_bbox=False):
     from intelligence.research_discovery import _bbox
     w, s, e, n = _bbox(bbox)
     if collection not in SOURCES or e-w > 3 or n-s > 3 or type(limit) is not int or not 1 <= limit <= 12:
@@ -171,6 +171,8 @@ def search(client, collection, bbox, start=None, end=None, limit=12, max_pages=1
             bounds = _bbox(raw_bounds)
             if min(e, bounds[2]) <= max(w, bounds[0]) or min(n, bounds[3]) <= max(s, bounds[1]):
                 raise ValueError('Catalog item does not overlap the request.')
+            if require_complete_bbox and not (bounds[0]<=w and bounds[1]<=s and bounds[2]>=e and bounds[3]>=n):
+                raise ValueError('Catalog item does not cover the complete approved AOI bounds.')
             for role in sorted(SOURCES[collection][2]):
                 entry = manifest(collection, key, role, item)
                 if start is not None and collection != 'cop-dem-glo-30' and (instant(entry['end_datetime']) < a or instant(entry['start_datetime']) > b):
@@ -241,11 +243,19 @@ def download(client, approved, output, byte_budget_mb=512):
     try:
         # The data credential is transient and never enters the receipt or logs.
         url = signed_href(client, current['href'])
-        with path.open('xb') as stream:
-            created = True
-            size, digest = _stream(client, url, byte_budget_mb*1024**2, stream)
+        if current['quantity']=='point_cloud':
+            from .usgs_lidar_sources import _download_bytes, NATIVE_LAZ_MAX_BYTES, native_laz_budget
+            # Reuse the same native large-object transfer, including secure
+            # Range resumption, without recording signed credentials.
+            size,digest,retries=_download_bytes(client,url,path,max_bytes=min(byte_budget_mb*1024**2,NATIVE_LAZ_MAX_BYTES))
+            created=True
+        else:
+            with path.open('xb') as stream:
+                created = True
+                size, digest = _stream(client, url, byte_budget_mb*1024**2, stream)
         grid = validate_file(path, current)
-        return {**current, 'source_sha256': digest, 'bytes': size, 'native': grid, 'research_approval': False}
+        return {**current, 'source_sha256': digest, 'bytes': size, 'native': grid, 'research_approval': False,
+                **({'transfer':{'retries':retries,'href':current['href']}} if current['quantity']=='point_cloud' else {})}
     except BaseException:
         if created:
             path.unlink(missing_ok=True)

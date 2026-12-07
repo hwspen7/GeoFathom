@@ -18,7 +18,9 @@ from shapely.geometry import shape
 from shapely.ops import transform
 from jobs.reproducibility import canonical_hash
 
-NAIP_HOST="naipblobs.blob.core.windows.net"
+# Both exact storage accounts are registered; the current public PC
+# documentation identifies naipeuwest as the NAIP storage account.
+NAIP_HOSTS={"naipblobs.blob.core.windows.net","naipeuwest.blob.core.windows.net"}
 TEMPORAL_TOOLS={"raster_trend","raster_forecast","raster_temporal_inference",
                 "raster_temporal_persistence","raster_seasonal_break"}
 BUILDING_TOOLS={"building_extraction","building_statistics","building_terrain",
@@ -82,8 +84,11 @@ def naip_manifest(item,area,start,end,*,allow_partial=False):
     elif not footprint.covers(target):
         raise ValueError("NAIP footprint does not cover the complete AOI.")
     href=item["assets"]["image"]["href"];u=urlsplit(href)
-    if u.scheme!="https" or u.netloc!=NAIP_HOST or u.query or u.fragment or not u.path.startswith("/naip/") or not u.path.lower().endswith((".tif",".tiff")) or any(p in ("",".","..") for p in u.path.split("/")[1:]):
-        raise ValueError("NAIP asset outside registered source origin.")
+    if (u.scheme!="https" or u.netloc not in NAIP_HOSTS or u.query or u.fragment
+            or not u.path.startswith("/naip/") or not u.path.lower().endswith((".tif",".tiff"))
+            or not re.fullmatch(r"/[A-Za-z0-9_./-]+",u.path)
+            or any(p in ("",".","..") for p in u.path.split("/")[1:])):
+        raise ValueError("NAIP asset outside registered source origin: "+str(u.hostname)[:120]+u.path[:200])
     result={"collection":"naip","id":uid,"href":href,"acquisition_day_utc":str(day),
             "quantity":"USDA NAIP native RGB aerial imagery","area_sha256":canonical_hash(area),
             "footprint_sha256":canonical_hash(item["geometry"])}
@@ -281,7 +286,7 @@ def discover_lidar(bbox,start,end):
             try:
                 result=search(session,"3dep-lidar-copc",bbox,
                     start=str(start)+"T00:00:00Z" if dated else None,
-                    end=str(end)+"T23:59:59Z" if dated else None,max_pages=4)
+                    end=str(end)+"T23:59:59Z" if dated else None,max_pages=4,require_complete_bbox=True)
             except (ValueError,KeyError,TypeError,httpx.HTTPError) as error:
                 attempts.append({"mode":"date_and_space" if dated else "space_then_verify_dates",
                                  "provider":"planetary_computer","status":"unavailable","reason":str(error)[:240]})
@@ -366,7 +371,9 @@ def acquire_lidar(project,area,selected,start,end,ground):
                 if {**current,"id":current["item"]}!=selected:raise ValueError("LiDAR catalog manifest changed.")
                 if instant(current["start_datetime"]).date()<start or instant(current["end_datetime"]).date()>end:
                     raise ValueError("LiDAR observation interval not fully inside approved dates.")
-                receipt=download(session,current,raw,128)
+                # COPC is native point-cloud data as well; use its bounded
+                # transfer class, not the former 128 MiB raster-sized cap.
+                receipt=download(session,current,raw,1024)
             main,bare,epsg,datum,n,g=crop_lidar(raw,area,folder,ground)
         results={}
         for role,path in (("cloud",main),("reference_cloud",bare)):

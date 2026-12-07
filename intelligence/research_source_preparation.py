@@ -168,13 +168,23 @@ async def discover_optical(bbox,start,end,roles):
             try:
                 found=await search_stac(tuple(bbox),collection,12,start,end)
                 screened=screen(found["items"],bbox,collection,start,end,.99,20.)
-                for row in screened["candidates"][:3]:
+                # Scene-wide cloud percentage is not the reviewed AOI's SCL
+                # mask. Keep the low-cloud ranking first, then admit additional
+                # metadata candidates to actual native QA screening. The
+                # approved valid-pixel fraction remains unchanged.
+                expanded=screen(found["items"],bbox,collection,start,end,.99,100.)
+                ranked={r["id"]:r for r in screened["candidates"]}
+                for row in expanded["candidates"]:
+                    ranked.setdefault(row["id"],row)
+                for row in list(ranked.values())[:3]:
                     try:
                         manifests=await _manifests(session,row["id"],roles)
                         candidates.append({**row,"manifest_sha256":canonical_hash(manifests),"manifests":manifests})
                     except (ValueError,TypeError,KeyError,httpx.HTTPError) as error:
                         attempts.append({"collection":collection,"item":row["id"],"status":"rejected","reason":type(error).__name__})
-                attempts.append({"collection":collection,"status":"searched","scenes_examined":screened["scenes_examined"]})
+                attempts.append({"collection":collection,"status":"searched","scenes_examined":screened["scenes_examined"],
+                                 "metadata_candidates":len(ranked),"rejected":expanded["rejected"],
+                                 "qa_policy":"scene cloud is ranking only; AOI SCL and minimum valid fraction remain mandatory"})
             except (ValueError,TypeError,KeyError,httpx.HTTPError) as error:
                 attempts.append({"collection":collection,"status":"unavailable","reason":type(error).__name__})
             if candidates:break

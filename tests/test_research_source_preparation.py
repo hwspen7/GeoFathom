@@ -229,3 +229,27 @@ def test_reviewed_fallback_retries_only_prepublication_source_failures():
     with pytest.raises(OSError):
         asyncio.run(acquire_reviewed_candidates([{"id":"first"},{"id":"second"}],storage_failure))
     assert calls==["first"]
+
+
+def test_naip_current_official_storage_account_is_accepted():
+    from intelligence.research_public_adapters import naip_manifest
+    item={"id":"tile","collection":"naip","geometry":AREA,"properties":{"datetime":"2024-07-08T12:00:00Z"},
+          "assets":{"image":{"href":"https://naipeuwest.blob.core.windows.net/naip/v002/or/2024/tile.tif"}}}
+    assert naip_manifest(item,AREA,date(2024,1,1),date(2024,12,31))["id"]=="tile"
+    item["assets"]["image"]["href"]="https://naipeuwest.blob.core.windows.net.evil.invalid/naip/tile.tif"
+    with pytest.raises(ValueError,match="registered source origin"):naip_manifest(item,AREA,date(2024,1,1),date(2024,12,31))
+
+
+def test_optical_high_scene_cloud_does_not_preclude_local_qa(monkeypatch):
+    from intelligence import research_source_preparation as source
+    async def search(bbox,collection,limit,start,end):
+        return {"items":[{"id":"scene","collection":collection,"bbox":list(bbox),
+                          "datetime":"2025-06-12T12:00:00Z","cloud_cover":75}]}
+    async def manifests(session,item,roles):
+        return {"red":{},"nir":{},"scl":{}}
+    monkeypatch.setattr("imagery.stac.search_stac",search)
+    monkeypatch.setattr(source,"_manifests",manifests)
+    result=asyncio.run(source.discover_optical((-83.1,40.1,-83.,40.2),date(2025,6,1),date(2025,6,30),["red","nir"]))
+    assert result["status"]=="candidates_found"
+    assert result["candidates"][0]["reported_cloud_percent"]==75
+    assert "AOI SCL" in result["attempts"][0]["qa_policy"]

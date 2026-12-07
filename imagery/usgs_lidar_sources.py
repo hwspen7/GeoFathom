@@ -397,7 +397,7 @@ def _native_attempt(session,href,output,limit,state,deadline):
         return count
 
 
-def _download_bytes(session,href,path):
+def _download_bytes(session,href,path,*,max_bytes=None):
     """Bounded sequential transfer; resume only under a strong HTTP validator.
 
     All attempts share one wall-clock budget. A healthy slow transfer is not
@@ -410,6 +410,10 @@ def _download_bytes(session,href,path):
     path=Path(path)
     if path.exists():raise FileExistsError(str(path))
     limit=native_laz_budget(path)
+    if max_bytes is not None:
+        if type(max_bytes) is not int or not 0<max_bytes<=NATIVE_LAZ_MAX_BYTES:
+            raise ValueError("Invalid native transfer byte budget.")
+        limit=min(limit,max_bytes)
     deadline=time.monotonic()+NATIVE_LAZ_TOTAL_SECONDS
     history=[];state={};created=False
     try:
