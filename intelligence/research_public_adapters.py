@@ -4,6 +4,8 @@ Catalog and native data checks are independent of model output. No fixture
 coordinates, arbitrary URLs, fabricated dates, or implicit physical substitutions.
 """
 from datetime import date,datetime,timedelta,timezone
+from contextlib import contextmanager
+import re
 import hashlib
 import json
 import math
@@ -22,6 +24,25 @@ TEMPORAL_TOOLS={"raster_trend","raster_forecast","raster_temporal_inference",
 BUILDING_TOOLS={"building_extraction","building_statistics","building_terrain",
                 "building_sensitivity","building_reference_validation"}
 SINGLE_CLOUD={"lidar_quality","lidar_geometry","lidar_stream_radius","lidar_canopy"}
+
+
+class CandidateUnavailable(ValueError):
+    """A reviewed source failed before publication; no asset was admitted."""
+
+
+@contextmanager
+def candidate_validation():
+    import httpx
+    from rasterio.errors import RasterioError
+    try:
+        yield
+    except httpx.HTTPStatusError as error:
+        raise CandidateUnavailable(f"Source HTTP {error.response.status_code}.") from error
+    except httpx.TransportError as error:
+        raise CandidateUnavailable("Source transport failed: "+type(error).__name__) from error
+    except (ValueError,RasterioError) as error:
+        reason=re.sub(r"(https?://[^\s?]+)\?[^\s]+",r"\1",str(error))
+        raise CandidateUnavailable(reason[:600]) from error
 
 
 def interval(start,end):
@@ -149,7 +170,7 @@ def discover_naip(area,bbox,start,end):
     w,s,e,n=_bbox(bbox)
     if e-w>3 or n-s>3 or start>end or (end-start).days>366:
         raise ValueError("Unbounded NAIP source discovery.")
-    candidates=[];alternatives={};rejected=[];attempts=[];coverage=[];providers=[]
+    candidates=[];alternatives={};rejected=[];attempts=[];coverage=[];providers=[];discovered={}
     with client() as session:
         queries=[("approved_interval",start,end),("spatial_verify_dates",None,None)]
         for mode,lo,hi in queries:
@@ -157,7 +178,10 @@ def discover_naip(area,bbox,start,end):
             except (ValueError,KeyError,TypeError,httpx.HTTPError) as error:
                 attempts.append({"provider":"planetary_computer","mode":mode,"status":"unavailable","reason":str(error)[:240]});continue
             attempts.append({"provider":"planetary_computer","mode":mode,**stats})
-            candidates,coverage,errors=_screen_naip(items,area,start,end)
+            for item in items:
+                if isinstance(item,dict) and isinstance(item.get("id"),str):
+                    discovered[item["id"]]=item
+            candidates,coverage,errors=_screen_naip(list(discovered.values()),area,start,end)
             rejected.extend(errors)
             if candidates:break
         if not candidates:
@@ -207,39 +231,40 @@ def acquire_naip(area,selected,start,end,minimum):
         raise ValueError("Invalid NAIP source set.")
     root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
     with client() as session,TemporaryDirectory(prefix=".mission-naip-",dir=root) as work:
-        rows=[];footprints=[]
-        for row in requested:
-            item_id=row["id"]
-            if not IDENTIFIER.fullmatch(item_id) or ".." in item_id:raise ValueError("Invalid NAIP tile identity.")
-            doc=document(session,API+"/collections/naip/items/"+item_id)
-            actual=naip_manifest(doc,area,start,end,allow_partial=len(requested)>1)
-            if actual!=row:raise ValueError("NAIP source manifest changed.")
-            rows.append(actual);footprints.append(polygon(doc["geometry"]))
-        if not unary_union(footprints).covers(polygon(area)):
-            raise ValueError("Reviewed NAIP source set does not cover the AOI.")
-        current=mosaic_manifest(area,rows) if len(rows)>1 else rows[0]
-        if current!=selected:raise ValueError("NAIP source-set manifest changed.")
-        from imagery.research_source_orchestration import cached_native_rgb
-        cached=cached_native_rgb(current,area,minimum)
-        if cached is not None:return cached
-        path=Path(work)/"rgb.tif"
-        with ExitStack() as stack:
-            datasets=[];readers=[]
-            for i,row in enumerate(rows):
-                href=signed_href(session,row["href"])
-                name="approved-object-"+uuid4().hex+".tif"
-                reader=stack.enter_context(RangeReader(session,href,Path(work)/("ranges-"+str(i)),
-                    byte_budget=MAX_RANGE_BYTES//len(rows),block_bytes=1048576,object_name=name))
-                readers.append(reader)
-                datasets.append(stack.enter_context(rasterio.open(name,opener=reader.opener)))
-            details=assemble_native_rgb(datasets,area,minimum,path)
-            ranges=[reader.receipt() for reader in readers]
-            receipt={**current,**details,"output_sha256":file_sha256(path),
-                     "assembly_schema":"geofathom-native-rgb-1",
-                     "output_bytes":path.stat().st_size,
-                     "range_receipts":ranges,"total_transferred_bytes":sum(r["transferred_bytes"] for r in ranges)}
-            if len(ranges)==1:receipt["range_receipt"]=ranges[0]
-            if receipt["total_transferred_bytes"]>MAX_RANGE_BYTES:raise ValueError("NAIP source-set transfer exceeds byte budget.")
+        with candidate_validation():
+            rows=[];footprints=[]
+            for row in requested:
+                item_id=row["id"]
+                if not IDENTIFIER.fullmatch(item_id) or ".." in item_id:raise ValueError("Invalid NAIP tile identity.")
+                doc=document(session,API+"/collections/naip/items/"+item_id)
+                actual=naip_manifest(doc,area,start,end,allow_partial=len(requested)>1)
+                if actual!=row:raise ValueError("NAIP source manifest changed.")
+                rows.append(actual);footprints.append(polygon(doc["geometry"]))
+            if not unary_union(footprints).covers(polygon(area)):
+                raise ValueError("Reviewed NAIP source set does not cover the AOI.")
+            current=mosaic_manifest(area,rows) if len(rows)>1 else rows[0]
+            if current!=selected:raise ValueError("NAIP source-set manifest changed.")
+            from imagery.research_source_orchestration import cached_native_rgb
+            cached=cached_native_rgb(current,area,minimum)
+            if cached is not None:return cached
+            path=Path(work)/"rgb.tif"
+            with ExitStack() as stack:
+                datasets=[];readers=[]
+                for i,row in enumerate(rows):
+                    href=signed_href(session,row["href"])
+                    name="approved-object-"+uuid4().hex+".tif"
+                    reader=stack.enter_context(RangeReader(session,href,Path(work)/("ranges-"+str(i)),
+                        byte_budget=MAX_RANGE_BYTES//len(rows),block_bytes=1048576,object_name=name))
+                    readers.append(reader)
+                    datasets.append(stack.enter_context(rasterio.open(name,opener=reader.opener)))
+                details=assemble_native_rgb(datasets,area,minimum,path)
+                ranges=[reader.receipt() for reader in readers]
+                receipt={**current,**details,"output_sha256":file_sha256(path),
+                         "assembly_schema":"geofathom-native-rgb-1",
+                         "output_bytes":path.stat().st_size,
+                         "range_receipts":ranges,"total_transferred_bytes":sum(r["transferred_bytes"] for r in ranges)}
+                if len(ranges)==1:receipt["range_receipt"]=ranges[0]
+                if receipt["total_transferred_bytes"]>MAX_RANGE_BYTES:raise ValueError("NAIP source-set transfer exceeds byte budget.")
         asset=store_upload(path,"mission-naip-rgb.tif",provenance=json.dumps(receipt,allow_nan=False,sort_keys=True))
     return asset,{**receipt,"cache":{"status":"stored_in_imagery_library"}}
 
@@ -330,18 +355,19 @@ def acquire_lidar(project,area,selected,start,end,ground):
     root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
     with client() as session,TemporaryDirectory(prefix=".mission-lidar-",dir=root) as work:
         folder=Path(work)
-        if selected.get("collection")=="usgs-tnm-laz":
-            from imagery.usgs_lidar_sources import download as download_usgs
-            raw=folder/"source.laz"
-            receipt=download_usgs(session,selected,list(shape(area).bounds),start,end,raw)
-        else:
-            raw=folder/"source.copc.laz"
-            current=resolve(session,"3dep-lidar-copc",selected["id"],"data")
-            if {**current,"id":current["item"]}!=selected:raise ValueError("LiDAR catalog manifest changed.")
-            if instant(current["start_datetime"]).date()<start or instant(current["end_datetime"]).date()>end:
-                raise ValueError("LiDAR observation interval not fully inside approved dates.")
-            receipt=download(session,current,raw,128)
-        main,bare,epsg,datum,n,g=crop_lidar(raw,area,folder,ground)
+        with candidate_validation():
+            if selected.get("collection")=="usgs-tnm-laz":
+                from imagery.usgs_lidar_sources import download as download_usgs
+                raw=folder/"source.laz"
+                receipt=download_usgs(session,selected,list(shape(area).bounds),start,end,raw)
+            else:
+                raw=folder/"source.copc.laz"
+                current=resolve(session,"3dep-lidar-copc",selected["id"],"data")
+                if {**current,"id":current["item"]}!=selected:raise ValueError("LiDAR catalog manifest changed.")
+                if instant(current["start_datetime"]).date()<start or instant(current["end_datetime"]).date()>end:
+                    raise ValueError("LiDAR observation interval not fully inside approved dates.")
+                receipt=download(session,current,raw,128)
+            main,bare,epsg,datum,n,g=crop_lidar(raw,area,folder,ground)
         results={}
         for role,path in (("cloud",main),("reference_cloud",bare)):
             if path is None:continue

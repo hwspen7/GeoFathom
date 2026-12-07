@@ -50,6 +50,8 @@ class SourceApproval(SourceRequest):
     optical_after_item: str | None=Field(default=None,max_length=64)
     aerial_item: str | None=Field(default=None,max_length=250)
     lidar_item: str | None=Field(default=None,max_length=250)
+    aerial_fallback_items: list[str]=Field(default_factory=list,max_length=2)
+    lidar_fallback_items: list[str]=Field(default_factory=list,max_length=2)
     confirm_download: Literal[True]
     confirm_physical_semantics: Literal[True]
 
@@ -255,6 +257,34 @@ def approved_selection(project,body):
     return area,bbox,actions
 
 
+def reviewed_source_order(action,primary,fallback):
+    ids=[primary,*fallback]
+    if (len(ids)>3 or any(not isinstance(v,str) or not v or len(v)>250 for v in ids)
+            or len(set(ids))!=len(ids)):
+        raise ValueError("Invalid or duplicate approved source candidates.")
+    by_id={}
+    for row in action["candidates"]:
+        if row["id"] in by_id:raise ValueError("Ambiguous reviewed source identity.")
+        by_id[row["id"]]=row
+    if any(v not in by_id for v in ids):
+        raise ValueError("Source fallback is not in the reviewed candidate set.")
+    return [by_id[v] for v in ids]
+
+
+async def acquire_reviewed_candidates(rows,operation):
+    from starlette.concurrency import run_in_threadpool
+    from .research_public_adapters import CandidateUnavailable
+    attempts=[]
+    for row in rows:
+        try:
+            result=await run_in_threadpool(operation,row)
+            attempts.append({"id":row["id"],"status":"acquired"})
+            return result,attempts
+        except CandidateUnavailable as error:
+            attempts.append({"id":row["id"],"status":"rejected","reason":str(error)[:600]})
+    raise ValueError("All explicitly approved source candidates unavailable: "+json.dumps(attempts,ensure_ascii=False))
+
+
 async def acquire(project,body,request,token):
     from starlette.concurrency import run_in_threadpool
     from . import research_routes as routes
@@ -273,11 +303,17 @@ async def acquire(project,body,request,token):
                     raise ValueError("Selected optical pair is not in the reviewed candidate set.")
                 if optical_dates(body)[1]>=optical_dates(body,True)[0]:
                     raise ValueError("Before and after intervals must be disjoint.")
+    source_orders={}
     for action in actions:
         if action["mode"] in ("naip_rgb","native_lidar") and action.get("status")=="candidates_found":
-            item=body.aerial_item if action["mode"]=="naip_rgb" else body.lidar_item
-            if sum(r["id"]==item for r in action["candidates"])!=1:
-                raise ValueError("Select one reviewed public source item.")
+            aerial=action["mode"]=="naip_rgb"
+            item=body.aerial_item if aerial else body.lidar_item
+            fallback=body.aerial_fallback_items if aerial else body.lidar_fallback_items
+            source_orders[action["mode"]]=reviewed_source_order(action,item,fallback)
+    if body.aerial_fallback_items and "naip_rgb" not in source_orders:
+        raise ValueError("No reviewed aerial source action for fallback.")
+    if body.lidar_fallback_items and "native_lidar" not in source_orders:
+        raise ValueError("No reviewed point-cloud source action for fallback.")
     for action in actions:
         if action["mode"]=="public_dem" and action.get("status")=="ready_for_download_approval":
             if body.dem_resolution_m is None or action["resolution_m"]!=body.dem_resolution_m:
@@ -306,15 +342,17 @@ async def acquire(project,body,request,token):
         elif action["mode"]=="naip_rgb" and action.get("status")=="candidates_found":
             choices=await run_in_threadpool(public.compatible_models,body.plan,body.context)
             if choices!=action["model_ids"]:raise ValueError("Reviewed compatible model choices changed.")
-            selected=next(r for r in action["candidates"] if r["id"]==body.aerial_item)
-            asset,evidence=await run_in_threadpool(public.acquire_naip,area,selected,*public.interval(body.aerial_start,body.aerial_end),body.minimum_valid_fraction)
+            def aerial_operation(selected):
+                return public.acquire_naip(area,selected,*public.interval(body.aerial_start,body.aerial_end),body.minimum_valid_fraction)
+            (asset,evidence),attempts=await acquire_reviewed_candidates(source_orders["naip_rgb"],aerial_operation)
             updated.update(image_id=asset["id"],model_ids=choices)
-            receipts.append({"role":"image","asset":asset,"acquisition":evidence})
+            receipts.append({"role":"image","asset":asset,"acquisition":evidence,"candidate_attempts":attempts})
         elif action["mode"]=="native_lidar" and action.get("status")=="candidates_found":
-            selected=next(r for r in action["candidates"] if r["id"]==body.lidar_item)
-            results=await run_in_threadpool(public.acquire_lidar,project,area,selected,*public.interval(body.lidar_start,body.lidar_end),action["class_2_ground"])
+            def lidar_operation(selected):
+                return public.acquire_lidar(project,area,selected,*public.interval(body.lidar_start,body.lidar_end),action["class_2_ground"])
+            results,attempts=await acquire_reviewed_candidates(source_orders["native_lidar"],lidar_operation)
             for role,result in results.items():
-                updated[role+"_id"]=result["asset"]["id"];receipts.append({"role":role,**result})
+                updated[role+"_id"]=result["asset"]["id"];receipts.append({"role":role,**result,"candidate_attempts":attempts})
         elif action["mode"]=="oisst_timeseries" and action.get("status")=="ready_for_download_approval":
             approved=public.sst_request(bbox,body.sst_start,body.sst_count,body.sst_interval_days,body.plan)
             if approved!=action["observation_request"]:raise ValueError("OISST reviewed observation request changed.")

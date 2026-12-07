@@ -202,3 +202,30 @@ def test_lidar_provider_failure_does_not_prevent_independent_source(monkeypatch)
     result=a.discover_lidar([-83.1,40.1,-83.,40.2],date(2020,1,1),date(2020,12,31))
     assert result["candidates"][0]["id"]=="native"
     assert len(result["attempts"])==3
+
+
+def test_reviewed_fallback_never_accepts_unapproved_or_duplicate_source():
+    from intelligence.research_source_preparation import reviewed_source_order
+    action={"candidates":[{"id":"first"},{"id":"second"}]}
+    assert reviewed_source_order(action,"first",["second"])==action["candidates"]
+    with pytest.raises(ValueError):reviewed_source_order(action,"first",["different_date"])
+    with pytest.raises(ValueError):reviewed_source_order(action,"first",["first"])
+
+
+def test_reviewed_fallback_retries_only_prepublication_source_failures():
+    from intelligence.research_source_preparation import acquire_reviewed_candidates
+    from intelligence.research_public_adapters import CandidateUnavailable
+    calls=[]
+    def operation(row):
+        calls.append(row["id"])
+        if row["id"]=="first":raise CandidateUnavailable("Coverage failed")
+        return "verified"
+    result,attempts=asyncio.run(acquire_reviewed_candidates([{"id":"first"},{"id":"second"}],operation))
+    assert result=="verified" and calls==["first","second"]
+    assert [r["status"] for r in attempts]==["rejected","acquired"]
+    calls.clear()
+    def storage_failure(row):
+        calls.append(row["id"]);raise OSError("Storage publication failed")
+    with pytest.raises(OSError):
+        asyncio.run(acquire_reviewed_candidates([{"id":"first"},{"id":"second"}],storage_failure))
+    assert calls==["first"]

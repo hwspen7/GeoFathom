@@ -105,6 +105,10 @@ def choose_sources(preview):
         elif a["mode"] in ("single_optical_scene","naip_rgb","native_lidar"):
             key={"single_optical_scene":"optical_item","naip_rgb":"aerial_item","native_lidar":"lidar_item"}[a["mode"]]
             selected[key]=a["candidates"][0]["id"]
+            # Explicit benchmark approval of reviewed equivalent candidates,
+            # never a different date or unsupported data role.
+            if len(a["candidates"])>1 and a["mode"] in ("naip_rgb","native_lidar"):
+                selected["aerial_fallback_items" if a["mode"]=="naip_rgb" else "lidar_fallback_items"]=[r["id"] for r in a["candidates"][1:3]]
     return selected
 
 
