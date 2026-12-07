@@ -4,18 +4,22 @@ Catalog publication timestamps and filenames never establish acquisition dates.
 Only allowlisted USGS data and vendor metadata origins can be accessed.
 """
 from datetime import date
-from io import BytesIO
+from io import BytesIO, StringIO
+import csv
 from pathlib import PurePosixPath
 import hashlib
 import json
 import re
-from urllib.parse import urlencode,urlsplit
+from urllib.parse import urlencode,urlsplit,parse_qsl
 from xml.etree import ElementTree as ET
 
 from .research_acquisition import _stream,MAX_METADATA
 from jobs.reproducibility import canonical_hash
 
 API="https://tnmaccess.nationalmap.gov/api/v1/products"
+WESM_URL="https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/metadata/WESM.csv"
+WESM_MAX_BYTES=32*1024**2
+DIRECTORY_PREFIX="StagedProducts/Elevation/metadata/"
 DATA_PREFIXES={
     "rockyweb.usgs.gov":"/vdelivery/Datasets/Staged/Elevation/LPC/",
     "prd-tnm.s3.amazonaws.com":"/StagedProducts/Elevation/LPC/",
@@ -96,7 +100,95 @@ def observation_interval(xml):
         raise ValueError("Missing or inverted vendor observation interval.")
     return min(a for a,b in spans),max(b for a,b in spans)
 
-def manifest(session,item,bbox,start,end):
+def metadata_directory(value):
+    """Recognize only the documented TNM public metadata directory form."""
+    if not isinstance(value,str) or len(value)>2048:
+        raise ValueError("Missing registered USGS metadata directory.")
+    u=urlsplit(value)
+    if u.scheme!="https" or u.netloc!="prd-tnm.s3.amazonaws.com" or u.path!="/index.html" or u.fragment:
+        raise ValueError("Unregistered USGS metadata directory origin.")
+    pairs=parse_qsl(u.query,keep_blank_values=True,strict_parsing=True)
+    if len(pairs)!=1 or pairs[0][0]!="prefix":
+        raise ValueError("USGS metadata directory must have only one prefix.")
+    prefix=pairs[0][1].rstrip("/")
+    if not prefix.startswith(DIRECTORY_PREFIX):
+        raise ValueError("USGS metadata directory outside registered prefix.")
+    parts=prefix[len(DIRECTORY_PREFIX):].split("/")
+    if len(parts)!=2 or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,220}",x) or ".." in x for x in parts):
+        raise ValueError("USGS metadata directory lacks a valid project and work unit.")
+    return tuple(parts)
+
+
+def laz_work_unit(href):
+    """Identify the project/work unit from an already validated LAZ path."""
+    u=urlsplit(href)
+    path=u.path[len(DATA_PREFIXES[u.netloc]):].strip("/").split("/")
+    if len(path)!=5 or path[0]!="Projects" or path[3].lower()!="laz":
+        raise ValueError("USGS LAZ path does not identify a project and work unit.")
+    return path[1],path[2]
+
+
+def load_wesm(session):
+    """Fetch the official, bounded work-unit register once per discovery."""
+    out=BytesIO()
+    _stream(session,WESM_URL,WESM_MAX_BYTES,out)
+    reader=csv.DictReader(StringIO(out.getvalue().decode("utf-8-sig")))
+    required={"project","workunit","collect_start","collect_end","lpc_link"}
+    if not reader.fieldnames or not required<={str(x).strip().lower() for x in reader.fieldnames}:
+        raise ValueError("WESM register lacks authoritative work-unit date fields.")
+    rows=[]
+    for raw in reader:
+        if len(rows)>=100_000:
+            raise ValueError("WESM register exceeds row budget.")
+        if None in raw:
+            raise ValueError("Malformed WESM CSV row.")
+        rows.append({k.strip().lower():(v or "").strip() for k,v in raw.items()})
+    return rows
+
+
+def _registered_lpc_directory(value,project,unit):
+    if not isinstance(value,str) or not value:
+        return False
+    u=urlsplit(value)
+    if u.scheme not in ("http","https") or u.fragment:
+        return False
+    if u.netloc=="rockyweb.usgs.gov" and not u.query:
+        base=DATA_PREFIXES[u.netloc]+"Projects/"+project+"/"+unit
+        return u.path.rstrip("/").casefold() in {base.casefold(),(base+"/LAZ").casefold()}
+    if u.netloc=="prd-tnm.s3.amazonaws.com" and u.path=="/index.html":
+        try:pairs=parse_qsl(u.query,keep_blank_values=True,strict_parsing=True)
+        except ValueError:return False
+        base="StagedProducts/Elevation/LPC/Projects/"+project+"/"+unit
+        return len(pairs)==1 and pairs[0][0]=="prefix" and pairs[0][1].rstrip("/").casefold() in {base.casefold(),(base+"/LAZ").casefold()}
+    return False
+
+
+def work_unit_evidence(session,metadata,href,cache):
+    project,unit=metadata_directory(metadata)
+    data_project,data_unit=laz_work_unit(href)
+    if (project.casefold(),unit.casefold())!=(data_project.casefold(),data_unit.casefold()):
+        raise ValueError("USGS metadata directory and LAZ work unit differ.")
+    if "rows" not in cache:cache["rows"]=load_wesm(session)
+    rows=[r for r in cache["rows"] if r.get("project","").casefold()==project.casefold()
+          and r.get("workunit","").casefold()==unit.casefold()
+          and _registered_lpc_directory(r.get("lpc_link"),data_project,data_unit)]
+    if len(rows)!=1:
+        raise ValueError("WESM does not uniquely bind the project, work unit and point-cloud directory.")
+    row=rows[0]
+    fields=("project","workunit","project_id","workunit_id","collect_start","collect_end",
+            "lpc_link","metadata_link","horiz_crs","vert_crs","geoid","ql","p_method")
+    evidence={k:row.get(k,"") for k in fields}
+    lo,hi=date.fromisoformat(evidence["collect_start"]),date.fromisoformat(evidence["collect_end"])
+    if lo>hi:raise ValueError("WESM work-unit observation interval is inverted.")
+    # Hash the stable, selected record rather than the daily updated national
+    # table, so unrelated projects cannot invalidate the approved source.
+    return lo,hi,{"metadata_href":WESM_URL,"metadata_sha256":canonical_hash(evidence),
+                  "metadata_digest_kind":"canonical_work_unit_record_sha256",
+                  "metadata_directory":metadata,"work_unit_evidence":evidence,
+                  "time_semantics":"usgs_wesm_work_unit_collection_interval"}
+
+
+def manifest(session,item,bbox,start,end,*,wesm_cache=None):
     from intelligence.research_discovery import _bbox
     if item.get("format","").upper()!="LAZ":
         raise ValueError("USGS product is not a native LAZ.")
@@ -104,27 +196,33 @@ def manifest(session,item,bbox,start,end):
     uid=PurePosixPath(urlsplit(href).path).stem
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,220}",uid) or ".." in uid:
         raise ValueError("Invalid USGS point cloud identity.")
-    try:
-        metadata=trusted_url(item.get("vendorMetaUrl"),METADATA_PREFIXES,".xml")
-    except ValueError as error:
-        raise ValueError("vendorMetaUrl: "+str(error)+" "+describe_url(item.get("vendorMetaUrl"))) from error
-    meta_name=PurePosixPath(urlsplit(metadata).path).stem
-    if meta_name not in (uid,uid+"_meta",uid+"_metadata"):
-        raise ValueError("Vendor metadata does not identify the selected LAZ tile.")
+    metadata=item.get("vendorMetaUrl")
     b=item["boundingBox"]
     w,s,e,n=_bbox([b["minX"],b["minY"],b["maxX"],b["maxY"]])
     aw,as_,ae,an=_bbox(bbox)
     if not (w<=aw<ae<=e and s<=as_<an<=n):
         raise ValueError("USGS tile metadata does not cover the original AOI.")
-    xml=_bytes(session,metadata);lo,hi=observation_interval(xml)
+    if isinstance(metadata,str) and urlsplit(metadata).path=="/index.html":
+        lo,hi,proof=work_unit_evidence(session,metadata,href,wesm_cache if wesm_cache is not None else {})
+    else:
+        try:
+            metadata=trusted_url(metadata,METADATA_PREFIXES,".xml")
+        except ValueError as error:
+            raise ValueError("vendorMetaUrl: "+str(error)+" "+describe_url(metadata)) from error
+        meta_name=PurePosixPath(urlsplit(metadata).path).stem
+        if meta_name not in (uid,uid+"_meta",uid+"_metadata"):
+            raise ValueError("Vendor metadata does not identify the selected LAZ tile.")
+        xml=_bytes(session,metadata);lo,hi=observation_interval(xml)
+        proof={"metadata_href":metadata,"metadata_sha256":hashlib.sha256(xml).hexdigest(),
+               "metadata_digest_kind":"vendor_xml_bytes_sha256",
+               "time_semantics":"vendor_ground_condition_observation_interval"}
     if not start<=lo<=hi<=end:
         raise ValueError("Vendor observation interval not fully inside approved dates.")
     result={"schema":"geofathom-usgs-tnm-lidar-1","collection":"usgs-tnm-laz",
             "item":uid,"role":"data","href":href,"quantity":"point_cloud",
             "start_datetime":lo.isoformat()+"T00:00:00Z","end_datetime":hi.isoformat()+"T23:59:59Z",
-            "metadata_href":metadata,"metadata_sha256":hashlib.sha256(xml).hexdigest(),
-            "bbox":[w,s,e,n],"time_semantics":"vendor_ground_condition_observation_interval",
-            "qualification":"Vendor metadata and native bytes; independent accuracy not attested."}
+            **proof,"bbox":[w,s,e,n],
+            "qualification":"Authoritative tile or work-unit observation interval and native bytes; independent accuracy not attested."}
     return {**result,"manifest_sha256":canonical_hash(result)}
 
 def discover(session,bbox,start,end):
@@ -136,12 +234,12 @@ def discover(session,bbox,start,end):
     doc=json.loads(_bytes(session,API+"?"+urlencode(query)))
     items=doc.get("items") if isinstance(doc,dict) else None
     if not isinstance(items,list) or len(items)>24:raise ValueError("Invalid or unbounded USGS product page.")
-    candidates={};rejected=[]
+    candidates={};rejected=[];wesm_cache={}
     from .research_acquisition import PublicResponseError
     import httpx
     for item in items:
         try:
-            row=manifest(session,item,bbox,start,end)
+            row=manifest(session,item,bbox,start,end,wesm_cache=wesm_cache)
             candidates[row["item"]]={**row,"id":row["item"]}
         except (ValueError,KeyError,TypeError,AttributeError,ET.ParseError,httpx.HTTPError,PublicResponseError) as error:
             rejected.append({"id":str(item.get("sourceId","unknown"))[:100] if isinstance(item,dict) else None,

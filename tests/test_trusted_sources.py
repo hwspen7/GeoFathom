@@ -192,3 +192,50 @@ def test_usgs_registered_download_alias_fallback_and_safe_diagnostics():
     with pytest.raises(ValueError,match="Conflicting"):
         registered_download({"downloadLazURL":good,"downloadURL":good.replace("tile.laz","other.laz")})
     assert "secret" not in describe_url("https://user:secret@example.invalid/tile.laz?token=secret")
+
+
+def test_usgs_tnm_metadata_directory_uses_bound_wesm_collection_dates(monkeypatch):
+    from datetime import date
+    from imagery import usgs_lidar_sources as u
+    project="CO_Example_2020_B20";unit="CO_Example_1_2020"
+    base="https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/"+project+"/"+unit
+    folder="https://prd-tnm.s3.amazonaws.com/index.html?prefix=StagedProducts/Elevation/metadata/"+project+"/"+unit
+    item={"format":"LAZ","downloadURL":base+"/LAZ/tile.laz","vendorMetaUrl":folder,
+          "boundingBox":{"minX":-84,"minY":39,"maxX":-83,"maxY":40}}
+    row={"project":project,"workunit":unit,"collect_start":"2020-04-08","collect_end":"2020-05-04",
+         "lpc_link":base+"/","lpc_pub_date":"2022-01-01","horiz_crs":"26917","vert_crs":"5703"}
+    calls=[]
+    def wesm(session):
+        calls.append(1)
+        return [row]
+    monkeypatch.setattr(u,"load_wesm",wesm)
+    cache={};bbox=[-83.9,39.1,-83.8,39.2]
+    a=u.manifest(None,item,bbox,date(2020,1,1),date(2020,12,31),wesm_cache=cache)
+    assert a["start_datetime"]=="2020-04-08T00:00:00Z"
+    assert a["end_datetime"]=="2020-05-04T23:59:59Z"
+    assert a["metadata_href"]==u.WESM_URL and a["time_semantics"]=="usgs_wesm_work_unit_collection_interval"
+    assert u.manifest(None,item,bbox,date(2020,1,1),date(2020,12,31),wesm_cache=cache)==a
+    assert len(calls)==1
+    with pytest.raises(ValueError,match="approved dates"):
+        u.manifest(None,item,bbox,date(2022,1,1),date(2022,12,31),wesm_cache=cache)
+    with pytest.raises(ValueError,match="work unit differ"):
+        u.manifest(None,{**item,"vendorMetaUrl":folder+"x"},bbox,date(2020,1,1),date(2020,12,31),wesm_cache=cache)
+    with pytest.raises(ValueError,match="uniquely bind"):
+        u.manifest(None,item,bbox,date(2020,1,1),date(2020,12,31),wesm_cache={"rows":[row,row]})
+
+
+@pytest.mark.parametrize("suffix",["&prefix=other","/../other","%2F..%2Fother","&token=secret"])
+def test_usgs_metadata_directory_rejects_scope_escape(suffix):
+    from imagery.usgs_lidar_sources import metadata_directory
+    base="https://prd-tnm.s3.amazonaws.com/index.html?prefix=StagedProducts/Elevation/metadata/project/unit"
+    with pytest.raises(ValueError):metadata_directory(base+suffix)
+
+
+def test_usgs_wesm_csv_reads_documented_fields(monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    raw=b"project,workunit,collect_start,collect_end,lpc_link\nA,B,2020-01-01,2020-02-01,https://rockyweb.usgs.gov/example\n"
+    def stream(session,url,budget,out):
+        assert url==u.WESM_URL and budget==u.WESM_MAX_BYTES
+        out.write(raw)
+    monkeypatch.setattr(u,"_stream",stream)
+    assert u.load_wesm(None)[0]["collect_start"]=="2020-01-01"
