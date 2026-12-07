@@ -228,7 +228,9 @@ async def preview(project,body):
             action["observation_request"]=public.sst_request(bbox,body.sst_start,body.sst_count,body.sst_interval_days,body.plan)
             action["status"]="ready_for_download_approval"
         else:action["status"]="operator_input_required"
-    core={"schema":"geofathom-source-preparation-1","identity":base,"bbox":bbox,**tasks}
+    from imagery.research_source_capabilities import availability
+    core={"schema":"geofathom-source-preparation-1","identity":base,"bbox":bbox,**tasks,
+          "availability":availability(tasks["actions"])}
     return {**core,"preview_sha256":canonical_hash(core)}
 
 

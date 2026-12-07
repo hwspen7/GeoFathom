@@ -177,6 +177,7 @@ def run(args):
                 status["stage"]="source_preparation"
                 source={"question":case["question"],"plan":plan.model_dump(mode="json"),"context":context,**case["source_options"]}
                 preview=post(root+"/mission/prepare",{**source,"model_id":args.model_id})["preview"];save(folder/"source-preview.json",preview)
+                status["source_availability"]=preview.get("availability")
                 selected=choose_sources(preview)
                 if preview["actions"]:
                     # Keep the local HTTP read deadline above the independently
@@ -224,6 +225,19 @@ def run(args):
                 status["stage"]="completed";status["passed"]=True
             except (httpx.HTTPError,ValueError,KeyError,TypeError,OSError,RuntimeError) as error:
                 status["reason"]=str(error)
+                # Keep source unavailability distinct from algorithmic failure.
+                # The strict mission pass count remains unchanged.
+                if status["stage"]=="source_preparation":
+                    availability=status.get("source_availability") or {}
+                    states=[r["state"] for r in availability.get("roles",[])]
+                    if "provider_unavailable" in states:
+                        status["failure_class"]="provider_unavailable"
+                    elif "no_verified_source" in states:
+                        status["failure_class"]="no_verified_source"
+                    elif "requires_operator_input" in states:
+                        status["failure_class"]="requires_operator_input"
+                    else:
+                        status["failure_class"]="acquisition_or_validation_failed"
                 if (folder/"http-error.json").exists():status["error_evidence"]="http-error.json"
                 if root and uid:
                     try:client.post(root+"/runs/"+uid+"/cancel")

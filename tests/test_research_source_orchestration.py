@@ -103,3 +103,29 @@ def test_range_readers_have_independent_registered_object_names(tmp_path):
         with RangeReader(session,"https://example.invalid/tile.tif",tmp_path,object_name=name) as reader:
             with reader.opener(name) as view:assert view.seek(0)==0
             with pytest.raises(FileNotFoundError):reader.opener("approved-object.tif")
+
+
+def test_source_availability_keeps_missing_data_and_execution_separate():
+    from imagery.research_source_capabilities import availability,capabilities
+    report=availability([{"role":"image","mode":"naip_rgb","status":"no_verified_candidate",
+                         "candidates":[],"alternative_dates":[{"requires_new_date_approval":True}]},
+                        {"role":"cloud","mode":"native_lidar","status":"candidates_found","candidates":[{}]}])
+    assert not report["all_roles_ready"] and not report["execution_authorized"]
+    assert report["roles"][0]["state"]=="no_verified_source"
+    assert report["roles"][1]["state"]=="catalog_verified"
+    assert not capabilities("public_dem",10)[1]["matches_requested_grid"]
+    assert capabilities("public_dem",10)[1]["requires_new_physical_approval"]
+
+
+@pytest.mark.parametrize("count",[25,50,100])
+def test_global_campaign_is_balanced_deterministic_and_not_a_pass_claim(count):
+    from scripts.generate_global_research_campaign import generate
+    from collections import Counter
+    from intelligence.research_plan import TOOLS
+    a=generate(count,4058400659)
+    assert a==generate(count,4058400659)
+    assert len(a["cases"])==count
+    assert set(Counter(r["family"] for r in a["cases"]).values())=={count//5}
+    assert len({r["place"] for r in a["cases"]})==count
+    assert all(set(r["expected_tools"])<=set(TOOLS) and "passed" not in r for r in a["cases"])
+    assert all(r["source_options"]["aerial_start"]=="2024-01-01" for r in a["cases"] if r["family"]=="urban")
