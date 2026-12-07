@@ -6,6 +6,7 @@ Only allowlisted USGS data and vendor metadata origins can be accessed.
 from datetime import date,datetime,timezone
 from email.utils import parsedate_to_datetime
 import time
+import logging
 from io import BytesIO, StringIO
 import csv
 from pathlib import PurePosixPath
@@ -25,8 +26,11 @@ WESM_MAX_BYTES=32*1024**2
 # raster bands. Scientific crop/point-count limits remain independently enforced.
 NATIVE_LAZ_MAX_BYTES=1024**3
 NATIVE_LAZ_DISK_RESERVE=256*1024**2
-NATIVE_LAZ_TOTAL_SECONDS=600
-NATIVE_LAZ_ATTEMPT_SECONDS=480
+NATIVE_LAZ_TOTAL_SECONDS=1800
+NATIVE_LAZ_PROGRESS_SECONDS=10
+NATIVE_LAZ_HASH_BLOCK=1024**2
+NATIVE_LAZ_ATTEMPTS=3
+LOG=logging.getLogger(__name__)
 DIRECTORY_PREFIX="StagedProducts/Elevation/metadata/"
 DATA_PREFIXES={
     "rockyweb.usgs.gov":"/vdelivery/Datasets/Staged/Elevation/LPC/",
@@ -301,46 +305,149 @@ def native_laz_budget(path):
     return limit
 
 
-def _download_bytes(session,href,path):
-    """Bounded retry of the exact approved URL with fresh exclusive output.
+def _strong_etag(value):
+    # HTTP strong validators alone permit byte concatenation across responses.
+    return value if isinstance(value,str) and len(value)<=256 and re.fullmatch(r'"[!#-~]+"',value) else None
 
-    Rate limits never cause a URL, identity, credential or source change.
-    A cooldown exceeding the local budget is surfaced rather than bypassed.
+
+def _content_length(response):
+    raw=response.headers.get("content-length")
+    if raw is None:return None
+    if not raw.isascii() or not raw.isdecimal() or len(raw)>12 or int(raw)<=0:
+        raise ValueError("Invalid public response Content-Length.")
+    return int(raw)
+
+
+def _resume_offset(output,state):
+    offset=output.seek(0,2)
+    total=state.get("total")
+    if not state.get("etag") or total is None or not 0<offset<total:
+        output.seek(0);output.truncate();state.clear()
+        return 0
+    return offset
+
+
+def _native_attempt(session,href,output,limit,state,deadline):
+    from .research_acquisition import PublicResponseError
+    offset=_resume_offset(output,state)
+    headers={"Accept-Encoding":"identity"}
+    if offset:
+        headers.update({"Range":f"bytes={offset}-","If-Range":state["etag"]})
+    if time.monotonic()>=deadline:
+        raise ValueError("USGS native LAZ transfer time budget exhausted.")
+    with session.stream("GET",href,headers=headers) as response:
+        status=response.status_code
+        if status not in (200,206):
+            raise PublicResponseError(status,href,retry_after=response.headers.get("Retry-After"))
+        if response.headers.get("content-encoding","identity").lower()!="identity":
+            raise ValueError("Encoded public responses are not accepted.")
+        length=_content_length(response)
+        etag=_strong_etag(response.headers.get("etag"))
+        if status==206:
+            # Only the requested open-ended suffix of the same representation
+            # is legal. Never concatenate an unvalidated partial response.
+            match=re.fullmatch(r"bytes ([0-9]{1,12})-([0-9]{1,12})/([0-9]{1,12})",
+                               response.headers.get("content-range",""))
+            if not offset or not match:
+                raise ValueError("Unexpected or invalid USGS partial response.")
+            first,last,total=map(int,match.groups())
+            if (first!=offset or last!=total-1 or total!=state["total"] or
+                    not etag or etag!=state["etag"] or
+                    (length is not None and length!=last-first+1)):
+                raise ValueError("USGS partial response does not match the approved transfer identity or byte range.")
+        else:
+            # A server that ignores Range may return the entire object.
+            # Restart from zero, and never mix two representations.
+            if offset and etag and etag!=state["etag"]:
+                raise ValueError("USGS source representation changed during download.")
+            if offset and length is not None and length!=state["total"]:
+                raise ValueError("USGS source length changed during download.")
+            output.seek(0);output.truncate()
+            offset=0;total=length
+            state.clear();state.update(etag=etag,total=total)
+        if total is not None and total>limit:
+            raise ValueError(f"Public response exceeds byte budget: declared {total} bytes; limit {limit} bytes.")
+        count=offset
+        started=time.monotonic();next_log=started+NATIVE_LAZ_PROGRESS_SECONDS
+        LOG.info("USGS LAZ transfer started: offset=%s total=%s budget=%s",offset,total,limit)
+        for block in response.iter_raw():
+            now=time.monotonic()
+            new_count=count+len(block)
+            if new_count>limit:
+                raise ValueError(f"Public response exceeds byte budget: received at least {new_count} bytes; limit {limit} bytes.")
+            if total is not None and new_count>total:
+                raise ValueError("USGS response exceeds its declared representation size.")
+            if now>=deadline:
+                raise ValueError(f"USGS native LAZ transfer time budget exhausted: {count} of {total or 'unknown'} bytes received.")
+            output.write(block);count=new_count
+            if now>=next_log:
+                LOG.info("USGS LAZ transfer progress: bytes=%s total=%s MiB/s=%.3f remaining_seconds=%.1f",
+                         count,total,(count-offset)/1024**2/max(now-started,.001),deadline-now)
+                next_log=now+NATIVE_LAZ_PROGRESS_SECONDS
+        if not count or (total is not None and count!=total):
+            # A cleanly terminated short response is still an interrupted
+            # transfer; a later strong-validator suffix may complete it.
+            import httpx
+            raise httpx.ReadError("Incomplete public response.")
+        if time.monotonic()>=deadline:
+            raise ValueError("USGS native LAZ transfer time budget exhausted.")
+        output.flush()
+        LOG.info("USGS LAZ transfer complete: %s bytes",count)
+        return count
+
+
+def _download_bytes(session,href,path):
+    """Bounded sequential transfer; resume only under a strong HTTP validator.
+
+    All attempts share one wall-clock budget. A healthy slow transfer is not
+    artificially interrupted by a shorter per-attempt deadline. Incomplete
+    output is never returned, and is removed after a terminal failure.
     """
     import httpx
     from .research_acquisition import PublicResponseError
     from pathlib import Path
     path=Path(path)
     if path.exists():raise FileExistsError(str(path))
+    limit=native_laz_budget(path)
     deadline=time.monotonic()+NATIVE_LAZ_TOTAL_SECONDS
-    history=[]
-    for attempt in range(3):
-        created=False
-        try:
-            limit=native_laz_budget(path)
-            with path.open("xb") as output:
-                created=True
-                count,digest=_stream(session,href,limit,output,deadline=deadline,
-                                     attempt_seconds=NATIVE_LAZ_ATTEMPT_SECONDS)
-            return count,digest,history
-        except BaseException as error:
-            if created:path.unlink(missing_ok=True)
-            if isinstance(error,PublicResponseError):
-                if error.status not in (408,429,500,502,503,504):raise
-                kind="http_"+str(error.status)
-            elif isinstance(error,httpx.TransportError):
-                kind="transport_error"
-            else:raise
-            delay=retry_delay(error,attempt)
-            remaining=deadline-time.monotonic()
-            if attempt==2 or delay+30>remaining or delay>120:
-                if isinstance(error,PublicResponseError) and error.status==429:
-                    raise ValueError("USGS download rate limited (HTTP 429); approved retry budget exhausted or server cooldown exceeds the budget. Retry after the provider permits access.") from error
-                raise
-            history.append({"attempt":attempt+1,"failure":kind,"delay_seconds":delay})
-            time.sleep(delay)
+    history=[];state={};created=False
+    try:
+        with path.open("x+b") as output:
+            created=True
+            for attempt in range(NATIVE_LAZ_ATTEMPTS):
+                try:
+                    count=_native_attempt(session,href,output,limit,state,deadline)
+                    # Hash exactly the final on-disk representation, including
+                    # every resumed byte; no incremental-hash reset ambiguity.
+                    output.seek(0)
+                    digest=hashlib.sha256();hashed=0
+                    while True:
+                        block=output.read(NATIVE_LAZ_HASH_BLOCK)
+                        if not block:break
+                        hashed+=len(block);digest.update(block)
+                    if hashed!=count:raise ValueError("USGS native LAZ on-disk byte count differs.")
+                    return count,digest.hexdigest(),history
+                except (PublicResponseError,httpx.TransportError) as error:
+                    if isinstance(error,PublicResponseError):
+                        if error.status not in (408,429,500,502,503,504):raise
+                        kind="http_"+str(error.status)
+                    else:kind="transport_error"
+                    offset=_resume_offset(output,state)
+                    delay=retry_delay(error,attempt)
+                    remaining=deadline-time.monotonic()
+                    if attempt+1>=NATIVE_LAZ_ATTEMPTS or delay+30>remaining or delay>120:
+                        if isinstance(error,PublicResponseError) and error.status==429:
+                            raise ValueError("USGS download rate limited (HTTP 429); approved retry budget exhausted or server cooldown exceeds the budget. Retry after the provider permits access.") from error
+                        raise
+                    event={"attempt":attempt+1,"failure":kind,"delay_seconds":delay}
+                    if offset:event["resume_offset"]=offset
+                    history.append(event)
+                    LOG.warning("USGS LAZ transfer retry: %s",event)
+                    time.sleep(delay)
+    except BaseException:
+        if created:path.unlink(missing_ok=True)
+        raise
     raise AssertionError("Unreachable USGS transfer retry state")
-
 
 def download(session,selected,bbox,start,end,path):
     result=discover(session,bbox,start,end)

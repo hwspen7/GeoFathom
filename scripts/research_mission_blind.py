@@ -120,8 +120,9 @@ def run(args):
     seen=list(old)
     software=research_software()
     with httpx.Client(base_url=args.url,headers={"X-GeoFathom-Admin-Token":token},timeout=httpx.Timeout(1200,connect=15),follow_redirects=False) as client:
-        def post(path,data=None):
-            r=client.post(path,json=data) if data is not None else client.post(path)
+        def post(path,data=None,*,timeout=None):
+            kwargs={"timeout":timeout} if timeout is not None else {}
+            r=client.post(path,json=data,**kwargs) if data is not None else client.post(path,**kwargs)
             if not r.is_success:
                 save(folder/"http-error.json",{"path":path,"status":r.status_code,"response":r.text})
                 raise RuntimeError("HTTP "+str(r.status_code)+": "+r.text)
@@ -178,8 +179,15 @@ def run(args):
                 preview=post(root+"/mission/prepare",{**source,"model_id":args.model_id})["preview"];save(folder/"source-preview.json",preview)
                 selected=choose_sources(preview)
                 if preview["actions"]:
+                    # Keep the local HTTP read deadline above the independently
+                    # bounded native LAZ transfer and decoding budget only for
+                    # missions that actually acquire a USGS point cloud.
+                    source_timeout=None
+                    if selected.get("lidar_item"):
+                        from imagery.usgs_lidar_sources import NATIVE_LAZ_TOTAL_SECONDS
+                        source_timeout=httpx.Timeout(NATIVE_LAZ_TOTAL_SECONDS+600,connect=15)
                     acquired=post(root+"/data/prepare-approved",{**source,"selection":{k:v for k,v in preview.items() if k!="preview_sha256"},
-                        "preview_sha256":preview["preview_sha256"],"confirm_download":True,"confirm_physical_semantics":True,**selected})
+                        "preview_sha256":preview["preview_sha256"],"confirm_download":True,"confirm_physical_semantics":True,**selected},timeout=source_timeout)
                     save(folder/"acquisition.json",acquired);context=acquired["context"]
                 sealed=post(root+"/mission/seal",{"question":case["question"],"context":context,"plan":source["plan"],"prepare":True})
                 save(folder/"sealed.json",sealed)

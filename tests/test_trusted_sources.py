@@ -301,20 +301,21 @@ def test_usgs_transfer_never_overwrites_existing_file(tmp_path):
 def test_usgs_transfer_partial_transport_error_restarts_from_empty_file(tmp_path,monkeypatch):
     from imagery import usgs_lidar_sources as u
     calls=[]
-    def stream(session,href,limit,sink,*,deadline,attempt_seconds):
-        assert attempt_seconds==u.NATIVE_LAZ_ATTEMPT_SECONDS
-        calls.append(href)
-        if len(calls)==1:
-            sink.write(b"partial")
+    class Broken(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"partial"
             raise httpx.ReadError("Interrupted")
-        sink.write(b"complete")
-        return 8,"verified-digest"
-    monkeypatch.setattr(u,"_stream",stream)
+    def handle(request):
+        calls.append(request)
+        if len(calls)==1:return httpx.Response(200,stream=Broken())
+        return httpx.Response(200,stream=httpx.ByteStream(b"complete"))
     monkeypatch.setattr(u.time,"sleep",lambda delay:None)
     path=tmp_path/"tile.laz"
-    size,digest,retries=u._download_bytes(None,"https://rockyweb.usgs.gov/example.laz",path)
+    with httpx.Client(transport=httpx.MockTransport(handle)) as session:
+        size,digest,retries=u._download_bytes(session,"https://rockyweb.usgs.gov/example.laz",path)
     assert path.read_bytes()==b"complete" and size==8
     assert len(calls)==2 and retries[0]["failure"]=="transport_error"
+    assert "Range" not in calls[1].headers
 
 
 def test_native_laz_transfer_allows_large_registered_tile_budget(tmp_path,monkeypatch):
@@ -323,15 +324,16 @@ def test_native_laz_transfer_allows_large_registered_tile_budget(tmp_path,monkey
     from types import SimpleNamespace
     monkeypatch.setattr(shutil,"disk_usage",lambda path:SimpleNamespace(free=3*1024**3))
     calls=[]
-    def stream(session,href,limit,sink,*,deadline,attempt_seconds):
-        calls.append((limit,attempt_seconds))
+    def attempt(session,href,output,limit,state,deadline):
+        calls.append(limit)
         assert limit>128*1024**2
-        sink.write(b"complete")
-        return 8,"digest"
-    monkeypatch.setattr(u,"_stream",stream)
+        output.write(b"complete")
+        return 8
+    monkeypatch.setattr(u,"_native_attempt",attempt)
     path=tmp_path/"large.laz"
-    assert u._download_bytes(None,"https://rockyweb.usgs.gov/example.laz",path)==(8,"digest",[])
-    assert calls==[(1024**3,480)] and path.read_bytes()==b"complete"
+    size,digest,retries=u._download_bytes(None,"https://rockyweb.usgs.gov/example.laz",path)
+    assert size==8 and not retries
+    assert calls==[1024**3] and path.read_bytes()==b"complete"
 
 
 def test_native_laz_budget_accounts_for_disk_reserve(tmp_path,monkeypatch):
@@ -385,3 +387,100 @@ def test_public_stream_keeps_existing_small_asset_limit():
         with pytest.raises(ValueError,match="declared 9 bytes; limit 8 bytes"):
             _stream(session,"https://example.invalid/asset.tif",8,output)
     assert output.getvalue()==b""
+
+
+def test_native_laz_resumes_only_matching_strong_etag_suffix(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    import hashlib
+    calls=[]
+    class Broken(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"1234"
+            raise httpx.ReadError("Interrupted")
+    def handle(request):
+        calls.append(request)
+        if len(calls)==1:
+            return httpx.Response(200,headers={"Content-Length":"10","ETag":'"tile-v1"'},stream=Broken())
+        assert request.headers["Range"]=="bytes=4-"
+        assert request.headers["If-Range"]=='"tile-v1"'
+        return httpx.Response(206,headers={"Content-Range":"bytes 4-9/10","Content-Length":"6","ETag":'"tile-v1"'},stream=httpx.ByteStream(b"567890"))
+    monkeypatch.setattr(u.time,"sleep",lambda delay:None)
+    path=tmp_path/"tile.laz"
+    with httpx.Client(transport=httpx.MockTransport(handle)) as session:
+        count,digest,retries=u._download_bytes(session,"https://rockyweb.usgs.gov/example.laz",path)
+    assert count==10 and path.read_bytes()==b"1234567890"
+    assert digest==hashlib.sha256(b"1234567890").hexdigest()
+    assert retries[0]["resume_offset"]==4 and len(calls)==2
+
+
+@pytest.mark.parametrize("range_value,etag",[("bytes 3-9/10",'"tile-v1"'),("bytes 4-9/11",'"tile-v1"'),("bytes 4-9/10",'"tile-v2"'),("bytes 4-9/10",'W/"tile-v1"')])
+def test_native_laz_rejects_inconsistent_resumed_response(tmp_path,monkeypatch,range_value,etag):
+    from imagery import usgs_lidar_sources as u
+    calls=[]
+    class Broken(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"1234"
+            raise httpx.ReadError("Interrupted")
+    def handle(request):
+        calls.append(request)
+        if len(calls)==1:
+            return httpx.Response(200,headers={"Content-Length":"10","ETag":'"tile-v1"'},stream=Broken())
+        return httpx.Response(206,headers={"Content-Range":range_value,"ETag":etag},stream=httpx.ByteStream(b"567890"))
+    monkeypatch.setattr(u.time,"sleep",lambda delay:None)
+    path=tmp_path/"tile.laz"
+    with httpx.Client(transport=httpx.MockTransport(handle)) as session:
+        with pytest.raises(ValueError,match="partial response"):
+            u._download_bytes(session,"https://rockyweb.usgs.gov/example.laz",path)
+    assert not path.exists() and len(calls)==2
+
+
+def test_native_laz_range_ignored_restarts_without_duplicate_bytes(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    calls=[]
+    class Broken(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"1234"
+            raise httpx.ReadError("Interrupted")
+    def handle(request):
+        calls.append(request)
+        headers={"Content-Length":"10","ETag":'"tile-v1"'}
+        if len(calls)==1:return httpx.Response(200,headers=headers,stream=Broken())
+        assert request.headers["Range"]=="bytes=4-"
+        return httpx.Response(200,headers=headers,stream=httpx.ByteStream(b"1234567890"))
+    monkeypatch.setattr(u.time,"sleep",lambda delay:None)
+    path=tmp_path/"tile.laz"
+    with httpx.Client(transport=httpx.MockTransport(handle)) as session:
+        count,_,_=u._download_bytes(session,"https://rockyweb.usgs.gov/example.laz",path)
+    assert count==10 and path.read_bytes()==b"1234567890"
+
+
+def test_native_laz_healthy_slow_transfer_can_exceed_old_480_second_limit(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    clock=[0.]
+    monkeypatch.setattr(u.time,"monotonic",lambda:clock[0])
+    class Slow(httpx.SyncByteStream):
+        def __iter__(self):
+            for block in (b"1234",b"5678",b"90"):
+                clock[0]+=200
+                yield block
+    path=tmp_path/"tile.laz"
+    with httpx.Client(transport=httpx.MockTransport(lambda r:httpx.Response(200,headers={"Content-Length":"10"},stream=Slow()))) as session:
+        count,_,retries=u._download_bytes(session,"https://rockyweb.usgs.gov/example.laz",path)
+    assert count==10 and not retries and clock[0]==600
+    assert path.read_bytes()==b"1234567890"
+
+
+def test_native_laz_terminal_time_budget_removes_incomplete_output(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    clock=[0.]
+    monkeypatch.setattr(u.time,"monotonic",lambda:clock[0])
+    class Slow(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"1234"
+            clock[0]=u.NATIVE_LAZ_TOTAL_SECONDS+1
+            yield b"567890"
+    path=tmp_path/"tile.laz"
+    with httpx.Client(transport=httpx.MockTransport(lambda r:httpx.Response(200,headers={"Content-Length":"10"},stream=Slow()))) as session:
+        with pytest.raises(ValueError,match="4 of 10 bytes received"):
+            u._download_bytes(session,"https://rockyweb.usgs.gov/example.laz",path)
+    assert not path.exists()
