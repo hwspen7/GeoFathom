@@ -169,12 +169,12 @@ def normalize_candidate_document(document, contract=None, question=""):
     # not general-purpose forecasting controls. Remove an unsolicited
     # incompatible model-generated policy before typed validation only.
     # Explicit experimental policies or frozen building validation stay strict.
-    requested_policy=bool(re.search(r"\\b(?:optimi[sz]ation|optimi[sz]e|calibrat(?:e|ion)|model[ _-]+selection|trial[ _-]+budget|patience|holdout)\\b",question,re.I))
+    requested_policy=bool(re.search(r"\b(?:optimi[sz]ation|optimi[sz]e|calibrat(?:e|ion)|model[ _-]+selection|trial[ _-]+budget|patience|holdout)\b",question,re.I))
     # A forecast's internal historical holdout is not a request for the
     # separate building-reference optimization protocol.
     building_policy=("building_reference_validation" in by_id.values() or
         bool(contract and any(r.tool=="building_reference_validation" for r in contract.steps)))
-    explicit_building_policy=bool(re.search(r"\\b(?:building|footprint)\\b",question,re.I)) and requested_policy
+    explicit_building_policy=bool(re.search(r"\b(?:building|footprint)\b",question,re.I)) and requested_policy
     if not building_policy and not explicit_building_policy:
         for key in ("optimization","model_selection"):
             if plan.get(key) is not None:
@@ -285,3 +285,42 @@ def compile_frozen_obligations(plan, contract):
         if coverage_issues(result,contract):return plan
     except ValueError:return plan
     return result
+
+
+def prune_incompatible_optional_steps(plan,contract,context):
+    """Remove model-invented optional branches only if they obstruct inputs.
+
+    Keep all required tools, their entire dependency closure and mandatory
+    figures. Explicit experiments and already approved plans are immutable.
+    No source date, method parameter, AOI or coverage gate is changed.
+    """
+    if (plan.intent_requirements is not None or plan.holdout or plan.optimization
+            or plan.model_selection or plan.hypotheses or coverage_issues(plan,contract)):
+        return plan
+    from .research_source_preparation import schedule
+    def manual(p):
+        result=schedule(p,context)
+        return {key for a in result["actions"] if a["mode"]=="requires_approved_input" for key in a["keys"]},set(result["conflicts"])
+    original_manual,original_conflicts=manual(plan)
+    if not original_manual and not original_conflicts:return plan
+    required={r.tool for r in contract.steps}
+    required.update(REGISTRY[k][0] for k in contract.required_figures)
+    by_id={s.id:s for s in plan.steps}
+    keep={s.id for s in plan.steps if s.tool in required}
+    pending=list(keep)
+    while pending:
+        for dep in by_id[pending.pop()].depends_on:
+            if dep not in keep:keep.add(dep);pending.append(dep)
+    if len(keep)==len(plan.steps) or not keep:return plan
+    raw=plan.model_dump(mode="json")
+    raw["steps"]=[s for s in raw["steps"] if s["id"] in keep]
+    raw["figures"]=[f for f in raw.get("figures",[]) if f["source_step"] in keep]
+    try:
+        candidate=Plan.model_validate(raw)
+        if coverage_issues(candidate,contract):return plan
+        new_manual,new_conflicts=manual(candidate)
+        if (new_manual<=original_manual and new_conflicts<=original_conflicts
+                and (new_manual<original_manual or new_conflicts<original_conflicts)):
+            return candidate
+    except ValueError:return plan
+    return plan

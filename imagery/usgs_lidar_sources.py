@@ -168,6 +168,9 @@ def _registered_lpc_directory(value,project,unit):
     if u.netloc=="rockyweb.usgs.gov" and not u.query:
         base=DATA_PREFIXES[u.netloc]+"Projects/"+project+"/"+unit
         return u.path.rstrip("/").casefold() in {base.casefold(),(base+"/LAZ").casefold()}
+    if u.netloc=="prd-tnm.s3.amazonaws.com" and not u.query and u.path!="/index.html":
+        base=DATA_PREFIXES[u.netloc]+"Projects/"+project+"/"+unit
+        return u.path.rstrip("/").casefold() in {base.casefold(),(base+"/LAZ").casefold()}
     if u.netloc=="prd-tnm.s3.amazonaws.com" and u.path=="/index.html":
         try:pairs=parse_qsl(u.query,keep_blank_values=True,strict_parsing=True)
         except ValueError:return False
@@ -197,14 +200,26 @@ def wesm_collection_date(value):
 def work_unit_evidence(session,metadata,href,cache):
     project,unit=metadata_directory(metadata)
     data_project,data_unit=laz_work_unit(href)
-    if (project.casefold(),unit.casefold())!=(data_project.casefold(),data_unit.casefold()):
-        raise ValueError("USGS metadata directory and LAZ work unit differ.")
+    names_match=(project.casefold(),unit.casefold())==(data_project.casefold(),data_unit.casefold())
     if "rows" not in cache:cache["rows"]=load_wesm(session)
-    rows=[r for r in cache["rows"] if r.get("project","").casefold()==project.casefold()
-          and r.get("workunit","").casefold()==unit.casefold()
-          and _registered_lpc_directory(r.get("lpc_link"),data_project,data_unit)]
+    # A historical alias is acceptable ONLY when the same authoritative
+    # WESM record explicitly binds both actual directories. Never normalize
+    # arbitrary project names or infer acquisition dates from file names.
+    rows=[];data_links=[]
+    for row in cache["rows"]:
+        if not _registered_lpc_directory(row.get("lpc_link"),data_project,data_unit):continue
+        data_links.append(row)
+        name_match=(row.get("project","").casefold(),row.get("workunit","").casefold())==(project.casefold(),unit.casefold())
+        try:
+            meta_pair=metadata_directory(row.get("metadata_link"))
+            metadata_match=tuple(x.casefold() for x in meta_pair)==(project.casefold(),unit.casefold())
+        except (ValueError,TypeError):metadata_match=False
+        if (names_match and name_match) or metadata_match:
+            rows.append(row)
     if len(rows)!=1:
-        raise ValueError("WESM does not uniquely bind the project, work unit and point-cloud directory.")
+        if not names_match and not rows:
+            raise ValueError("USGS metadata directory and LAZ work unit differ; no unique authoritative WESM alias binding. Metadata: "+project+"/"+unit+"; LAZ: "+data_project+"/"+data_unit)
+        raise ValueError("WESM does not uniquely bind the project, work unit and point-cloud directory. Project: "+project+"/"+unit+"; exact LPC link matches: "+str(len(data_links))+"; verified rows: "+str(len(rows)))
     row=rows[0]
     fields=("project","workunit","project_id","workunit_id","collect_start","collect_end",
             "lpc_link","metadata_link","horiz_crs","vert_crs","geoid","ql","p_method")

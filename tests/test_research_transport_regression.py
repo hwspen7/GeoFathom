@@ -65,3 +65,16 @@ def test_model_transport_drops_only_inapplicable_building_optimization():
     raw["plan"]["steps"].append({"id":"validate","tool":"building_reference_validation"})
     result,_=normalize_candidate_document(raw,contract,"Optimize building extraction.")
     assert result["plan"]["optimization"] is not None
+
+
+def test_optional_incompatible_image_role_does_not_obstruct_required_building_plan():
+    from intelligence.research_contract_completion import prune_incompatible_optional_steps
+    from intelligence.research_plan import Plan,ResearchRequirements,ResearchContext
+    plan=Plan.model_validate({"title":"Buildings","steps":[
+        {"id":"extract","tool":"building_extraction"},
+        {"id":"extra","tool":"optical_profile"}]})
+    contract=ResearchRequirements.model_validate({"steps":[{"tool":"building_extraction","unconditional":True}]})
+    repaired=prune_incompatible_optional_steps(plan,contract,ResearchContext())
+    assert [s.id for s in repaired.steps]==["extract"]
+    both=ResearchRequirements.model_validate({"steps":[{"tool":"building_extraction"},{"tool":"optical_profile"}]})
+    assert prune_incompatible_optional_steps(plan,both,ResearchContext())==plan

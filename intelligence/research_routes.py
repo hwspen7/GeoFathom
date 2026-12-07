@@ -582,7 +582,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 "model":provider.settings.llm_model,**provenance,
                 "intent_coverage":requirements.receipt(contract,"explicit_protocol",False)}}
         started=time.monotonic();deadline=started+900
-        from .research_contract_completion import reviewed_area,complete_candidate,compile_frozen_obligations,geographic_clarification
+        from .research_contract_completion import reviewed_area,complete_candidate,compile_frozen_obligations,geographic_clarification,prune_incompatible_optional_steps
         area_evidence=reviewed_area(body.context)
         intent,intent_source=await requirements.extract(provider,body.question,started+300,body.requirements,output_limit=4096,reviewed_area=area_evidence)
         if intent.status!="supported":
@@ -607,7 +607,7 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
         system=("Design a bounded geospatial experiment answering the question using only registered tools. "
                 "Return schema-valid JSON. Choose designed, clarification or unsupported. "
                 "Do not assume any inputs are available; the server derives missing requirements after planning. Missing assets, dates required only for source acquisition, or absent metadata are not by themselves grounds for clarification at this design stage. "
-                "If the request specifies historical holdout testing of a time-series forecast, use the forecast tool internal hindcast; do not confuse it with the separate locked external holdout workflow. "
+                "If the request specifies historical holdout testing of a time-series forecast, use the forecast tool internal hindcast; do not confuse it with the separate locked external holdout workflow. ModelSelection and OptimizationPolicy are exclusively building-reference validation protocols; leave both null for other science. "
                 "When returning clarification, use a genuine short question ending in ?; do not put a statement of the requested scientific task in clarification. "
                 "Do not substitute unrelated tasks for the requested goal or claim outcomes, causal effects or accuracy. "
                 "Declare real dependencies and preregistered criteria when applicable. Only create conditional gates when explicitly required; root steps are unconditional. "
@@ -649,6 +649,11 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                             contract_compiled=fallback!=candidate
                             coverage_repaired=coverage_repaired or contract_compiled
                             candidate=fallback
+                        scoped=prune_incompatible_optional_steps(candidate,contract,body.context)
+                        if scoped!=candidate:
+                            removed=sorted(set(s.id for s in candidate.steps)-set(s.id for s in scoped.steps))
+                            transport_repairs.append({"type":"incompatible_optional_source_roles","removed_steps":removed})
+                            candidate=scoped
                     proposal=Design(status="designed",plan=requirements.attach(freeze_selection(candidate,body.question),contract))
                 break
             except ValueError as error:

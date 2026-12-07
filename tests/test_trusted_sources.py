@@ -542,3 +542,27 @@ def test_native_laz_cache_cannot_bypass_changed_catalog(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="manifest changed"):
         u.download(None,current,[],date(2020,1,1),date(2020,12,31),out,cache_root=tmp_path/"cache")
     assert not out.exists()
+
+
+def test_wesm_authoritative_directory_alias_binds_same_record(monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    from datetime import date
+    base="https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/p/data_unit"
+    folder="https://prd-tnm.s3.amazonaws.com/index.html?prefix=StagedProducts/Elevation/metadata/p/metadata_unit"
+    row={"project":"p","workunit":"registered_name","lpc_link":base,
+         "metadata_link":folder,"collect_start":"2020/01/01","collect_end":"2020/02/01"}
+    lo,hi,evidence=u.work_unit_evidence(None,folder,base+"/LAZ/tile.laz",{"rows":[row]})
+    assert (lo,hi)==(date(2020,1,1),date(2020,2,1))
+    assert evidence["work_unit_evidence"]["metadata_link"]==folder
+    with pytest.raises(ValueError):
+        u.work_unit_evidence(None,folder,base+"/LAZ/tile.laz",{"rows":[{**row,"metadata_link":folder+"wrong"}]})
+    with pytest.raises(ValueError):
+        u.work_unit_evidence(None,folder,base+"/LAZ/tile.laz",{"rows":[row,row]})
+
+
+def test_lidar_full_bbox_policy_rejects_partial_catalog_tile():
+    doc=scene("3dep-lidar-copc")
+    doc["bbox"]=[-84,39,200,-83,40,500]
+    with httpx.Client(transport=httpx.MockTransport(lambda _:httpx.Response(200,stream=httpx.ByteStream(json.dumps({"features":[doc]}).encode())))) as client:
+        result=t.search(client,"3dep-lidar-copc",[-83.5,39.1,-82.9,39.2],require_complete_bbox=True)
+    assert not result["candidates"] and "complete approved AOI" in result["rejected"][0]["reason"]

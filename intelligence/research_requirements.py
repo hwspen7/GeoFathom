@@ -148,6 +148,9 @@ def coverage_issues(plan,requirements):
             issues.append({"type":"missing_requirement","requirement":index,
                 "message":f"Missing distinct matching step for {row.tool} (parameters, dependencies and conditions must match). "+
                     "Required: "+json.dumps(row.model_dump(mode="json",exclude={"quote"}),separators=(",",":"))+
+                    "; requirement occurrence "+str(index+1)+" of "+str(len(requirements.steps))+
+                    "; source quote: "+json.dumps(row.quote,ensure_ascii=False)+
+                    "; matching options: "+json.dumps(options[index])+
                     "; candidate variants: "+json.dumps([{"id":s.id,"params":s.params,
                         "dependency_tools":[by_id[d].tool for d in s.depends_on],
                         "unconditional":unconditional(s.id),
