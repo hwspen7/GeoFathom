@@ -45,19 +45,27 @@ def compatible_models(plan,context):
     return chosen
 
 
-def naip_manifest(item,area,start,end):
+def naip_manifest(item,area,start,end,*,allow_partial=False):
     from imagery.trusted_sources import IDENTIFIER,instant
     uid=item["id"]
     if item.get("collection")!="naip" or not IDENTIFIER.fullmatch(uid) or ".." in uid:
         raise ValueError("Unexpected NAIP catalog item.")
     day=instant(item["properties"]["datetime"]).date()
-    if not start<=day<=end or not shape(item["geometry"]).covers(shape(area)):
-        raise ValueError("NAIP item does not cover the original AOI and date interval.")
+    from imagery.research_source_orchestration import polygon
+    if not start<=day<=end:
+        raise ValueError("NAIP acquisition date is outside approved interval.")
+    footprint=polygon(item["geometry"]);target=polygon(area)
+    if allow_partial:
+        if footprint.intersection(target).area<=0:
+            raise ValueError("NAIP footprint does not intersect the approved AOI.")
+    elif not footprint.covers(target):
+        raise ValueError("NAIP footprint does not cover the complete AOI.")
     href=item["assets"]["image"]["href"];u=urlsplit(href)
     if u.scheme!="https" or u.netloc!=NAIP_HOST or u.query or u.fragment or not u.path.startswith("/naip/") or not u.path.lower().endswith((".tif",".tiff")) or any(p in ("",".","..") for p in u.path.split("/")[1:]):
         raise ValueError("NAIP asset outside registered source origin.")
     result={"collection":"naip","id":uid,"href":href,"acquisition_day_utc":str(day),
-            "quantity":"USDA NAIP native RGB aerial imagery","area_sha256":canonical_hash(area)}
+            "quantity":"USDA NAIP native RGB aerial imagery","area_sha256":canonical_hash(area),
+            "footprint_sha256":canonical_hash(item["geometry"])}
     return {**result,"manifest_sha256":canonical_hash(result)}
 
 
@@ -93,84 +101,138 @@ def _naip_catalog(session,bbox,start,end,max_pages=4):
     return items,{"pages":pages,"catalog_items":len(items),"continuation":continuation}
 
 
+def _screen_naip(items,area,start,end):
+    from imagery.research_source_orchestration import cover_candidates
+    tiles={};rejected=[]
+    for item in items:
+        try:
+            row=naip_manifest(item,area,start,end,allow_partial=True)
+            tiles[row["id"]]=(row,item["geometry"])
+        except (ValueError,KeyError,TypeError,AttributeError) as error:
+            rejected.append({"id":item.get("id") if isinstance(item,dict) else None,"reason":str(error)[:240]})
+    candidates,coverage=cover_candidates(area,list(tiles.values()))
+    return candidates,coverage,rejected
+
+
+def _earth_search_naip_diagnostic(session,bbox,start,end,area):
+    """Independent metadata lookup; AWS Requester Pays is not auto-approved."""
+    from imagery.trusted_sources import document,instant,IDENTIFIER
+    from imagery.research_source_orchestration import polygon,coverage_fraction
+    api="https://earth-search.aws.element84.com/v1/search"
+    params={"collections":"naip","bbox":",".join(map(str,bbox)),
+            "datetime":str(start)+"T00:00:00Z/"+str(end)+"T23:59:59Z","limit":12}
+    doc=document(session,api+"?"+urlencode(params))
+    items=doc.get("features") if isinstance(doc,dict) else None
+    if not isinstance(items,list) or len(items)>12:raise ValueError("Earth Search NAIP catalog exceeded page budget.")
+    rows=[];footprints=[];target=polygon(area)
+    for item in items:
+        try:
+            uid=item["id"];day=instant(item["properties"]["datetime"]).date()
+            if item.get("collection")!="naip" or not IDENTIFIER.fullmatch(uid) or not start<=day<=end:continue
+            geom=polygon(item["geometry"])
+            if geom.intersection(target).area<=0:continue
+            footprints.append(item["geometry"])
+            rows.append({"id":uid,"acquisition_day_utc":str(day)})
+        except (ValueError,KeyError,TypeError,AttributeError):continue
+    return {"provider":"earth_search","status":"operator_access_required" if rows else "no_matching_metadata",
+            "catalog_items":len(items),"matching_items":rows,
+            "catalog_coverage_fraction":coverage_fraction(area,footprints),
+            "reason":"AWS NAIP storage uses Requester Pays; no automatic paid access or credentials are authorized.",
+            "exhaustive":False}
+
+
 def discover_naip(area,bbox,start,end):
-    """Search the approved interval; nearby dates are diagnostics only."""
+    """Search exact dates first; mosaics and alternative years remain auditable."""
     from imagery.research_acquisition import client
     from intelligence.research_discovery import _bbox
     import httpx
     w,s,e,n=_bbox(bbox)
     if e-w>3 or n-s>3 or start>end or (end-start).days>366:
         raise ValueError("Unbounded NAIP source discovery.")
-    candidates={};alternatives={};rejected=[];attempts=[]
+    candidates=[];alternatives={};rejected=[];attempts=[];coverage=[];providers=[]
     with client() as session:
         queries=[("approved_interval",start,end),("spatial_verify_dates",None,None)]
         for mode,lo,hi in queries:
             try:items,stats=_naip_catalog(session,bbox,lo,hi)
             except (ValueError,KeyError,TypeError,httpx.HTTPError) as error:
-                attempts.append({"mode":mode,"status":"unavailable","reason":str(error)[:240]});continue
-            attempts.append({"mode":mode,**stats})
-            for item in items:
-                try:
-                    row=naip_manifest(item,area,start,end)
-                    candidates[row["id"]]=row
-                except (ValueError,KeyError,TypeError) as error:
-                    rejected.append({"id":item.get("id") if isinstance(item,dict) else None,"reason":str(error)[:180]})
+                attempts.append({"provider":"planetary_computer","mode":mode,"status":"unavailable","reason":str(error)[:240]});continue
+            attempts.append({"provider":"planetary_computer","mode":mode,**stats})
+            candidates,coverage,errors=_screen_naip(items,area,start,end)
+            rejected.extend(errors)
             if candidates:break
         if not candidates:
+            try:providers.append(_earth_search_naip_diagnostic(session,bbox,start,end,area))
+            except (ValueError,KeyError,TypeError,httpx.HTTPError) as error:
+                providers.append({"provider":"earth_search","status":"unavailable","reason":str(error)[:240]})
             for year in sorted({start.year-1,end.year+1}):
                 if not 2003<=year<=date.today().year:continue
                 lo,hi=date(year,1,1),date(year,12,31)
                 try:items,stats=_naip_catalog(session,bbox,lo,hi,max_pages=2)
                 except (ValueError,KeyError,TypeError,httpx.HTTPError) as error:
-                    attempts.append({"mode":"alternative_year","year":year,"status":"unavailable","reason":str(error)[:240]});continue
-                attempts.append({"mode":"alternative_year","year":year,**stats})
-                for item in items:
-                    try:
-                        row=naip_manifest(item,area,lo,hi)
-                        alternatives[row["id"]]={"id":row["id"],"acquisition_day_utc":row["acquisition_day_utc"],
-                            "requires_new_date_approval":True}
-                    except (ValueError,KeyError,TypeError):continue
-    ranked=sorted(candidates.values(),key=lambda x:(x["acquisition_day_utc"],x["id"]),reverse=True)
-    nearby=sorted(alternatives.values(),key=lambda x:(x["acquisition_day_utc"],x["id"]),reverse=True)
-    return {"candidates":ranked[:3],"rejected":rejected[:48],"attempts":attempts,
+                    attempts.append({"provider":"planetary_computer","mode":"alternative_year","year":year,"status":"unavailable","reason":str(error)[:240]});continue
+                attempts.append({"provider":"planetary_computer","mode":"alternative_year","year":year,**stats})
+                rows,partial,errors=_screen_naip(items,area,lo,hi)
+                rejected.extend(errors)
+                for row in rows:
+                    alternatives[row["id"]]={"id":row["id"],"acquisition_day_utc":row["acquisition_day_utc"],
+                        "acquisition_start_day_utc":row.get("acquisition_start_day_utc",row["acquisition_day_utc"]),
+                        "catalog_covers_aoi":True,"requires_new_date_approval":True}
+                if not rows:
+                    for row in partial:
+                        key="partial-"+str(year)
+                        alternatives[key]={"id":key,**row,"requires_new_date_approval":True,
+                                           "requires_additional_coverage":True}
+    nearby=sorted(alternatives.values(),key=lambda x:(x.get("acquisition_day_utc",str(x.get("year",""))),x["id"]),reverse=True)
+    return {"candidates":candidates[:3],"rejected":rejected[:48],"attempts":attempts,
+            "coverage":coverage,"provider_diagnostics":providers,
             "alternative_dates":nearby[:6],"exhaustive":False,
-            "status":"candidates_found" if ranked else "no_verified_candidate"}
+            "status":"candidates_found" if candidates else "no_verified_candidate"}
 
 
 def acquire_naip(area,selected,start,end,minimum):
     import rasterio
-    from rasterio.features import geometry_window,geometry_mask
-    from rasterio.enums import ColorInterp
-    from rasterio.warp import transform_geom
+    from contextlib import ExitStack
     from imagery.trusted_sources import API,document,signed_href,IDENTIFIER
     from imagery.research_acquisition import client
     from imagery.fusion_ranges import RangeReader
     from imagery.store import imagery_dir,store_upload,file_sha256
+    from imagery.research_source_orchestration import (
+        MAX_TILES,MAX_RANGE_BYTES,assemble_native_rgb,mosaic_manifest,polygon)
+    from shapely.ops import unary_union
     uid=selected["id"]
     if not IDENTIFIER.fullmatch(uid) or ".." in uid:raise ValueError("Invalid NAIP item.")
+    requested=selected.get("tiles",[selected])
+    if not isinstance(requested,list) or not 1<=len(requested)<=MAX_TILES:
+        raise ValueError("Invalid NAIP source set.")
     root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
     with client() as session,TemporaryDirectory(prefix=".mission-naip-",dir=root) as work:
-        current=naip_manifest(document(session,API+"/collections/naip/items/"+uid),area,start,end)
-        if current!=selected:raise ValueError("NAIP source manifest changed.")
-        href=signed_href(session,current["href"]);path=Path(work)/"rgb.tif"
-        with RangeReader(session,href,Path(work)/"ranges",byte_budget=128*1024**2,block_bytes=1048576) as reader:
-            with rasterio.open("approved-object.tif",opener=reader.opener) as ds:
-                if not ds.crs or ds.count<3 or ds.dtypes[:3]!=("uint8",)*3 or tuple(ds.colorinterp[:3])!=(ColorInterp.red,ColorInterp.green,ColorInterp.blue):
-                    raise ValueError("Native NAIP RGB band semantics are not verified.")
-                geom=transform_geom("EPSG:4326",ds.crs,area);win=geometry_window(ds,[geom],pad_x=1,pad_y=1,boundless=True)
-                if win.col_off<0 or win.row_off<0 or win.col_off+win.width>ds.width or win.row_off+win.height>ds.height or not 0<win.width*win.height<=4_000_000:
-                    raise ValueError("NAIP AOI outside native source or over cell budget.")
-                values=ds.read([1,2,3],window=win);valid=np.all(ds.read_masks([1,2,3],window=win)>0,axis=0)
-                affine=ds.window_transform(win)
-                inside=geometry_mask([geom],out_shape=valid.shape,transform=affine,invert=True)
-                if not inside.any() or (valid&inside).sum()/inside.sum()<minimum:
-                    raise ValueError("NAIP native AOI valid coverage below approved minimum.")
-                with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True),rasterio.open(path,"w",driver="GTiff",count=3,width=int(win.width),height=int(win.height),
-                        dtype="uint8",crs=ds.crs,transform=affine,compress="deflate") as dst:
-                    dst.write(values);dst.write_mask(valid.astype(np.uint8)*255);dst.colorinterp=(ColorInterp.red,ColorInterp.green,ColorInterp.blue)
-                receipt={**current,"window":list(win.flatten()),"crs":str(ds.crs),"resampling":"none",
-                         "valid_fraction":float((valid&inside).sum()/inside.sum()),"output_sha256":file_sha256(path)}
-            receipt["range_receipt"]=reader.receipt()
+        rows=[];footprints=[]
+        for row in requested:
+            item_id=row["id"]
+            if not IDENTIFIER.fullmatch(item_id) or ".." in item_id:raise ValueError("Invalid NAIP tile identity.")
+            doc=document(session,API+"/collections/naip/items/"+item_id)
+            actual=naip_manifest(doc,area,start,end,allow_partial=len(requested)>1)
+            if actual!=row:raise ValueError("NAIP source manifest changed.")
+            rows.append(actual);footprints.append(polygon(doc["geometry"]))
+        if not unary_union(footprints).covers(polygon(area)):
+            raise ValueError("Reviewed NAIP source set does not cover the AOI.")
+        current=mosaic_manifest(area,rows) if len(rows)>1 else rows[0]
+        if current!=selected:raise ValueError("NAIP source-set manifest changed.")
+        path=Path(work)/"rgb.tif"
+        with ExitStack() as stack:
+            datasets=[];readers=[]
+            for i,row in enumerate(rows):
+                href=signed_href(session,row["href"])
+                reader=stack.enter_context(RangeReader(session,href,Path(work)/("ranges-"+str(i)),
+                    byte_budget=MAX_RANGE_BYTES//len(rows),block_bytes=1048576))
+                readers.append(reader)
+                datasets.append(stack.enter_context(rasterio.open("approved-object.tif",opener=reader.opener)))
+            details=assemble_native_rgb(datasets,area,minimum,path)
+            ranges=[reader.receipt() for reader in readers]
+            receipt={**current,**details,"output_sha256":file_sha256(path),
+                     "range_receipts":ranges,"total_transferred_bytes":sum(r["transferred_bytes"] for r in ranges)}
+            if len(ranges)==1:receipt["range_receipt"]=ranges[0]
+            if receipt["total_transferred_bytes"]>MAX_RANGE_BYTES:raise ValueError("NAIP source-set transfer exceeds byte budget.")
         asset=store_upload(path,"mission-naip-rgb.tif",provenance=json.dumps(receipt,allow_nan=False,sort_keys=True))
     return asset,receipt
 
@@ -182,12 +244,16 @@ def discover_lidar(bbox,start,end):
     attempts=[];rejected=[];candidates={}
     with client() as session:
         for dated in (True,False):
-            # Some catalogs index a single datetime rather than their full
-            # survey interval. A spatial-only retry never changes approved dates:
-            # every returned manifest is independently screened below.
-            result=search(session,"3dep-lidar-copc",bbox,
-                start=str(start)+"T00:00:00Z" if dated else None,
-                end=str(end)+"T23:59:59Z" if dated else None,max_pages=4)
+            # A failed provider cannot suppress an independent registered one.
+            import httpx
+            try:
+                result=search(session,"3dep-lidar-copc",bbox,
+                    start=str(start)+"T00:00:00Z" if dated else None,
+                    end=str(end)+"T23:59:59Z" if dated else None,max_pages=4)
+            except (ValueError,KeyError,TypeError,httpx.HTTPError) as error:
+                attempts.append({"mode":"date_and_space" if dated else "space_then_verify_dates",
+                                 "provider":"planetary_computer","status":"unavailable","reason":str(error)[:240]})
+                continue
             attempts.append({"mode":"date_and_space" if dated else "space_then_verify_dates",
                 "pages":result.get("pages"),"catalog_items":result.get("catalog_items"),
                 "continuation":result.get("continuation")})

@@ -85,12 +85,12 @@ def schedule(plan,context,options=None):
         building_keys=sorted(k for k in pending if k in ("image","building_models") or k.startswith("building_models_at_least:"))
         if building_keys:
             actions.append({"role":"image","mode":"naip_rgb","keys":building_keys,
-                            "physical_choices":["USDA NAIP native RGB; compatible local building models"]})
+                            "physical_choices":["USDA NAIP native RGB single tile or exact-grid mosaic; compatible local building models"]})
     cloud_tools={s.tool for s in plan.steps if "cloud" in required_inputs[s.tool]}
     if cloud_tools and cloud_tools<=public.SINGLE_CLOUD and not context.cloud_id and not context.reference_cloud_id:
         keys=sorted(k for k in pending if k in ("cloud","reference_cloud"))
         if keys:actions.append({"role":"cloud","mode":"native_lidar","keys":keys,"class_2_ground":"lidar_canopy" in cloud_tools,
-                                "physical_choices":["USGS 3DEP COPC native returns; embedded metric CRS and vertical datum"]})
+                                "physical_choices":["USGS 3DEP COPC or authoritative TNM LAZ native returns; embedded metric CRS and vertical datum"]})
     if options is not None and options.sst_start and image_tools and image_tools<=public.TEMPORAL_TOOLS and not context.image_id and not context.raster_config:
         keys=sorted(k for k in pending if k in ("image","raster_timeseries"))
         if keys:actions.append({"role":"image","mode":"oisst_timeseries","keys":keys,

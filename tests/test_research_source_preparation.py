@@ -134,6 +134,7 @@ def test_naip_nearby_year_is_never_an_approved_candidate(monkeypatch):
               for year in years]
         return rows,{"pages":1,"catalog_items":len(rows),"continuation":"none"}
     monkeypatch.setattr(a,"_naip_catalog",query)
+    monkeypatch.setattr(a,"_earth_search_naip_diagnostic",lambda *args:{"provider":"earth_search","status":"no_matching_metadata"})
     result=a.discover_naip(AREA,[-83.1,40.1,-83.,40.2],date(2023,1,1),date(2023,12,31))
     assert result["status"]=="no_verified_candidate" and not result["candidates"]
     assert {r["acquisition_day_utc"] for r in result["alternative_dates"]}=={"2022-06-01","2024-06-01"}
@@ -154,3 +155,50 @@ def test_naip_spatial_fallback_still_checks_exact_date(monkeypatch):
     result=a.discover_naip(AREA,[-83.1,40.1,-83.,40.2],date(2023,1,1),date(2023,12,31))
     assert result["status"]=="candidates_found" and len(result["candidates"])==1
     assert not result["alternative_dates"] and len(result["attempts"])==2
+
+
+
+def test_naip_multi_tile_union_and_dates_are_verified(monkeypatch):
+    from intelligence import research_public_adapters as a
+    from shapely.geometry import box,mapping
+    from contextlib import nullcontext
+    target=mapping(box(-83.1,40.1,-83.,40.2))
+    def tile(uid,day,geom):
+        return {"id":uid,"collection":"naip","geometry":mapping(geom),
+                "properties":{"datetime":day+"T12:00:00Z"},
+                "assets":{"image":{"href":f"https://naipblobs.blob.core.windows.net/naip/{uid}.tif"}}}
+    left=tile("left","2023-06-01",box(-83.1,40.1,-83.05,40.2))
+    right=tile("right","2023-06-02",box(-83.05,40.1,-83.,40.2))
+    foreign=tile("wrong_year","2024-06-02",box(-83.1,40.1,-83.,40.2))
+    rows,coverage,rejected=a._screen_naip([left,right,foreign],target,date(2023,1,1),date(2023,12,31))
+    assert len(rows)==1 and rows[0]["mode"]=="native_rgb_mosaic"
+    assert rows[0]["acquisition_start_day_utc"]=="2023-06-01"
+    assert rows[0]["acquisition_end_day_utc"]=="2023-06-02"
+    assert coverage[0]["catalog_covers_aoi"] and len(rows[0]["tiles"])==2
+    assert rejected[0]["id"]=="wrong_year"
+    rows,coverage,_=a._screen_naip([left],target,date(2023,1,1),date(2023,12,31))
+    assert not rows and .49<coverage[0]["catalog_coverage_fraction"]<.51
+
+
+def test_naip_metadata_provider_never_promotes_paid_access(monkeypatch):
+    from intelligence import research_public_adapters as a
+    from contextlib import nullcontext
+    monkeypatch.setattr("imagery.research_acquisition.client",lambda:nullcontext(None))
+    monkeypatch.setattr(a,"_naip_catalog",lambda *args,**kwargs:([],{"pages":1,"catalog_items":0,"continuation":"none"}))
+    monkeypatch.setattr(a,"_earth_search_naip_diagnostic",lambda *args:{"provider":"earth_search","status":"operator_access_required","matching_items":[{"id":"paid"}]})
+    result=a.discover_naip(AREA,[-83.1,40.1,-83.,40.2],date(2023,1,1),date(2023,12,31))
+    assert not result["candidates"] and result["status"]=="no_verified_candidate"
+    assert result["provider_diagnostics"][0]["status"]=="operator_access_required"
+
+
+def test_lidar_provider_failure_does_not_prevent_independent_source(monkeypatch):
+    from intelligence import research_public_adapters as a
+    from contextlib import nullcontext
+    import httpx
+    monkeypatch.setattr("imagery.research_acquisition.client",lambda:nullcontext(None))
+    def fail(*args,**kwargs):raise httpx.ConnectError("Unavailable")
+    monkeypatch.setattr("imagery.trusted_sources.search",fail)
+    monkeypatch.setattr("imagery.usgs_lidar_sources.discover",lambda *args:{"candidates":[{"id":"native","start_datetime":"2020-05-01T00:00:00Z"}],"rejected":[],"attempt":{"mode":"usgs_tnm_vendor_metadata"}})
+    result=a.discover_lidar([-83.1,40.1,-83.,40.2],date(2020,1,1),date(2020,12,31))
+    assert result["candidates"][0]["id"]=="native"
+    assert len(result["attempts"])==3
