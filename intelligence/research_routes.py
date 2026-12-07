@@ -1032,7 +1032,7 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
                 "For non-building research, compare approved parameter variants or independent numerical methods; sensitivity is not accuracy. "
                 "Do not lower original reference criteria, invent evidence, change the research question, or claim success. "
                 "Reason is an untested proposal, not a scientific finding. If no useful revision is possible, return an empty steps list. "
-                "Use the effective limits, not the global maximum. Use only permitted tool variants and explicitly cite the actual previous step IDs. A computation with identical tool and parameters is not new; choose a scientifically useful changed parameter, not an ID-only change.")
+                "Use the effective limits, not the global maximum. Use only permitted tool variants and explicitly cite the actual previous step IDs. A computation with identical tool and parameters is not new; choose a scientifically useful changed parameter, not an ID-only change. Review the supplied sensitivity options if relevant; if no new experiment is useful, explicitly abstain. Never rerun a no-parameter statistics node on the same source.")
         # One bounded repair attempt; never submit work for an invalid patch.
         # Do not echo arbitrary provider values, paths or raw validation errors.
         system=protocol.instructions(system,"revision")
@@ -1061,6 +1061,10 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
                 if attempt:raise ValueError("Research revision remains invalid after one repair. "+revision.safe_repair_reason(error)) from error
                 if isinstance(error,ValidationError):
                     issues=[{"path":list(e["loc"]),"type":e["type"],"message":revision.safe_repair_reason(e["msg"])} for e in error.errors(include_input=False,include_context=False,include_url=False)][:20]
+                elif isinstance(error,revision.RepeatedComputationError):
+                    issues=[{"type":"repeated_computation","message":revision.safe_repair_reason(error),
+                             "repeated_step":error.step,
+                             "instruction":"Reuse the verified original if needed. Choose a meaningful fresh computation or explicitly abstain."}]
                 else:
                     issues=[{"type":"invalid_revision","message":revision.safe_repair_reason(error)}]
                 prompt=json.dumps({"original_request":data,"validation_issues":issues,

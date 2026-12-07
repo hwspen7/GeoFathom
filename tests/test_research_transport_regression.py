@@ -139,3 +139,17 @@ def test_revision_reuses_exact_completed_node_only_with_novel_step():
     assert aliases==[{"proposed_id":"duplicate","checkpoint_id":"old"}]
     raw["steps"].pop()
     assert reuse_identical_completed_steps(raw,data)==(raw,[])
+
+
+def test_revision_sensitivity_options_require_completed_source_and_novel_buffer():
+    from intelligence.research_revision import reviewable_sensitivity_options,_signature
+    from intelligence.research_plan import Step
+    extract=Step(id="extract",tool="building_extraction")
+    terrain=Step(id="terrain",tool="building_terrain",depends_on=["extract"],params={"source_step":"extract","buffer_m":15.})
+    rows=[{"step":s.model_dump(mode="json"),"status":"completed"} for s in (extract,terrain)]
+    options=reviewable_sensitivity_options(rows,["building_terrain"],{_signature(terrain)})
+    assert {o["params"]["buffer_m"] for o in options}=={7.5,30.}
+    assert all(o["params"]["source_step"]=="extract" and o["depends_on"]==["extract"] for o in options)
+    assert reviewable_sensitivity_options(rows,[],set())==[]
+    rows[0]["status"]="failed"
+    assert reviewable_sensitivity_options(rows,["building_terrain"],set())==[]

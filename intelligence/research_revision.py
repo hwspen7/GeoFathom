@@ -102,6 +102,12 @@ def _source(parent,node):
     imported=node.get("reused_checkpoint")
     return (imported["run_id"],imported["plan_sha256"]) if imported else (parent["id"],parent["plan_sha256"])
 
+class RepeatedComputationError(ValueError):
+    def __init__(self,step):
+        self.step={"id":step.id,"tool":step.tool,"params":step.params}
+        super().__init__("Revision repeats a previously planned computation; reuse completed evidence or change parameters.")
+
+
 def prepare(project,parent_id,envelope,patch,snapshot=None):
     parent,document=snapshot or _snapshot(project,parent_id)
     old_context=parent["context"]
@@ -133,7 +139,7 @@ def prepare(project,parent_id,envelope,patch,snapshot=None):
     for s in patch.steps:
         if s.tool not in envelope.allowed_tools:raise ValueError("Revision tool not allowed by the operator.")
         signature=_signature(s)
-        if signature in seen:raise ValueError("Revision repeats a previously planned computation; reuse completed evidence or change parameters.")
+        if signature in seen:raise RepeatedComputationError(s)
         seen.add(signature)
     # A revision of calibration may run new experiments but cannot silently
     # redefine the IoU criterion. It never changes the parent decision.
@@ -197,6 +203,30 @@ def prepare(project,parent_id,envelope,patch,snapshot=None):
     return {"plan":plan.model_dump(mode="json"),"context":context,"plan_sha256":seal(project,plan,context),
             "status":"requires_approval"},parent
 
+def reviewable_sensitivity_options(rows,allowed,seen):
+    """Offer physically interpretable unexecuted parameter variants for review."""
+    options=[]
+    completed={row["step"]["id"] for row in rows if row["status"]=="completed"}
+    for row in rows:
+        if row["status"]!="completed":continue
+        step=Step.model_validate(row["step"])
+        if step.tool!="building_terrain" or step.tool not in allowed or step.when is not None:
+            continue
+        if step.params["source_step"] not in completed or not set(step.depends_on)<=completed:
+            continue
+        # Building counts/statistics reuse fixed footprints. Buffer radius
+        # has a distinct, meaningful physical interpretation; varying it
+        # tests sensitivity without rerunning extraction or changing criteria.
+        base=step.params["buffer_m"]
+        for value in sorted({max(1.,base/2),min(100.,base*2)}-{base}):
+            variant=Step.model_validate({**step.model_dump(mode="json"),
+                "params":{**step.params,"buffer_m":value}})
+            if _signature(variant) in seen:continue
+            options.append({"tool":variant.tool,"params":variant.params,"depends_on":variant.depends_on,
+                "evidence_step":step.id,"purpose":"Assess sensitivity to the physical building-neighborhood buffer; reuse the same extracted footprints. Not independent accuracy."})
+    return options[:8]
+
+
 def prompt_data(project,parent_id,envelope):
     parent,document=_snapshot(project,parent_id)
     prior=parent["context"].get("revision_receipt",{})
@@ -231,6 +261,8 @@ def prompt_data(project,parent_id,envelope):
     if evidence_ids:fields["evidence_steps"]["items"]["enum"]=evidence_ids
     data={"original_question":parent["context"]["question"],"previous_steps":rows,
           "previous_computations":prior.get("historical_computations",[]),
+          "reviewable_sensitivity_options":reviewable_sensitivity_options(rows,allowed,
+                set(prior.get("seen_computations",[]))|{_signature(s) for s in old.steps}),
           "previous_decisions":safe_decisions(document),"previous_optimization":safe_optimization(document),
           "available":available,"tools":tool_descriptions(allowed),
           "envelope":envelope.model_dump(mode="json"),"remaining_lineage_jobs":remaining_jobs,

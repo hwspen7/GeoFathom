@@ -104,7 +104,9 @@ def schedule(plan,context,options=None):
         if row["status"]=="missing" and row["key"] not in assigned:
             actions.append({"role":row["key"],"mode":"requires_approved_input","keys":[row["key"]],
                             "reason":"No automatic source adapter for this physical role and workflow; retain the requested method.",
-                            "steps":row["steps"],"catalog_hints":row["catalog_hints"]})
+                            "steps":row["steps"],"catalog_hints":row["catalog_hints"],
+                            "image_role_tools":sorted(image_tools),
+                            "blocking_tools":[s.tool for s in plan.steps if s.id in row["steps"]]})
     return {"actions":actions,"conflicts":missing["conflicts"],"execution_authorized":False,
             "qualification":"Role coverage is derived from the typed plan. Metadata and acquisition are not independent accuracy or execution approval."}
 

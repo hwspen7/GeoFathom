@@ -168,12 +168,14 @@ def normalize_candidate_document(document, contract=None, question="",*,normaliz
     for step in plan["steps"]:
         if not isinstance(step,dict):continue
         tool=step.get("tool");params=step.get("params")
+        if normalize_schedule and tool=="raster_forecast" and "params" not in step:
+            params=step.setdefault("params",{})
         if normalize_schedule and tool=="raster_forecast" and isinstance(params,dict):
             frozen={k for row in contract.steps if row.tool==tool for k in row.params} if contract else set()
             # Preserve explicitly specified scientific settings. Only repair
             # infeasible unapproved defaults; the execution gate remains strict.
             explicit_training=re.search(r"\b(?:training|minimum[ _-]+observations|warm[ _-]?up|lookback|training window)\b",question,re.I)
-            current=params.get("minimum_observations")
+            current=params.get("minimum_observations",TOOLS[tool][0].model_fields["minimum_observations"].default)
             if (count is not None and 5<=count<=24 and type(current) is int and
                 current>count-2 and not explicit_training and "minimum_observations" not in frozen):
                 params["minimum_observations"]=min(count-2,TOOLS[tool][0].model_fields["minimum_observations"].default)
