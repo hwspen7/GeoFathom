@@ -81,18 +81,20 @@ def manifest(item,role,document):
 
 class PublicResponseError(ValueError):
     """Sanitized HTTP failure, with status for bounded metadata retries."""
-    def __init__(self,status,url):
+    def __init__(self,status,url,*,retry_after=None):
         self.status=int(status)
+        self.retry_after=retry_after
         u=urlsplit(url)
         # Never include signed query strings, credentials or response bodies.
         super().__init__(f"Public source did not return a complete successful response. HTTP {self.status} at {u.hostname}{u.path}")
 
 
-def _stream(client,url,limit,sink):
-    deadline=time.monotonic()+180
+def _stream(client,url,limit,sink,*,deadline=None):
+    deadline=min(deadline,time.monotonic()+180) if deadline is not None else time.monotonic()+180
+    if time.monotonic()>=deadline:raise ValueError("Public response exceeds transfer budget.")
     with client.stream("GET",url,headers={"Accept-Encoding":"identity"}) as response:
         if response.status_code!=200:
-            raise PublicResponseError(response.status_code,url)
+            raise PublicResponseError(response.status_code,url,retry_after=response.headers.get("Retry-After"))
         if response.headers.get("content-encoding","identity").lower()!="identity":
             raise ValueError("Encoded public responses are not accepted.")
         size=response.headers.get("content-length")

@@ -3,7 +3,9 @@
 Catalog publication timestamps and filenames never establish acquisition dates.
 Only allowlisted USGS data and vendor metadata origins can be accessed.
 """
-from datetime import date
+from datetime import date,datetime,timezone
+from email.utils import parsedate_to_datetime
+import time
 from io import BytesIO, StringIO
 import csv
 from pathlib import PurePosixPath
@@ -265,24 +267,86 @@ def discover(session,bbox,start,end):
     return {"candidates":list(candidates.values()),"rejected":rejected,
             "attempt":{"mode":"usgs_tnm_vendor_metadata","catalog_items":len(items),"exhaustive":False}}
 
+def retry_delay(error,attempt):
+    """Honor server cooldowns; never shorten a valid Retry-After."""
+    fallback=min(30,5*2**attempt)
+    raw=getattr(error,"retry_after",None)
+    if not isinstance(raw,str) or len(raw)>128:
+        return fallback
+    raw=raw.strip()
+    if re.fullmatch(r"[0-9]{1,12}",raw):
+        return max(fallback,int(raw))
+    try:
+        stamp=parsedate_to_datetime(raw)
+        if stamp.tzinfo is None:return fallback
+        return max(fallback,(stamp-datetime.now(timezone.utc)).total_seconds())
+    except (ValueError,TypeError,OverflowError):
+        return fallback
+
+
+def _download_bytes(session,href,path):
+    """Bounded retry of the exact approved URL with fresh exclusive output.
+
+    Rate limits never cause a URL, identity, credential or source change.
+    A cooldown exceeding the local budget is surfaced rather than bypassed.
+    """
+    import httpx
+    from .research_acquisition import PublicResponseError
+    from pathlib import Path
+    path=Path(path)
+    deadline=time.monotonic()+360
+    history=[]
+    for attempt in range(3):
+        created=False
+        try:
+            with path.open("xb") as output:
+                created=True
+                count,digest=_stream(session,href,128*1024**2,output,deadline=deadline)
+            return count,digest,history
+        except BaseException as error:
+            if created:path.unlink(missing_ok=True)
+            if isinstance(error,PublicResponseError):
+                if error.status not in (408,429,500,502,503,504):raise
+                kind="http_"+str(error.status)
+            elif isinstance(error,httpx.TransportError):
+                kind="transport_error"
+            else:raise
+            delay=retry_delay(error,attempt)
+            remaining=deadline-time.monotonic()
+            if attempt==2 or delay+30>remaining or delay>120:
+                if isinstance(error,PublicResponseError) and error.status==429:
+                    raise ValueError("USGS download rate limited (HTTP 429); approved retry budget exhausted or server cooldown exceeds the budget. Retry after the provider permits access.") from error
+                raise
+            history.append({"attempt":attempt+1,"failure":kind,"delay_seconds":delay})
+            time.sleep(delay)
+    raise AssertionError("Unreachable USGS transfer retry state")
+
+
 def download(session,selected,bbox,start,end,path):
     result=discover(session,bbox,start,end)
     current=next((x for x in result["candidates"] if x["id"]==selected["id"]),None)
     if current!=selected:raise ValueError("USGS source manifest changed or is unavailable.")
-    with path.open("xb") as output:
-        count,digest=_stream(session,current["href"],128*1024**2,output)
-    import laspy
-    import numpy as np
-    from scripts.research_public_sources import cloud_crs
-    with laspy.open(path) as reader:
-        h=reader.header
-        cloud_crs(h)
-        if not h.are_points_compressed or not 0<h.point_count<=100_000_000:
-            raise ValueError("Unsupported native USGS point cloud header.")
-        total=0
-        for points in reader.chunk_iterator(100_000):
-            if not all(np.isfinite(np.asarray(getattr(points,k))).all() for k in ("x","y","z")):
-                raise ValueError("Nonfinite native USGS point coordinates.")
-            total+=len(points)
-        if total!=h.point_count:raise ValueError("Incomplete native USGS point cloud.")
-    return {**current,"source_sha256":digest,"bytes":count,"native":{"points":total},"research_approval":False}
+    from pathlib import Path
+    path=Path(path)
+    count,digest,retries=_download_bytes(session,current["href"],path)
+    try:
+        import laspy
+        import numpy as np
+        from scripts.research_public_sources import cloud_crs
+        with laspy.open(path) as reader:
+            h=reader.header
+            epsg,datum=cloud_crs(h)
+            if not h.are_points_compressed or not 0<h.point_count<=100_000_000:
+                raise ValueError("Unsupported native USGS point cloud header.")
+            total=0
+            for points in reader.chunk_iterator(100_000):
+                if not all(np.isfinite(np.asarray(getattr(points,k))).all() for k in ("x","y","z")):
+                    raise ValueError("Nonfinite native USGS point coordinates.")
+                total+=len(points)
+            if total!=h.point_count:raise ValueError("Incomplete native USGS point cloud.")
+        return {**current,"source_sha256":digest,"bytes":count,
+                "native":{"points":total,"horizontal_epsg":epsg,"vertical_datum":datum},
+                "transfer":{"href":current["href"],"retries":retries},"research_approval":False}
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise

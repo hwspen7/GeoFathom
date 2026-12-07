@@ -254,3 +254,63 @@ def test_wesm_collection_date_accepts_leap_day():
     from imagery.usgs_lidar_sources import wesm_collection_date
     assert wesm_collection_date("2020/02/29")==date(2020,2,29)
     assert wesm_collection_date("2020-02-29")==date(2020,2,29)
+
+
+def test_usgs_transfer_honors_retry_after_and_preserves_exact_url(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    import hashlib
+    href="https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/p/u/LAZ/tile.laz"
+    calls=[];waits=[];payload=b"native cloud bytes"
+    def handle(request):
+        calls.append(str(request.url))
+        if len(calls)==1:return httpx.Response(429,headers={"Retry-After":"8"})
+        return httpx.Response(200,stream=httpx.ByteStream(payload))
+    monkeypatch.setattr(u.time,"sleep",waits.append)
+    path=tmp_path/"tile.laz"
+    with httpx.Client(transport=httpx.MockTransport(handle)) as session:
+        size,digest,retries=u._download_bytes(session,href,path)
+    assert calls==[href,href] and waits==[8]
+    assert size==len(payload) and digest==hashlib.sha256(payload).hexdigest()
+    assert path.read_bytes()==payload
+    assert retries==[{"attempt":1,"failure":"http_429","delay_seconds":8}]
+
+
+@pytest.mark.parametrize("status,after,expected_calls",[(429,"900",1),(403,None,1),(429,None,3)])
+def test_usgs_transfer_fail_closed_and_no_partial_file(tmp_path,monkeypatch,status,after,expected_calls):
+    from imagery import usgs_lidar_sources as u
+    calls=[];waits=[]
+    def handle(request):
+        calls.append(str(request.url))
+        return httpx.Response(status,headers={"Retry-After":after} if after is not None else {})
+    monkeypatch.setattr(u.time,"sleep",waits.append)
+    path=tmp_path/"tile.laz"
+    with httpx.Client(transport=httpx.MockTransport(handle)) as session:
+        with pytest.raises(ValueError):
+            u._download_bytes(session,"https://rockyweb.usgs.gov/example.laz",path)
+    assert len(calls)==expected_calls and not path.exists()
+    if expected_calls==1:assert not waits
+
+
+def test_usgs_transfer_never_overwrites_existing_file(tmp_path):
+    from imagery import usgs_lidar_sources as u
+    path=tmp_path/"tile.laz";path.write_bytes(b"existing")
+    with pytest.raises(FileExistsError):u._download_bytes(None,"https://rockyweb.usgs.gov/example.laz",path)
+    assert path.read_bytes()==b"existing"
+
+
+def test_usgs_transfer_partial_transport_error_restarts_from_empty_file(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    calls=[]
+    def stream(session,href,limit,sink,*,deadline):
+        calls.append(href)
+        if len(calls)==1:
+            sink.write(b"partial")
+            raise httpx.ReadError("Interrupted")
+        sink.write(b"complete")
+        return 8,"verified-digest"
+    monkeypatch.setattr(u,"_stream",stream)
+    monkeypatch.setattr(u.time,"sleep",lambda delay:None)
+    path=tmp_path/"tile.laz"
+    size,digest,retries=u._download_bytes(None,"https://rockyweb.usgs.gov/example.laz",path)
+    assert path.read_bytes()==b"complete" and size==8
+    assert len(calls)==2 and retries[0]["failure"]=="transport_error"
