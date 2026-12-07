@@ -153,3 +153,47 @@ def test_revision_sensitivity_options_require_completed_source_and_novel_buffer(
     assert reviewable_sensitivity_options(rows,[],set())==[]
     rows[0]["status"]="failed"
     assert reviewable_sensitivity_options(rows,["building_terrain"],set())==[]
+
+
+def test_building_terrain_quote_does_not_imply_optical_index():
+    from intelligence.research_requirements import review_building_optical_intent
+    from intelligence.research_plan import ResearchRequirements,Plan,ResearchContext
+    from intelligence.research_contract_completion import compile_frozen_obligations
+    from intelligence.research_source_preparation import schedule
+    from shapely.geometry import box,mapping
+    question="Identify building footprints from aerial photographs and calculate building counts and footprint areas. Assess their relationship to ground elevation and slope using the same area."
+    rows=[{"tool":"building_extraction","quote":"Identify building footprints from aerial photographs","unconditional":True},
+          {"tool":"building_statistics","quote":"calculate building counts and footprint areas","unconditional":True},
+          {"tool":"building_terrain","quote":"Assess their relationship to ground elevation and slope using the same area","unconditional":True},
+          {"tool":"terrain_optical_association","quote":"Assess their relationship to ground elevation and slope using the same area","params":{"index":"ndvi"},"unconditional":True}]
+    contract=ResearchRequirements.model_validate({"steps":rows})
+    corrected,removed,issues=review_building_optical_intent(contract,question)
+    assert [r.tool for r in corrected.steps]==["building_extraction","building_statistics","building_terrain"]
+    assert [r["tool"] for r in removed]==["terrain_optical_association"] and not issues
+    assert len(contract.steps)==4
+    candidate=Plan.model_validate({"title":"Building study","steps":[{"id":"extract","tool":"building_extraction"}]})
+    compiled=compile_frozen_obligations(candidate,corrected)
+    ctx=ResearchContext(area=mapping(box(-83.001,39.961,-83.000,39.962)))
+    result=schedule(compiled,ctx)
+    assert {a["mode"] for a in result["actions"]}=={"public_dem","naip_rgb"}
+    assert not result["conflicts"]
+    assert set(a["role"] for a in result["actions"])=={"dem","image"}
+
+
+def test_building_optical_review_preserves_explicit_and_ambiguous_science():
+    from intelligence.research_requirements import review_building_optical_intent
+    from intelligence.research_plan import ResearchRequirements
+    base="Identify building footprints and assess their relationship to ground elevation and slope."
+    rows=[{"tool":"building_extraction","quote":"Identify building footprints"},
+          {"tool":"building_terrain","quote":"ground elevation and slope"},
+          {"tool":"optical_profile","quote":"ground elevation and slope"}]
+    contract=ResearchRequirements.model_validate({"steps":rows})
+    assert review_building_optical_intent(contract,base+" Also compute NDVI.")[0]==contract
+    assert review_building_optical_intent(contract,base+" Also analyze vegetation health.")[0]==contract
+    assert review_building_optical_intent(contract,base+"\nRequired tools: optical_profile.")[0]==contract
+    protected=ResearchRequirements.model_validate({"steps":[rows[0],{**rows[1],"depends_on_tools":["optical_profile"]},rows[2]]})
+    result,removed,issues=review_building_optical_intent(protected,base)
+    assert result==protected and not removed and issues
+    ambiguous=ResearchRequirements.model_validate({"steps":[*rows[:2],{**rows[2],"quote":"assess their relationship","params":{"threshold":.2}}]})
+    result,removed,issues=review_building_optical_intent(ambiguous,base)
+    assert result==ambiguous and not removed and issues

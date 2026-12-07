@@ -96,7 +96,7 @@ def verify_design(case,design):
 
 
 def choose_sources(preview):
-    require(not preview["conflicts"],"Incompatible scientific source roles.")
+    require(not preview["conflicts"],"Incompatible scientific source roles: "+json.dumps(preview["conflicts"],ensure_ascii=False))
     selected={}
     for a in preview["actions"]:
         require(a["status"] in ("ready_for_download_approval","candidates_found"),"Source unavailable: "+a["role"]+" / "+a["status"]+" / "+json.dumps({k:a.get(k) for k in ("attempts","rejected","alternative_dates","coverage","provider_diagnostics","reason","steps","keys")},ensure_ascii=False))

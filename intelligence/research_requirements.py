@@ -342,6 +342,74 @@ def deduplicate_extracted_transport(contract,question):
         "steps":[row.model_dump(mode="json") for row in cleaned]})
 
 
+# Aerial photographs and quantitative calibrated reflectance are different
+# physical roles. The lexical guard below is intentionally narrow: it only
+# identifies a cross-role interpretation of an explicitly building/terrain
+# request whose cited text does not establish an optical operation.
+_OPTICAL_INTENT_TOOLS={"optical_profile","optical_change","terrain_optical_association"}
+_OPTICAL_EVIDENCE=re.compile(
+    r"\b(?:ndvi|ndwi|mndwi|savi|evi|nbr|gndvi|ndmi|ndre|msavi|"
+    r"optical|spectral|multispectral|hyperspectral|reflectance|radiance|"
+    r"vegetation|greenness|chlorophyll|biomass|crop|canopy|water index|"
+    r"infrared|nir|swir|red[- ]edge|bands?|indices|index|"
+    r"sentinel[- ]?2|landsat|cloud[- ]screen|cloud[- ]mask|"
+    r"albedo|leaf area|photosynth\w*|plant health|vegetation health)\b"
+    r"|光谱|植被|反射率|近红外|红边|波段|叶绿素|遥感指数|水体指数",
+    re.I)
+_BUILDING_EVIDENCE=re.compile(r"\b(?:building|buildings|footprint|footprints)\b|建筑|楼宇",re.I)
+_TERRAIN_EVIDENCE=re.compile(r"\b(?:ground elevation|elevation|terrain|slope|slopes|topography|relief)\b|地形|高程|坡度",re.I)
+_AERIAL_EVIDENCE=re.compile(r"\b(?:aerial|orthophoto|orthophotograph|photograph|photographs)\b|航空影像|航拍|正射影像",re.I)
+_REPORT_EVIDENCE=re.compile(r"\b(?:report|illustrated|evidence|limitations)\b|报告|证据|局限",re.I)
+
+
+def review_building_optical_intent(contract,question):
+    """Repair only an unsealed, clearly unsupported optical role.
+
+    An operator contract, declared tools, explicit optical objective, or
+    ambiguous dependency/figure/gate is not eligible for silent removal.
+    Return affected row evidence and unresolved issues separately.
+    """
+    if exact_tool_multiset(question) is not None or _OPTICAL_EVIDENCE.search(question):
+        return contract,[],[]
+    if not (_BUILDING_EVIDENCE.search(question) and _TERRAIN_EVIDENCE.search(question)):
+        return contract,[],[]
+    names={row.tool for row in contract.steps}
+    if not names&{"building_extraction","building_statistics","building_terrain"}:
+        return contract,[],[]
+    if "building_terrain" not in names:
+        return contract,[],[]
+    from .research_figure_catalog import REGISTRY
+    declared=declared_tools(question)
+    figure_sources={REGISTRY[k][0] for k in contract.required_figures}
+    kept=[];removed=[];issues=[]
+    for row in contract.steps:
+        if row.tool not in _OPTICAL_INTENT_TOOLS or row.tool in declared:
+            kept.append(row);continue
+        quote=row.quote or ""
+        # Limit to a quote that is itself about building/terrain, ordinary
+        # aerial photography, or reporting. No inference from city names,
+        # evaluator expectations or source availability.
+        direct=bool(_BUILDING_EVIDENCE.search(quote) or _TERRAIN_EVIDENCE.search(quote)
+                    or _AERIAL_EVIDENCE.search(quote) or _REPORT_EVIDENCE.search(quote))
+        protected=(row.gate is not None or row.tool in figure_sources
+            or any(row.tool in other.depends_on_tools or
+                   (other.gate and other.gate.source_tool==row.tool)
+                   for other in contract.steps if other is not row))
+        # A model can invent a default index even with no corresponding
+        # text. Do not erase explicit numeric, comparison or gate settings.
+        if direct and not protected and set(row.params)<= {"index"} and not row.depends_on_tools:
+            removed.append({"tool":row.tool,"quote":quote,
+                "reason":"Building/terrain or ordinary aerial/reporting clause does not establish calibrated optical-index computation."})
+        else:
+            kept.append(row)
+            issues.append({"tool":row.tool,"quote":quote,
+                "reason":"Optical operation lacks a clear physical objective in a building/terrain request; verify against original wording."})
+    if not removed:return contract,[],issues
+    result=ResearchRequirements.model_validate({**contract.model_dump(mode="json"),
+        "steps":[row.model_dump(mode="json") for row in kept]})
+    return result,removed,issues
+
+
 async def extract(provider,question,deadline,explicit=None,*,output_limit=None,reviewed_area=None):
     if explicit is not None:
         verify_quotes(explicit,question)
@@ -384,7 +452,7 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None,r
             "Copy canonical parameter enumeration values from string_enums exactly. "
             "Use depends_on_tools for explicit upstream tool dependencies; do not use hypothetical step IDs. "
             "Affirmatively requested operations are unconditional unless the user explicitly requests a verified-metric gate. Never invent conditional execution. "
-            "Distinguish required operations from optional alternatives and negated requests. "
+            "Distinguish required operations from optional alternatives and negated requests. Ordinary aerial RGB building extraction and building-elevation/slope association do not imply NDVI or calibrated optical-index science. A terrain relationship involving buildings is building_terrain, not terrain_optical_association. Require a separate affirmative optical objective before adding calibrated optical computations. "
             "Only prohibit extra tools when the user explicitly limits the scope. "
             "Record a requested comprehensive illustrated report as figure_policy professional (spatial-first); use all_steps only for an explicitly requested historical report; record specifically requested registered figure kinds. A general illustrated report does not require each retrieved candidate or every derivative; those are optional recommendations. If reviewed_area is supplied, the geographic extent is already confirmed; do not ask for it again. "
             "If the question is ambiguous or requests unsupported operations, return clarification or unsupported rather than a partial contract. "
@@ -420,6 +488,19 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None,r
                 unique=deduplicate_extracted_transport(assessment.requirements,question)
                 if unique!=assessment.requirements:
                     assessment=IntentAssessment(status="supported",requirements=unique)
+            semantic_source="independent_model_extraction"
+            if assessment.requirements and is_live_provider(provider) and exact is None:
+                corrected,removed,issues=review_building_optical_intent(assessment.requirements,question)
+                if issues:
+                    if attempt:
+                        return IntentAssessment(status="clarification",clarification="Do you require a separate calibrated optical-index analysis in addition to the building and terrain analysis?"),"independent_model_extraction"
+                    prompt=json.dumps({"original_request":data,"semantic_issues":issues,
+                        "instruction":"Re-extract from the original question. Preserve every explicitly requested operation, parameter and figure. Do not infer a calibrated optical-index operation from ordinary aerial imagery or building-elevation/slope association."},ensure_ascii=False,separators=(",",":"))
+                    continue
+                if removed:
+                    logging.getLogger(__name__).info("Pre-freeze scientific source-role correction: %s", [row["tool"] for row in removed])
+                    assessment=IntentAssessment(status="supported",requirements=corrected)
+                    semantic_source="independent_model_extraction_source_role_reconciled"
             if assessment.requirements:
                 verify_quotes(assessment.requirements,question,required=True)
                 verify_declared_tools(assessment.requirements,question)
@@ -432,7 +513,7 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None,r
                     failure="The supplied reviewed_area already defines the geographic extent. Extract the scientific requirements without asking for another location."
                     prompt=json.dumps({"original_request":data,"validation_error":failure},ensure_ascii=False,separators=(",",":"))
                     continue
-            return assessment,"independent_model_extraction"
+            return assessment,semantic_source
         except CoverageError as error:
             # Only a mismatched exact multiset is eligible for bounded
             # extraction repair. Ordinary required-tool omissions are

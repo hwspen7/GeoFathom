@@ -285,3 +285,13 @@ def test_optical_fallback_rejects_low_qa_and_keeps_storage_errors_terminal():
         raise HTTPException(422,"Insufficient assembly snapshot and output budget")
     with pytest.raises(HTTPException):asyncio.run(acquire_optical_candidates(rows,storage))
     assert calls==["first"]
+
+
+def test_mixed_missing_rgb_and_reflectance_is_explicit_source_role_conflict():
+    study=plan({"tool":"building_extraction"},{"tool":"optical_profile"})
+    tasks=schedule(study,ResearchContext(area=AREA))
+    assert any("separate aerial RGB and calibrated optical reflectance" in message for message in tasks["conflicts"])
+    assert not any(a["mode"] in ("naip_rgb","single_optical_scene") for a in tasks["actions"])
+    # Neither the plan nor its intended physical roles is changed.
+    assert [s.tool for s in study.steps]==["building_extraction","optical_profile"]
+    assert not tasks["execution_authorized"]

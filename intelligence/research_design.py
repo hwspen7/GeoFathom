@@ -65,6 +65,13 @@ def requirements(plan, context):
     tools={s.tool for s in plan.steps}
     imagery_hint=["sentinel-2-l2a","landsat-c2-l2"] if tools & optical_tools else []
     conflicts=[]
+    building_image_tools={"building_extraction","building_statistics","building_terrain",
+                          "building_sensitivity","building_reference_validation"}
+    # The automatic adapters bind one image asset to the plan. Do not label
+    # this as missing models, nor permit reflectance/RGB substitution.
+    # Explicitly supplied assets are handled by native input validation.
+    if not context.image_id and tools&building_image_tools and tools&optical_tools:
+        conflicts.append("Automatic source preparation requires separate aerial RGB and calibrated optical reflectance assets for this mixed design; the current run has one image role. Review the scientific scope or supply a physically compatible approved image.")
     modes={k for k in rows if k.startswith("raster_")}
     if len(modes)>1:
         conflicts.append("The current ResearchContext supports only one raster configuration mode per run.")
