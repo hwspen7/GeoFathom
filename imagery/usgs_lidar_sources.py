@@ -21,6 +21,12 @@ from jobs.reproducibility import canonical_hash
 API="https://tnmaccess.nationalmap.gov/api/v1/products"
 WESM_URL="https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/metadata/WESM.csv"
 WESM_MAX_BYTES=32*1024**2
+# Full native LAZ transfer is a distinct resource class from metadata and
+# raster bands. Scientific crop/point-count limits remain independently enforced.
+NATIVE_LAZ_MAX_BYTES=1024**3
+NATIVE_LAZ_DISK_RESERVE=256*1024**2
+NATIVE_LAZ_TOTAL_SECONDS=600
+NATIVE_LAZ_ATTEMPT_SECONDS=480
 DIRECTORY_PREFIX="StagedProducts/Elevation/metadata/"
 DATA_PREFIXES={
     "rockyweb.usgs.gov":"/vdelivery/Datasets/Staged/Elevation/LPC/",
@@ -284,6 +290,17 @@ def retry_delay(error,attempt):
         return fallback
 
 
+def native_laz_budget(path):
+    """Use a finite disk-backed transfer allowance with reserved free space."""
+    import shutil
+    from pathlib import Path
+    free=shutil.disk_usage(Path(path).parent).free
+    limit=min(NATIVE_LAZ_MAX_BYTES,free-NATIVE_LAZ_DISK_RESERVE)
+    if limit<=0:
+        raise ValueError(f"Insufficient disk space for native LAZ: {free} bytes free; {NATIVE_LAZ_DISK_RESERVE} bytes reserved.")
+    return limit
+
+
 def _download_bytes(session,href,path):
     """Bounded retry of the exact approved URL with fresh exclusive output.
 
@@ -294,14 +311,17 @@ def _download_bytes(session,href,path):
     from .research_acquisition import PublicResponseError
     from pathlib import Path
     path=Path(path)
-    deadline=time.monotonic()+360
+    if path.exists():raise FileExistsError(str(path))
+    deadline=time.monotonic()+NATIVE_LAZ_TOTAL_SECONDS
     history=[]
     for attempt in range(3):
         created=False
         try:
+            limit=native_laz_budget(path)
             with path.open("xb") as output:
                 created=True
-                count,digest=_stream(session,href,128*1024**2,output,deadline=deadline)
+                count,digest=_stream(session,href,limit,output,deadline=deadline,
+                                     attempt_seconds=NATIVE_LAZ_ATTEMPT_SECONDS)
             return count,digest,history
         except BaseException as error:
             if created:path.unlink(missing_ok=True)
@@ -346,7 +366,11 @@ def download(session,selected,bbox,start,end,path):
             if total!=h.point_count:raise ValueError("Incomplete native USGS point cloud.")
         return {**current,"source_sha256":digest,"bytes":count,
                 "native":{"points":total,"horizontal_epsg":epsg,"vertical_datum":datum},
-                "transfer":{"href":current["href"],"retries":retries},"research_approval":False}
+                "transfer":{"href":current["href"],"retries":retries,
+                            "max_bytes":NATIVE_LAZ_MAX_BYTES,
+                            "disk_reserve_bytes":NATIVE_LAZ_DISK_RESERVE,
+                            "total_budget_seconds":NATIVE_LAZ_TOTAL_SECONDS},
+                "research_approval":False}
     except BaseException:
         path.unlink(missing_ok=True)
         raise

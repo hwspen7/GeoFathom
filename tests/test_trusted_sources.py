@@ -301,7 +301,8 @@ def test_usgs_transfer_never_overwrites_existing_file(tmp_path):
 def test_usgs_transfer_partial_transport_error_restarts_from_empty_file(tmp_path,monkeypatch):
     from imagery import usgs_lidar_sources as u
     calls=[]
-    def stream(session,href,limit,sink,*,deadline):
+    def stream(session,href,limit,sink,*,deadline,attempt_seconds):
+        assert attempt_seconds==u.NATIVE_LAZ_ATTEMPT_SECONDS
         calls.append(href)
         if len(calls)==1:
             sink.write(b"partial")
@@ -314,3 +315,73 @@ def test_usgs_transfer_partial_transport_error_restarts_from_empty_file(tmp_path
     size,digest,retries=u._download_bytes(None,"https://rockyweb.usgs.gov/example.laz",path)
     assert path.read_bytes()==b"complete" and size==8
     assert len(calls)==2 and retries[0]["failure"]=="transport_error"
+
+
+def test_native_laz_transfer_allows_large_registered_tile_budget(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    import shutil
+    from types import SimpleNamespace
+    monkeypatch.setattr(shutil,"disk_usage",lambda path:SimpleNamespace(free=3*1024**3))
+    calls=[]
+    def stream(session,href,limit,sink,*,deadline,attempt_seconds):
+        calls.append((limit,attempt_seconds))
+        assert limit>128*1024**2
+        sink.write(b"complete")
+        return 8,"digest"
+    monkeypatch.setattr(u,"_stream",stream)
+    path=tmp_path/"large.laz"
+    assert u._download_bytes(None,"https://rockyweb.usgs.gov/example.laz",path)==(8,"digest",[])
+    assert calls==[(1024**3,480)] and path.read_bytes()==b"complete"
+
+
+def test_native_laz_budget_accounts_for_disk_reserve(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    import shutil
+    from types import SimpleNamespace
+    reserve=u.NATIVE_LAZ_DISK_RESERVE
+    monkeypatch.setattr(shutil,"disk_usage",lambda path:SimpleNamespace(free=reserve+1024))
+    assert u.native_laz_budget(tmp_path/"tile.laz")==1024
+    monkeypatch.setattr(shutil,"disk_usage",lambda path:SimpleNamespace(free=reserve))
+    with pytest.raises(ValueError,match="Insufficient disk space"):
+        u._download_bytes(None,"https://rockyweb.usgs.gov/example.laz",tmp_path/"tile.laz")
+    assert not (tmp_path/"tile.laz").exists()
+
+
+def test_native_laz_rejects_oversize_header_before_reading(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    from types import SimpleNamespace
+    import shutil
+    monkeypatch.setattr(shutil,"disk_usage",lambda path:SimpleNamespace(free=3*1024**3))
+    calls=[]
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(200,headers={"Content-Length":str(u.NATIVE_LAZ_MAX_BYTES+1)},stream=httpx.ByteStream(b"not a real tile"))
+    path=tmp_path/"tile.laz"
+    with httpx.Client(transport=httpx.MockTransport(handle)) as session:
+        with pytest.raises(ValueError,match="declared 1073741825 bytes; limit 1073741824 bytes"):
+            u._download_bytes(session,"https://rockyweb.usgs.gov/example.laz",path)
+    assert len(calls)==1 and not path.exists()
+
+
+def test_native_laz_streaming_overrun_removes_partial_output(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    monkeypatch.setattr(u,"native_laz_budget",lambda path:8)
+    class Blocks(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"123456"
+            yield b"7890"
+    path=tmp_path/"tile.laz"
+    with httpx.Client(transport=httpx.MockTransport(lambda request:httpx.Response(200,stream=Blocks()))) as session:
+        with pytest.raises(ValueError,match="received at least 10 bytes; limit 8 bytes"):
+            u._download_bytes(session,"https://rockyweb.usgs.gov/example.laz",path)
+    assert not path.exists()
+
+
+def test_public_stream_keeps_existing_small_asset_limit():
+    from imagery.research_acquisition import _stream
+    from io import BytesIO
+    output=BytesIO()
+    with httpx.Client(transport=httpx.MockTransport(lambda request:httpx.Response(200,headers={"Content-Length":"9"},stream=httpx.ByteStream(b"123456789")))) as session:
+        with pytest.raises(ValueError,match="declared 9 bytes; limit 8 bytes"):
+            _stream(session,"https://example.invalid/asset.tif",8,output)
+    assert output.getvalue()==b""

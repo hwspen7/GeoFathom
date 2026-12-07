@@ -89,8 +89,13 @@ class PublicResponseError(ValueError):
         super().__init__(f"Public source did not return a complete successful response. HTTP {self.status} at {u.hostname}{u.path}")
 
 
-def _stream(client,url,limit,sink,*,deadline=None):
-    deadline=min(deadline,time.monotonic()+180) if deadline is not None else time.monotonic()+180
+def _stream(client,url,limit,sink,*,deadline=None,attempt_seconds=180):
+    # Larger, separately bounded native point-cloud transfers may explicitly
+    # request a longer attempt. Existing raster/metadata defaults are unchanged.
+    if type(attempt_seconds) is not int or not 1<=attempt_seconds<=600:
+        raise ValueError("Invalid public transfer time budget.")
+    local_deadline=time.monotonic()+attempt_seconds
+    deadline=min(deadline,local_deadline) if deadline is not None else local_deadline
     if time.monotonic()>=deadline:raise ValueError("Public response exceeds transfer budget.")
     with client.stream("GET",url,headers={"Accept-Encoding":"identity"}) as response:
         if response.status_code!=200:
@@ -98,13 +103,18 @@ def _stream(client,url,limit,sink,*,deadline=None):
         if response.headers.get("content-encoding","identity").lower()!="identity":
             raise ValueError("Encoded public responses are not accepted.")
         size=response.headers.get("content-length")
-        if size is not None and (not size.isascii() or not size.isdecimal() or len(size)>12 or not 0<int(size)<=limit):
-            raise ValueError("Public response exceeds byte budget.")
+        if size is not None:
+            if not size.isascii() or not size.isdecimal() or len(size)>12 or int(size)<=0:
+                raise ValueError("Invalid public response Content-Length.")
+            if int(size)>limit:
+                raise ValueError(f"Public response exceeds byte budget: declared {int(size)} bytes; limit {limit} bytes.")
         count=0;h=sha256()
         for block in response.iter_raw():
             count+=len(block)
-            if count>limit or time.monotonic()>deadline:
-                raise ValueError("Public response exceeds transfer budget.")
+            if count>limit:
+                raise ValueError(f"Public response exceeds byte budget: received at least {count} bytes; limit {limit} bytes.")
+            if time.monotonic()>deadline:
+                raise ValueError("Public response exceeds transfer time budget.")
             sink.write(block);h.update(block)
         if not count or (size is not None and count!=int(size)):
             raise ValueError("Incomplete public response.")
