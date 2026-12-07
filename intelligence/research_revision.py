@@ -189,6 +189,10 @@ def prepare(project,parent_id,envelope,patch,snapshot=None):
         "patch":patch.model_dump(mode="json"),"checkpoints":checkpoints,"new_jobs":len(patch.steps),"model_passes":passes,
         "cumulative_new_jobs":total_jobs,"cumulative_model_passes":total_passes,
         "historical_step_ids":sorted(history_ids|new_ids),"seen_computations":sorted(seen),"reference_thresholds":sorted(thresholds),
+        "historical_computations":list({row["id"]:row for row in [
+            *prior.get("historical_computations",[]),
+            *[s.model_dump(mode="json") for s in old.steps],
+            *[s.model_dump(mode="json") for s in patch.steps]]}.values()),
         "qualification":"New experiments are exploratory extensions. The original objectives, failures and decisions remain in the parent report; no retroactive claim of target attainment."}
     return {"plan":plan.model_dump(mode="json"),"context":context,"plan_sha256":seal(project,plan,context),
             "status":"requires_approval"},parent
@@ -226,6 +230,7 @@ def prompt_data(project,parent_id,envelope):
     else:fields["reuse"]["maxItems"]=0
     if evidence_ids:fields["evidence_steps"]["items"]["enum"]=evidence_ids
     data={"original_question":parent["context"]["question"],"previous_steps":rows,
+          "previous_computations":prior.get("historical_computations",[]),
           "previous_decisions":safe_decisions(document),"previous_optimization":safe_optimization(document),
           "available":available,"tools":tool_descriptions(allowed),
           "envelope":envelope.model_dump(mode="json"),"remaining_lineage_jobs":remaining_jobs,
@@ -336,3 +341,44 @@ def bind_referenced_checkpoints(raw,data):
             if isinstance(dep,str) and dep in completed and dep not in reuse:reuse.append(dep)
     result["reuse"]=reuse
     return result
+
+
+def reuse_identical_completed_steps(raw,data):
+    """Translate repeated completed nodes into actual checkpoint references.
+
+    Only exact tool/parameters/dependencies and condition identity qualifies.
+    A patch containing no fresh computation is left invalid for explicit
+    model repair or abstention; it is not turned into a successful revision.
+    """
+    if not isinstance(raw,dict) or not isinstance(raw.get("steps"),list):return raw,[]
+    try:
+        patch=Patch.model_validate(raw)
+        completed=[Step.model_validate(row["step"]) for row in data["previous_steps"] if row["status"]=="completed"]
+    except (ValueError,KeyError,TypeError):return raw,[]
+    old_ids=set(data.get("historical_step_ids",[]))|{row["step"]["id"] for row in data["previous_steps"]}
+    if len({s.id for s in patch.steps})!=len(patch.steps) or any(s.id in old_ids for s in patch.steps):
+        return raw,[]
+    aliases={};pending={s.id:s for s in patch.steps};fresh=[];reuse=list(patch.reuse)
+    def remap(step):
+        doc=step.model_dump(mode="json")
+        doc["depends_on"]=[aliases.get(d,d) for d in doc["depends_on"]]
+        for key in ("source_step","comparison_step"):
+            if key in doc["params"]:doc["params"][key]=aliases.get(doc["params"][key],doc["params"][key])
+        if doc["when"]:doc["when"]["source_step"]=aliases.get(doc["when"]["source_step"],doc["when"]["source_step"])
+        doc["depends_on"]=list(dict.fromkeys(doc["depends_on"]))
+        return Step.model_validate(doc)
+    while pending:
+        ready=[s for s in pending.values() if not set(s.depends_on)&set(pending)]
+        if not ready:return raw,[]
+        for step in ready:
+            try:current=remap(step)
+            except (ValueError,TypeError):return raw,[]
+            matches=[s for s in completed if s.tool==current.tool and s.params==current.params and
+                     set(s.depends_on)==set(current.depends_on) and s.when==current.when]
+            if len(matches)==1:
+                aliases[current.id]=matches[0].id
+                if matches[0].id not in reuse:reuse.append(matches[0].id)
+            else:fresh.append(current.model_dump(mode="json"))
+            del pending[step.id]
+    if not aliases or not fresh:return raw,[]
+    return {**raw,"steps":fresh,"reuse":reuse},[{"proposed_id":k,"checkpoint_id":v} for k,v in aliases.items()]

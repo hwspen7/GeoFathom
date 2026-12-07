@@ -141,6 +141,17 @@ def complete_candidate(plan, contract):
     return candidate
 
 
+def explicit_observation_schedule(question):
+    """Recognize only explicitly stated finite observation count and day cadence."""
+    counts=re.findall(r"\b([0-9]{1,3})\s+(?:actual\s+|historical\s+|regular\s+|daily\s+)?observations\b",question,re.I)
+    words={"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10,"eleven":11,"twelve":12,"thirteen":13,"fourteen":14,"fifteen":15,"sixteen":16,"seventeen":17,"eighteen":18,"nineteen":19,"twenty":20}
+    intervals=re.findall(r"\bat\s+([0-9]{1,3}|"+ "|".join(words)+r")[- ]day\s+intervals\b",question,re.I)
+    counts={int(v) for v in counts};cadences={int(v) if v.isdigit() else words[v.lower()] for v in intervals}
+    count=next(iter(counts)) if len(counts)==1 else None
+    cadence=next(iter(cadences)) if len(cadences)==1 else None
+    return count,cadence
+
+
 def normalize_candidate_document(document, contract=None, question=""):
     """Repair only model-authored transport bindings before strict validation.
 
@@ -153,9 +164,26 @@ def normalize_candidate_document(document, contract=None, question=""):
     plan=value.get("plan",value)
     if not isinstance(plan,dict) or not isinstance(plan.get("steps"),list):return value,[]
     changes=[]
+    count,cadence=explicit_observation_schedule(question)
     for step in plan["steps"]:
         if not isinstance(step,dict):continue
         tool=step.get("tool");params=step.get("params")
+        if tool=="raster_forecast" and isinstance(params,dict):
+            frozen={k for row in contract.steps if row.tool==tool for k in row.params} if contract else set()
+            # Preserve explicitly specified scientific settings. Only repair
+            # infeasible unapproved defaults; the execution gate remains strict.
+            explicit_training=re.search(r"\b(?:training|minimum[ _-]+observations|warm[ _-]?up|lookback|training window)\b",question,re.I)
+            current=params.get("minimum_observations")
+            if (count is not None and 5<=count<=24 and type(current) is int and
+                current>count-2 and not explicit_training and "minimum_observations" not in frozen):
+                params["minimum_observations"]=TOOLS[tool][0].model_fields["minimum_observations"].default
+                changes.append({"type":"infeasible_unapproved_training_window","step":step.get("id"),"from":current,"to":params["minimum_observations"],"observation_count":count})
+            if (cadence is not None and 1<=cadence<=366 and "horizon" not in frozen
+                and re.search(r"\b(?:next observation|next scheduled observation)\b",question,re.I)
+                and not re.search(r"\b(?:horizon|ahead|lead time)\b",question,re.I)
+                and params.get("horizon")!=float(cadence)):
+                params["horizon"]=float(cadence)
+                changes.append({"type":"next_observation_cadence","step":step.get("id"),"horizon_days":cadence})
         if tool not in ("optical_profile","optical_change","terrain_optical_association") or not isinstance(params,dict):continue
         if params.get("index","ndvi")=="savi" or "soil_l" not in params or params["soil_l"]==.5:continue
         if re.search(r"\bsoil(?:[ _-]+l|[ _-]+adjustment)\b|\bSAVI\b",question,re.IGNORECASE):continue

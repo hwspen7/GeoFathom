@@ -96,3 +96,46 @@ def test_identical_intent_transport_rows_only_are_deduplicated():
     assert len(deduplicate_extracted_transport(contract,"Repeat NDVI distribution twice and compute NDVI change.").steps)==3
     distinct=ResearchRequirements.model_validate({"steps":[row,{**row,"quote":"spatial NDVI distribution"}]})
     assert deduplicate_extracted_transport(distinct,"Compare NDVI distribution and spatial NDVI distribution.")==distinct
+
+
+def test_reporting_coverage_clause_is_not_an_extra_computation():
+    from intelligence.research_plan import ResearchRequirements
+    from intelligence.research_requirements import deduplicate_extracted_transport
+    question="Compute NDVI distribution and NDVI change. Report changes with valid-observation coverage."
+    rows=[{"tool":"optical_profile","quote":"NDVI distribution","params":{"index":"ndvi"},"unconditional":True},
+          {"tool":"optical_change","quote":"NDVI change","params":{"index":"ndvi"},"unconditional":True}]
+    report=[{"tool":r["tool"],"quote":"Report changes with valid-observation coverage","unconditional":True} for r in rows]
+    contract=ResearchRequirements.model_validate({"steps":rows+report})
+    assert len(deduplicate_extracted_transport(contract,question).steps)==2
+    explicit=ResearchRequirements.model_validate({"steps":rows+[{**report[0],"params":{"index":"ndwi"}}]})
+    assert deduplicate_extracted_transport(explicit,question)==explicit
+
+
+def test_forecast_proposal_reserves_actual_holdout_and_uses_cadence():
+    from intelligence.research_contract_completion import normalize_candidate_document
+    from intelligence.research_plan import ResearchRequirements,Plan
+    question="Use 16 actual observations starting 2021-01-01 at sixteen-day intervals. Forecast the next observation with historical holdout testing."
+    raw={"title":"Forecast","steps":[{"id":"forecast","tool":"raster_forecast","params":{"minimum_observations":16,"horizon":30.}}]}
+    contract=ResearchRequirements.model_validate({"steps":[{"tool":"raster_forecast"}]})
+    normalized,changes=normalize_candidate_document(raw,contract,question)
+    assert Plan.model_validate(normalized).steps[0].params=={"minimum_observations":4,"horizon":16.}
+    assert len(changes)==2
+    assert raw["steps"][0]["params"]["minimum_observations"]==16
+    explicit=ResearchRequirements.model_validate({"steps":[{"tool":"raster_forecast","params":{"minimum_observations":16}}]})
+    normalized,_=normalize_candidate_document(raw,explicit,question)
+    assert normalized["steps"][0]["params"]["minimum_observations"]==16
+
+
+def test_revision_reuses_exact_completed_node_only_with_novel_step():
+    from intelligence.research_revision import reuse_identical_completed_steps
+    from intelligence.research_plan import Step
+    prior=Step(id="old",tool="terrain_summary").model_dump(mode="json")
+    data={"previous_steps":[{"step":prior,"status":"completed"}],"historical_step_ids":["old"]}
+    raw={"title":"Revision","reason":"Compare evidence","evidence_steps":["old"],"steps":[
+        {"id":"duplicate","tool":"terrain_summary"},
+        {"id":"new","tool":"terrain_morphology","depends_on":["duplicate"]}]}
+    normalized,aliases=reuse_identical_completed_steps(raw,data)
+    assert normalized["reuse"]==["old"] and normalized["steps"][0]["depends_on"]==["old"]
+    assert aliases==[{"proposed_id":"duplicate","checkpoint_id":"old"}]
+    raw["steps"].pop()
+    assert reuse_identical_completed_steps(raw,data)==(raw,[])

@@ -616,6 +616,12 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
                 "ask for clarification or abstain instead of inventing additional inputs.")
         system+=" For a comprehensive illustrated report set plan.figure_policy to professional unless the frozen contract specifies another policy. Prefer thematic maps, spatial composites, 3D and temporal plates with real source support. For specific plots use plan.figures with registered kinds and compatible source step IDs; never invent data or figure types."
         system+=" Satisfy the unchanged requirements contract; never author intent_requirements. The supplied reviewed_area is authoritative when present; do not request its coordinates or location. Return a plan for the independently supported objective, even when data is missing."
+        from .research_contract_completion import explicit_observation_schedule
+        count,cadence=explicit_observation_schedule(body.question)
+        if count is not None:
+            data["explicit_observation_schedule"]={"observation_count":count,"interval_days":cadence,
+                "forecast_minimum_observations_max":count-2,
+                "instruction":"Reserve at least two actual future observations for hindcast. For next observation use the explicitly requested cadence. Preserve any explicit training-window requirement; do not invent more data."}
         system=protocol.instructions(system,"design")
         prompt=json.dumps(data,ensure_ascii=False)
         schema_repaired=False
@@ -1043,6 +1049,9 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
                     from .research_contract_completion import normalize_candidate_document
                     normalized,_=normalize_candidate_document(normalized,question=data["original_question"])
                     normalized=revision.bind_referenced_checkpoints(normalized,data)
+                    normalized,checkpoint_aliases=revision.reuse_identical_completed_steps(normalized,data)
+                    normalized=revision.bind_referenced_checkpoints(normalized,data)
+                else:checkpoint_aliases=[]
                 patch=revision.Patch.model_validate(normalized)
                 proposal,_=await run_in_threadpool(revision.prepare,project_id,run_id,body.envelope,patch,snapshot)
                 break
@@ -1062,7 +1071,7 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
         if current["plan_sha256"]!=proposal["plan_sha256"]:
             raise ValueError("Parent evidence changed during revision planning.")
         proposal["planner"]={"mode":"dynamic_revision","provider":provider.settings.llm_provider,
-                             "model":provider.settings.llm_model,"schema_repaired":bool(attempt)}
+                             "model":provider.settings.llm_model,"schema_repaired":bool(attempt),"checkpoint_aliases":checkpoint_aliases}
         if body.execute:
             # Explicit operator preauthorization of the bounded envelope.
             run=await run_in_threadpool(revision.create,project_id,run_id,body.envelope,patch,proposal["plan_sha256"])

@@ -322,9 +322,24 @@ def deduplicate_extracted_transport(contract,question):
     for row in contract.steps:
         key=canonical_hash(row.model_dump(mode="json"))
         if key not in seen:unique.append(row);seen.add(key)
-    if len(unique)==len(contract.steps):return contract
+    # A generic reporting/coverage clause describes how to communicate an
+    # already-required result, not a second scientific computation. Only
+    # collapse empty, ungated, dependency-free reporting rows with a
+    # unique existing operation of the same tool and condition.
+    def reporting(row):
+        return bool(row.quote and re.fullmatch(
+            r"(?:report|present|document|summari[sz]e)\s+(?:the\s+)?(?:results?|changes?|findings?|outputs?)\s+with\s+(?:valid[- ]observation|valid[- ]pixel|data|spatial|temporal)\s+coverage[.!]?",
+            row.quote.strip(),re.I) and not row.params and not row.depends_on_tools and row.gate is None)
+    cleaned=[]
+    for row in unique:
+        matches=[other for other in unique if other is not row and not reporting(other)
+                 and other.tool==row.tool and other.unconditional==row.unconditional
+                 and other.gate is None]
+        if reporting(row) and len(matches)==1:continue
+        cleaned.append(row)
+    if len(cleaned)==len(contract.steps):return contract
     return ResearchRequirements.model_validate({**contract.model_dump(mode="json"),
-        "steps":[row.model_dump(mode="json") for row in unique]})
+        "steps":[row.model_dump(mode="json") for row in cleaned]})
 
 
 async def extract(provider,question,deadline,explicit=None,*,output_limit=None,reviewed_area=None):
@@ -363,7 +378,7 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None,r
         data["exact_tool_multiset"] = exact
     system=("Independently decompose the ORIGINAL question into a scientific requirements contract, not an execution plan. "
             "Return ONLY schema-valid JSON. Enumerate every explicitly requested distinct scientific operation; "
-            "do not collapse separate deliverables simply because tools overlap. Choose registered tools by their documented scopes. "
+            "do not collapse separate deliverables simply because tools overlap. Reporting the same result with coverage or limitations is not a new computation; do not add another operation for a reporting-only clause. Choose registered tools by their documented scopes. "
             "Each step must quote an exact nonempty substring from the question supporting it. "
             "Use params only for explicitly specified method, number or option values, never guessed defaults. "
             "Copy canonical parameter enumeration values from string_enums exactly. "
