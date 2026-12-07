@@ -39,9 +39,10 @@ def geographic_clarification(question):
 def complete_candidate(plan, contract):
     """Fill uniquely determined dependencies, parameters and figure bindings.
 
-    Do not choose among parameter variants, remove gates, rewrite existing
-    explicit parameters, add unrequested scientific operations, or modify
-    the contract. Any invalid candidate falls back to ordinary model repair.
+    The frozen contract is authoritative over an unapproved model proposal.
+    Reconcile uniquely identified nodes; never modify the contract, choose
+    among ambiguous variants, or change an approved plan. Any invalid
+    candidate falls back to ordinary model repair.
     """
     if plan.intent_requirements is not None:
         raise ValueError("A generated DAG cannot author its own requirements contract.")
@@ -61,9 +62,10 @@ def complete_candidate(plan, contract):
             candidates=[s for s in steps if s["tool"]==row.tool]
             if len(candidates)>1:continue
             current=candidates[0] if candidates else None
-            if current and (current.get("when") or any(
-                    k not in current["params"] or not _equal(current["params"][k],v)
-                    for k,v in row.params.items())):
+            # The candidate is unapproved. Explicit frozen parameter values
+            # outrank model-selected defaults on a uniquely identified node.
+            # Preserve all unspecified parameter values and never guess gates.
+            if current and current.get("when") and not row.unconditional:
                 continue
             deps=set(row.depends_on_tools)
             # Registered ID parameters must refer to their actual source.
@@ -79,9 +81,19 @@ def complete_candidate(plan, contract):
                 if len(choices)==1:upstream[tool]=choices[0]["id"]
             if set(upstream)!=deps:continue
             if current is not None:
-                # Only add missing edges; existing source bindings are immutable.
                 if source_tool and current["params"].get("source_step")!=upstream[source_tool]:
                     continue
+                updated={**current["params"],**row.params}
+                try:
+                    updated=TOOLS[row.tool][0].model_validate(updated).model_dump(mode="json")
+                except ValueError:
+                    continue
+                if not _equal(updated,current["params"]):
+                    current["params"]=updated;changed=True
+                # Only a frozen unconditional requirement authorizes removal
+                # of an invented gate on its unique, unapproved node.
+                if row.unconditional and current.get("when"):
+                    current["when"]=None;changed=True
                 missing=[sid for sid in upstream.values() if sid not in current["depends_on"]]
                 if missing:
                     current["depends_on"].extend(missing);changed=True

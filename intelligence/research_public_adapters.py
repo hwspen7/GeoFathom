@@ -139,6 +139,17 @@ def discover_lidar(bbox,start,end):
                     continue
                 candidates[m["item"]]={**m,"id":m["item"]}
             if candidates:break
+        if not candidates:
+            from imagery.usgs_lidar_sources import discover
+            from imagery.research_acquisition import PublicResponseError
+            import httpx
+            try:
+                other=discover(session,bbox,start,end)
+                attempts.append(other["attempt"])
+                rejected.extend(other["rejected"])
+                candidates.update({m["id"]:m for m in other["candidates"]})
+            except (ValueError,KeyError,TypeError,httpx.HTTPError,PublicResponseError) as error:
+                attempts.append({"mode":"usgs_tnm_vendor_metadata","status":"unavailable","reason":str(error)[:240]})
     ranked=sorted(candidates.values(),key=lambda x:(x["start_datetime"],x["id"]),reverse=True)
     return {"candidates":ranked[:3],"rejected":rejected,"attempts":attempts,
             "status":"candidates_found" if ranked else "no_verified_candidate"}
@@ -186,12 +197,18 @@ def acquire_lidar(project,area,selected,start,end,ground):
     from imagery.store import file_sha256
     root=imagery_dir();root.mkdir(parents=True,exist_ok=True)
     with client() as session,TemporaryDirectory(prefix=".mission-lidar-",dir=root) as work:
-        folder=Path(work);raw=folder/"source.copc.laz"
-        current=resolve(session,"3dep-lidar-copc",selected["id"],"data")
-        if {**current,"id":current["item"]}!=selected:raise ValueError("LiDAR catalog manifest changed.")
-        if instant(current["start_datetime"]).date()<start or instant(current["end_datetime"]).date()>end:
-            raise ValueError("LiDAR observation interval not fully inside approved dates.")
-        receipt=download(session,current,raw,128)
+        folder=Path(work)
+        if selected.get("collection")=="usgs-tnm-laz":
+            from imagery.usgs_lidar_sources import download as download_usgs
+            raw=folder/"source.laz"
+            receipt=download_usgs(session,selected,list(shape(area).bounds),start,end,raw)
+        else:
+            raw=folder/"source.copc.laz"
+            current=resolve(session,"3dep-lidar-copc",selected["id"],"data")
+            if {**current,"id":current["item"]}!=selected:raise ValueError("LiDAR catalog manifest changed.")
+            if instant(current["start_datetime"]).date()<start or instant(current["end_datetime"]).date()>end:
+                raise ValueError("LiDAR observation interval not fully inside approved dates.")
+            receipt=download(session,current,raw,128)
         main,bare,epsg,datum,n,g=crop_lidar(raw,area,folder,ground)
         results={}
         for role,path in (("cloud",main),("reference_cloud",bare)):

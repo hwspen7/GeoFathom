@@ -161,3 +161,25 @@ def test_lidar_discovery_accepts_3d_extent_and_bounded_same_origin_page():
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         result=t.search(client,"3dep-lidar-copc",[-83.9,39.1,-83.8,39.2],max_pages=2)
     assert result["pages"]==2 and len(result["candidates"])==2
+
+
+def test_usgs_vendor_observation_dates_are_not_publication_dates():
+    from imagery.usgs_lidar_sources import observation_interval,trusted_url,DATA_PREFIXES
+    from datetime import date
+    xml=b"<metadata><idinfo><timeperd><timeinfo><rngdates><begdate>20200601</begdate><enddate>20200603</enddate></rngdates></timeinfo><current>ground condition</current></timeperd></idinfo></metadata>"
+    assert observation_interval(xml)==(date(2020,6,1),date(2020,6,3))
+    with pytest.raises(ValueError):observation_interval(xml.replace(b"ground condition",b"publication date"))
+    with pytest.raises(ValueError):trusted_url("https://rockyweb.usgs.gov.evil/vdelivery/Datasets/Staged/Elevation/LPC/tile.laz",DATA_PREFIXES,".laz")
+
+
+def test_usgs_independent_catalog_requires_tile_and_verified_dates(monkeypatch):
+    from imagery import usgs_lidar_sources as usgs
+    from datetime import date
+    base="https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/"
+    item={"format":"LAZ","downloadURL":base+"project/laz/tile.laz","vendorMetaUrl":"https://thor-f5.er.usgs.gov/ngtoc/metadata/waf/elevation/lidar_point_cloud/laz/project/tile_meta.xml","boundingBox":{"minX":-84,"minY":39,"maxX":-83,"maxY":40}}
+    xml=b"<metadata><idinfo><timeperd><timeinfo><sngdate><caldate>20200601</caldate></sngdate></timeinfo><current>ground condition</current></timeperd></idinfo></metadata>"
+    monkeypatch.setattr(usgs,"_bytes",lambda session,url:xml)
+    row=usgs.manifest(None,item,[-83.9,39.1,-83.8,39.2],date(2020,1,1),date(2020,12,31))
+    assert row["item"]=="tile" and row["collection"]=="usgs-tnm-laz"
+    with pytest.raises(ValueError,match="approved dates"):usgs.manifest(None,item,[-83.9,39.1,-83.8,39.2],date(2021,1,1),date(2021,12,31))
+    with pytest.raises(ValueError,match="original AOI"):usgs.manifest(None,item,[-85,39.1,-83.8,39.2],date(2020,1,1),date(2020,12,31))

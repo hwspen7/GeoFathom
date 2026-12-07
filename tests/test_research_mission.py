@@ -178,3 +178,23 @@ def test_revision_reuse_binds_only_verified_completed_dependencies():
     assert raw["reuse"]==[]
     assert "repeats" in safe_repair_reason("Revision repeats a previously planned computation; reuse completed evidence or change parameters.")
     assert "private malformed provider content" not in safe_repair_reason("private malformed provider content")
+
+
+def test_frozen_unique_requirement_overrides_unapproved_default_and_invented_gate():
+    from intelligence.research_contract_completion import complete_candidate
+    from intelligence.research_plan import ResearchRequirements,GATE_METRICS
+    from intelligence.research_requirements import require_coverage
+    metric=sorted(GATE_METRICS["building_extraction"])[0]
+    plan=Plan.model_validate({"title":"Candidate","steps":[
+        {"id":"extract","tool":"building_extraction"},
+        {"id":"stats","tool":"building_statistics","params":{"source_step":"extract"},"depends_on":["extract"],
+         "when":{"source_step":"extract","metric":metric,"operator":"gt","threshold":0.0}},
+        {"id":"terrain","tool":"building_terrain","params":{"source_step":"extract","buffer_m":10.0},"depends_on":["extract"]}]})
+    contract=ResearchRequirements.model_validate({"steps":[
+        {"tool":"building_extraction","unconditional":True},
+        {"tool":"building_statistics","unconditional":True,"depends_on_tools":["building_extraction"]},
+        {"tool":"building_terrain","unconditional":True,"params":{"buffer_m":20.0},"depends_on_tools":["building_extraction","building_statistics"]}]})
+    result=complete_candidate(plan,contract)
+    require_coverage(result,contract)
+    assert result.steps[1].when is None and plan.steps[1].when is not None
+    assert result.steps[2].params["buffer_m"]==20.0 and "stats" in result.steps[2].depends_on

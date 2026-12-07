@@ -146,7 +146,13 @@ def coverage_issues(plan,requirements):
         if not place(index,set()):
             row=requirements.steps[index]
             issues.append({"type":"missing_requirement","requirement":index,
-                "message":f"Missing distinct matching step for {row.tool} (parameters, dependencies and conditions must match).",
+                "message":f"Missing distinct matching step for {row.tool} (parameters, dependencies and conditions must match). "+
+                    "Required: "+json.dumps(row.model_dump(mode="json",exclude={"quote"}),separators=(",",":"))+
+                    "; candidate variants: "+json.dumps([{"id":s.id,"params":s.params,
+                        "dependency_tools":[by_id[d].tool for d in s.depends_on],
+                        "unconditional":unconditional(s.id),
+                        "gate":s.when.model_dump(mode="json") if s.when else None}
+                        for s in plan.steps if s.tool==row.tool],separators=(",",":")),
                 "required":row.model_dump(mode="json")})
     actual={s.tool for s in plan.steps}
     forbidden=actual&set(requirements.forbidden_tools)
