@@ -185,6 +185,7 @@ def run(args):
               for i,r in enumerate(chosen)]
     save(output/"manifest.json",manifest)
     result={"scope":"Known real-region protocol replay; not blind or independent accuracy.",
+            "planning_mode":args.planning_mode,
             "model_id":args.model_id,"seed":args.seed,"software":software,"execute":args.execute,
             "expected":len(chosen),"results":[]}
     def checkpoint():
@@ -193,6 +194,8 @@ def run(args):
                       execution_passed=sum(x.get("execution_passed",False) for x in rr),
                       passed=sum(x["passed"] for x in rr),
                       distinct_passed_targets=len({x["target"] for x in rr if x["passed"]}),
+                      explicit_protocol_passed=sum(x["passed"] and x.get("compilation_mode")=="explicit_protocol" for x in rr),
+                      model_generated_passed=sum(x["passed"] and x.get("compilation_mode")=="model_generated_dag" for x in rr),
                       manifest_sha256=canonical_hash(manifest))
         save(output/"summary.json",result)
     checkpoint()
@@ -212,8 +215,13 @@ def run(args):
             root="/projects/"+case["project_id"]+"/research"
             try:
                 require(get(root+"/copilot/qualification-identity")["software"]==software,"API must use current candidate.")
-                proposal=post(root+"/plan",{"question":case["question"],"context":row["request"]["context"],"model_id":args.model_id})
+                proposal=post(root+"/plan",{"question":case["question"],"context":row["request"]["context"],"model_id":args.model_id,"planning_mode":args.planning_mode})
                 save(folder/"proposal.json",proposal)
+                provenance=proposal.get("planner",{})
+                status["compilation_mode"]=provenance.get("compilation_mode")
+                status["model_role"]=provenance.get("model_role","dag_generation")
+                required_mode="model_generated_dag" if args.planning_mode=="model_generated" else "explicit_protocol"
+                require(status["compilation_mode"]==required_mode,"Unexpected compiler provenance; refusing to mix benchmark modes.")
                 plan=checked_plan(row,proposal,software,args.model_id)
                 status["planning_passed"]=True;status["planning_seconds"]=time.monotonic()-start
                 if args.execute:
@@ -247,6 +255,7 @@ def run(args):
             status["elapsed_seconds"]=time.monotonic()-start
             result["results"].append(status);checkpoint()
             print(f"{i}/{len(chosen)} {row['target']}: {'PASS' if status['passed'] else 'FAIL'} {status.get('reason','')}",flush=True)
+    print(f"Explicit protocol passes: {result['explicit_protocol_passed']}; model-generated DAG passes: {result['model_generated_passed']}",flush=True)
     print(f"LIVE KNOWN-CASE REPLAY: {result['passed']}/{len(chosen)}; planning={result['planning_passed']}; execution={result['execution_passed']}",flush=True)
     return int(result["passed"]!=len(chosen))
 
@@ -260,6 +269,7 @@ def main():
     parser.add_argument("--count",type=int,choices=range(1,101),default=100)
     parser.add_argument("--seed",type=int,default=42)
     parser.add_argument("--distinct-regions",action="store_true")
+    parser.add_argument("--planning-mode",choices=("auto","model_generated"),default="auto")
     parser.add_argument("--execute",action="store_true")
     parser.add_argument("--execution-timeout",type=int,choices=range(30,3601),default=1800)
     return run(parser.parse_args())

@@ -28,6 +28,7 @@ def _upstream_failure(operation,error):
                  operation,type(error).__name__,status)
 
 class PlanRequest(Strict):
+    planning_mode: Literal["auto","model_generated"]="auto"
     question: str = Field(min_length=2,max_length=2000)
     context: ResearchContext
     model_id: str | None = Field(default=None,max_length=63)
@@ -569,6 +570,14 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
     try:
         await run_in_threadpool(get_project,project_id)
         provider=_provider(body.model_id)
+        from .research_declared_protocol import parse,compile_declared
+        declared=parse(body.question)
+        if declared is not None:
+            candidate,contract,provenance=await compile_declared(provider,declared,body.question,time.monotonic()+120,body.requirements)
+            result=await run_in_threadpool(preview,Design(status="designed",plan=candidate),body.context,project_id,body.question)
+            return {**result,"planner":{"mode":"data_independent_design","provider":provider.settings.llm_provider,
+                "model":provider.settings.llm_model,**provenance,
+                "intent_coverage":requirements.receipt(contract,"explicit_protocol",False)}}
         started=time.monotonic();deadline=started+900
         intent,intent_source=await requirements.extract(provider,body.question,started+300,body.requirements,output_limit=4096)
         if intent.status!="supported":
@@ -722,95 +731,121 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
             if body.preset_options:planner["parameter_overrides"]=body.preset_options
         else:
             provider=_provider(body.model_id)
-            started = time.monotonic()
-            selection_seconds = 300
-            compilation_seconds = 600
-            overall_deadline = started + selection_seconds + compilation_seconds
-            intent, intent_source = await requirements.extract(
-                provider, body.question, started + selection_seconds, body.requirements,
-                output_limit=4096)
-            deadline = min(overall_deadline, time.monotonic() + compilation_seconds)
-            if intent.status!="supported":
-                raise ValueError(intent.clarification or "Requested scientific operations are unsupported.")
-            contract=intent.requirements
-            available=intelligence.capabilities(body.context)
-            system=("You are a geospatial research planner. Return ONLY JSON with title and steps, "
-                    "using the supplied plan schema and registered tools. Do not invent IDs, geometry, "
-                    "data availability, band semantics, model accuracy, results, or tools. "
-                    "Declare explicit dependencies for downstream statistics. Use optional when gates only with registered upstream metrics, not guessed outcomes. Keep tasks within "
-                    "available inputs. For experiments, propose optional hypotheses with preregistered measurable criteria; never assert their outcomes. "
-                    "For model comparison, use zero-based approved model_index values and identical reference IoU thresholds; optional model_selection ranks actual reference metrics only. "
-                    "Predeclare minimum reference and prediction counts, valid image fraction and ranking policy. Do not lower sample requirements just to force a winner; paired statistical results are exploratory under independent-object assumptions. "
-                    "For adaptive calibration only, optional optimization defines a finite list of distinct unconditional extraction/validation pairs, trial budget, optional max_model_passes (one per single-model route, two per ensemble), patience, gain and targets. Do not add arbitrary steps or lower the approved scientific criteria during search. "
-                    "The plan is only a proposal requiring user approval. "
-                    "If the requested research cannot be supported, return an empty steps array, "
-                    "which the server will reject rather than execute unrelated research.")
-            from .research_figure_catalog import planning_registry
-            system+=" For a comprehensive illustrated report choose figure_policy professional unless the frozen contract specifies another policy; prioritize georeferenced maps, spatial composites and verified temporal or 3D products; for selected figures populate figures with registered kinds and matching source step IDs. Include necessary scientific steps; never invent plot values. Conditional branches not executed are disclosed. An illustrated Markdown report is exported as a ZIP with PNG and SVG. Unsupported figure types must not be invented."
-            exact = requirements.exact_tool_multiset(body.question)
-            allowed = set(exact) if exact else None
-            if allowed is None and not contract.allow_additional_tools:
-                allowed = {row.tool for row in contract.steps}
-            missing_inputs = intelligence.input_requirements(available)
-            from .research_runtime import scoped_tools,model_figures
-            allowed=scoped_tools(provider,contract,body.question,allowed)
-            figures=model_figures(provider,body.question,allowed,contract.required_figures)
-            request_data={"question":body.question,"available":available,"tools":protocol.tool_descriptions(allowed),
-                          "figure_registry":figures,
-                          "unavailable_tool_inputs":{k:v for k,v in missing_inputs.items() if allowed is None or k in allowed},
-                          "requirements":contract.model_dump(mode="json"),
-                          "plan_schema":protocol.typed_schema(Plan,allowed_tools=allowed,figure_kinds=figures)}
-            if parent:
-                request_data["prior_evidence"]=intelligence.safe_evidence(parent)
-                request_data["prior_decisions"]=intelligence.safe_decisions(parent)
-                request_data["prior_optimization"]=intelligence.safe_optimization(parent)
-                system+=" Prior evidence is historical, not an executable dependency. Use it to formulate a new experiment; do not assume identical new inputs."
-            system+=" Satisfy every frozen requirement, including separate parameter variants, dependencies, gates and figures. Copy canonical enum values exactly from the registered parameter schemas. Do not author or modify intent_requirements."
-            system += " Omit optional fields when their defaults apply. For professional or all_steps, default figures are added by the server; list only separately requested figures with distinct scientific content."
-            system=protocol.instructions(system,"plan")
-            prompt=json.dumps(request_data,ensure_ascii=False,separators=(",",":"))
-            schema_repaired=False
-            coverage_repaired=False
-            partitioned=False;partition_attempted=False
-            from .research_partitioned import partitions,compile_partitions
-            from .research_runtime import is_live_provider
-            groups=partitions(contract,body.question,exact) if is_live_provider(provider) and not parent else []
-            compiler_deadline=min(deadline,time.monotonic()+360) if groups else deadline
-            # Separate extraction plus at most two compiler attempts within
-            # one wall-clock budget; no job or approval exists during repair.
-            for attempt in range(2):
-                try:
-                    stage = "plan repair" if attempt else "plan generation"
+            from .research_declared_protocol import parse,compile_declared
+            declared=parse(body.question)
+            if declared is not None and body.planning_mode=="auto":
+                if parent:raise ValueError("Explicit protocols cannot implicitly reuse parent evidence.")
+                candidate,contract,provenance=await compile_declared(provider,declared,body.question,time.monotonic()+120,body.requirements)
+                intelligence.validate_capability(candidate,intelligence.capabilities(body.context))
+                planner={"mode":"language_model","model_id":body.model_id,"provider":provider.settings.llm_provider,
+                         "model":provider.settings.llm_model,**provenance,
+                         "intent_coverage":requirements.receipt(contract,"explicit_protocol",False)}
+            else:
+                started = time.monotonic()
+                selection_seconds = 300
+                compilation_seconds = 600
+                overall_deadline = started + selection_seconds + compilation_seconds
+                if declared is not None:
+                    if parent:raise ValueError("Explicit protocols cannot implicitly reuse parent evidence.")
+                    from .research_declared_protocol import contract_for
+                    intent=requirements.IntentAssessment(status="supported",requirements=contract_for(declared,body.question,body.requirements))
+                    intent_source="explicit_protocol_constraints"
+                else:
+                    intent, intent_source = await requirements.extract(
+                        provider, body.question, started + selection_seconds, body.requirements,
+                        output_limit=4096)
+                deadline = min(overall_deadline, time.monotonic() + compilation_seconds)
+                if intent.status!="supported":
+                    raise ValueError(intent.clarification or "Requested scientific operations are unsupported.")
+                contract=intent.requirements
+                available=intelligence.capabilities(body.context)
+                system=("You are a geospatial research planner. Return ONLY JSON with title and steps, "
+                        "using the supplied plan schema and registered tools. Do not invent IDs, geometry, "
+                        "data availability, band semantics, model accuracy, results, or tools. "
+                        "Declare explicit dependencies for downstream statistics. Never introduce when gates unless explicitly requested by the requirements or essential to a requested conditional experiment. Every gate must reference a distinct direct upstream dependency and its registered metric; never gate a root or reference itself. Keep tasks within "
+                        "available inputs. For experiments, propose optional hypotheses with preregistered measurable criteria; never assert their outcomes. "
+                        "For model comparison, use zero-based approved model_index values and identical reference IoU thresholds; optional model_selection ranks actual reference metrics only. "
+                        "Predeclare minimum reference and prediction counts, valid image fraction and ranking policy. Do not lower sample requirements just to force a winner; paired statistical results are exploratory under independent-object assumptions. "
+                        "For adaptive calibration only, optional optimization defines a finite list of distinct unconditional extraction/validation pairs, trial budget, optional max_model_passes (one per single-model route, two per ensemble), patience, gain and targets. Do not add arbitrary steps or lower the approved scientific criteria during search. "
+                        "The plan is only a proposal requiring user approval. "
+                        "If the requested research cannot be supported, return an empty steps array, "
+                        "which the server will reject rather than execute unrelated research.")
+                from .research_figure_catalog import planning_registry
+                system+=" For a comprehensive illustrated report choose figure_policy professional unless the frozen contract specifies another policy; prioritize georeferenced maps, spatial composites and verified temporal or 3D products; for selected figures populate figures with registered kinds and matching source step IDs. Include necessary scientific steps; never invent plot values. Conditional branches not executed are disclosed. An illustrated Markdown report is exported as a ZIP with PNG and SVG. Unsupported figure types must not be invented."
+                exact = requirements.exact_tool_multiset(body.question)
+                allowed = set(exact) if exact else None
+                if allowed is None and not contract.allow_additional_tools:
+                    allowed = {row.tool for row in contract.steps}
+                missing_inputs = intelligence.input_requirements(available)
+                from .research_runtime import scoped_tools,model_figures
+                allowed=scoped_tools(provider,contract,body.question,allowed)
+                figures=model_figures(provider,body.question,allowed,contract.required_figures)
+                request_data={"question":body.question,"available":available,"tools":protocol.tool_descriptions(allowed),
+                              "figure_registry":figures,
+                              "unavailable_tool_inputs":{k:v for k,v in missing_inputs.items() if allowed is None or k in allowed},
+                              "requirements":contract.model_dump(mode="json"),
+                              "plan_schema":protocol.typed_schema(Plan,allowed_tools=allowed,figure_kinds=figures)}
+                from .research_declared_protocol import constrain_plan_schema,require_exact_graph
+                request_data["plan_schema"]=constrain_plan_schema(request_data["plan_schema"],contract,exact,declared)
+                if declared is not None:
+                    request_data["declared_operations"]=[s.model_dump(mode="json") for s in declared.steps]
+                    request_data["declared_figures"]=[f.model_dump(mode="json") for f in declared.figures]
+                    system+=" The explicit operations are authoritative. Preserve their exact parameters, dependency edges and optional gates. Do not invent any additional experimental policy."
+                if parent:
+                    request_data["prior_evidence"]=intelligence.safe_evidence(parent)
+                    request_data["prior_decisions"]=intelligence.safe_decisions(parent)
+                    request_data["prior_optimization"]=intelligence.safe_optimization(parent)
+                    system+=" Prior evidence is historical, not an executable dependency. Use it to formulate a new experiment; do not assume identical new inputs."
+                system+=" Satisfy every frozen requirement, including separate parameter variants, dependencies, gates and figures. Copy canonical enum values exactly from the registered parameter schemas. Do not author or modify intent_requirements."
+                system += " Omit optional fields when their defaults apply. For professional or all_steps, default figures are added by the server; list only separately requested figures with distinct scientific content."
+                system=protocol.instructions(system,"plan")
+                prompt=json.dumps(request_data,ensure_ascii=False,separators=(",",":"))
+                schema_repaired=False
+                coverage_repaired=False
+                partitioned=False;partition_attempted=False
+                from .research_partitioned import partitions,compile_partitions
+                from .research_runtime import is_live_provider
+                groups=partitions(contract,body.question,exact) if is_live_provider(provider) and not parent else []
+                compiler_deadline=min(deadline,time.monotonic()+360) if groups else deadline
+                # Separate extraction plus at most two compiler attempts within
+                # one wall-clock budget; no job or approval exists during repair.
+                for attempt in range(2):
                     try:
-                        raw = await requirements.complete(provider, system, prompt, compiler_deadline, stage=stage, output_limit=16384)
-                        candidate = Plan.model_validate(requirements.normalize_model_parameters(raw))
-                    except (requirements.PlanningOutputExhausted,requirements.PlanningDeadlineExceeded):
-                        if not groups or partition_attempted or time.monotonic()+15>=deadline:raise
-                        partition_attempted=True
-                        candidate=await compile_partitions(provider,system,body.question,available,contract,groups,deadline)
-                        partitioned=True
-                    if exact:
-                        requirements.verify_declared_tools(candidate,body.question)
-                    intelligence.validate_capability(candidate,available)
-                    from .research_figure_selection import freeze_selection
-                    candidate=requirements.attach(freeze_selection(candidate,body.question),contract)
-                    break
-                except ValueError as error:
-                    if attempt:raise
-                    if isinstance(error,requirements.CoverageError):
-                        issues=error.issues
-                        coverage_repaired=True
-                    elif isinstance(error,ValidationError):
-                        issues=[{"path":list(e["loc"]),"type":e["type"]} for e in error.errors(include_input=False,include_context=False,include_url=False)][:20]
-                        schema_repaired=True
-                    else:
-                        issues=[{"type":"invalid_or_unavailable_plan","message":str(error)[:240]}]
-                        schema_repaired=True
-                    prompt=json.dumps({"original_request":request_data,"validation_issues":issues,
-                        "instruction":"Return a complete corrected DAG satisfying the unchanged requirements or empty steps if unsupported."},ensure_ascii=False)
-            planner={"mode":"language_model","model_id":body.model_id,"provider":provider.settings.llm_provider,
-                     "model":provider.settings.llm_model,"schema_repaired":schema_repaired,"partitioned_compilation":partitioned,
-                     "intent_coverage":requirements.receipt(contract,intent_source,coverage_repaired)}
+                        stage = "plan repair" if attempt else "plan generation"
+                        try:
+                            raw = await requirements.complete(provider, system, prompt, compiler_deadline, stage=stage, output_limit=16384)
+                            candidate = Plan.model_validate(requirements.normalize_model_parameters(raw))
+                        except (requirements.PlanningOutputExhausted,requirements.PlanningDeadlineExceeded):
+                            if not groups or partition_attempted or time.monotonic()+15>=deadline:raise
+                            partition_attempted=True
+                            candidate=await compile_partitions(provider,system,body.question,available,contract,groups,deadline)
+                            partitioned=True
+                        if exact:
+                            requirements.verify_declared_tools(candidate,body.question)
+                        intelligence.validate_capability(candidate,available)
+                        from .research_figure_selection import freeze_selection
+                        if declared is not None:
+                            require_exact_graph(candidate,declared)
+                            candidate=requirements.attach(candidate,contract)
+                        else:
+                            candidate=requirements.attach(freeze_selection(candidate,body.question),contract)
+                        break
+                    except ValueError as error:
+                        if attempt:raise
+                        if isinstance(error,requirements.CoverageError):
+                            issues=error.issues
+                            coverage_repaired=True
+                        elif isinstance(error,ValidationError):
+                            issues=[{"path":list(e["loc"]),"type":e["type"],"message":e["msg"][:240]} for e in error.errors(include_input=False,include_context=False,include_url=False)][:20]
+                            schema_repaired=True
+                        else:
+                            issues=[{"type":"invalid_or_unavailable_plan","message":str(error)[:240]}]
+                            schema_repaired=True
+                        prompt=json.dumps({"original_request":request_data,"validation_issues":issues,
+                            "instruction":"Return a complete corrected DAG satisfying the unchanged requirements or empty steps if unsupported."},ensure_ascii=False)
+                planner={"mode":"language_model","model_id":body.model_id,"provider":provider.settings.llm_provider,
+                         "model":provider.settings.llm_model,"compilation_mode":"model_generated_dag","autonomous_planning":True,"schema_repaired":schema_repaired,"partitioned_compilation":partitioned,
+                         "intent_coverage":requirements.receipt(contract,intent_source,coverage_repaired)}
         if candidate.holdout and body.preset!="building_holdout":
             raise ValueError("Use the explicit locked holdout workflow; a language model cannot design its parameters.")
         frozen=await run_in_threadpool(freeze_context,project_id,body.context,candidate)

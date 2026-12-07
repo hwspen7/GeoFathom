@@ -335,12 +335,36 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None):
             "Do not invent data, scientific results, or claims of accuracy.")
     declared=declared_tools(question)
     if declared:data["explicit_required_tools"]=sorted(declared)
-    raw=await complete(provider,instructions(system,"requirements"),json.dumps(data,ensure_ascii=False,separators=(",",":")),deadline,stage="requirements",output_limit=output_limit)
-    assessment=IntentAssessment.model_validate(normalize_model_parameters(raw))
-    if assessment.requirements:
-        verify_quotes(assessment.requirements,question,required=True)
-        verify_declared_tools(assessment.requirements,question)
-    return assessment,"independent_model_extraction"
+    # An exact count is a structural constraint, not a suggestion. The
+    # semantic validator below still checks the per-tool multiset.
+    if exact:
+        node=data["schema"]["$defs"]["ResearchRequirements"]["properties"]["steps"]
+        node["minItems"]=node["maxItems"]=len(exact)
+        data["exact_tool_counts"]=dict(Counter(exact))
+        system+=" Preserve each declared tool occurrence exactly; do not add, merge or replace occurrences."
+    prompt=json.dumps(data,ensure_ascii=False,separators=(",",":"))
+    for attempt in range(2):
+        raw=await complete(provider,instructions(system,"requirements"),prompt,deadline,stage="requirements",output_limit=output_limit)
+        try:
+            normalized=normalize_model_parameters(raw)
+            # Deduplicate unordered sets only. Never merge scientific steps.
+            if isinstance(normalized,dict) and isinstance(normalized.get("requirements"),dict):
+                for key in ("forbidden_tools","required_figures"):
+                    values=normalized["requirements"].get(key)
+                    if isinstance(values,list) and all(isinstance(v,str) for v in values):
+                        normalized["requirements"][key]=list(dict.fromkeys(values))
+            assessment=IntentAssessment.model_validate(normalized)
+            if assessment.requirements:
+                verify_quotes(assessment.requirements,question,required=True)
+                verify_declared_tools(assessment.requirements,question)
+            return assessment,"independent_model_extraction"
+        except ValueError as error:
+            if attempt:raise
+            # Keep the original question and schema intact. No missing tool
+            # parameters or gates are invented during recovery.
+            prompt=json.dumps({"original_request":data,"validation_error":str(error)[:600],
+                "instruction":"Return a complete corrected intent contract; preserve the exact tool counts and explicit parameters."},
+                ensure_ascii=False,separators=(",",":"))
 
 
 def attach(plan,requirements):

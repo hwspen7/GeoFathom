@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory=$true)][string]$PreviousCampaign,
       [string]$ModelId='local-saluki', [ValidateRange(1,100)][int]$Count=100,
-      [int]$Seed=42, [switch]$DistinctRegions, [switch]$Execute,
+      [int]$Seed=42, [ValidateSet("auto","model_generated")][string]$PlanningMode="auto", [switch]$DistinctRegions, [switch]$Execute,
       [switch]$UseRunningApi)
 $ErrorActionPreference='Stop'
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..'))
@@ -15,14 +15,14 @@ if (!$env:GEOFATHOM_MODEL_ADMIN_TOKEN) {
     if ($UseRunningApi) { throw 'Existing API requires its original administrator token.' }
     $env:GEOFATHOM_MODEL_ADMIN_TOKEN=[Guid]::NewGuid().ToString('N')+[Guid]::NewGuid().ToString('N')
 }
-& $python -m pytest -q tests/test_research_structured_output.py tests/test_research_transport_regression.py tests/test_research_runtime.py tests/test_research_source_preparation.py tests/test_research_evidence_agent.py tests/test_research_live_replay.py tests/test_research_agent.py
+& $python -m pytest -q tests/test_research_structured_output.py tests/test_research_transport_regression.py tests/test_research_runtime.py tests/test_research_source_preparation.py tests/test_research_evidence_agent.py tests/test_research_live_replay.py tests/test_research_declared_protocol.py tests/test_research_agent.py
 if ($LASTEXITCODE -ne 0) { throw 'LLM research regression failed.' }
 if (!$UseRunningApi) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\scripts\Local-Research.ps1' -Mode Start
     if ($LASTEXITCODE -ne 0) { throw 'API startup failed; close older server windows.' }
 }
 $out="build\live-research-replay-$(Get-Date -Format yyyyMMdd-HHmmss)"
-$arguments=@('-u','-m','scripts.research_live_replay','--campaign',$previous,'--output',$out,'--model-id',$ModelId,'--count',"$Count",'--seed',"$Seed")
+$arguments=@('-u','-m','scripts.research_live_replay','--campaign',$previous,'--output',$out,'--model-id',$ModelId,'--count',"$Count",'--seed',"$Seed",'--planning-mode',$PlanningMode)
 if ($DistinctRegions) { $arguments+='--distinct-regions' }
 if ($Execute) { $arguments+='--execute' }
 & $python @arguments
