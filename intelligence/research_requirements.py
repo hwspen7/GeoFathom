@@ -411,6 +411,76 @@ def review_building_optical_intent(contract,question):
     return result,removed,issues
 
 
+# Explicit affirmative report and local point-cloud geometry objectives
+# are independently grounded in the original language, before contract
+# sealing. Do not read evaluator expectations or data availability here.
+_REPORT_REQUEST=re.compile(
+    r"\b(?:produce|generate|prepare|create|provide|deliver|write|compile)\s+"
+    r"(?:me\s+)?(?:an?\s+|the\s+)?(?:comprehensive\s+|detailed\s+|full\s+)?"
+    r"(?:professional\s+(?:illustrated\s+)?|illustrated\s+(?:professional\s+)?)"
+    r"(?:scientific\s+|research\s+|technical\s+)?report\b",re.I)
+_CLOUD_OBJECTIVE=re.compile(
+    r"\b(?:estimate|assess|characteri[sz]e|analy[sz]e|compute|quantify|measure|evaluate|calculate|map)\s+"
+    r"(?:the\s+)?(?:local\s+)?(?:(?:three[- ]dimensional|3[- ]?d)\s+)?"
+    r"(?:surface\s+geometry|point[- ]cloud\s+geometry|geometric\s+structure|"
+    r"surface\s+roughness|local\s+planarity|local\s+curvature|"
+    r"(?:surface\s+)?normals|local\s+PCA)\b",re.I)
+_CLOUD_SUBJECT=re.compile(r"\b(?:lidar|point[- ]clouds?|native point returns|las/laz)\b",re.I)
+
+
+def _affirmative_matches(pattern,question):
+    # Reject matches within negated, optional, hypothetical or alternative
+    # clauses. Keep recognition conservative when a preceding modifier is
+    # ambiguous. Only original exact substrings become requirement quotes.
+    for match in pattern.finditer(question):
+        prefix=question[:match.start()]
+        clause=re.split(r"[.;!?]\s*|\n",prefix)[-1]
+        if re.search(r"\b(?:not|never|avoid|exclude|without|skip|optional(?:ly)?|"
+                     r"if|unless|instead of|rather than|no need to|may|might|could|or)\b",clause,re.I):
+            continue
+        yield match
+
+
+def reconcile_explicit_objectives(contract,question):
+    """Restore narrow, unambiguous affirmative objectives before freeze.
+
+    Existing variants, gates, explicit operator contracts and tool-list
+    contracts are not changed. Conflicting extracted prohibitions or figure
+    policies request model repair rather than silently overriding scope.
+    """
+    if exact_tool_multiset(question) is not None:return contract,[],[]
+    changes=[];issues=[];raw=contract.model_dump(mode="json")
+    report=next(_affirmative_matches(_REPORT_REQUEST,question),None)
+    if report:
+        if contract.figure_policy in (None,"professional"):
+            if contract.figure_policy is None:
+                raw["figure_policy"]="professional"
+                changes.append({"type":"explicit_figure_policy","quote":report.group()})
+        else:
+            issues.append({"type":"figure_policy_conflict","quote":report.group(),
+                           "reason":"An explicitly requested professional illustrated report conflicts with the extracted figure policy."})
+    geom=next(_affirmative_matches(_CLOUD_OBJECTIVE,question),None) if _CLOUD_SUBJECT.search(question) else None
+    if geom and not any(row.tool=="lidar_geometry" for row in contract.steps):
+        if not contract.allow_additional_tools or "lidar_geometry" in contract.forbidden_tools or len(raw["steps"])>=24:
+            issues.append({"type":"explicit_geometry_scope_conflict","quote":geom.group(),
+                           "reason":"An explicit local point-cloud geometry objective conflicts with extracted scope."})
+        else:
+            raw["steps"].append({"tool":"lidar_geometry","quote":geom.group(),
+                                 "unconditional":True})
+            changes.append({"type":"explicit_local_cloud_geometry","quote":geom.group()})
+    elif geom:
+        rows=[row for row in contract.steps if row.tool=="lidar_geometry"]
+        if len(rows)==1 and not rows[0].unconditional:
+            if rows[0].gate is not None:
+                issues.append({"type":"explicit_geometry_gate_conflict","quote":geom.group(),
+                               "reason":"An affirmative local geometry objective has an extracted conditional gate."})
+            else:
+                for row in raw["steps"]:
+                    if row["tool"]=="lidar_geometry":row["unconditional"]=True
+                changes.append({"type":"explicit_unconditional_cloud_geometry","quote":geom.group()})
+    return (ResearchRequirements.model_validate(raw) if changes else contract),changes,issues
+
+
 async def extract(provider,question,deadline,explicit=None,*,output_limit=None,reviewed_area=None):
     if explicit is not None:
         verify_quotes(explicit,question)
@@ -455,7 +525,7 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None,r
             "Affirmatively requested operations are unconditional unless the user explicitly requests a verified-metric gate. Never invent conditional execution. "
             "Distinguish required operations from optional alternatives and negated requests. Ordinary aerial RGB building extraction and building-elevation/slope association do not imply NDVI or calibrated optical-index science. A terrain relationship involving buildings is building_terrain, not terrain_optical_association. Require a separate affirmative optical objective before adding calibrated optical computations. "
             "Only prohibit extra tools when the user explicitly limits the scope. "
-            "Record a requested comprehensive illustrated report as figure_policy professional (spatial-first); use all_steps only for an explicitly requested historical report; record specifically requested registered figure kinds. A general illustrated report does not require each retrieved candidate or every derivative; those are optional recommendations. If reviewed_area is supplied, the geographic extent is already confirmed; do not ask for it again. "
+            "Local three-dimensional point-cloud surface geometry is a separate lidar_geometry operation, not a synonym for lidar_quality or lidar_canopy. When requested, preserve it as an independent required operation. Record a requested comprehensive illustrated report as figure_policy professional (spatial-first); use all_steps only for an explicitly requested historical report; record specifically requested registered figure kinds. A general illustrated report does not require each retrieved candidate or every derivative; those are optional recommendations. If reviewed_area is supplied, the geographic extent is already confirmed; do not ask for it again. "
             "If the question is ambiguous or requests unsupported operations, return clarification or unsupported rather than a partial contract. "
             "Do not invent data, scientific results, or claims of accuracy.")
     declared=declared_tools(question)
@@ -502,6 +572,17 @@ async def extract(provider,question,deadline,explicit=None,*,output_limit=None,r
                     logging.getLogger(__name__).info("Pre-freeze scientific source-role correction: %s", [row["tool"] for row in removed])
                     assessment=IntentAssessment(status="supported",requirements=corrected)
                     semantic_source="independent_model_extraction_source_role_reconciled"
+            if assessment.requirements and is_live_provider(provider) and exact is None:
+                corrected,changes,issues=reconcile_explicit_objectives(assessment.requirements,question)
+                if issues:
+                    if attempt:raise ValueError("Explicit scientific objectives conflict with the extracted scope.")
+                    prompt=json.dumps({"original_request":data,"semantic_issues":issues,
+                        "instruction":"Re-extract the original affirmative objectives and resolve scope conflicts without dropping requested science."},ensure_ascii=False,separators=(",",":"))
+                    continue
+                if changes:
+                    logging.getLogger(__name__).info("Pre-freeze explicit objective reconciliation: %s",[row["type"] for row in changes])
+                    assessment=IntentAssessment(status="supported",requirements=corrected)
+                    semantic_source="independent_model_extraction_objectives_reconciled"
             if assessment.requirements:
                 verify_quotes(assessment.requirements,question,required=True)
                 verify_declared_tools(assessment.requirements,question)

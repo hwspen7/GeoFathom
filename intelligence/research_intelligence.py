@@ -107,6 +107,34 @@ def materialize_review(document,selection):
     result["review_sha256"]=canonical_hash(result)
     return result
 
+async def select_verified_review(provider,system,data,document,deadline):
+    """Bounded live-model repair of invalid references, never fabricate facts.
+
+    Validate both schema and scientific comparison semantics before accepting
+    the selection. Original evidence and schema remain unchanged on retry.
+    Fixture/operator selections keep the strict single-attempt behavior.
+    """
+    import json
+    from . import research_requirements as requirements
+    from .research_runtime import is_live_provider
+    attempts=2 if is_live_provider(provider) else 1
+    prompt=json.dumps(data,ensure_ascii=False)
+    for attempt in range(attempts):
+        raw=await requirements.complete(provider,system,prompt,deadline,stage="review",output_limit=4096)
+        try:
+            selection=ReviewSelection.model_validate(raw)
+            materialize_review(document,selection)
+            return selection
+        except ValueError:
+            if attempt+1>=attempts:raise
+            # Do not echo malformed provider fields, arbitrary text or
+            # invented metrics. An invalid comparison is never materialized.
+            prompt=json.dumps({**data,"validation_feedback":{
+                "reason":"The preceding selection failed evidence-reference or comparison validation.",
+                "instruction":"Return a complete corrected selection. Select only existing completed step/metric references. A comparison must link distinct selected facts of the same metric, same tool and physical quantity, with finite numeric values. If no valid comparison exists, use an empty comparisons list. Do not invent or change any observation; follow-up questions must end in a question mark."}},ensure_ascii=False)
+    raise AssertionError("Unreachable review repair state")
+
+
 def input_requirements(available):
     """Expose capability constraints explicitly, including gate metric names."""
     from .research_plan import catalog

@@ -197,3 +197,74 @@ def test_building_optical_review_preserves_explicit_and_ambiguous_science():
     ambiguous=ResearchRequirements.model_validate({"steps":[*rows[:2],{**rows[2],"quote":"assess their relationship","params":{"threshold":.2}}]})
     result,removed,issues=review_building_optical_intent(ambiguous,base)
     assert result==ambiguous and not removed and issues
+
+
+def test_explicit_professional_report_and_local_cloud_geometry_are_preserved():
+    from intelligence.research_requirements import reconcile_explicit_objectives,verify_quotes,require_coverage
+    from intelligence.research_plan import ResearchRequirements,Plan
+    from intelligence.research_contract_completion import complete_candidate
+    question="Assess LiDAR point return quality, estimate local three-dimensional surface geometry and characterize canopy heights. Produce a professional illustrated scientific report with verified evidence."
+    raw=ResearchRequirements.model_validate({"steps":[
+        {"tool":"lidar_quality","quote":"point return quality","unconditional":True},
+        {"tool":"lidar_canopy","quote":"characterize canopy heights","unconditional":True}]})
+    fixed,changes,issues=reconcile_explicit_objectives(raw,question)
+    assert not issues and len(changes)==2
+    assert fixed.figure_policy=="professional"
+    assert {r.tool for r in fixed.steps}=={"lidar_quality","lidar_canopy","lidar_geometry"}
+    verify_quotes(fixed,question,required=True)
+    assert len(raw.steps)==2 and raw.figure_policy is None
+    candidate=Plan.model_validate({"title":"Cloud","steps":[{"id":"quality","tool":"lidar_quality"},{"id":"canopy","tool":"lidar_canopy"}]})
+    result=complete_candidate(candidate,fixed)
+    require_coverage(result,fixed)
+    assert result.figure_policy=="professional"
+    assert any(s.tool=="lidar_geometry" and s.when is None for s in result.steps)
+
+
+def test_explicit_objective_reconciliation_does_not_override_negation_or_closed_scope():
+    from intelligence.research_requirements import reconcile_explicit_objectives
+    from intelligence.research_plan import ResearchRequirements
+    raw=ResearchRequirements.model_validate({"steps":[{"tool":"lidar_quality","quote":"LiDAR quality"}]})
+    question="Assess LiDAR quality. Do not estimate local 3D surface geometry. Do not produce a professional illustrated report."
+    assert reconcile_explicit_objectives(raw,question)==(raw,[],[])
+    optional="Assess LiDAR quality. Optionally estimate local surface geometry."
+    assert reconcile_explicit_objectives(raw,optional)==(raw,[],[])
+    closed=ResearchRequirements.model_validate({**raw.model_dump(mode="json"),"allow_additional_tools":False})
+    result,changes,issues=reconcile_explicit_objectives(closed,"Assess LiDAR quality and estimate local surface geometry.")
+    assert result==closed and not changes and issues
+
+
+def test_live_review_repairs_invalid_comparisons_without_changing_evidence(monkeypatch):
+    from intelligence import research_intelligence as i,research_requirements as r,research_runtime
+    monkeypatch.setattr(research_runtime,"is_live_provider",lambda _:True)
+    doc={"run_id":"r","report_sha256":"a"*64,"context":{"area_sha256":"b"*64},
+        "sections":[{"step":"flow","tool":"hydrology_flow","status":"completed",
+                     "metrics":{"terminal_cells":202},"output_sha256":"c"*64,
+                     "evidence":{"job_id":"j"},"limitations":[],"accuracy_validation":"not established"}],
+        "plan":{"steps":[{"id":"flow","params":{}}]}}
+    focus={"step":"flow","metric":"terminal_cells"}
+    calls=[]
+    async def complete(provider,system,prompt,deadline,**kw):
+        calls.append(json.loads(prompt))
+        if len(calls)==1:return {"focus":[focus],"comparisons":[{"a":focus,"b":focus}]}
+        return {"focus":[focus],"comparisons":[]}
+    monkeypatch.setattr(r,"complete",complete)
+    data={"question":"Review water routing.","evidence":i.safe_evidence(doc),
+          "schema":i.ReviewSelection.model_json_schema()}
+    selected=asyncio.run(i.select_verified_review(None,"system",data,doc,time.monotonic()+180))
+    result=i.materialize_review(doc,selected)
+    assert len(calls)==2 and calls[1]["evidence"]==calls[0]["evidence"]
+    assert calls[1]["schema"]==calls[0]["schema"] and "validation_feedback" in calls[1]
+    assert result["facts"][0]["value"]==202 and "comparisons" not in result
+
+
+def test_live_review_invalid_after_repair_still_fails(monkeypatch):
+    from intelligence import research_intelligence as i,research_requirements as r,research_runtime
+    monkeypatch.setattr(research_runtime,"is_live_provider",lambda _:True)
+    calls=[]
+    async def complete(*args,**kwargs):
+        calls.append(1)
+        return {"focus":[{"step":"invented","metric":"accuracy"}]}
+    monkeypatch.setattr(r,"complete",complete)
+    with pytest.raises(ValueError,match="unavailable or unverified"):
+        asyncio.run(i.select_verified_review(None,"system",{},{"sections":[]},time.monotonic()+180))
+    assert len(calls)==2
