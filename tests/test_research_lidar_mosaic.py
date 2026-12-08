@@ -118,7 +118,7 @@ def test_vendor_vertical_geoid_label_uses_exact_authoritative_identity():
     assert lattice.evidence()["source_vertical_crs"]==source.name
     assert lattice.evidence()["source_vertical_epsg"]==8228
     assert lattice.evidence()["output_vertical_epsg"]==5703
-    # A familiar vendor name cannot authorize a different vertical datum.
+    # The vendor label alone cannot determine the linear unit.
     wrong=CRS.from_epsg(6360).to_json_dict()
     wrong["name"]=definition["name"]
     assert metric_counterpart(CRS.from_json_dict(wrong)).to_epsg()==5703

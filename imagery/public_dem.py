@@ -5,6 +5,7 @@ Original public 2021 release: meter elevations on a geographic grid.
 The output is an explicitly resampled local UTM subset, with nodata preserved.
 """
 import math
+import time
 import tempfile
 from pathlib import Path
 from datetime import date
@@ -97,6 +98,49 @@ def _read_tiles(bbox,resolution,cancel=None):
 
 USGS_EXPORT="https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage"
 
+def _usgs_chunk_bytes(params,cancel=None):
+    """Retry only transient failures, always restarting the exact chunk.
+
+    Do not change product, grid or requested resolution. Honor provider
+    cooldowns and keep cancellation responsive. A malformed raster is
+    independently rejected by the caller rather than accepted as a DEM.
+    """
+    from .provider_health import cooldown,record
+    errors=[]
+    for attempt in range(3):
+        checkpoint(cancel)
+        started=time.monotonic()
+        try:
+            content=bytearray()
+            with httpx.stream("GET",USGS_EXPORT,params=params,
+                              timeout=httpx.Timeout(30.,connect=8.),follow_redirects=False) as response:
+                response.raise_for_status()
+                for block in response.iter_bytes():
+                    checkpoint(cancel)
+                    content.extend(block)
+                    if len(content)>MAX_USGS_TILE_BYTES:
+                        raise RasterError("USGS DEM chunk exceeded the bounded 12 MiB transfer limit.")
+            record(USGS_EXPORT,200,time.monotonic()-started)
+            return bytes(content)
+        except httpx.HTTPError as error:
+            status=error.response.status_code if isinstance(error,httpx.HTTPStatusError) else 0
+            record(USGS_EXPORT,status,time.monotonic()-started)
+            errors.append("HTTP "+str(status) if status else type(error).__name__)
+            transient=(status in (408,429,500,502,503,504) or isinstance(error,httpx.TransportError))
+            if not transient or attempt==2:break
+            retry_after=error.response.headers.get("Retry-After") if isinstance(error,httpx.HTTPStatusError) else None
+            delay=max(float(2**attempt),cooldown(retry_after) if retry_after is not None else (30. if status==429 else 0.))
+            if delay>15.:
+                errors.append("provider cooldown exceeds retry budget")
+                break
+            end=time.monotonic()+delay
+            while time.monotonic()<end:
+                checkpoint(cancel)
+                time.sleep(min(.2,max(0.,end-time.monotonic())))
+    raise RasterError("USGS 3DEP elevation unavailable; attempts: "+", ".join(errors)+
+                      "; no elevations were fabricated.")
+
+
 def _read_usgs(bbox,resolution,cancel=None):
     w,s,e,n=bbox
     if not (-180<=w<e<=-60 and 17<=s<n<=72):
@@ -118,17 +162,9 @@ def _read_usgs(bbox,resolution,cancel=None):
             params={"bbox":",".join(map(str,bounds)),"bboxSR":epsg,"imageSR":epsg,
                     "size":f"{chunk_w},{chunk_h}","format":"tiff","pixelType":"F32",
                     "noData":"-9999","interpolation":"RSP_BilinearInterpolation","f":"image"}
-            content=bytearray()
             try:
-                with httpx.stream("GET",USGS_EXPORT,params=params,
-                                  timeout=httpx.Timeout(30.,connect=8.),follow_redirects=False) as response:
-                    response.raise_for_status()
-                    for block in response.iter_bytes():
-                        checkpoint(cancel)
-                        content.extend(block)
-                        if len(content)>MAX_USGS_TILE_BYTES:
-                            raise RasterError("USGS DEM chunk exceeded the bounded 12 MiB transfer limit.")
-                with MemoryFile(bytes(content)) as memory:
+                content=_usgs_chunk_bytes(params,cancel)
+                with MemoryFile(content) as memory:
                     with memory.open() as source:
                         if source.count!=1 or not source.crs or source.width!=chunk_w or source.height!=chunk_h:
                             raise RasterError("USGS returned an unexpected raster band count or grid size.")
@@ -144,8 +180,8 @@ def _read_usgs(bbox,resolution,cancel=None):
                                   dst_transform=local_transform,dst_crs=crs,dst_nodata=_NODATA,
                                   resampling=Resampling.bilinear,num_threads=1,warp_mem_limit=32)
                         destination[row:row+chunk_h,col:col+chunk_w]=part
-            except (httpx.HTTPError,rasterio.errors.RasterioError) as error:
-                raise RasterError("USGS 3DEP elevation unavailable; no elevations were fabricated.") from error
+            except rasterio.errors.RasterioError as error:
+                raise RasterError("USGS 3DEP elevation unavailable: returned bytes could not be decoded as a raster; no elevations were fabricated.") from error
     valid=np.isfinite(destination)&(destination!=_NODATA)
     if valid.any() and np.any((destination[valid]<-12000)|(destination[valid]>10000)):
         raise RasterError("USGS DEM contains implausible elevation values; no dataset was saved.")

@@ -185,3 +185,31 @@ def test_usgs_georeference_mismatch_is_rejected(monkeypatch):
     monkeypatch.setattr(public_dem.httpx,"stream",wrong_bounds)
     with pytest.raises(RasterError,match="not aligned"):
         public_dem._read_usgs(bbox,3)
+
+
+def test_usgs_transient_retries_preserve_exact_request_and_respect_cooldown(monkeypatch):
+    from contextlib import contextmanager
+    import httpx
+    from imagery import public_dem as d
+    clock=[0.]
+    monkeypatch.setattr(d.time,"monotonic",lambda:clock[0])
+    monkeypatch.setattr(d.time,"sleep",lambda seconds:clock.__setitem__(0,clock[0]+seconds))
+    calls=[]
+    params={"bbox":"1,2,3,4","size":"2,2","pixelType":"F32"}
+    @contextmanager
+    def stream(method,url,**kwargs):
+        calls.append(dict(kwargs["params"]))
+        code=503 if len(calls)==1 else 200
+        yield httpx.Response(code,content=b"native-bytes",request=httpx.Request(method,url))
+    monkeypatch.setattr(d.httpx,"stream",stream)
+    assert d._usgs_chunk_bytes(params)==b"native-bytes"
+    assert calls==[params,params] and clock[0]>=1.
+    calls.clear()
+    @contextmanager
+    def limited(method,url,**kwargs):
+        calls.append(dict(kwargs["params"]))
+        yield httpx.Response(429,headers={"Retry-After":"600"},request=httpx.Request(method,url))
+    monkeypatch.setattr(d.httpx,"stream",limited)
+    with pytest.raises(RasterError,match="HTTP 429.*cooldown exceeds retry budget"):
+        d._usgs_chunk_bytes(params)
+    assert calls==[params]
