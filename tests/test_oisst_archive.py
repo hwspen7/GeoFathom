@@ -71,3 +71,17 @@ def test_missing_actual_day_cannot_be_substituted(tmp_path):
     with httpx.Client(transport=httpx.MockTransport(lambda request:httpx.Response(200,stream=httpx.ByteStream(raw)))) as session:
         with pytest.raises(ValueError,match="No verified final OISST day"):
             o.acquire_series([DAY+timedelta(days=i) for i in range(4)],BOUNDS,root=tmp_path,session=session)
+
+
+def test_archive_respects_origin_cooldown_and_uses_independent_host(tmp_path):
+    raw=native();requests=[]
+    def serve(req):
+        requests.append(req.url.host)
+        if req.url.host=="www.ncei.noaa.gov":
+            return httpx.Response(429,headers={"Retry-After":"900"})
+        return httpx.Response(200,stream=httpx.ByteStream(raw))
+    with httpx.Client(transport=httpx.MockTransport(serve)) as session:
+        _,_,receipt,errors=o.acquire_daily(session,DAY,BOUNDS,tmp_path,time.monotonic()+60)
+    assert requests==["www.ncei.noaa.gov","tds.gdex.ucar.edu"]
+    assert receipt["url"].startswith(o.UCAR_ORIGIN)
+    assert any(x.get("status")=="provider_cooldown" for x in errors)

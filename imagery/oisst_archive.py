@@ -24,6 +24,7 @@ ORIGINS=(
     "https://www.ncei.noaa.gov/data/sea-surface-temperature-optimum-interpolation/v2.1/access/avhrr/",
     "https://www.ncei.noaa.gov/thredds/fileServer/OisstBase/NetCDF/V2.1/AVHRR/",
 )
+UCAR_ORIGIN="https://tds.gdex.ucar.edu/thredds/fileServer/files/d277007/avhrr_v2.1/"
 MAX_DAILY_BYTES=8*1024**2
 MAX_CACHE_ENTRIES=256
 MAX_CACHE_BYTES=2*1024**3
@@ -33,8 +34,8 @@ CACHE_SCHEMA="geofathom-oisst-final-day-1"
 def urls(day):
     if type(day) is not date or not date(1981,9,1)<=day<date.today():
         raise ValueError("OISST requires an explicit historical observation day.")
-    return [root+day.strftime("%Y%m")+"/oisst-avhrr-v02r01."+day.strftime("%Y%m%d")+".nc"
-            for root in ORIGINS]
+    name="oisst-avhrr-v02r01."+day.strftime("%Y%m%d")+".nc"
+    return [root+day.strftime("%Y%m")+"/"+name for root in ORIGINS]+[UCAR_ORIGIN+day.strftime("%Y")+"/"+name]
 
 
 def _text(value):
@@ -163,7 +164,9 @@ def _publish(root,day,raw,receipt):
     finally:lock.rmdir()
 
 
-def acquire_daily(session,day,bounds,root,deadline):
+def acquire_daily(session,day,bounds,root,deadline,*,circuit=None):
+    from .provider_health import Circuit
+    circuit=circuit or Circuit()
     failures=[]
     try:
         hit=_restore(root,day,bounds)
@@ -172,9 +175,14 @@ def acquire_daily(session,day,bounds,root,deadline):
         failures.append({"provider":"local_daily_cache","reason":type(error).__name__})
     for url in urls(day):
         for attempt in range(2):
+            remaining=circuit.remaining(url)
+            if remaining>0:
+                failures.append({"url":url,"status":"provider_cooldown","remaining_seconds":round(remaining,3)})
+                break
             try:
                 buffer=BytesIO()
                 count,digest=_stream(session,url,MAX_DAILY_BYTES,buffer,deadline=deadline,attempt_seconds=60)
+                circuit.observe(url,200)
                 raw=buffer.getvalue()
                 grid,frame=parse_day(raw,day,bounds)
                 receipt={"schema":CACHE_SCHEMA,"day":str(day),"url":url,"bytes":count,"sha256":digest}
@@ -183,11 +191,14 @@ def acquire_daily(session,day,bounds,root,deadline):
                 return grid,frame,{**receipt,"cache":status},failures
             except (ValueError,OSError,KeyError,TypeError,httpx.HTTPError) as error:
                 failures.append({"url":url,"attempt":attempt+1,"reason":str(error)[:180]})
+                if isinstance(error,PublicResponseError):
+                    circuit.observe(url,error.status,error.retry_after)
+                elif isinstance(error,httpx.TransportError):circuit.observe(url,0)
                 retryable=isinstance(error,httpx.TransportError) or (isinstance(error,PublicResponseError) and error.status in (408,429,500,502,503,504))
                 if not retryable or attempt:break
                 from .usgs_lidar_sources import retry_delay
-                delay=retry_delay(error,attempt) if isinstance(error,PublicResponseError) else 1
-                if time.monotonic()+delay>=deadline:break
+                delay=max(circuit.remaining(url),retry_delay(error,attempt) if isinstance(error,PublicResponseError) else 1)
+                if time.monotonic()+delay>=deadline or delay>60:break
                 time.sleep(delay)
     raise ValueError("No verified final OISST day "+str(day)+": "+json.dumps(failures))
 
@@ -200,10 +211,12 @@ def acquire_series(days,bounds,*,root=None,session=None):
     root=Path(root) if root is not None else cache_root()
     manager=nullcontext(session) if session is not None else httpx.Client(timeout=httpx.Timeout(45,connect=10),follow_redirects=False)
     grid=None;frames=[];receipts=[];failures=[]
+    from .provider_health import Circuit
+    circuit=Circuit()
     deadline=time.monotonic()+600
     with manager as http:
         for day in days:
-            actual,frame,receipt,errors=acquire_daily(http,day,bounds,root,deadline)
+            actual,frame,receipt,errors=acquire_daily(http,day,bounds,root,deadline,circuit=circuit)
             if grid is None:grid=actual
             elif grid!=actual:raise ValueError("OISST daily native grids differ.")
             frames.append(frame);receipts.append(receipt);failures.extend(errors)

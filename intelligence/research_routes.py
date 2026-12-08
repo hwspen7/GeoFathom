@@ -1263,6 +1263,17 @@ async def prepare_source_preview(project_id:str,body:SourceRequest,request:Reque
     except (StorageError,ValueError,TypeError,KeyError,OSError,RuntimeError) as error:raise _fail(error) from error
 
 
+@router.get("/data/provider-health")
+def provider_health(project_id:str,request:Request,token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):
+    _operator(request,token)
+    from storage.database import get_project
+    from imagery.provider_health import snapshot
+    try:
+        get_project(project_id)
+        return snapshot()
+    except (StorageError,ValueError) as error:raise _fail(error) from error
+
+
 @router.post("/data/prepare-approved")
 async def prepare_approved_sources(project_id:str,body:SourceApproval,request:Request,
                                     token:str|None=Header(default=None,alias="X-GeoFathom-Admin-Token")):

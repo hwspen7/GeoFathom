@@ -90,6 +90,23 @@ class PublicResponseError(ValueError):
 
 
 def _stream(client,url,limit,sink,*,deadline=None,attempt_seconds=180):
+    from .provider_health import record
+    import httpx
+    started=time.monotonic()
+    try:
+        result=_stream_bytes(client,url,limit,sink,deadline=deadline,attempt_seconds=attempt_seconds)
+    except PublicResponseError as error:
+        record(url,error.status,time.monotonic()-started)
+        raise
+    except httpx.TransportError:
+        record(url,0,time.monotonic()-started)
+        raise
+    else:
+        record(url,200,time.monotonic()-started)
+        return result
+
+
+def _stream_bytes(client,url,limit,sink,*,deadline=None,attempt_seconds=180):
     # Larger, separately bounded native point-cloud transfers may explicitly
     # request a longer attempt. Existing raster/metadata defaults are unchanged.
     if type(attempt_seconds) is not int or not 1<=attempt_seconds<=600:
