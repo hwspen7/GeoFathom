@@ -466,17 +466,24 @@ def acquire_sst(area,approved,minimum):
     from scripts.research_public_specialty import fetch,write_grid
     from imagery.store import imagery_dir,store_upload,file_sha256
     days=[date.fromisoformat(d) for d in approved["dates"]]
-    failures=[]
-    for server in SERVERS:
-        try:
-            with httpx.Client(timeout=httpx.Timeout(45,connect=10),follow_redirects=False) as session:
-                raw=fetch(session,server+DATASET+".csv?"+quote(approved["query"],safe=":,"),8_000_000)
-            (xs,ys),stack=parse_series(raw,days)
-            if not np.allclose([xs[0],ys[-1],xs[-1],ys[0]],approved["native_bounds"],rtol=0,atol=1e-9):
-                raise ValueError("Actual OISST coordinate window differs.")
-            break
-        except (ValueError,OSError,httpx.HTTPError) as error:failures.append({"server":server,"reason":str(error)[:160]})
-    else:raise ValueError("No verified OISST source: "+str(failures))
+    from imagery.oisst_archive import acquire_series
+    failures=[];evidence=None
+    try:
+        (xs,ys),stack,evidence=acquire_series(days,approved["native_bounds"])
+    except (ValueError,OSError,ImportError,httpx.HTTPError) as error:
+        failures.append({"provider":"official_final_daily_archive","reason":str(error)[:1200]})
+        # Preserve the original ERDDAP adapter as a separate transport route.
+        for server in SERVERS:
+            try:
+                with httpx.Client(timeout=httpx.Timeout(45,connect=10),follow_redirects=False) as session:
+                    raw=fetch(session,server+DATASET+".csv?"+quote(approved["query"],safe=":,"),8_000_000)
+                (xs,ys),stack=parse_series(raw,days)
+                if not np.allclose([xs[0],ys[-1],xs[-1],ys[0]],approved["native_bounds"],rtol=0,atol=1e-9):
+                    raise ValueError("Actual OISST coordinate window differs.")
+                evidence={"dataset":DATASET,"endpoint":server,"csv_sha256":hashlib.sha256(raw).hexdigest()}
+                break
+            except (ValueError,OSError,httpx.HTTPError) as error:failures.append({"server":server,"reason":str(error)[:160]})
+        else:raise ValueError("No verified OISST source: "+str(failures))
     w,s,e,n=shape(area).bounds;lon=(w+e)/2;lat=(s+n)/2
     epsg=(32600 if lat>=0 else 32700)+min(60,max(1,math.floor((lon+180)/6)+1))
     crs=f"EPSG:{epsg}";x0,y0,x1,y1=transform_bounds("EPSG:4326",crs,w,s,e,n,densify_pts=21);cell=approved["derived_cell_m"]
@@ -496,9 +503,9 @@ def acquire_sst(area,approved,minimum):
         path=Path(work)/"sst.tif";write_grid(path,values,crs,affine,approved["dates"])
         with rasterio.open(path,"r+") as ds:
             for i,day in enumerate(days,1):ds.update_tags(i,date=str(day));ds.set_band_unit(i,"degree_C")
-        receipt={**approved,"dataset":DATASET,"endpoint":server,"csv_sha256":hashlib.sha256(raw).hexdigest(),
+        receipt={**approved,**evidence,
                  "output_sha256":file_sha256(path),"common_valid_fraction":float(common.sum()/inside.sum()),
-                 "failed_requests":failures,"area_sha256":canonical_hash(area),
+                 "failed_requests":failures+evidence.get("failed_requests",[]),"area_sha256":canonical_hash(area),
                  "qualification":"Quality-screened actual OISST analysed values, not direct in situ observations or independent accuracy."}
         asset=store_upload(path,"mission-oisst-timeseries.tif",provenance=json.dumps(receipt,allow_nan=False,sort_keys=True))
     cfg={"mode":"timeseries","bands":list(range(1,len(days)+1)),"unit":"degree_C","semantics_confirmed":True,

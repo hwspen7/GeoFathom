@@ -30,6 +30,10 @@ CAPABILITIES={
          "coverage":"United States regional survey coverage","access":"automatic","format":"LAZ",
          "temporal_evidence":"tile metadata or authoritative work-unit acquisition interval"}],
     "oisst_timeseries":[
+        {"provider":"noaa_ncei_final_daily_archive","quantity":"analysed_sea_surface_temperature",
+         "coverage":"global native daily grid; approved local ocean window","native_resolution_degrees":.25,
+         "access":"automatic","temporal_evidence":"final daily NetCDF with original time and error field",
+         "cache":"verified original global daily objects"},
         {"provider":"noaa_oisst","quantity":"analysed_sea_surface_temperature",
          "coverage":"global ocean; adapter excludes polar/dateline and oversized windows",
          "native_resolution_degrees":.25,"access":"automatic","temporal_evidence":"actual historical observations"}],
