@@ -285,9 +285,27 @@ def discover(session,bbox,start,end):
     if e-w>3 or n-s>3:raise ValueError("USGS catalog AOI exceeds spatial budget.")
     query={"datasets":"Lidar Point Cloud (LPC)","prodFormats":"LAZ",
            "bbox":",".join(map(str,bbox)),"max":24,"outputFormat":"JSON"}
-    doc=json.loads(_bytes(session,API+"?"+urlencode(query)))
-    items=doc.get("items") if isinstance(doc,dict) else None
-    if not isinstance(items,list) or len(items)>24:raise ValueError("Invalid or unbounded USGS product page.")
+    def page(bounds):
+        params={**query,"bbox":",".join(map(str,bounds))}
+        doc=json.loads(_bytes(session,API+"?"+urlencode(params)))
+        rows=doc.get("items") if isinstance(doc,dict) else None
+        if not isinstance(rows,list) or len(rows)>24:raise ValueError("Invalid or unbounded USGS product page.")
+        return rows
+    items=page(bbox);queries=[{"mode":"exact_aoi","catalog_items":len(items)}]
+    if not items:
+        # Some service indexes suppress tiny-envelope searches. Bounded
+        # neighborhood discovery is catalog retrieval only. All candidates
+        # below are still verified against the ORIGINAL bbox and dates.
+        for pad in (.01,.05):
+            bounds=[max(-180,w-pad),max(-90,s-pad),min(180,e+pad),min(90,n+pad)]
+            if bounds[2]-bounds[0]>3 or bounds[3]-bounds[1]>3:continue
+            try:
+                rows=page(bounds)
+                queries.append({"mode":"expanded_catalog_envelope","padding_degrees":pad,"catalog_items":len(rows)})
+                items.extend(rows)
+                if rows:break
+            except (ValueError,OSError) as error:
+                queries.append({"mode":"expanded_catalog_envelope","padding_degrees":pad,"status":"unavailable","reason":str(error)[:180]})
     candidates={};coverage_tiles={};alternatives=[];rejected=[];wesm_cache={}
     from .research_acquisition import PublicResponseError
     import httpx
@@ -311,7 +329,7 @@ def discover(session,bbox,start,end):
                              "reason":str(error)[:1800]})
     return {"candidates":list(candidates.values()),"rejected":rejected,
             "coverage_tiles":list(coverage_tiles.values()),"alternative_dates":alternatives,
-            "attempt":{"mode":"usgs_tnm_vendor_metadata","catalog_items":len(items),"exhaustive":False}}
+            "attempt":{"mode":"usgs_tnm_vendor_metadata","catalog_items":len(items),"queries":queries,"exhaustive":False}}
 
 def retry_delay(error,attempt):
     """Honor server cooldowns; never shorten a valid Retry-After."""

@@ -295,3 +295,32 @@ def test_mixed_missing_rgb_and_reflectance_is_explicit_source_role_conflict():
     # Neither the plan nor its intended physical roles is changed.
     assert [s.tool for s in study.steps]==["building_extraction","optical_profile"]
     assert not tasks["execution_authorized"]
+
+
+def test_optical_saturated_catalog_explores_approved_subintervals(monkeypatch):
+    from intelligence import research_source_preparation as source
+    from datetime import timedelta
+    calls=[];start=date(2023,6,1);end=date(2023,6,30)
+    async def search(bbox,collection,limit,lo,hi):
+        calls.append((lo,hi))
+        count=12 if (lo,hi)==(start,end) else 3
+        return {"items":[{"id":f"scene-{lo}-{i}","collection":collection,"bbox":list(bbox),
+                     "datetime":str(lo+timedelta(days=i))+"T12:00:00Z","cloud_cover":float(i)}
+                     for i in range(count)]}
+    async def manifests(session,item,roles):return {r:{} for r in [*roles,"scl"]}
+    monkeypatch.setattr("imagery.stac.search_stac",search)
+    monkeypatch.setattr(source,"_manifests",manifests)
+    result=asyncio.run(source.discover_optical((-83.1,40.1,-83.,40.2),start,end,["red","nir"]))
+    assert calls==[(start,end),(start,date(2023,6,15)),(date(2023,6,16),end)]
+    assert len(result["candidates"])==source.MAX_OPTICAL_CANDIDATES
+    assert all(start<=date.fromisoformat(r["acquisition_day_utc"])<=end for r in result["candidates"])
+    assert result["attempts"][-1]["catalog_pages"]==3
+
+
+def test_six_optical_candidates_are_explicitly_reviewed_without_changing_lidar_limit():
+    from intelligence.research_source_preparation import reviewed_optical_orders,reviewed_source_order
+    action={"mode":"single_optical_scene","candidates":[{"id":str(i)} for i in range(6)]}
+    before,after=reviewed_optical_orders(action,"0",None,["1","2","3","4","5"],[])
+    assert len(before)==6 and not after
+    with pytest.raises(ValueError):reviewed_source_order(action,"0",["1","2","3"])
+    with pytest.raises(ValueError):reviewed_optical_orders(action,"0",None,["unreviewed"],[])

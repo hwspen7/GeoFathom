@@ -581,3 +581,28 @@ def test_tnm_partial_catalog_tile_keeps_verified_date_and_coverage(monkeypatch):
     assert not result["candidates"] and len(result["coverage_tiles"])==1
     result=u.discover(None,[-83.9,39.1,-83.2,39.2],date(2021,1,1),date(2021,12,31))
     assert not result["coverage_tiles"] and result["alternative_dates"][0]["start"]=="2020-06-01"
+
+
+def test_usgs_empty_tiny_envelope_fallback_keeps_original_aoi_and_date(monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    from datetime import date
+    from urllib.parse import parse_qs,urlsplit
+    base="https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/"
+    good={"format":"LAZ","sourceId":"tile","downloadURL":base+"project/laz/tile.laz",
+          "vendorMetaUrl":"https://thor-f5.er.usgs.gov/ngtoc/metadata/waf/elevation/lidar_point_cloud/laz/project/tile_meta.xml",
+          "boundingBox":{"minX":-84,"minY":39,"maxX":-83,"maxY":40}}
+    wrong={**good,"sourceId":"outside","boundingBox":{"minX":-82,"minY":39,"maxX":-81,"maxY":40}}
+    xml=b"<metadata><idinfo><timeperd><timeinfo><sngdate><caldate>20200601</caldate></sngdate></timeinfo><current>ground condition</current></timeperd></idinfo></metadata>"
+    calls=[]
+    def get(session,url):
+        if url.startswith(u.API):
+            calls.append(parse_qs(urlsplit(url).query)["bbox"][0])
+            return json.dumps({"items":[] if len(calls)==1 else [wrong,good]}).encode()
+        return xml
+    monkeypatch.setattr(u,"_bytes",get)
+    bbox=[-83.9,39.1,-83.8,39.2]
+    result=u.discover(None,bbox,date(2020,1,1),date(2020,12,31))
+    assert len(calls)==2 and len(result["candidates"])==1
+    assert result["candidates"][0]["id"]=="tile"
+    assert result["rejected"][0]["id"]=="outside"
+    assert result["attempt"]["queries"][1]["mode"]=="expanded_catalog_envelope"

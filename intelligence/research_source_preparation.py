@@ -21,6 +21,7 @@ from . import research_public_adapters as public
 OPTICAL={"optical_profile","terrain_optical_association","optical_change"}
 IMAGE_ONLY=OPTICAL
 SUPPORTED_OPTICAL=("sentinel-2-c1-l2a","sentinel-2-l2a")
+MAX_OPTICAL_CANDIDATES=6
 
 
 class SourceRequest(Strict):
@@ -48,8 +49,8 @@ class SourceApproval(SourceRequest):
     selection: dict=Field(max_length=20)
     optical_item: str | None=Field(default=None,max_length=64)
     optical_after_item: str | None=Field(default=None,max_length=64)
-    optical_fallback_items: list[str]=Field(default_factory=list,max_length=2)
-    optical_after_fallback_items: list[str]=Field(default_factory=list,max_length=2)
+    optical_fallback_items: list[str]=Field(default_factory=list,max_length=MAX_OPTICAL_CANDIDATES-1)
+    optical_after_fallback_items: list[str]=Field(default_factory=list,max_length=MAX_OPTICAL_CANDIDATES-1)
     aerial_item: str | None=Field(default=None,max_length=250)
     lidar_item: str | None=Field(default=None,max_length=250)
     aerial_fallback_items: list[str]=Field(default_factory=list,max_length=2)
@@ -170,24 +171,47 @@ async def discover_optical(bbox,start,end,roles):
     async with httpx.AsyncClient(timeout=httpx.Timeout(15,connect=8),follow_redirects=False) as session:
         for collection in SUPPORTED_OPTICAL:
             try:
+                from datetime import timedelta
                 found=await search_stac(tuple(bbox),collection,12,start,end)
-                screened=screen(found["items"],bbox,collection,start,end,.99,20.)
-                # Scene-wide cloud percentage is not the reviewed AOI's SCL
-                # mask. Keep the low-cloud ranking first, then admit additional
-                # metadata candidates to actual native QA screening. The
-                # approved valid-pixel fraction remains unchanged.
-                expanded=screen(found["items"],bbox,collection,start,end,.99,100.)
-                ranked={r["id"]:r for r in screened["candidates"]}
-                for row in expanded["candidates"]:
-                    ranked.setdefault(row["id"],row)
-                for row in list(ranked.values())[:3]:
+                pages=[found["items"]]
+                # If a bounded page is saturated, divide the ORIGINAL approved
+                # date interval into two disjoint queries. No extra dates or
+                # guessed STAC continuation URL may enter the candidate pool.
+                if len(pages[0])==12 and start<end:
+                    middle=start+timedelta(days=(end-start).days//2)
+                    for lo,hi in ((start,middle),(middle+timedelta(days=1),end)):
+                        try:
+                            part=await search_stac(tuple(bbox),collection,12,lo,hi)
+                            pages.append(part["items"])
+                        except (ValueError,TypeError,KeyError,httpx.HTTPError) as error:
+                            attempts.append({"collection":collection,"mode":"approved_subinterval",
+                                             "start":str(lo),"end":str(hi),"status":"unavailable",
+                                             "reason":type(error).__name__})
+                # Keep separate screen() page limits; union only independently
+                # qualified original-interval metadata. Conflicting duplicate
+                # IDs cannot enter the ranked pool.
+                eligible={};conflicting=set();all_rejected=[]
+                for page in pages:
+                    screened=screen(page,bbox,collection,start,end,.99,100.)
+                    all_rejected.extend(screened["rejected"])
+                    for row in screened["candidates"]:
+                        old=eligible.get(row["id"])
+                        if old is not None and old!=row:conflicting.add(row["id"])
+                        eligible[row["id"]]=row
+                ordered=sorted((row for uid,row in eligible.items() if uid not in conflicting),
+                               key=lambda row:(row["reported_cloud_percent"],
+                                   -row["bbox_overlap_fraction"],
+                                   -date.fromisoformat(row["acquisition_day_utc"]).toordinal(),row["id"]))
+                ranked={row["id"]:row for row in ordered}
+                for row in ordered[:MAX_OPTICAL_CANDIDATES]:
                     try:
                         manifests=await _manifests(session,row["id"],roles)
                         candidates.append({**row,"manifest_sha256":canonical_hash(manifests),"manifests":manifests})
                     except (ValueError,TypeError,KeyError,httpx.HTTPError) as error:
                         attempts.append({"collection":collection,"item":row["id"],"status":"rejected","reason":type(error).__name__})
-                attempts.append({"collection":collection,"status":"searched","scenes_examined":screened["scenes_examined"],
-                                 "metadata_candidates":len(ranked),"rejected":expanded["rejected"],
+                attempts.append({"collection":collection,"status":"searched","scenes_examined":sum(len(p) for p in pages),
+                                 "catalog_pages":len(pages),"exhaustive":False,"metadata_candidates":len(ranked),
+                                 "conflicting_ids":sorted(conflicting),"rejected":all_rejected[:36],
                                  "qa_policy":"scene cloud is ranking only; AOI SCL and minimum valid fraction remain mandatory"})
             except (ValueError,TypeError,KeyError,httpx.HTTPError) as error:
                 attempts.append({"collection":collection,"status":"unavailable","reason":type(error).__name__})
@@ -271,9 +295,9 @@ def approved_selection(project,body):
     return area,bbox,actions
 
 
-def reviewed_source_order(action,primary,fallback):
+def reviewed_source_order(action,primary,fallback,*,maximum=3):
     ids=[primary,*fallback]
-    if (len(ids)>3 or any(not isinstance(v,str) or not v or len(v)>250 for v in ids)
+    if (len(ids)>maximum or any(not isinstance(v,str) or not v or len(v)>250 for v in ids)
             or len(set(ids))!=len(ids)):
         raise ValueError("Invalid or duplicate approved source candidates.")
     by_id={}
@@ -300,11 +324,11 @@ async def acquire_reviewed_candidates(rows,operation):
 
 
 def reviewed_optical_orders(action,primary,after,fallback,after_fallback):
-    before_rows=reviewed_source_order(action,primary,fallback)
+    before_rows=reviewed_source_order(action,primary,fallback,maximum=MAX_OPTICAL_CANDIDATES)
     if action["mode"]!="paired_optical_scenes":
         if after_fallback:raise ValueError("No reviewed after-scene action for fallback.")
         return before_rows,[]
-    after_rows=reviewed_source_order({"candidates":action["after_candidates"]},after,after_fallback)
+    after_rows=reviewed_source_order({"candidates":action["after_candidates"]},after,after_fallback,maximum=MAX_OPTICAL_CANDIDATES)
     approved={(r["before"],r["after"]) for r in action["pairs"]}
     if any((a["id"],b["id"]) not in approved or a["id"]==b["id"] for a in before_rows for b in after_rows):
         raise ValueError("An optical fallback pair is outside the reviewed disjoint acquisition pairs.")
@@ -344,6 +368,8 @@ async def acquire_optical_candidates(rows,operation):
                 raise
             reason=str(error)
         attempts.append({"id":row["id"],"status":"rejected","reason":reason})
+    import logging
+    logging.getLogger(__name__).warning("All reviewed optical candidates rejected: %s",json.dumps(attempts,ensure_ascii=False))
     raise ValueError("All explicitly approved optical scenes unavailable: "+json.dumps(attempts,ensure_ascii=False))
 
 
