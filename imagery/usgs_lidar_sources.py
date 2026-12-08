@@ -64,7 +64,7 @@ def describe_url(value):
     except ValueError:return "malformed URL"
 
 
-def registered_download(item):
+def registered_download_aliases(item):
     # TNM publishes multiple aliases for a download. Validate each alias,
     # do not let a stale primary link mask a valid registered alternative.
     urls=item.get("urls")
@@ -80,9 +80,15 @@ def registered_download(item):
         raise ValueError("No registered LAZ download alias: "+"; ".join(rejected))
     # Equivalent mirror links must identify the same tile, never a different
     # scientific source. Prefer the registered Rockyweb origin when present.
-    if len({PurePosixPath(urlsplit(u).path).stem for u in valid})!=1:
-        raise ValueError("Conflicting USGS LAZ download identities.")
-    return sorted(valid,key=lambda u:(urlsplit(u).hostname!="rockyweb.usgs.gov",u))[0]
+    # Match the complete native object key relative to the registered roots;
+    # matching a filename alone cannot prove equivalence across work units.
+    relative={urlsplit(u).path[len(DATA_PREFIXES[urlsplit(u).netloc]):] for u in valid}
+    if len(relative)!=1:raise ValueError("Conflicting USGS LAZ download identities.")
+    return sorted(valid,key=lambda u:(urlsplit(u).hostname!="rockyweb.usgs.gov",u))
+
+
+def registered_download(item):
+    return registered_download_aliases(item)[0]
 
 
 def _bytes(session,url):
@@ -244,7 +250,8 @@ def manifest(session,item,bbox,start,end,*,wesm_cache=None,allow_partial=False):
     from intelligence.research_discovery import _bbox
     if item.get("format","").upper()!="LAZ":
         raise ValueError("USGS product is not a native LAZ.")
-    href=registered_download(item)
+    aliases=registered_download_aliases(item)
+    href=aliases[0]
     uid=PurePosixPath(urlsplit(href).path).stem
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,220}",uid) or ".." in uid:
         raise ValueError("Invalid USGS point cloud identity.")
@@ -274,6 +281,7 @@ def manifest(session,item,bbox,start,end,*,wesm_cache=None,allow_partial=False):
         raise ObservationOutsideInterval(lo,hi,[w,s,e,n])
     result={"schema":"geofathom-usgs-tnm-lidar-1","collection":"usgs-tnm-laz",
             "item":uid,"role":"data","href":href,"quantity":"point_cloud",
+            **({"download_aliases":aliases} if len(aliases)>1 else {}),
             "start_datetime":lo.isoformat()+"T00:00:00Z","end_datetime":hi.isoformat()+"T23:59:59Z",
             **proof,"bbox":[w,s,e,n],
             "qualification":"Authoritative tile or work-unit observation interval and native bytes; independent accuracy not attested."}
@@ -573,7 +581,7 @@ def _copy_verified(source,target,expected_size,expected_hash):
         raise
 
 
-def _restore_cached(root,current,path):
+def _restore_cached(root,current,path,*,validator=None):
     entry=_cache_entry(root,current)
     if not entry.exists():return None
     sidecar=entry/"receipt.json";source=entry/"source.laz"
@@ -585,7 +593,7 @@ def _restore_cached(root,current,path):
         raise ValueError("Native LAZ cache receipt differs from the freshly verified manifest.")
     _copy_verified(source,path,receipt.get("bytes"),receipt.get("source_sha256"))
     try:
-        native=_validate_native(path,current)
+        native=(validator or _validate_native)(path,current)
         if native!=receipt.get("native"):
             raise ValueError("Native LAZ cached point metadata differs.")
         return {**receipt,"cache":{"status":"verified_hit","manifest_sha256":current["manifest_sha256"]}}
@@ -650,11 +658,34 @@ def download(session,selected,bbox,start,end,path,*,cache_root=None,allow_partia
     options={}
     if max_bytes is not None:options["max_bytes"]=max_bytes
     if deadline is not None:options["deadline"]=deadline
-    count,digest,retries=_download_bytes(session,current["href"],path,**options)
+    transfer_href=current["href"];mirror_failures=[]
+    aliases=current.get("download_aliases",[])
+    if aliases:
+        # Prefer an independently cataloged object-store mirror where one
+        # exists. Never invent a mirror from a hostname replacement. Each
+        # transfer starts from empty bytes and shares the original deadline.
+        from .research_acquisition import PublicResponseError
+        import httpx
+        if registered_download_aliases({"downloadURL":current["href"],"downloadLazURL":next((x for x in aliases if x!=current["href"]),None)})!=aliases:
+            raise ValueError("Native download alias manifest differs.")
+        choices=sorted(aliases,key=lambda url:(urlsplit(url).hostname!="prd-tnm.s3.amazonaws.com",url))
+        options["deadline"]=min(time.monotonic()+NATIVE_LAZ_TOTAL_SECONDS,deadline) if deadline is not None else time.monotonic()+NATIVE_LAZ_TOTAL_SECONDS
+        for index,href in enumerate(choices):
+            try:
+                count,digest,retries=_download_bytes(session,href,path,**options)
+                transfer_href=href;break
+            except (PublicResponseError,httpx.TransportError) as error:
+                # Rate-limiting and authorization must not be circumvented.
+                # Transport/404/service failures can use the reviewed mirror.
+                if isinstance(error,PublicResponseError) and error.status not in (404,408,500,502,503,504):raise
+                mirror_failures.append({"href":href,"reason":type(error).__name__})
+                if index+1==len(choices):raise
+    else:
+        count,digest,retries=_download_bytes(session,transfer_href,path,**options)
     try:
         native=_validate_native(path,current)
         receipt={**current,"source_sha256":digest,"bytes":count,"native":native,
-                 "transfer":{"href":current["href"],"retries":retries,
+                 "transfer":{"href":transfer_href,"retries":retries,"mirror_failures":mirror_failures,
                              "max_bytes":NATIVE_LAZ_MAX_BYTES,
                              "disk_reserve_bytes":NATIVE_LAZ_DISK_RESERVE,
                              "total_budget_seconds":NATIVE_LAZ_TOTAL_SECONDS},

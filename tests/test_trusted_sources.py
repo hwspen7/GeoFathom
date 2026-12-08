@@ -606,3 +606,34 @@ def test_usgs_empty_tiny_envelope_fallback_keeps_original_aoi_and_date(monkeypat
     assert result["candidates"][0]["id"]=="tile"
     assert result["rejected"][0]["id"]=="outside"
     assert result["attempt"]["queries"][1]["mode"]=="expanded_catalog_envelope"
+
+
+def test_registered_native_mirror_requires_full_object_identity():
+    from imagery.usgs_lidar_sources import registered_download_aliases
+    rocky="https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/p/u/LAZ/tile.laz"
+    s3="https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/LPC/Projects/p/u/LAZ/tile.laz"
+    assert registered_download_aliases({"downloadURL":rocky,"downloadLazURL":s3})==[rocky,s3]
+    with pytest.raises(ValueError,match="Conflicting"):
+        registered_download_aliases({"downloadURL":rocky,"downloadLazURL":s3.replace("/p/u/","/other/u/")})
+
+
+def test_copc_cache_reuses_verified_native_bytes_without_new_signing(tmp_path,monkeypatch):
+    import hashlib
+    from imagery import trusted_sources as trusted
+    from imagery import usgs_lidar_sources as u
+    monkeypatch.setenv("GEOFATHOM_IMAGERY_DIR",str(tmp_path/"library"))
+    current=trusted.manifest("3dep-lidar-copc",CLOUD,"data",scene("3dep-lidar-copc"))
+    monkeypatch.setattr(trusted,"resolve",lambda *a:current)
+    payload=b"verified native bytes";calls=[]
+    def sign(*args):calls.append("sign");return current["href"]
+    monkeypatch.setattr(trusted,"signed_href",sign)
+    monkeypatch.setattr(trusted,"validate_file",lambda *a:{"points":8})
+    def download(session,href,path,**kwargs):
+        calls.append("download");path.write_bytes(payload)
+        return len(payload),hashlib.sha256(payload).hexdigest(),[]
+    monkeypatch.setattr(u,"_download_bytes",download)
+    first=trusted.download(None,current,tmp_path/"one.laz",16)
+    second=trusted.download(None,current,tmp_path/"two.laz",16)
+    assert first["cache"]["status"]=="stored" and second["cache"]["status"]=="verified_hit"
+    assert calls==["sign","download"]
+    assert (tmp_path/"two.laz").read_bytes()==payload

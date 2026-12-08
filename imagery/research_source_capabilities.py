@@ -28,7 +28,11 @@ CAPABILITIES={
          "coverage":"United States regional survey coverage","access":"automatic","format":"COPC"},
         {"provider":"usgs_tnm","collection":"usgs-tnm-laz","quantity":"native_classified_point_returns",
          "coverage":"United States regional survey coverage","access":"automatic","format":"LAZ",
-         "temporal_evidence":"tile metadata or authoritative work-unit acquisition interval"}],
+         "temporal_evidence":"tile metadata or authoritative work-unit acquisition interval"},
+        {"provider":"usgs_3dep_work_units","quantity":"topographic_survey_metadata",
+         "coverage":"United States work-unit polygons","access":"metadata_only","assembly":"native tile verification required"},
+        {"provider":"noaa_interagency_elevation_inventory","quantity":"topographic_survey_metadata",
+         "coverage":"United States regional survey inventory","access":"metadata_only","assembly":"native tile verification required"}],
     "oisst_timeseries":[
         {"provider":"noaa_ncei_final_daily_archive","quantity":"analysed_sea_surface_temperature",
          "coverage":"global native daily grid; approved local ocean window","native_resolution_degrees":.25,

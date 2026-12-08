@@ -245,6 +245,18 @@ def download(client, approved, output, byte_budget_mb=512, *, transfer_deadline=
         raise ValueError('Catalog manifest changed; resolve again.')
     path = Path(output)
     created = False
+    cloud=current['quantity']=='point_cloud'
+    if cloud:
+        from .usgs_lidar_sources import _restore_cached,_publish_cache,native_cache_root,NATIVE_LAZ_MAX_BYTES
+        root=native_cache_root().with_name(".native-copc-cache")
+        if path.exists():raise FileExistsError(str(path))
+        try:cached=_restore_cached(root,current,path,validator=validate_file)
+        except (ValueError,OSError,KeyError,TypeError):cached=None
+        if cached is not None:
+            if cached["bytes"]>min(byte_budget_mb*1024**2,NATIVE_LAZ_MAX_BYTES):
+                path.unlink(missing_ok=True)
+                raise ValueError("Native COPC cache exceeds approved byte budget.")
+            return cached
     try:
         # The data credential is transient and never enters the receipt or logs.
         url = signed_href(client, current['href'])
@@ -259,8 +271,13 @@ def download(client, approved, output, byte_budget_mb=512, *, transfer_deadline=
                 created = True
                 size, digest = _stream(client, url, byte_budget_mb*1024**2, stream)
         grid = validate_file(path, current)
-        return {**current, 'source_sha256': digest, 'bytes': size, 'native': grid, 'research_approval': False,
-                **({'transfer':{'retries':retries,'href':current['href']}} if current['quantity']=='point_cloud' else {})}
+        receipt={**current, 'source_sha256': digest, 'bytes': size, 'native': grid, 'research_approval': False,
+                **({'transfer':{'retries':retries,'href':current['href']}} if cloud else {})}
+        if cloud:
+            try:status=_publish_cache(root,current,path,receipt)
+            except (ValueError,OSError):status="publication_failed"
+            receipt={**receipt,"cache":{"status":status,"manifest_sha256":current["manifest_sha256"]}}
+        return receipt
     except BaseException:
         if created:
             path.unlink(missing_ok=True)
