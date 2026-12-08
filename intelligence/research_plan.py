@@ -67,6 +67,7 @@ class ResearchContext(Strict):
     dem_meters_confirmed: bool = False
     spectral_bands: SpectralBands | None = None
     optical_config: OpticalConfig | None = None
+    optical_period_composite_confirmed: bool = False
     raster_config: RasterScienceConfig | None = None
     cloud_id: str | None=Field(default=None,max_length=36)
     reference_cloud_id: str | None=Field(default=None,max_length=36)
@@ -770,6 +771,13 @@ def freeze_context(project_id, supplied, plan):
         assets[role] = {"id":uid,"sha256":verified_digest(path),"bands":info["bands"],
                         "crs":info["crs"],"width":info["width"],"height":info["height"],
                         "covers_aoi":footprint.covers(shape(area))}
+        if role in ("image","after_image") and used&{"optical_profile","optical_change","terrain_optical_association","landcover_classification"}:
+            from imagery.research_optical_composite import frozen_temporal_semantics
+            semantics=frozen_temporal_semantics(path,supplied.optical_period_composite_confirmed)
+            if semantics:assets[role]["temporal_semantics"]=semantics
+    if "optical_change" in used:
+        from imagery.research_optical_composite import verify_pair_semantics
+        verify_pair_semantics(assets["image"].get("temporal_semantics"),assets["after_image"].get("temporal_semantics"))
     if "dem" in assets and assets["dem"]["bands"] != 1:
         raise ValueError("DEM requires one elevation band.")
     if used & {"spectral_index","spectral_change"}:

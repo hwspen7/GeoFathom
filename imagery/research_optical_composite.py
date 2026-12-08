@@ -127,3 +127,42 @@ def publish(results,area,start,end,minimum):
     config=results[0][1]
     result={"asset":asset,"assembly":receipt,"research_approval":False}
     return result,config,{"assembly":result,"scene_receipts":[row[2] for row in results]}
+
+
+def frozen_temporal_semantics(path,confirmed):
+    """Read only bounded source tags from the exact raster being frozen."""
+    with rasterio.open(path) as ds:
+        tags=ds.tags()
+        if tags.get("ASSEMBLY_SCHEMA")=="geofathom-optical-period-composite-1":
+            if not confirmed:
+                raise ValueError("Explicitly confirm multi-date optical period-composite semantics.")
+            start=date.fromisoformat(tags["ACQUISITION_START"]);end=date.fromisoformat(tags["ACQUISITION_END"])
+            raw=tags.get("SOURCE_SCENE_INDEX","")
+            if len(raw)>32768 or "ACQUISITION_DATE" in tags or tags.get("COMPOSITE_POLICY")!="first_clear_in_reviewed_order":
+                raise ValueError("Invalid optical period composite provenance.")
+            ledger=json.loads(raw)
+            if not isinstance(ledger,list) or not 1<=len(ledger)<=MAX_SCENES or start>end:
+                raise ValueError("Invalid optical period composite ledger.")
+            if any(r.get("index")!=i or not start<=date.fromisoformat(r["date"])<=end for i,r in enumerate(ledger,1)):
+                raise ValueError("Optical period composite contains an unapproved source date.")
+            if ds.descriptions[-1]!="source_scene_index":
+                raise ValueError("Optical composite lacks pixel source index.")
+            return {"kind":"period_composite","start":str(start),"end":str(end),
+                    "source_scene_index_band":ds.count,"source_scenes":ledger,
+                    "qualification":"Not a single observation date."}
+        if tags.get("ACQUISITION_DATE"):
+            day=date.fromisoformat(tags["ACQUISITION_DATE"])
+            return {"kind":"single_acquisition","start":str(day),"end":str(day)}
+    return None
+
+
+def verify_pair_semantics(before,after):
+    if not before or not after:
+        if any(row and row["kind"]=="period_composite" for row in (before,after)):
+            raise ValueError("Paired optical period comparisons require explicit time provenance for both inputs.")
+        return
+    if "period_composite" in (before["kind"],after["kind"]):
+        if before["kind"]!=after["kind"]:
+            raise ValueError("Do not compare a single-date raster with a period composite without a separate scientific protocol.")
+        if date.fromisoformat(before["end"])>=date.fromisoformat(after["start"]):
+            raise ValueError("Optical comparison periods must be disjoint and ordered.")

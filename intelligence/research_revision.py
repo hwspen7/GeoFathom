@@ -48,6 +48,7 @@ def _supplied(context):
         "cloud_id":context.get("cloud_assets",{}).get("cloud",{}).get("id"),
         "reference_cloud_id":context.get("cloud_assets",{}).get("reference_cloud",{}).get("id"),
         "optical_config":context.get("optical_config"),"raster_config":context.get("raster_config"),
+        "optical_period_composite_confirmed":any(a.get("temporal_semantics",{}).get("kind")=="period_composite" for a in assets.values()),
         "spectral_bands":context["spectral_bands"],"full_image_spectral_confirmed":bool(context["spectral_bands"]),
         "model_ids":[m["id"] for m in context["models"]],
         "reference_layer_id":(context.get("reference_layer") or {}).get("id"),

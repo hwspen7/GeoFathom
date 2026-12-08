@@ -301,7 +301,8 @@ def source_inventory(context):
         if verified_digest(image_file(asset["id"]))!=asset["sha256"]:
             raise ValueError("Approved raster bytes changed: "+role)
         rows.append({"role":role,"id":asset["id"],"sha256":asset["sha256"],
-                     "crs":asset.get("crs"),"verification":"current_bytes_match_approved_digest"})
+                     "crs":asset.get("crs"),"verification":"current_bytes_match_approved_digest",
+                     **({"temporal_semantics":asset["temporal_semantics"]} if asset.get("temporal_semantics") else {})})
     for role,asset in sorted(context.get("cloud_assets",{}).items()):
         rows.append({"role":role,"id":asset["id"],"sha256":asset["sha256"],
                      "verification":"frozen_identity_and_step_evidence"})
@@ -315,6 +316,11 @@ def synthesis(document,audited,interpretation,figures):
            "AOI SHA-256: "+document["context"]["area_sha256"],"","## Input sources"]
     for row in audited["sources"]:
         lines.append("- "+row["role"]+": "+row["sha256"]+" ("+row["verification"]+")")
+        semantics=row.get("temporal_semantics")
+        if semantics:
+            lines.append("  - Temporal support: "+semantics["kind"]+"; "+semantics["start"]+" to "+semantics["end"]+".")
+            if semantics["kind"]=="period_composite":
+                lines.append("  - Period composite, not a single-day observation. The source-scene index records per-pixel acquisition provenance.")
     lines.extend(["","## Methods and dependencies"])
     for s in document["plan"]["steps"]:
         lines.append("- "+s["id"]+" — "+s["tool"]+"; parameters: "+json.dumps(s["params"],sort_keys=True,ensure_ascii=False)+

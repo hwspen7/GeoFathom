@@ -79,6 +79,9 @@ def revised(manifest,ledger,approved):
         if case["question"].count(old)!=1:raise ValueError("Original date wording is ambiguous.")
         case["question"]=case["question"].replace(old,new)
         case["source_options"].update({prefix+"_start":start,prefix+"_end":end})
+        case["source_date_revision"]={"proposal_id":pid,"original_case_sha256":row["original_case_sha256"],
+              "original_start":row["original_start"],"original_end":row["original_end"],
+              "source_preview_sha256":row["source_preview_sha256"],"original_results_unchanged":True}
         changes.append(row)
     result["scope"]="Separate operator-approved date-revised campaign; not a pass of the original campaign."
     result["date_revision"]={"original_manifest_sha256":canonical_hash(manifest),"approved_proposals":changes,

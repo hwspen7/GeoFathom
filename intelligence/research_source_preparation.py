@@ -449,6 +449,8 @@ async def acquire(project,body,request,token):
                 updated["after_image_id"]=other["asset"]["id"]
                 receipts.append({"role":"after_image",**other_details,"candidate_attempts":after_attempts})
             updated.update(image_id=result["asset"]["id"],optical_config=config)
+            if body.optical_temporal_composite=="first_clear":
+                updated["optical_period_composite_confirmed"]=True
             receipts.append({"role":"image",**details,"candidate_attempts":before_attempts})
         elif action["mode"]=="naip_rgb" and action.get("status")=="candidates_found":
             choices=await run_in_threadpool(public.compatible_models,body.plan,body.context)

@@ -45,3 +45,19 @@ def test_composite_never_waives_threshold_or_approved_dates(tmp_path):
     with pytest.raises(ValueError,match="outside approved"):
         compose(rows,area,START,START,.95,out)
     assert not out.exists()
+
+
+def test_composite_frozen_semantics_and_comparison_gate(tmp_path):
+    from imagery.research_optical_composite import frozen_temporal_semantics,verify_pair_semantics
+    area,rows=fixtures(tmp_path);out=tmp_path/"period.tif"
+    compose(rows,area,START,END,.95,out)
+    with pytest.raises(ValueError,match="Explicitly confirm"):
+        frozen_temporal_semantics(out,False)
+    info=frozen_temporal_semantics(out,True)
+    assert info["kind"]=="period_composite" and info["source_scene_index_band"]==4
+    assert len(info["source_scenes"])==2
+    with pytest.raises(ValueError,match="disjoint"):
+        verify_pair_semantics(info,info)
+    with pytest.raises(ValueError,match="single-date"):
+        verify_pair_semantics(info,{"kind":"single_acquisition","start":"2025-06-01","end":"2025-06-01"})
+    verify_pair_semantics(info,{**info,"start":"2025-06-01","end":"2025-06-30"})
