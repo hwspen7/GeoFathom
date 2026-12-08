@@ -41,6 +41,7 @@ class SourceRequest(Strict):
     sst_count: int=Field(default=16,ge=4,le=24)
     sst_interval_days: int=Field(default=16,ge=1,le=366)
     alignment_policy: Literal["none","coarsest_nearest"]="none"
+    optical_temporal_composite: Literal["none","first_clear"]="none"
     minimum_valid_fraction: float=Field(default=.95,ge=.5,le=1)
 
 
@@ -87,6 +88,9 @@ def schedule(plan,context,options=None):
         roles=sorted({role for s in plan.steps if s.tool in OPTICAL for role in ROLES[s.params["index"]]})
         actions.append({"role":"image","mode":"paired_optical_scenes" if paired else "single_optical_scene","keys":keys,"band_roles":roles,
                         "qa_role":"scl","catalogs":list(SUPPORTED_OPTICAL),
+                        **({"temporal_policy":"first_clear_in_reviewed_order",
+                            "physical_semantics":"multi-date period composite; explicit approval required"}
+                           if options is not None and options.optical_temporal_composite=="first_clear" else {}),
                         "physical_choices":["Calibrated Sentinel-2 reflectance and same-acquisition QA"]})
     if "building_extraction" in tools and (context.separate_building_image or image_tools<=public.BUILDING_TOOLS) and building_missing:
         building_keys=sorted(k for k in pending if k in (building_role,"building_models") or k.startswith("building_models_at_least:"))
@@ -133,7 +137,7 @@ def identity(project,body):
           "aerial_start":body.aerial_start,"aerial_end":body.aerial_end,
           "lidar_start":body.lidar_start,"lidar_end":body.lidar_end,
           "sst_start":body.sst_start,"sst_count":body.sst_count,"sst_interval_days":body.sst_interval_days,
-          "alignment_policy":body.alignment_policy}
+          "alignment_policy":body.alignment_policy,"optical_temporal_composite":body.optical_temporal_composite}
     return base,frozen["area"],list(shape(frozen["area"]).bounds)
 
 
@@ -337,7 +341,7 @@ def reviewed_optical_orders(action,primary,after,fallback,after_fallback):
     return before_rows,after_rows
 
 
-async def acquire_optical_candidates(rows,operation):
+async def acquire_optical_candidates(rows,operation,*,collect=False):
     """Retry independent, reviewed acquisitions only for candidate failures.
 
     Each successful assembly still enforces the original physical support
@@ -346,12 +350,14 @@ async def acquire_optical_candidates(rows,operation):
     rejected assembly is inserted into the research context.
     """
     from fastapi import HTTPException
-    attempts=[]
+    attempts=[];successes=[]
     for row in rows:
         try:
             result=await operation(row)
             attempts.append({"id":row["id"],"status":"acquired"})
-            return result,attempts
+            if not collect:return result,attempts
+            successes.append(result)
+            continue
         except HTTPException as error:
             detail=str(error.detail)
             candidate_error=(error.status_code in (429,502,503,504) or
@@ -370,6 +376,7 @@ async def acquire_optical_candidates(rows,operation):
                 raise
             reason=str(error)
         attempts.append({"id":row["id"],"status":"rejected","reason":reason})
+    if collect and successes:return successes,attempts
     import logging
     logging.getLogger(__name__).warning("All reviewed optical candidates rejected: %s",json.dumps(attempts,ensure_ascii=False))
     raise ValueError("All explicitly approved optical scenes unavailable: "+json.dumps(attempts,ensure_ascii=False))
@@ -421,11 +428,18 @@ async def acquire(project,body,request,token):
         elif action["mode"] in ("single_optical_scene","paired_optical_scenes") and action.get("status")=="candidates_found":
             async def before_operation(selected):
                 return await _assemble_scene(project,body,request,token,area,bbox,action,selected,selected["id"],*optical_dates(body))
-            (result,config,details),before_attempts=await acquire_optical_candidates(optical_orders[0],before_operation)
+            async def acquire_period(rows,operation,after=False):
+                if body.optical_temporal_composite=="none":
+                    return await acquire_optical_candidates(rows,operation)
+                from imagery.research_optical_composite import publish
+                successes,attempts=await acquire_optical_candidates(rows,operation,collect=True)
+                result=await run_in_threadpool(publish,successes,area,*optical_dates(body,after),body.minimum_valid_fraction)
+                return result,attempts
+            (result,config,details),before_attempts=await acquire_period(optical_orders[0],before_operation)
             if action["mode"]=="paired_optical_scenes":
                 async def after_operation(selected):
                     return await _assemble_scene(project,body,request,token,area,bbox,action,selected,selected["id"],*optical_dates(body,True))
-                (other,other_config,other_details),after_attempts=await acquire_optical_candidates(optical_orders[1],after_operation)
+                (other,other_config,other_details),after_attempts=await acquire_period(optical_orders[1],after_operation,True)
                 if config!=other_config:raise ValueError("Paired optical role and QA bindings differ.")
                 import rasterio
                 from imagery.store import image_file
@@ -502,7 +516,11 @@ async def _assemble_scene(project,body,request,token,area,bbox,action,selected,i
     template=bindings[next((r for r in roles if r in ("rededge","swir1","swir2")),roles[0])]
     result=await run_in_threadpool(routes.assemble_data,project,routes.AssemblyRequest(
         template_id=template["image_id"],template_sha256=template["sha256"],bbox=bbox,area=area,
-        bindings=bindings,qa=qa,minimum_valid_fraction=body.minimum_valid_fraction,
+        bindings=bindings,qa=qa,
+        # A partial single-scene asset is an intermediate only under an
+        # explicitly approved period composite. The final composite must
+        # pass the unchanged approved threshold before binding to context.
+        minimum_valid_fraction=(1/4_000_000 if body.optical_temporal_composite=="first_clear" else body.minimum_valid_fraction),
         acquisition_date=acquired.isoformat(),confirm_same_acquisition_and_calibration=True),request,token)
     config={**result["suggested_optical_config"],"reflectance_confirmed":True}
     return result,config,{"downloads":downloads,"assembly":result}
