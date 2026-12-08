@@ -63,7 +63,9 @@ def test_corrupt_daily_cache_is_never_accepted(tmp_path):
         o.acquire_daily(session,DAY,BOUNDS,tmp_path,time.monotonic()+60)
         (tmp_path/str(DAY)/"day.nc").write_bytes(b"corrupt")
         _,_,receipt,_=o.acquire_daily(session,DAY,BOUNDS,tmp_path,time.monotonic()+60)
-        assert receipt["cache"]!="verified_hit" and len(calls)==2
+        assert receipt["cache"]=="repaired" and len(calls)==2
+        _,_,again,_=o.acquire_daily(session,DAY,BOUNDS,tmp_path,time.monotonic()+60)
+        assert again["cache"]=="verified_hit" and len(calls)==2
 
 
 def test_missing_actual_day_cannot_be_substituted(tmp_path):

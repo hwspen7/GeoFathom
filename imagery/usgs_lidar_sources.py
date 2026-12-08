@@ -613,22 +613,24 @@ def _publish_cache(root,current,path,receipt):
     import os
     root=Path(root);root.mkdir(parents=True,exist_ok=True)
     entry=_cache_entry(root,current)
-    if entry.exists():return "already_present"
-    # Serialize publication with an exclusive lock directory. No automatic
-    # eviction or removal of another process's entry is permitted.
+    from .cache_integrity import state,replace,plain
+    if not plain(root,"directory"):return "unsafe_cache_root"
+    # Serialize publication; repair only a known invalid owned entry.
+    # No eviction of valid or unrecognized cache contents is permitted.
     lock=root/".publish-lock"
     try:lock.mkdir()
     except FileExistsError:return "publication_busy"
     try:
-        if entry.exists():return "already_present"
-        if sum(1 for p in root.iterdir() if p.is_dir() and re.fullmatch(r"[a-f0-9]{64}",p.name))>=NATIVE_LAZ_CACHE_ENTRIES:
+        previous=state(entry,"source.laz",lambda doc:all(doc.get(k)==v for k,v in current.items()) and doc.get("research_approval") is False,"source_sha256",NATIVE_LAZ_MAX_BYTES,1024**2)
+        if previous=="valid":return "already_present"
+        if previous=="unsafe":return "unsafe_existing_entry"
+        if sum(1 for p in root.iterdir() if p!=entry and plain(p,"directory") and re.fullmatch(r"[a-f0-9]{64}",p.name))>=NATIVE_LAZ_CACHE_ENTRIES:
             return "capacity_reached"
         with TemporaryDirectory(prefix=".pending-",dir=root) as temp:
             staged=Path(temp)/"entry";staged.mkdir()
             _copy_verified(path,staged/"source.laz",receipt["bytes"],receipt["source_sha256"])
             (staged/"receipt.json").write_text(json.dumps(receipt,allow_nan=False,sort_keys=True),encoding="utf-8")
-            os.rename(staged,entry)
-        return "stored"
+            return replace(entry,staged,Path(temp)/"previous",previous,"source.laz")
     finally:
         lock.rmdir()
 

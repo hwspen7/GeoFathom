@@ -144,23 +144,25 @@ def _restore(root,day,bounds):
 def _publish(root,day,raw,receipt):
     root.mkdir(parents=True,exist_ok=True)
     entry=root/day.isoformat()
-    if entry.exists():return "existing_entry"
+    from .cache_integrity import state,replace,plain
+    if not plain(root,"directory"):return "unsafe_cache_root"
     # A single cross-process publisher bounds storage and avoids exposing
     # incomplete bytes. A busy or full cache is not an acquisition failure.
     lock=root/".publish-lock"
     try:lock.mkdir()
     except FileExistsError:return "publication_busy"
     try:
-        if entry.exists():return "existing_entry"
-        entries=[p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")]
-        if len(entries)>=MAX_CACHE_ENTRIES or sum((p/"day.nc").stat().st_size for p in entries if (p/"day.nc").is_file())+len(raw)>MAX_CACHE_BYTES:
+        previous=state(entry,"day.nc",lambda doc:doc.get("schema")==CACHE_SCHEMA and doc.get("day")==str(day) and doc.get("url") in urls(day),"sha256",MAX_DAILY_BYTES,65536)
+        if previous=="valid":return "existing_entry"
+        if previous=="unsafe":return "unsafe_existing_entry"
+        entries=[p for p in root.iterdir() if p!=entry and plain(p,"directory") and not p.name.startswith(".")]
+        if len(entries)>=MAX_CACHE_ENTRIES or sum((p/"day.nc").stat().st_size for p in entries if plain(p/"day.nc","file"))+len(raw)>MAX_CACHE_BYTES:
             return "capacity_reached"
         with TemporaryDirectory(prefix=".pending-",dir=root) as tmp:
             staged=Path(tmp)/"entry";staged.mkdir()
             (staged/"day.nc").write_bytes(raw)
             (staged/"receipt.json").write_text(json.dumps(receipt,allow_nan=False,sort_keys=True),encoding="utf-8")
-            os.rename(staged,entry)
-        return "stored"
+            return replace(entry,staged,Path(tmp)/"previous",previous,"day.nc")
     finally:lock.rmdir()
 
 
