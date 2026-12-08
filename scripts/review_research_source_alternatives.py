@@ -54,6 +54,45 @@ def proposals(manifest,evidence):
                      "original_case_sha256":canonical_hash(case),
                      "qualification":"Catalog alternative only; original mission remains failed; new explicit date approval and physical validation required."}
                 rows.append({**row,"proposal_id":canonical_hash(row)})
+            if prefix!="lidar":continue
+            # Survey polygons may cover an AOI spanning multiple native tiles.
+            # Offer a reviewed search interval, not an approved native object.
+            for provider in action.get("provider_diagnostics") or []:
+                name=provider.get("provider")
+                if name not in ("usgs_3dep_work_units","noaa_interagency_elevation_inventory") or provider.get("status")!="project_metadata_found":
+                    continue
+                for survey in provider.get("projects") or []:
+                    if (survey.get("catalog_covers_aoi_bbox") is not True or
+                        survey.get("requires_native_tile_verification") is not True or
+                        survey.get("execution_authorized") is not False):
+                        continue
+                    record=survey.get("record_sha256")
+                    if not isinstance(record,str) or not re.fullmatch(r"[0-9a-f]{64}",record):continue
+                    if name=="usgs_3dep_work_units":
+                        first,last=survey.get("start"),survey.get("end")
+                        precision="work_unit_interval"
+                        label=survey.get("workunit")
+                    else:
+                        year=survey.get("reported_collection_year")
+                        if (survey.get("status")!="Complete" or survey.get("restrictions")!="Public"
+                            or type(year) is not int or not 1900<=year<=date.today().year):
+                            continue
+                        first,last=f"{year:04d}-01-01",f"{year:04d}-12-31"
+                        precision="inventory_year_search_window"
+                        label=survey.get("title")
+                    if not isinstance(label,str) or not label.strip() or len(label)>300:continue
+                    try:a,b=date.fromisoformat(first),date.fromisoformat(last)
+                    except (ValueError,TypeError):continue
+                    if a>b or (b-a).days>366 or (date.fromisoformat(lo)<=a<=b<=date.fromisoformat(hi)):continue
+                    row={"case_index":index,"place":case["place"],"source_role":prefix,
+                         "original_start":lo,"original_end":hi,"proposed_start":str(a),"proposed_end":str(b),
+                         "catalog_candidate":label,"candidate_kind":"survey_inventory_search_window",
+                         "provider":name,"inventory_record_sha256":record,"date_precision":precision,
+                         "source_preview_sha256":doc["preview_sha256"],"area_sha256":identity["area_sha256"],
+                         "original_case_sha256":canonical_hash(case),
+                         "qualification":"Survey-level search proposal only. Native tiles, actual acquisition interval, coverage, and coordinate reference remain unverified. A new date approval does not authorize execution."}
+                    rows.append({**row,"proposal_id":canonical_hash(row)})
+    rows=list({r["proposal_id"]:r for r in rows}.values())
     return {"schema":"geofathom-date-alternative-review-1","original_manifest_sha256":canonical_hash(manifest),
             "proposals":rows,"execution_authorized":False}
 
@@ -81,7 +120,9 @@ def revised(manifest,ledger,approved):
         case["source_options"].update({prefix+"_start":start,prefix+"_end":end})
         case["source_date_revision"]={"proposal_id":pid,"original_case_sha256":row["original_case_sha256"],
               "original_start":row["original_start"],"original_end":row["original_end"],
-              "source_preview_sha256":row["source_preview_sha256"],"original_results_unchanged":True}
+              "source_preview_sha256":row["source_preview_sha256"],"original_results_unchanged":True,
+              "candidate_kind":row.get("candidate_kind","native_catalog_candidate"),
+              "native_verification_required":True}
         changes.append(row)
     result["scope"]="Separate operator-approved date-revised campaign; not a pass of the original campaign."
     result["date_revision"]={"original_manifest_sha256":canonical_hash(manifest),"approved_proposals":changes,
