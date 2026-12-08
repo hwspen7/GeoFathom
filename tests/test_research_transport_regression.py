@@ -268,3 +268,24 @@ def test_live_review_invalid_after_repair_still_fails(monkeypatch):
     with pytest.raises(ValueError,match="unavailable or unverified"):
         asyncio.run(i.select_verified_review(None,"system",{},{"sections":[]},time.monotonic()+180))
     assert len(calls)==2
+
+
+@pytest.mark.parametrize("policy",[None,"selected","all_steps"])
+def test_affirmative_report_overrides_unrequested_model_policy(policy):
+    from intelligence.research_requirements import reconcile_explicit_objectives
+    from intelligence.research_plan import ResearchRequirements
+    raw=ResearchRequirements.model_validate({"steps":[{"tool":"optical_profile","quote":"NDVI"}],
+                                              "figure_policy":policy})
+    question="Analyze NDVI. Generate a professional illustrated research report."
+    fixed,changes,issues=reconcile_explicit_objectives(raw,question)
+    assert fixed.figure_policy=="professional" and len(changes)==1 and not issues
+    _,changes,issues=reconcile_explicit_objectives(raw,question+" Include only the specified figures.")
+    assert not changes and issues
+
+
+def test_explicit_cloud_neighborhood_is_not_replaced_by_default():
+    from intelligence.research_requirements import reconcile_explicit_objectives
+    from intelligence.research_plan import ResearchRequirements
+    raw=ResearchRequirements.model_validate({"steps":[{"tool":"lidar_quality","quote":"LiDAR quality"}]})
+    fixed,changes,issues=reconcile_explicit_objectives(raw,"Assess LiDAR quality and estimate local surface geometry with 32 neighbors.")
+    assert fixed==raw and not changes and issues[0]["type"]=="explicit_geometry_parameter_missing"

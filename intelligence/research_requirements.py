@@ -451,19 +451,31 @@ def reconcile_explicit_objectives(contract,question):
     if exact_tool_multiset(question) is not None:return contract,[],[]
     changes=[];issues=[];raw=contract.model_dump(mode="json")
     report=next(_affirmative_matches(_REPORT_REQUEST,question),None)
-    if report:
-        if contract.figure_policy in (None,"professional"):
-            if contract.figure_policy is None:
-                raw["figure_policy"]="professional"
-                changes.append({"type":"explicit_figure_policy","quote":report.group()})
-        else:
+    if report and contract.figure_policy!="professional":
+        # Explicit affirmative user language outranks the model's accidental
+        # selected/all_steps default, but not a competing explicit restriction.
+        competing=re.search(
+            r"\b(?:only\s+(?:the\s+)?(?:selected|specified|named)\s+(?:figures|plots|maps)|"
+            r"no\s+(?:additional|extra|automatic)\s+(?:figures|plots|maps)|"
+            r"(?:one\s+)?(?:figure|plot)\s+(?:for|per)\s+(?:every|each)\s+step|"
+            r"(?:all_steps|figure_policy))\b",question,re.I)
+        if competing:
             issues.append({"type":"figure_policy_conflict","quote":report.group(),
-                           "reason":"An explicitly requested professional illustrated report conflicts with the extracted figure policy."})
+                           "reason":"The professional report and an explicit figure-policy restriction need reconciliation."})
+        else:
+            raw["figure_policy"]="professional"
+            changes.append({"type":"explicit_figure_policy","quote":report.group(),
+                            "previous_policy":contract.figure_policy})
     geom=next(_affirmative_matches(_CLOUD_OBJECTIVE,question),None) if _CLOUD_SUBJECT.search(question) else None
     if geom and not any(row.tool=="lidar_geometry" for row in contract.steps):
         if not contract.allow_additional_tools or "lidar_geometry" in contract.forbidden_tools or len(raw["steps"])>=24:
             issues.append({"type":"explicit_geometry_scope_conflict","quote":geom.group(),
                            "reason":"An explicit local point-cloud geometry objective conflicts with extracted scope."})
+        elif re.search(r"\b(?:[0-9]+\s*(?:nearest[- ]?)?neighbou?rs|"
+                       r"(?:neighbou?rhood|neighbou?r|PCA)\s+(?:size|count|window|radius|k)\b|"
+                       r"k\s*=\s*[0-9]+)\b",question,re.I):
+            issues.append({"type":"explicit_geometry_parameter_missing","quote":geom.group(),
+                           "reason":"Local geometry has an explicit neighborhood setting; extract its actual registered parameter instead of inserting a default."})
         else:
             raw["steps"].append({"tool":"lidar_geometry","quote":geom.group(),
                                  "unconditional":True})
