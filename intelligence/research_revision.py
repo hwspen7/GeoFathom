@@ -41,6 +41,8 @@ def _supplied(context):
     assets=context["assets"]
     return ResearchContext.model_validate({
         "area":context["area"],"image_id":assets.get("image",{}).get("id"),
+        "separate_building_image":"building_image" in assets,
+        "building_image_id":assets.get("building_image",{}).get("id"),
         "after_image_id":assets.get("after_image",{}).get("id"),
         "dem_id":assets.get("dem",{}).get("id"),"dem_meters_confirmed":"dem" in assets,
         "cloud_id":context.get("cloud_assets",{}).get("cloud",{}).get("id"),

@@ -70,7 +70,8 @@ def payload_for(step, context, state):
     if tool == "building_extraction":
         primary, secondary = route_models(context["models"], args["strategy"],context["memory_mb"],args.get("model_index"))
         p = {k:v for k,v in args.items() if k not in ("strategy","model_index")}
-        return tool, {**p,"image_id":assets["image"]["id"],"aoi":area,
+        role="building_image" if "building_image" in assets else "image"
+        return tool, {**p,"image_id":assets[role]["id"],"aoi":area,
                       "model_id":primary["id"],"secondary_model_id":secondary["id"] if secondary else None,
                       "full_resolution":True,"max_pixels":context["max_pixels"],"memory_mb":context["memory_mb"]}
     if tool in ("building_statistics","spatial_statistics","building_terrain","building_reference_validation","building_sensitivity"):
@@ -247,6 +248,8 @@ def verify_result(step, context, job):
     if tool in OPERATIONS or tool in ("terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation","spectral_index","spectral_change","building_extraction"):
         provenance = result.get("provenance",{})
         expected_roles = ["dem"] if tool in OPERATIONS or tool in ("terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation") else ["image","after_image"] if tool=="spectral_change" else ["image"]
+        if tool=="building_extraction" and "building_image" in context["assets"]:
+            expected_roles=["building_image"]
         expected = {context["assets"][role]["id"]:context["assets"][role]["sha256"] for role in expected_roles}
         if provenance.get("source_sha256") != expected:
             raise ValueError("Scientific result source bytes do not match approved inputs.")

@@ -66,8 +66,10 @@ def schedule(plan,context,options=None):
     missing=requirements(plan,context)
     rows=missing["requirements"]
     tools={s.tool for s in plan.steps}
-    required_inputs=input_requirements({})
+    required_inputs=input_requirements({"separate_building_image":context.separate_building_image})
     image_tools={s.tool for s in plan.steps if "image" in required_inputs[s.tool]}
+    building_role="building_image" if context.separate_building_image else "image"
+    building_missing=not (context.building_image_id if context.separate_building_image else context.image_id)
     pending={r["key"] for r in rows if r["status"]=="missing"}
     actions=[]
     if "dem" in pending:
@@ -86,10 +88,10 @@ def schedule(plan,context,options=None):
         actions.append({"role":"image","mode":"paired_optical_scenes" if paired else "single_optical_scene","keys":keys,"band_roles":roles,
                         "qa_role":"scl","catalogs":list(SUPPORTED_OPTICAL),
                         "physical_choices":["Calibrated Sentinel-2 reflectance and same-acquisition QA"]})
-    if "building_extraction" in tools and image_tools<=public.BUILDING_TOOLS and not context.image_id:
-        building_keys=sorted(k for k in pending if k in ("image","building_models") or k.startswith("building_models_at_least:"))
+    if "building_extraction" in tools and (context.separate_building_image or image_tools<=public.BUILDING_TOOLS) and building_missing:
+        building_keys=sorted(k for k in pending if k in (building_role,"building_models") or k.startswith("building_models_at_least:"))
         if building_keys:
-            actions.append({"role":"image","mode":"naip_rgb","keys":building_keys,
+            actions.append({"role":building_role,"mode":"naip_rgb","keys":building_keys,
                             "physical_choices":["USDA NAIP native RGB single tile or exact-grid mosaic; compatible local building models"]})
     cloud_tools={s.tool for s in plan.steps if "cloud" in required_inputs[s.tool]}
     if cloud_tools and cloud_tools<=public.SINGLE_CLOUD and not context.cloud_id and not context.reference_cloud_id:
@@ -440,8 +442,10 @@ async def acquire(project,body,request,token):
             def aerial_operation(selected):
                 return public.acquire_naip(area,selected,*public.interval(body.aerial_start,body.aerial_end),body.minimum_valid_fraction)
             (asset,evidence),attempts=await acquire_reviewed_candidates(source_orders["naip_rgb"],aerial_operation)
-            updated.update(image_id=asset["id"],model_ids=choices)
-            receipts.append({"role":"image","asset":asset,"acquisition":evidence,"candidate_attempts":attempts})
+            role=action["role"]
+            updated[role+"_id"]=asset["id"]
+            updated["model_ids"]=choices
+            receipts.append({"role":role,"asset":asset,"acquisition":evidence,"candidate_attempts":attempts})
         elif action["mode"]=="native_lidar" and action.get("status")=="candidates_found":
             def lidar_operation(selected):
                 return public.acquire_lidar(project,area,selected,*public.interval(body.lidar_start,body.lidar_end),action["class_2_ground"])

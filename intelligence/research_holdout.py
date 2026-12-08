@@ -34,9 +34,11 @@ def prepare_receipt(project,parent,supplied,frozen,plan):
     previous=parent["context"]
     if not shape(previous["area"]).disjoint(shape(frozen["area"])):
         raise ValueError("Holdout AOI must be geographically disjoint, including its boundary.")
-    if frozen["assets"]["image"]["sha256"]==previous["assets"]["image"]["sha256"]:
+    current_image=frozen["assets"].get("building_image") or frozen["assets"]["image"]
+    previous_image=previous["assets"].get("building_image") or previous["assets"]["image"]
+    if current_image["sha256"]==previous_image["sha256"]:
         raise ValueError("Holdout requires different image bytes.")
-    if not frozen["assets"]["image"]["covers_aoi"]:
+    if not current_image["covers_aoi"]:
         raise ValueError("Holdout image must cover the full AOI.")
     if frozen["reference_layer"]["id"]==previous["reference_layer"]["id"]:
         raise ValueError("Holdout requires a separate reference layer.")

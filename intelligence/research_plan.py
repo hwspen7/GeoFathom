@@ -60,6 +60,8 @@ class ResearchContext(Strict):
     area: dict | None = None
     feature_id: str | None = Field(default=None, max_length=100)
     image_id: str | None = Field(default=None, max_length=100)
+    separate_building_image: bool = False
+    building_image_id: str | None = Field(default=None, max_length=100)
     dem_id: str | None = Field(default=None, max_length=100)
     after_image_id: str | None = Field(default=None, max_length=100)
     dem_meters_confirmed: bool = False
@@ -85,6 +87,10 @@ class ResearchContext(Strict):
             raise ValueError("Model choices must be distinct.")
         if self.reference_cloud_id and self.reference_cloud_id==self.cloud_id:
             raise ValueError("Choose distinct source and reference point clouds.")
+        if self.building_image_id and not self.separate_building_image:
+            raise ValueError("Explicitly enable separate building image binding.")
+        if self.building_image_id and self.building_image_id in (self.image_id,self.after_image_id):
+            raise ValueError("Separate building and optical raster bindings require distinct assets.")
         if self.after_image_id and self.after_image_id == self.image_id:
             raise ValueError("Choose distinct before and after images.")
         return self
@@ -739,8 +745,11 @@ def freeze_context(project_id, supplied, plan):
     used = {s.tool for s in plan.steps}
     needed = {}
     from .research_raster import MODES,PAIRED
-    if used & ({"building_extraction","spectral_index","spectral_change","optical_profile","optical_change","terrain_optical_association","landcover_classification"}|set(MODES)):
+    if used & ({"spectral_index","spectral_change","optical_profile","optical_change","terrain_optical_association","landcover_classification"}|set(MODES)):
         needed["image"] = supplied.image_id
+    building_role="building_image" if supplied.separate_building_image else "image"
+    if "building_extraction" in used:
+        needed[building_role]=supplied.building_image_id if supplied.separate_building_image else supplied.image_id
     if used & {"terrain_summary","building_terrain","terrain_sensitivity","terrain_autocorrelation",
                "terrain_morphology","hydrology_conditioning","hydrology_flow","hydrology_network",
                "terrain_multiscale","terrain_uncertainty","hydrology_sensitivity","hydrology_runoff_scenario","hydrology_hand","terrain_optical_association","hydrology_diffusive_wave","terrain_surface_geometry","terrain_horizon"}:
@@ -863,7 +872,7 @@ def freeze_context(project_id, supplied, plan):
             if (meta["task"] != "building_extraction" or
                 meta["classes"] != ["background","building"] or
                 meta["output_type"] not in ("binary_logits","binary_probability") or
-                max(meta["bands"]) > assets["image"]["bands"]):
+                max(meta["bands"]) > assets[building_role]["bands"]):
                 raise ValueError("An approved model is incompatible with the building task or image bands.")
             path = meta["model_path"]
             models.append({"id":identifier, "bands":meta["bands"],
@@ -876,7 +885,7 @@ def freeze_context(project_id, supplied, plan):
                 route_models(models,step.params["strategy"],supplied.memory_mb,step.params.get("model_index"))
         selection=plan.optimization or plan.model_selection
         if selection:
-            if not assets["image"]["covers_aoi"]:
+            if not assets[building_role]["covers_aoi"]:
                 raise ValueError("Model selection requires imagery covering the full AOI.")
             by_id={s.id:s for s in plan.steps}
             identities=[]
@@ -895,6 +904,11 @@ def freeze_context(project_id, supplied, plan):
                 raise ValueError("Reference comparison requires all candidate routes to use the same source bands.")
             if len(set(identities))!=len(identities):
                 raise ValueError("Selection variants resolve to identical model bytes and parameters.")
+    if "building_image" in assets:
+        if "image" in assets and assets["building_image"]["sha256"]==assets["image"]["sha256"]:
+            raise ValueError("Separate building and optical assets have identical raster bytes.")
+        if "after_image" in assets and assets["building_image"]["sha256"]==assets["after_image"]["sha256"]:
+            raise ValueError("Separate building and after-image assets have identical raster bytes.")
     return {"area":area, "area_origin":origin, "area_sha256":canonical_hash(area),
             "software":research_software(),
             "area_m2":measured["area_m2"], "assets":assets,"models":models,

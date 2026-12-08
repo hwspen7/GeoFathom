@@ -43,7 +43,7 @@ def requirements(plan, context):
     """Derive all declared input constraints from registered tool contracts."""
     from .research_optical import ROLES
     available=capabilities(context)
-    required=input_requirements({})
+    required=input_requirements({"separate_building_image":context.separate_building_image})
     rows={}
     for step in plan.steps:
         keys=set(required[step.tool])
@@ -70,7 +70,7 @@ def requirements(plan, context):
     # The automatic adapters bind one image asset to the plan. Do not label
     # this as missing models, nor permit reflectance/RGB substitution.
     # Explicitly supplied assets are handled by native input validation.
-    if not context.image_id and tools&building_image_tools and tools&optical_tools:
+    if not context.separate_building_image and not context.image_id and tools&building_image_tools and tools&optical_tools:
         conflicts.append("Automatic source preparation requires separate aerial RGB and calibrated optical reflectance assets for this mixed design; the current run has one image role. Review the scientific scope or supply a physically compatible approved image.")
     modes={k for k in rows if k.startswith("raster_")}
     if len(modes)>1:

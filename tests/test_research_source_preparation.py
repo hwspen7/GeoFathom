@@ -324,3 +324,37 @@ def test_six_optical_candidates_are_explicitly_reviewed_without_changing_lidar_l
     assert len(before)==6 and not after
     with pytest.raises(ValueError):reviewed_source_order(action,"0",["1","2","3"])
     with pytest.raises(ValueError):reviewed_optical_orders(action,"0",None,["unreviewed"],[])
+
+
+def test_explicit_separate_building_optical_inputs_schedule_both_sources():
+    from intelligence.research_design import requirements
+    from intelligence.research_intelligence import capabilities,input_requirements
+    study=plan({"tool":"building_extraction"},{"tool":"optical_profile"})
+    ctx=ResearchContext(area=AREA,separate_building_image=True)
+    tasks=schedule(study,ctx)
+    assert not tasks["conflicts"]
+    assert {(a["role"],a["mode"]) for a in tasks["actions"]}=={
+        ("building_image","naip_rgb"),("image","single_optical_scene")}
+    assert not tasks["execution_authorized"]
+    bound=ResearchContext(area=AREA,separate_building_image=True,building_image_id="rgb")
+    missing=input_requirements(capabilities(bound))
+    assert "building_image" not in missing["building_extraction"]
+    assert "image" in missing["optical_profile"]
+    assert not requirements(study,bound)["conflicts"]
+    with pytest.raises(ValueError,match="Explicitly enable"):
+        ResearchContext(area=AREA,building_image_id="rgb")
+    with pytest.raises(ValueError,match="distinct assets"):
+        ResearchContext(area=AREA,separate_building_image=True,building_image_id="rgb",image_id="rgb")
+
+
+def test_building_and_optical_worker_payloads_select_distinct_frozen_assets():
+    from intelligence.research_tools import payload_for
+    from intelligence.research_plan import Step
+    context={"area":AREA,"assets":{"building_image":{"id":"rgb","sha256":"a"*64},
+                                     "image":{"id":"reflectance","sha256":"b"*64}},
+             "models":[{"id":"rgb-model","bands":[1,2,3]}],
+             "memory_mb":64,"max_pixels":100000,"optical_config":{"bands":{"red":1,"nir":2}}}
+    _,building=payload_for(Step(id="b",tool="building_extraction"),context,{})
+    _,optical=payload_for(Step(id="o",tool="optical_profile"),context,{})
+    assert building["image_id"]=="rgb"
+    assert optical["image_id"]=="reflectance" and optical["source_sha256"]=={"reflectance":"b"*64}

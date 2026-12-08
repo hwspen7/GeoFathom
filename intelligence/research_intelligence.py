@@ -159,10 +159,14 @@ def input_requirements(available):
       "spectral_index":["image","spectral_full_image_confirmed"],
       "spectral_change":["image","after_image","spectral_full_image_confirmed","ndvi"],
       "network_topology":["network_layer"]}
+    if available.get("separate_building_image"):
+        for tool in ("building_extraction","building_terrain","building_statistics","building_sensitivity","building_reference_validation"):
+            required[tool]=["building_image" if role=="image" else role for role in required[tool]]
     return {t["name"]:[x for x in required.get(t["name"],[]) if not available.get(x)] for t in catalog()}
 
 def capabilities(context):
     return {"aoi":True,"image":bool(context.image_id),"dem":bool(context.dem_id and context.dem_meters_confirmed),
+            "separate_building_image":context.separate_building_image,"building_image":bool(context.building_image_id),
             "cloud":bool(context.cloud_id),"reference_cloud":bool(context.reference_cloud_id),
             "after_image":bool(context.after_image_id),"building_models":len(context.model_ids),
             "reference_layer":bool(context.reference_layer_id and context.reference_complete_confirmed),
