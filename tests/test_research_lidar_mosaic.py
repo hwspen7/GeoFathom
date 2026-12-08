@@ -97,3 +97,29 @@ def test_missing_vertical_datum_is_never_inferred():
     from imagery.research_lidar_crs import metric_lattice
     with pytest.raises(ValueError,match="vertical datum"):
         metric_lattice(SimpleNamespace(parse_crs=lambda:CRS.from_epsg(2227)))
+
+
+def test_vendor_vertical_geoid_label_uses_exact_authoritative_identity():
+    from pyproj import CRS
+    from imagery.research_lidar_crs import metric_counterpart,metric_lattice
+    from pyproj.crs import CompoundCRS
+    from types import SimpleNamespace
+    import numpy as np
+    official=CRS.from_epsg(8228)
+    definition=official.to_json_dict()
+    definition["name"]="NAVD88 height - Geoid12B (foot)"
+    source=CRS.from_json_dict(definition)
+    assert source.name!=official.name and source.equals(official,ignore_axis_order=True)
+    assert metric_counterpart(source).to_epsg()==5703
+    compound=CompoundCRS(name="Native vendor CRS",components=[CRS.from_epsg(26917),source])
+    lattice=metric_lattice(SimpleNamespace(parse_crs=lambda:compound))
+    assert lattice.target_vertical.to_epsg()==5703
+    assert np.allclose(lattice.factors,[1.,1.,.3048],rtol=0,atol=1e-12)
+    assert lattice.evidence()["source_vertical_crs"]==source.name
+    assert lattice.evidence()["source_vertical_epsg"]==8228
+    assert lattice.evidence()["output_vertical_epsg"]==5703
+    # A familiar vendor name cannot authorize a different vertical datum.
+    wrong=CRS.from_epsg(6360).to_json_dict()
+    wrong["name"]=definition["name"]
+    assert metric_counterpart(CRS.from_json_dict(wrong)).to_epsg()==5703
+    assert CRS.from_json_dict(wrong).axis_info[0].unit_conversion_factor!=source.axis_info[0].unit_conversion_factor

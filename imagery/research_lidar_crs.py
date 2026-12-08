@@ -39,9 +39,13 @@ def metric_counterpart(source):
     code=source.to_epsg()
     if code is None or not source.equals(CRS.from_epsg(code),ignore_axis_order=True):
         raise ValueError("Nonmetric source CRS has no exact authoritative EPSG identity: "+source.name[:180])
-    # Lookup the named official metric counterpart, not a guessed EPSG.
-    name=re.sub(r"\s+\((?:ftUS|ft|US survey foot|foot|international foot)\)$","",source.name,flags=re.I)
-    if name==source.name:
+    # Vendor WKT may name the realization or geoid model in a custom
+    # label even when its CRS is exactly equivalent to an EPSG definition.
+    # Resolve the metric name from that verified authoritative definition,
+    # not the vendor label. The original label is retained in the receipt.
+    official=CRS.from_epsg(code)
+    name=re.sub(r"\s+\((?:ftUS|ft|US survey foot|foot|international foot)\)$","",official.name,flags=re.I)
+    if name==official.name:
         raise ValueError("No registered metric counterpart for source CRS "+source.name[:180])
     try:target=CRS.from_user_input(name)
     except Exception as error:raise ValueError("No registered metric counterpart for "+source.name[:180]) from error
