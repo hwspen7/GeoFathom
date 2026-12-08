@@ -330,8 +330,16 @@ def discover_lidar(bbox,start,end):
     # present. Retain at least the best complete singleton.
     chosen=ranked[:2]+mosaics[:1] if ranked and mosaics else (ranked or mosaics)[:3]
     if len(chosen)<3:chosen.extend(r for r in ranked[2:] if r not in chosen)
+    diagnostics=[]
+    if not chosen:
+        # A separate project-footprint inventory can reveal surveys missed
+        # by tile catalogs, but does not itself authorize native data.
+        from imagery.lidar_inventory import discover as inventory
+        with client() as session:
+            diagnostics=inventory(session,bbox,start,end)
     return {"candidates":chosen[:3],"rejected":rejected,"attempts":attempts,
             "coverage":coverage,"alternative_dates":list(alternatives.values())[:12],
+            "provider_diagnostics":diagnostics,
             "status":"candidates_found" if chosen else "no_verified_candidate"}
 
 
