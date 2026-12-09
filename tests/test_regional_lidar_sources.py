@@ -35,3 +35,22 @@ def test_regional_registry_rejects_unregistered_origin_and_publication_time(tmp_
         r.register(metadata,[tile],"https://example.invalid",confirm=True,archive=tmp_path/"archive")
     with pytest.raises(ValueError,match="ground observation"):
         r.register(metadata,[tile],URL,confirm=True,archive=tmp_path/"archive")
+
+
+def test_pslc_probe_resolves_actual_links_and_never_guesses_tile_urls(monkeypatch):
+    from scripts import probe_regional_lidar_catalog as p
+    base="https://"+p.HOST+"/lidardata/restricted/nonpslc/example/"
+    project=base+"project.html";directory=base+"las/";index=base+"LAS_index.zip"
+    data={project:b'<a href="las/">LAS files</a><a href="LAS_index.zip">Index</a><a href="https://evil.invalid/tiles.zip">Other</a>',
+          directory:b'<a href="q123.laz">tile</a>',index:b"index"}
+    def get(session,url,limit):return data[url]
+    def rows(raw,folder,bbox,available):
+        assert available=={"q123":directory+"q123.laz"}
+        assert raw==b"index"
+        return [{"url":available["q123"],"bbox":bbox,"covers_aoi_bbox":True}],True
+    monkeypatch.setattr(p,"get",get);monkeypatch.setattr(p,"index_rows",rows)
+    result=p.probe(None,project,[-84.,39.,-83.9,39.1])
+    assert result["covers_aoi_bbox"] and result["native_tile_count"]==1
+    assert result["selected_tiles"][0]["url"]==directory+"q123.laz"
+    assert not result["execution_authorized"]
+    assert all("evil" not in row["url"] for row in result["published_links"])

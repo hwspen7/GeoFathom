@@ -205,7 +205,13 @@ def discover(session,bbox,start,end,inventory,*,hints=()):
     for group in inventory:
         if group.get("provider")!="noaa_interagency_elevation_inventory":continue
         for row in group.get("projects",[]):
-            if row.get("status")=="Complete" and row.get("restrictions")=="Public" and row.get("catalog_covers_aoi_bbox"):
+            year=row.get("reported_collection_year")
+            # Inventory years are discovery hints, not acquisition proof.
+            # Avoid searching a disjoint historical year unless a reported
+            # cross-year collection interval may overlap the request.
+            if (row.get("status")=="Complete" and row.get("restrictions")=="Public"
+                and row.get("catalog_covers_aoi_bbox")
+                and (type(year) is not int or start.year-1<=year<=end.year)):
                 titles.append(row.get("title"))
     titles=[t for t in titles if isinstance(t,str)]
     if not titles:return [],{"provider":"noaa_digital_coast","status":"no_inventory_match","exhaustive":False}
