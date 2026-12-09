@@ -657,6 +657,8 @@ def test_native_transfer_terminal_read_timeout_reports_attempts_and_removes_part
         with pytest.raises(httpx.ReadTimeout,match="exhausted after 3 attempts; ReadTimeout; received 4 bytes") as err:
             u._download_bytes(session,"https://example.invalid/tile.laz?sig=private",target)
     assert len(requests)==3 and not target.exists()
+    assert all("Range" not in request.headers for request in requests)
+    assert "validated resume offset 0" in str(err.value)
     assert "private" not in str(err.value)
 
 
@@ -672,3 +674,31 @@ def test_catalog_metadata_respects_retry_after_over_budget(monkeypatch):
         with pytest.raises(PublicResponseError):
             trusted.document(session,trusted.API+"/search")
     assert len(calls)==1
+
+
+def test_native_transfer_terminal_timeout_preserves_validated_offset_in_diagnostic(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    import httpx
+    requests=[]
+    class Interrupted(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"1234"
+            raise httpx.ReadTimeout("private query")
+    class NoProgress(httpx.SyncByteStream):
+        def __iter__(self):
+            raise httpx.ReadTimeout("private query")
+            yield b""
+    def handle(request):
+        requests.append(request)
+        if len(requests)==1:
+            return httpx.Response(200,headers={"Content-Length":"10","ETag":'"tile-v1"'},stream=Interrupted())
+        assert request.headers["Range"]=="bytes=4-"
+        assert request.headers["If-Range"]=='"tile-v1"'
+        return httpx.Response(206,headers={"Content-Range":"bytes 4-9/10","Content-Length":"6","ETag":'"tile-v1"'},stream=NoProgress())
+    monkeypatch.setattr(u.time,"sleep",lambda _:None)
+    target=tmp_path/"timeout-validated.laz"
+    with httpx.Client(transport=httpx.MockTransport(handle)) as session:
+        with pytest.raises(httpx.ReadTimeout,match="exhausted after 3 attempts; ReadTimeout; received 4 bytes; validated resume offset 4") as err:
+            u._download_bytes(session,"https://example.invalid/tile.laz?sig=private",target)
+    assert len(requests)==3 and not target.exists()
+    assert "private" not in str(err.value)

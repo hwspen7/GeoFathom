@@ -510,6 +510,10 @@ def _download_bytes(session,href,path,*,max_bytes=None,deadline=None):
                         if error.status not in (408,429,500,502,503,504):raise
                         kind="http_"+str(error.status)
                     else:kind="transport_error"
+                    # Snapshot the bytes actually present before the resume
+                    # check discards an unvalidated partial representation.
+                    # Received bytes and reusable bytes are distinct facts.
+                    received=output.seek(0,2)
                     offset=_resume_offset(output,state)
                     delay=retry_delay(error,attempt)
                     remaining=deadline-time.monotonic()
@@ -520,10 +524,11 @@ def _download_bytes(session,href,path,*,max_bytes=None,deadline=None):
                             # Preserve the exception category for reviewed
                             # mirror fallback, but never expose signed URLs.
                             raise type(error)(f"Native point-cloud transfer exhausted after {attempt+1} attempts; "
-                                f"{type(error).__name__}; received {output.seek(0,2)} bytes; "
+                                f"{type(error).__name__}; received {received} bytes; "
                                 f"validated resume offset {offset}; origin {urlsplit(href).hostname}.") from error
                         raise
-                    event={"attempt":attempt+1,"failure":kind,"delay_seconds":delay}
+                    event={"attempt":attempt+1,"failure":kind,"delay_seconds":delay,
+                           "received_bytes":received,"validated_resume_bytes":offset}
                     if offset:event["resume_offset"]=offset
                     history.append(event)
                     LOG.warning("USGS LAZ transfer retry: %s",event)
