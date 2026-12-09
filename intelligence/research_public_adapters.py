@@ -347,6 +347,12 @@ def discover_lidar(bbox,start,end):
             if noaa:
                 # Reserve independent provider coverage in the reviewed set.
                 chosen=noaa[:1]+chosen+[r for r in noaa[1:] if r not in chosen]
+    from imagery.regional_lidar_sources import discover as registered_regional
+    regional=registered_regional(bbox,start,end)
+    if regional:
+        diagnostics.append({"provider":"regional_native_archive","status":"candidates_found",
+                            "source_association":"explicit_operator_attestation","count":len(regional)})
+        chosen=(chosen[:2]+regional[:1]) if chosen else regional[:3]
     return {"candidates":chosen[:3],"rejected":rejected,"attempts":attempts,
             "coverage":coverage,"alternative_dates":list(alternatives.values())[:12],
             "provider_diagnostics":diagnostics,
@@ -416,6 +422,17 @@ def acquire_lidar(project,area,selected,start,end,ground):
                 sources,receipt=acquire_tiles(session,selected,bbox,start,end,folder)
                 main,bare,epsg,datum,n,g,merge=crop_tiles(sources,area,folder,ground)
                 receipt["native_merge"]=merge
+            elif selected.get("collection")=="regional-native-lidar":
+                from imagery.regional_lidar_sources import acquire as acquire_regional
+                paths,receipt=acquire_regional(selected,list(shape(area).bounds),start,end,folder)
+                if len(paths)==1:
+                    normalization={}
+                    main,bare,epsg,datum,n,g=crop_lidar(paths[0],area,folder,ground,normalization_receipt=normalization)
+                    receipt["coordinate_normalization"]=normalization
+                else:
+                    from imagery.research_lidar_mosaic import crop_tiles
+                    main,bare,epsg,datum,n,g,merge=crop_tiles(paths,area,folder,ground)
+                    receipt["native_merge"]=merge
             elif selected.get("collection")=="noaa-digital-coast-copc":
                 from imagery.noaa_lidar_sources import download as download_noaa
                 raw=folder/"source-noaa.copc.laz"
@@ -436,7 +453,7 @@ def acquire_lidar(project,area,selected,start,end,ground):
                 # COPC is native point-cloud data as well; use its bounded
                 # transfer class, not the former 128 MiB raster-sized cap.
                 receipt=download(session,current,raw,1024)
-            if selected.get("collection")!="native-lidar-mosaic":
+            if selected.get("collection") not in ("native-lidar-mosaic","regional-native-lidar"):
                 normalization={}
                 main,bare,epsg,datum,n,g=crop_lidar(raw,area,folder,ground,normalization_receipt=normalization)
                 receipt["coordinate_normalization"]=normalization

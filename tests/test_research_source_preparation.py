@@ -201,6 +201,7 @@ def test_lidar_provider_failure_does_not_prevent_independent_source(monkeypatch)
     monkeypatch.setattr("imagery.usgs_lidar_sources.discover",lambda *args:{"candidates":[{"id":"native","start_datetime":"2020-05-01T00:00:00Z"}],"rejected":[],"attempt":{"mode":"usgs_tnm_vendor_metadata"}})
     monkeypatch.setattr("imagery.lidar_inventory.discover",lambda *args:[])
     monkeypatch.setattr("imagery.noaa_lidar_sources.discover",lambda *args:([],{"provider":"noaa_digital_coast","status":"unavailable"}))
+    monkeypatch.setattr("imagery.regional_lidar_sources.discover",lambda *args:[])
     result=a.discover_lidar([-83.1,40.1,-83.,40.2],date(2020,1,1),date(2020,12,31))
     assert result["candidates"][0]["id"]=="native"
     assert len(result["attempts"])==3
