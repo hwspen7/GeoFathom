@@ -440,7 +440,7 @@ def reviewed_novel_variants(data):
         # Re-derive allowed physical variants from the actual completed nodes.
         valid=reviewable_sensitivity_options(data["previous_steps"],allowed,seen)
         if option not in valid:continue
-        sid="sensitivity-"+canonical_hash({"step":original.id,"params":option["params"]})[:16]
+        sid="sensitivity_"+canonical_hash({"step":original.id,"params":option["params"]})[:16]
         if sid in used:continue
         step=Step.model_validate({"id":sid,"tool":option["tool"],"params":option["params"],"depends_on":option["depends_on"]})
         if _signature(step) in seen:continue

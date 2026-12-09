@@ -303,6 +303,7 @@ def test_evidence_derived_revision_fallback_is_novel_and_bounded():
     patches=reviewed_novel_variants(data)
     assert {p.steps[0].params["buffer_m"] for p in patches}=={5,20}
     assert all(p.reuse==["build"] and p.evidence_steps==["terrain"] for p in patches)
+    assert all(p.steps[0].id.startswith("sensitivity_") for p in patches)
     data["seen_computations"] += [_signature(p.steps[0]) for p in patches]
     assert reviewed_novel_variants(data)==[]
     data["effective_new_job_limit"]=0

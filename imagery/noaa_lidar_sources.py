@@ -137,7 +137,6 @@ def scan_collection(session,url,bbox,start,end):
     root=collection_info(collection,url,target,start,end)
     # The published bulk index explicitly links the aggregate STAC item file.
     # Never fabricate a collection/item URI from a survey ID.
-    parser=Table()
     from html.parser import HTMLParser
     class Links(HTMLParser):
         def __init__(self):super().__init__();self.links=[]
