@@ -527,8 +527,12 @@ def _download_bytes(session,href,path,*,max_bytes=None,deadline=None):
                                 f"{type(error).__name__}; received {received} bytes; "
                                 f"validated resume offset {offset}; origin {urlsplit(href).hostname}.") from error
                         raise
-                    event={"attempt":attempt+1,"failure":kind,"delay_seconds":delay,
-                           "received_bytes":received,"validated_resume_bytes":offset}
+                    event={"attempt":attempt+1,"failure":kind,"delay_seconds":delay}
+                    # Keep the established retry receipt for zero-byte HTTP
+                    # failures. Partial transfers carry additional evidence
+                    # about the bytes received and the validated resume range.
+                    if received:
+                        event.update(received_bytes=received,validated_resume_bytes=offset)
                     if offset:event["resume_offset"]=offset
                     history.append(event)
                     LOG.warning("USGS LAZ transfer retry: %s",event)

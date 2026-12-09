@@ -315,6 +315,8 @@ def test_usgs_transfer_partial_transport_error_restarts_from_empty_file(tmp_path
         size,digest,retries=u._download_bytes(session,"https://rockyweb.usgs.gov/example.laz",path)
     assert path.read_bytes()==b"complete" and size==8
     assert len(calls)==2 and retries[0]["failure"]=="transport_error"
+    assert retries[0]["received_bytes"]==len(b"partial")
+    assert retries[0]["validated_resume_bytes"]==0
     assert "Range" not in calls[1].headers
 
 
@@ -411,6 +413,7 @@ def test_native_laz_resumes_only_matching_strong_etag_suffix(tmp_path,monkeypatc
     assert count==10 and path.read_bytes()==b"1234567890"
     assert digest==hashlib.sha256(b"1234567890").hexdigest()
     assert retries[0]["resume_offset"]==4 and len(calls)==2
+    assert retries[0]["received_bytes"]==4 and retries[0]["validated_resume_bytes"]==4
 
 
 @pytest.mark.parametrize("range_value,etag",[("bytes 3-9/10",'"tile-v1"'),("bytes 4-9/11",'"tile-v1"'),("bytes 4-9/10",'"tile-v2"'),("bytes 4-9/10",'W/"tile-v1"')])
