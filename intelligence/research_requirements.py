@@ -213,6 +213,24 @@ class PlanningOutputExhausted(RuntimeError):
     pass
 
 
+def bounded_deadline(seconds, *, started=None):
+    """Construct an absolute monotonic deadline without rounding past its budget.
+
+    A float addition can round upward by an ulp; subtracting the same
+    clock value may then exceed the specified budget. Round the absolute
+    deadline toward negative infinity, preserving the shared deadline
+    across retries and repairs rather than granting each attempt new time.
+    """
+    import math
+    start=time.monotonic() if started is None else started
+    if not math.isfinite(start) or not math.isfinite(seconds) or seconds<=0:
+        raise ValueError("Invalid research time budget.")
+    deadline=start+seconds
+    if not math.isfinite(deadline):
+        raise ValueError("Invalid research deadline.")
+    return math.nextafter(deadline,-math.inf)
+
+
 async def complete(provider,system,prompt,deadline,*,stage="research",output_limit=None):
     from .llm import research_request_timeout, research_response_schema, research_output_limit, research_progress, research_stage, ModelOutputError, ModelLengthError, OllamaProvider
     from .research_protocol import response_schema

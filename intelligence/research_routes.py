@@ -68,7 +68,7 @@ async def copilot_intent(project_id:str,body:CopilotRequest,request:Request,
                 "Do not choose a superficially related task for unsupported causal, forecast, or accuracy claims. "
                 "If ambiguous ask a short clarification question. If outside scope return unsupported. "
                 "Missing inputs will be checked separately; do not invent them. No results, parameters, or execution.")
-        deadline=time.monotonic()+120
+        deadline=requirements.bounded_deadline(120)
         raw=await requirements.complete(provider,system,json.dumps(data,ensure_ascii=False),deadline,stage="intent",output_limit=2048)
         try:choice=Intent.model_validate(raw)
         except ValueError:
@@ -576,12 +576,12 @@ async def design_research(project_id:str,body:CopilotRequest,request:Request,
         from .research_declared_protocol import parse,compile_declared
         declared=parse(body.question)
         if declared is not None:
-            candidate,contract,provenance=await compile_declared(provider,declared,body.question,time.monotonic()+120,body.requirements)
+            candidate,contract,provenance=await compile_declared(provider,declared,body.question,requirements.bounded_deadline(120),body.requirements)
             result=await run_in_threadpool(preview,Design(status="designed",plan=candidate),body.context,project_id,body.question)
             return {**result,"planner":{"mode":"data_independent_design","provider":provider.settings.llm_provider,
                 "model":provider.settings.llm_model,**provenance,
                 "intent_coverage":requirements.receipt(contract,"explicit_protocol",False)}}
-        started=time.monotonic();deadline=started+900
+        started=time.monotonic();deadline=requirements.bounded_deadline(900,started=started)
         from .research_contract_completion import reviewed_area,complete_candidate,compile_frozen_obligations,geographic_clarification,prune_incompatible_optional_steps
         area_evidence=reviewed_area(body.context)
         intent,intent_source=await requirements.extract(provider,body.question,started+300,body.requirements,output_limit=4096,reviewed_area=area_evidence)
@@ -799,7 +799,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
             declared=parse(body.question)
             if declared is not None and body.planning_mode=="auto":
                 if parent:raise ValueError("Explicit protocols cannot implicitly reuse parent evidence.")
-                candidate,contract,provenance=await compile_declared(provider,declared,body.question,time.monotonic()+120,body.requirements)
+                candidate,contract,provenance=await compile_declared(provider,declared,body.question,requirements.bounded_deadline(120),body.requirements)
                 intelligence.validate_capability(candidate,intelligence.capabilities(body.context))
                 planner={"mode":"language_model","model_id":body.model_id,"provider":provider.settings.llm_provider,
                          "model":provider.settings.llm_model,**provenance,
@@ -808,7 +808,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                 started = time.monotonic()
                 selection_seconds = 300
                 compilation_seconds = 600
-                overall_deadline = started + selection_seconds + compilation_seconds
+                overall_deadline = requirements.bounded_deadline(selection_seconds + compilation_seconds, started=started)
                 if declared is not None:
                     if parent:raise ValueError("Explicit protocols cannot implicitly reuse parent evidence.")
                     from .research_declared_protocol import contract_for
@@ -816,9 +816,9 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                     intent_source="explicit_protocol_constraints"
                 else:
                     intent, intent_source = await requirements.extract(
-                        provider, body.question, started + selection_seconds, body.requirements,
+                        provider, body.question, requirements.bounded_deadline(selection_seconds, started=started), body.requirements,
                         output_limit=4096)
-                deadline = min(overall_deadline, time.monotonic() + compilation_seconds)
+                deadline = min(overall_deadline, requirements.bounded_deadline(compilation_seconds))
                 if intent.status!="supported":
                     raise ValueError(intent.clarification or "Requested scientific operations are unsupported.")
                 contract=intent.requirements
@@ -874,7 +874,7 @@ async def plan(project_id:str,body:PlanRequest,request:Request,token:str|None=He
                 from .research_partitioned import partitions,compile_partitions
                 from .research_runtime import is_live_provider
                 groups=partitions(contract,body.question,exact) if is_live_provider(provider) and not parent and declared is None else []
-                compiler_deadline=min(deadline,time.monotonic()+360) if groups else deadline
+                compiler_deadline=min(deadline,requirements.bounded_deadline(360)) if groups else deadline
                 # Separate extraction plus at most two compiler attempts within
                 # one wall-clock budget; no job or approval exists during repair.
                 for attempt in range(2):
@@ -1003,7 +1003,7 @@ async def review(project_id:str,run_id:str,body:ReviewRequest,request:Request,to
         data={"question":body.question,"evidence":intelligence.safe_evidence(document),
               "decisions":intelligence.safe_decisions(document),"optimization":intelligence.safe_optimization(document),
               "schema":intelligence.ReviewSelection.model_json_schema()}
-        selection=await intelligence.select_verified_review(provider,system,data,document,time.monotonic()+180)
+        selection=await intelligence.select_verified_review(provider,system,data,document,requirements.bounded_deadline(180))
         current=await run_in_threadpool(intelligence.prior_evidence,project_id,run_id)
         if current["report_sha256"]!=document["report_sha256"]:
             raise ValueError("Research evidence changed during review.")
@@ -1036,7 +1036,7 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
         # One bounded repair attempt; never submit work for an invalid patch.
         # Do not echo arbitrary provider values, paths or raw validation errors.
         system=protocol.instructions(system,"revision")
-        deadline=time.monotonic()+600
+        deadline=requirements.bounded_deadline(600)
         prompt=json.dumps(data,ensure_ascii=False)
         from .research_runtime import is_live_provider
         fallback_used=False
@@ -1330,7 +1330,7 @@ async def recommend_result_figures(project_id:str,run_id:str,body:ReviewRequest,
             system=("Select up to six scientifically distinct supplemental figures that answer the question and use the verified result profiles. "
                     "Return only candidate kind and source_step pairs. Prefer spatial maps and uncertainty where appropriate. "
                     "Do not invent data or recommend unsupported or redundant products. Empty figures are permitted.")
-            deadline=time.monotonic()+180
+            deadline=requirements.bounded_deadline(180)
             for attempt in range(2):
                 raw=await requirements.complete(provider,system,json.dumps(data,ensure_ascii=False,separators=(",",":")),deadline,stage="review",output_limit=4096)
                 try:

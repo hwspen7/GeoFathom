@@ -308,3 +308,36 @@ def test_evidence_derived_revision_fallback_is_novel_and_bounded():
     assert reviewed_novel_variants(data)==[]
     data["effective_new_job_limit"]=0
     assert reviewed_novel_variants(data)==[]
+
+
+@pytest.mark.parametrize("seconds",[120,180,300,360,600,900])
+def test_absolute_research_deadline_never_rounds_above_budget(seconds):
+    from intelligence.research_requirements import bounded_deadline
+    import math
+    # Windows can return the same monotonic clock reading for both calls.
+    # This value reproduces the exact observed 300.00000000000045 overflow.
+    for start in (4095.1, math.nextafter(4096.,-math.inf), 8191.1, 1e9):
+        deadline=bounded_deadline(seconds,started=start)
+        assert 0<deadline-start<=seconds
+        assert abs(deadline-start-seconds)<=2*math.ulp(start+seconds)
+
+
+def test_transport_uses_same_conservative_deadline_across_retry(monkeypatch):
+    from intelligence import research_requirements as r,llm
+    from types import SimpleNamespace
+    start=4095.1
+    assert (start+300)-start>300
+    clock=[start];seen=[]
+    monkeypatch.setattr(r,"time",SimpleNamespace(monotonic=lambda:clock[0]))
+    class Provider:
+        async def complete_json(self,system,prompt):
+            seen.append(llm.research_request_timeout.get())
+            if len(seen)==1:
+                clock[0]+=1.
+                raise llm.ModelOutputError("Malformed fixture")
+            return {"ok":True}
+    deadline=r.bounded_deadline(300)
+    assert asyncio.run(r.complete(Provider(),"system","question",deadline,stage="requirements"))=={"ok":True}
+    assert 0<seen[1]<seen[0]<=300
+    assert seen[0]-seen[1]==pytest.approx(1.)
+    assert llm.research_request_timeout.get() is None
