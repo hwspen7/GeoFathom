@@ -126,7 +126,9 @@ def probe(session,project_url,bbox):
     from intelligence.research_discovery import _bbox
     bbox=list(_bbox(bbox));page=get(session,project_url,PAGE_LIMIT);published=links(page,project_url)
     dirs=[u for u,label in published.items() if
-          re.search(r"\blas\b|\blaz\b|point cloud",label,re.I) and urlsplit(u).path.lower().endswith(("/","index.html","index.htm"))][:6]
+          (re.search(r"\blas\b|\blaz\b|point cloud",label,re.I) or
+           re.search(r"/(?:las|laz)(?:/|/index\.html?)?$",urlsplit(u).path,re.I))
+          and urlsplit(u).path.lower().endswith(("/","index.html","index.htm"))][:6]
     direct=[u for u in published if urlsplit(u).path.lower().endswith(".laz")]
     available={PurePosixPath(unquote(urlsplit(u).path)).stem.casefold():u for u in direct}
     diagnostics=[]

@@ -3368,6 +3368,11 @@ def test_dense_native_research_full_population_and_strict_legacy_limit(client,tm
     assert cloud.approved_asset(pid,a["id"],dense=True)==a
     area=mapping(transform(Transformer.from_crs(32617,4326,always_xy=True).transform,
                            box(499999.5,4499999.5,500016.5,4500016.5)))
+    from intelligence.research_plan import ResearchContext,Plan,freeze_context
+    plan=Plan.model_validate({"title":"Dense native evidence","steps":[{"id":"quality","tool":"lidar_quality"},
+        {"id":"geometry","tool":"lidar_geometry"},{"id":"canopy","tool":"lidar_canopy"}]})
+    frozen=freeze_context(pid,ResearchContext(area=area,cloud_id=a["id"],reference_cloud_id=b["id"]),plan)
+    assert frozen["cloud_assets"]=={"cloud":a,"reference_cloud":b}
     base={"geometry":area,"cloud":a,"reference_cloud":b}
     quality=cloud.execute(pid,{**base,"operation":"lidar_quality","options":{}},lambda:None)
     geometry=cloud.execute(pid,{**base,"operation":"lidar_geometry","options":{"neighbors":16}},lambda:None)

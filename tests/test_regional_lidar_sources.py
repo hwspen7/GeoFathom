@@ -54,3 +54,25 @@ def test_pslc_probe_resolves_actual_links_and_never_guesses_tile_urls(monkeypatc
     assert result["selected_tiles"][0]["url"]==directory+"q123.laz"
     assert not result["execution_authorized"]
     assert all("evil" not in row["url"] for row in result["published_links"])
+
+
+def test_pslc_actual_shapefile_index_selects_covering_tiles(tmp_path):
+    import numpy as np
+    import pyogrio.raw
+    from shapely.geometry import box
+    from scripts import probe_regional_lidar_catalog as p
+    import zipfile
+    from io import BytesIO
+    source=tmp_path/"source";source.mkdir()
+    shape_path=source/"tiles.shp"
+    geoms=[box(-84.1,38.9,-83.95,39.2),box(-83.95,38.9,-83.8,39.2),box(-82,38,-81,39)]
+    pyogrio.raw.write(shape_path,np.asarray([g.wkb for g in geoms],dtype=object),
+        [np.asarray(["q1","q2.laz","q3"],dtype=object)],["TILE"],driver="ESRI Shapefile",
+        geometry_type="Polygon",crs="EPSG:4326")
+    buf=BytesIO()
+    with zipfile.ZipFile(buf,"w",compression=zipfile.ZIP_DEFLATED) as archive:
+        for item in source.iterdir():archive.write(item,arcname=item.name)
+    work=tmp_path/"work";work.mkdir()
+    available={k:"https://"+p.HOST+"/lidardata/restricted/example/las/"+k+".laz" for k in ("q1","q2","q3")}
+    rows,covered=p.index_rows(buf.getvalue(),work,[-84,39,-83.9,39.1],available)
+    assert covered and {r["url"] for r in rows}=={available["q1"],available["q2"]}

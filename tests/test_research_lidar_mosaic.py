@@ -150,3 +150,33 @@ def test_multi_tile_foot_lattice_normalizes_without_resampling(tmp_path):
     assert receipt["cross_tile_exact_duplicates"]==9
     assert receipt["coordinate_normalization"]["output_vertical_epsg"]==5703
     assert np.allclose(laspy.read(main).z,100*1200/3937,rtol=0,atol=1e-9)
+
+
+def test_dense_native_crop_preserves_every_return_above_legacy_cap(tmp_path):
+    import laspy
+    import numpy as np
+    from pyproj import CRS,Transformer
+    from shapely.geometry import mapping,box
+    from shapely.ops import transform
+    from intelligence.research_public_adapters import crop_lidar
+    from intelligence.research_cloud import MAX_DENSE_POINTS
+    h=laspy.LasHeader(point_format=6,version="1.4")
+    h.scales=[.001,.001,.001];h.offsets=[500000,4400000,0]
+    h.add_crs(CRS.from_user_input("EPSG:26917+5703"))
+    data=laspy.LasData(h)
+    x,y=np.meshgrid(np.arange(324)*.05+500000,np.arange(324)*.05+4400000)
+    data.x=x.ravel();data.y=y.ravel();data.z=np.full(x.size,100.)
+    data.classification=np.where(np.arange(x.size)%2==0,2,1)
+    source=tmp_path/"dense-native.las";data.write(source)
+    geometry=mapping(transform(Transformer.from_crs(26917,4326,always_xy=True).transform,
+                             box(500000.025,4400000.025,500016.125,4400016.125)))
+    output=tmp_path/"legacy";output.mkdir()
+    with pytest.raises(ValueError,match="Exact point crop exceeds tool budget"):
+        crop_lidar(source,geometry,output,True)
+    output=tmp_path/"dense";output.mkdir()
+    main,ground,epsg,datum,n,g=crop_lidar(source,geometry,output,True,max_points=MAX_DENSE_POINTS)
+    assert n==322**2 and n>100000 and g==n//2
+    cropped=laspy.read(main)
+    keep=(x.ravel()>500000.025)&(x.ravel()<500016.125)&(y.ravel()>4400000.025)&(y.ravel()<4400016.125)
+    assert np.array_equal(cropped.points.array,data.points.array[keep])
+    assert len(laspy.read(ground).points)==g
