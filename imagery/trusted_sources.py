@@ -47,6 +47,7 @@ def selection(collection, item, role):
 def document(client, url):
     """Retry only transient metadata failures; each attempt starts empty."""
     import time
+    from .usgs_lidar_sources import retry_delay
     for attempt in range(3):
         buffer = BytesIO()
         try:
@@ -54,9 +55,12 @@ def document(client, url):
             return json.loads(buffer.getvalue())
         except PublicResponseError as error:
             if error.status not in (408,429,500,502,503,504) or attempt==2:raise
+            delay=retry_delay(error,attempt)
+            if delay>30:raise
         except (httpx.TransportError, json.JSONDecodeError):
             if attempt==2:raise
-        time.sleep(attempt+1)
+            delay=attempt+1
+        time.sleep(delay)
     raise AssertionError("Unreachable metadata retry state")
 
 

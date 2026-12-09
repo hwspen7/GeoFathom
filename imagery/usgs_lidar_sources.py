@@ -30,6 +30,7 @@ NATIVE_LAZ_TOTAL_SECONDS=1800
 NATIVE_LAZ_PROGRESS_SECONDS=10
 NATIVE_LAZ_HASH_BLOCK=1024**2
 NATIVE_LAZ_ATTEMPTS=3
+NATIVE_LAZ_READ_TIMEOUT_SECONDS=90
 NATIVE_LAZ_CACHE_ENTRIES=8
 LOG=logging.getLogger(__name__)
 DIRECTORY_PREFIX="StagedProducts/Elevation/metadata/"
@@ -397,7 +398,13 @@ def _native_attempt(session,href,output,limit,state,deadline):
         headers.update({"Range":f"bytes={offset}-","If-Range":state["etag"]})
     if time.monotonic()>=deadline:
         raise ValueError("USGS native LAZ transfer time budget exhausted.")
-    with session.stream("GET",href,headers=headers) as response:
+    import httpx
+    remaining=deadline-time.monotonic()
+    if remaining<=0:raise ValueError("USGS native LAZ transfer time budget exhausted.")
+    # A large native object has a separate inactivity budget from metadata.
+    # Keep the shared wall-clock and byte limits in force.
+    timeout=httpx.Timeout(min(NATIVE_LAZ_READ_TIMEOUT_SECONDS,remaining),connect=min(10.,remaining))
+    with session.stream("GET",href,headers=headers,timeout=timeout) as response:
         status=response.status_code
         if status not in (200,206):
             raise PublicResponseError(status,href,retry_after=response.headers.get("Retry-After"))
@@ -483,7 +490,10 @@ def _download_bytes(session,href,path,*,max_bytes=None,deadline=None):
             created=True
             for attempt in range(NATIVE_LAZ_ATTEMPTS):
                 try:
+                    from .provider_health import record
+                    started=time.monotonic()
                     count=_native_attempt(session,href,output,limit,state,deadline)
+                    record(href,200,time.monotonic()-started)
                     # Hash exactly the final on-disk representation, including
                     # every resumed byte; no incremental-hash reset ambiguity.
                     output.seek(0)
@@ -495,6 +505,7 @@ def _download_bytes(session,href,path,*,max_bytes=None,deadline=None):
                     if hashed!=count:raise ValueError("USGS native LAZ on-disk byte count differs.")
                     return count,digest.hexdigest(),history
                 except (PublicResponseError,httpx.TransportError) as error:
+                    record(href,error.status if isinstance(error,PublicResponseError) else 0,time.monotonic()-started)
                     if isinstance(error,PublicResponseError):
                         if error.status not in (408,429,500,502,503,504):raise
                         kind="http_"+str(error.status)
@@ -505,6 +516,12 @@ def _download_bytes(session,href,path,*,max_bytes=None,deadline=None):
                     if attempt+1>=NATIVE_LAZ_ATTEMPTS or delay+30>remaining or delay>120:
                         if isinstance(error,PublicResponseError) and error.status==429:
                             raise ValueError("USGS download rate limited (HTTP 429); approved retry budget exhausted or server cooldown exceeds the budget. Retry after the provider permits access.") from error
+                        if isinstance(error,httpx.TransportError):
+                            # Preserve the exception category for reviewed
+                            # mirror fallback, but never expose signed URLs.
+                            raise type(error)(f"Native point-cloud transfer exhausted after {attempt+1} attempts; "
+                                f"{type(error).__name__}; received {output.seek(0,2)} bytes; "
+                                f"validated resume offset {offset}; origin {urlsplit(href).hostname}.") from error
                         raise
                     event={"attempt":attempt+1,"failure":kind,"delay_seconds":delay}
                     if offset:event["resume_offset"]=offset

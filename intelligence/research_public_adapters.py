@@ -41,7 +41,11 @@ def candidate_validation():
     except httpx.HTTPStatusError as error:
         raise CandidateUnavailable(f"Source HTTP {error.response.status_code}.") from error
     except httpx.TransportError as error:
-        raise CandidateUnavailable("Source transport failed: "+type(error).__name__) from error
+        message=str(error)
+        # Only the downloader's explicitly sanitized terminal diagnostic
+        # is eligible for publication. Other errors may contain credentials.
+        detail=message if message.startswith("Native point-cloud transfer exhausted after ") else type(error).__name__
+        raise CandidateUnavailable("Source transport failed: "+detail[:500]) from error
     except (ValueError,RasterioError) as error:
         reason=re.sub(r"(https?://[^\s?]+)\?[^\s]+",r"\1",str(error))
         raise CandidateUnavailable(reason[:600]) from error
@@ -412,7 +416,10 @@ def acquire_lidar(project,area,selected,start,end,ground):
                 receipt=download_usgs(session,selected,list(shape(area).bounds),start,end,raw)
             else:
                 raw=folder/"source.copc.laz"
-                current=resolve(session,"3dep-lidar-copc",selected["id"],"data")
+                import httpx
+                try:current=resolve(session,"3dep-lidar-copc",selected["id"],"data")
+                except httpx.TransportError as error:
+                    raise ValueError("LiDAR catalog revalidation transport failed: "+type(error).__name__) from error
                 if {**current,"id":current["item"]}!=selected:raise ValueError("LiDAR catalog manifest changed.")
                 if instant(current["start_datetime"]).date()<start or instant(current["end_datetime"]).date()>end:
                     raise ValueError("LiDAR observation interval not fully inside approved dates.")

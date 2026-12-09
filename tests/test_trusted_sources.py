@@ -637,3 +637,38 @@ def test_copc_cache_reuses_verified_native_bytes_without_new_signing(tmp_path,mo
     assert first["cache"]["status"]=="stored" and second["cache"]["status"]=="verified_hit"
     assert calls==["sign","download"]
     assert (tmp_path/"two.laz").read_bytes()==payload
+
+
+def test_native_transfer_terminal_read_timeout_reports_attempts_and_removes_partial(tmp_path,monkeypatch):
+    from imagery import usgs_lidar_sources as u
+    import httpx
+    requests=[]
+    class Interrupted(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"1234"
+            raise httpx.ReadTimeout("private credential must not escape")
+    def handle(request):
+        requests.append(request)
+        assert request.extensions["timeout"]["read"]<=90
+        return httpx.Response(200,stream=Interrupted())
+    monkeypatch.setattr(u.time,"sleep",lambda _:None)
+    target=tmp_path/"timeout.laz"
+    with httpx.Client(transport=httpx.MockTransport(handle)) as session:
+        with pytest.raises(httpx.ReadTimeout,match="exhausted after 3 attempts; ReadTimeout; received 4 bytes") as err:
+            u._download_bytes(session,"https://example.invalid/tile.laz?sig=private",target)
+    assert len(requests)==3 and not target.exists()
+    assert "private" not in str(err.value)
+
+
+def test_catalog_metadata_respects_retry_after_over_budget(monkeypatch):
+    import httpx
+    from imagery import trusted_sources as trusted
+    from imagery.research_acquisition import PublicResponseError
+    calls=[]
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(429,headers={"Retry-After":"600"})
+    with httpx.Client(transport=httpx.MockTransport(handle)) as session:
+        with pytest.raises(PublicResponseError):
+            trusted.document(session,trusted.API+"/search")
+    assert len(calls)==1
