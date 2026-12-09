@@ -342,7 +342,8 @@ def discover_lidar(bbox,start,end):
         from imagery.noaa_lidar_sources import discover as noaa_discover
         with client() as session:
             diagnostics=inventory(session,bbox,start,end)
-            noaa,diagnostic=noaa_discover(session,bbox,start,end,diagnostics)
+            hints=[m["id"] for m in ranked]+[m.get("href","").rsplit("/",1)[-1] for m in ranked]
+            noaa,diagnostic=noaa_discover(session,bbox,start,end,diagnostics,hints=hints)
             diagnostics.append(diagnostic)
             if noaa:
                 # Reserve independent provider coverage in the reviewed set.

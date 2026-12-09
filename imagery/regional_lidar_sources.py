@@ -77,7 +77,7 @@ def native_header(path,*,decode=False):
                     raise ValueError("Nonfinite regional native coordinates.")
                 count+=len(points)
             if count!=h.point_count:raise ValueError("Incomplete regional native point cloud.")
-        return {"points":h.point_count,"bbox":list(bounds),"crs_wkt":h.parse_crs().to_wkt(),
+        return {"points":int(h.point_count),"bbox":list(bounds),"crs_wkt":h.parse_crs().to_wkt(),
                 "horizontal_epsg":lattice.source_horizontal.to_epsg(),
                 "vertical_crs":lattice.source_vertical.name}
 

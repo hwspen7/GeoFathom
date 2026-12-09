@@ -1038,6 +1038,7 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
         system=protocol.instructions(system,"revision")
         deadline=time.monotonic()+600
         prompt=json.dumps(data,ensure_ascii=False)
+        from .research_runtime import is_live_provider
         fallback_used=False
         for attempt in range(2):
             raw=await requirements.complete(provider,system,prompt,deadline,stage="revision",output_limit=8192)
@@ -1045,7 +1046,6 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
                 raise ValueError("Research model abstained: no supported revision proposed.")
             try:
                 normalized=requirements.normalize_model_parameters(raw)
-                from .research_runtime import is_live_provider
                 if is_live_provider(provider):
                     from .research_contract_completion import normalize_candidate_document
                     normalized,_=normalize_candidate_document(normalized,question=data["original_question"],normalize_schedule=False)

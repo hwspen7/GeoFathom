@@ -34,3 +34,22 @@ def test_noaa_strict_date_and_complete_coverage():
     with pytest.raises(ValueError,match="dates"):n.item_manifest(i,c,URL,TARGET,START,END)
     c,i=fixture();i["geometry"]=mapping(box(-84,39,-83.95,39.1))
     with pytest.raises(ValueError,match="footprint"):n.item_manifest(i,c,URL,TARGET,START,END)
+
+
+def test_known_tile_hint_uses_published_item_link_without_aggregate_download(monkeypatch):
+    import json
+    c,i=fixture()
+    i["id"]="survey_123456.copc.laz"
+    i["assets"]["data"]["href"]="../survey_123456.copc.laz"
+    c["links"]=[{"rel":"item","href":"./survey_123456.copc.laz.json"},
+                {"rel":"item","href":"https://evil.invalid/survey_123456.copc.laz.json"}]
+    calls=[]
+    def get(session,url,limit):
+        calls.append(url)
+        if url==URL:return json.dumps(c).encode()
+        if url==URL.rsplit("/",1)[0]+"/survey_123456.copc.laz.json":return json.dumps(i).encode()
+        raise AssertionError("Unexpected or fabricated catalog link")
+    monkeypatch.setattr(n,"get",get)
+    rows=n.scan_collection(None,URL,list(TARGET.bounds),START,END,hints=["native_123456"])
+    assert len(rows)==1 and rows[0]["item"]==i["id"] and len(calls)==2
+    assert n.scan_collection(None,URL,list(TARGET.bounds),START,END,selected_item=i["id"])==rows

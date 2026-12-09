@@ -131,10 +131,44 @@ def item_manifest(doc,collection,url,target,start,end):
     return {**result,"manifest_sha256":canonical_hash(result)}
 
 
-def scan_collection(session,url,bbox,start,end):
+def scan_collection(session,url,bbox,start,end,*,hints=(),selected_item=None):
     target=box(*bbox)
     collection=json.loads(get(session,url,MAX_INDEX))
     root=collection_info(collection,url,target,start,end)
+    # Existing reviewed native file names are only discovery hints. A
+    # matched NOAA STAC item still has to independently prove geometry,
+    # acquisition dates, collection identity and its own published asset.
+    suffixes=set()
+    for hint in hints:
+        if isinstance(hint,str):
+            match=re.search(r"(?:_|-)([0-9]{5,12})(?:\.copc)?(?:\.laz)?$",hint)
+            if match:suffixes.add(match.group(1))
+    links=collection.get("links",[])
+    if not isinstance(links,list) or len(links)>50000:
+        raise ValueError("Invalid NOAA collection link budget.")
+    direct=[]
+    for link in links:
+        if not isinstance(link,dict) or link.get("rel")!="item" or not isinstance(link.get("href"),str):continue
+        candidate=urljoin(url,link["href"])
+        try:trusted(candidate,ITEMS)
+        except ValueError:continue
+        if not candidate.startswith(root+"/stac/"):continue
+        leaf=candidate.rsplit("/",1)[-1]
+        if selected_item is not None:
+            if leaf not in (selected_item+".json",selected_item+".copc.laz.json"):continue
+        elif not any(re.search(r"(?:_|-)"+re.escape(suffix)+r"(?:\.copc)?\.laz\.json$",leaf) for suffix in suffixes):
+            continue
+        direct.append(candidate)
+        if len(direct)>=8:break
+    rows=[]
+    for candidate in direct:
+        try:
+            doc=json.loads(get(session,candidate,2*1024**2))
+            row=item_manifest(doc,collection,url,target,start,end)
+            if selected_item is None or row["item"]==selected_item:rows.append(row)
+        except (ValueError,OSError,KeyError,TypeError,httpx.HTTPError):continue
+        if len(rows)>=3:break
+    if rows:return rows
     # The published bulk index explicitly links the aggregate STAC item file.
     # Never fabricate a collection/item URI from a survey ID.
     from html.parser import HTMLParser
@@ -157,6 +191,7 @@ def scan_collection(session,url,bbox,start,end):
         raise ValueError("Invalid or oversized NOAA item collection.")
     rows=[]
     for item in items["features"]:
+        if selected_item is not None and item.get("id")!=selected_item:continue
         try:
             row=item_manifest(item,collection,url,target,start,end)
             rows.append(row)
@@ -165,7 +200,7 @@ def scan_collection(session,url,bbox,start,end):
     return rows
 
 
-def discover(session,bbox,start,end,inventory):
+def discover(session,bbox,start,end,inventory,*,hints=()):
     titles=[]
     for group in inventory:
         if group.get("provider")!="noaa_interagency_elevation_inventory":continue
@@ -180,7 +215,7 @@ def discover(session,bbox,start,end,inventory):
         return [],{"provider":"noaa_digital_coast","status":"unavailable","reason":type(error).__name__,"exhaustive":False}
     for url in urls:
         try:
-            found=scan_collection(session,url,bbox,start,end)
+            found=scan_collection(session,url,bbox,start,end,hints=hints)
             rows.extend(found);attempts.append({"collection":url,"candidates":len(found)})
         except (ValueError,OSError,KeyError,TypeError,httpx.HTTPError) as error:
             attempts.append({"collection":url,"reason":str(error)[:160]})
@@ -191,7 +226,7 @@ def discover(session,bbox,start,end,inventory):
 def download(session,approved,bbox,start,end,path):
     from .usgs_lidar_sources import _download_bytes,_restore_cached,_publish_cache,native_cache_root
     trusted(approved["collection_url"],COLLECTION)
-    rows=scan_collection(session,approved["collection_url"],bbox,start,end)
+    rows=scan_collection(session,approved["collection_url"],bbox,start,end,selected_item=approved["item"])
     current=next((row for row in rows if row==approved),None)
     if current is None:raise ValueError("NOAA reviewed tile manifest changed.")
     root=native_cache_root().with_name(".native-noaa-copc-cache")
