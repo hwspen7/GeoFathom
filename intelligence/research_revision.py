@@ -273,6 +273,7 @@ def prompt_data(project,parent_id,envelope):
           "effective_new_job_limit":min(remaining_jobs,envelope.max_new_jobs),
           "effective_model_pass_limit":min(remaining_passes,envelope.max_model_passes),
           "historical_step_ids":sorted(set(prior.get("historical_step_ids",[]))|{s.id for s in old.steps}),
+          "seen_computations":sorted(set(prior.get("seen_computations",[]))|{_signature(s) for s in old.steps}),
           "original_reference_thresholds":prior.get("reference_thresholds") or sorted({s.params["iou_threshold"] for s in old.steps if s.tool=="building_reference_validation"}),
           "unavailable_tool_inputs":input_requirements(available),
           "patch_schema":schema}
@@ -417,3 +418,32 @@ def reuse_identical_completed_steps(raw,data):
             del pending[step.id]
     if not aliases or not fresh:return raw,[]
     return {**raw,"steps":fresh,"reuse":reuse},[{"proposed_id":k,"checkpoint_id":v} for k,v in aliases.items()]
+
+
+def reviewed_novel_variants(data):
+    """Bounded fallback proposals from completed evidence, not model invention.
+
+    Only existing scientifically interpretable variants within the approved
+    envelope qualify. The caller must run the ordinary prepare/verify/create
+    pipeline; absence of a valid variant is a failure, not a successful stop.
+    """
+    completed={r["step"]["id"]:Step.model_validate(r["step"]) for r in data["previous_steps"] if r["status"]=="completed"}
+    seen=set(data.get("seen_computations",[]))|{_signature(s) for s in completed.values()}
+    used=set(data.get("historical_step_ids",[]))|set(completed)
+    allowed=set(data["envelope"]["allowed_tools"])
+    if data["effective_new_job_limit"]<1:return []
+    proposals=[]
+    for option in data.get("reviewable_sensitivity_options",[]):
+        original=completed.get(option["evidence_step"])
+        if original is None or original.tool!=option["tool"] or original.tool not in allowed or original.when is not None:continue
+        if not set(option["depends_on"])<=set(completed):continue
+        # Re-derive allowed physical variants from the actual completed nodes.
+        valid=reviewable_sensitivity_options(data["previous_steps"],allowed,seen)
+        if option not in valid:continue
+        sid="sensitivity-"+canonical_hash({"step":original.id,"params":option["params"]})[:16]
+        if sid in used:continue
+        step=Step.model_validate({"id":sid,"tool":option["tool"],"params":option["params"],"depends_on":option["depends_on"]})
+        if _signature(step) in seen:continue
+        proposals.append(Patch(title="Evidence-based parameter sensitivity",reason=option["purpose"],
+            evidence_steps=[original.id],reuse=list(dict.fromkeys(option["depends_on"])),steps=[step]))
+    return proposals[:8]

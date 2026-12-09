@@ -1038,6 +1038,7 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
         system=protocol.instructions(system,"revision")
         deadline=time.monotonic()+600
         prompt=json.dumps(data,ensure_ascii=False)
+        fallback_used=False
         for attempt in range(2):
             raw=await requirements.complete(provider,system,prompt,deadline,stage="revision",output_limit=8192)
             if isinstance(raw,dict) and raw.get("steps")==[]:
@@ -1058,7 +1059,20 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
             except StorageError:
                 raise
             except ValueError as error:
-                if attempt:raise ValueError("Research revision remains invalid after one repair. "+revision.safe_repair_reason(error)) from error
+                if attempt:
+                    # Only an exact duplicate-computation rejection can enter
+                    # the independent evidence-derived sensitivity fallback.
+                    # No failed/blocked result or other schema error is waived.
+                    if is_live_provider(provider) and isinstance(error,revision.RepeatedComputationError):
+                        for alternative in revision.reviewed_novel_variants(data):
+                            try:
+                                proposal,_=await run_in_threadpool(revision.prepare,project_id,run_id,body.envelope,alternative,snapshot)
+                            except ValueError:
+                                continue
+                            patch=alternative;fallback_used=True;checkpoint_aliases=[]
+                            break
+                        if fallback_used:break
+                    raise ValueError("Research revision remains invalid after one repair. "+revision.safe_repair_reason(error)) from error
                 if isinstance(error,ValidationError):
                     issues=[{"path":list(e["loc"]),"type":e["type"],"message":revision.safe_repair_reason(e["msg"])} for e in error.errors(include_input=False,include_context=False,include_url=False)][:20]
                 elif isinstance(error,revision.RepeatedComputationError):
@@ -1074,7 +1088,7 @@ async def replan(project_id:str,run_id:str,body:RevisionRequest,request:Request,
         current,_=await run_in_threadpool(revision.prepare,project_id,run_id,body.envelope,patch)
         if current["plan_sha256"]!=proposal["plan_sha256"]:
             raise ValueError("Parent evidence changed during revision planning.")
-        proposal["planner"]={"mode":"dynamic_revision","provider":provider.settings.llm_provider,
+        proposal["planner"]={"mode":"evidence_derived_sensitivity" if fallback_used else "dynamic_revision","provider":provider.settings.llm_provider,
                              "model":provider.settings.llm_model,"schema_repaired":bool(attempt),"checkpoint_aliases":checkpoint_aliases}
         if body.execute:
             # Explicit operator preauthorization of the bounded envelope.

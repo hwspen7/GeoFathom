@@ -289,3 +289,21 @@ def test_explicit_cloud_neighborhood_is_not_replaced_by_default():
     raw=ResearchRequirements.model_validate({"steps":[{"tool":"lidar_quality","quote":"LiDAR quality"}]})
     fixed,changes,issues=reconcile_explicit_objectives(raw,"Assess LiDAR quality and estimate local surface geometry with 32 neighbors.")
     assert fixed==raw and not changes and issues[0]["type"]=="explicit_geometry_parameter_missing"
+
+
+def test_evidence_derived_revision_fallback_is_novel_and_bounded():
+    from intelligence.research_revision import reviewed_novel_variants,reviewable_sensitivity_options,_signature
+    from intelligence.research_plan import Step
+    b=Step.model_validate({"id":"build","tool":"building_extraction"})
+    s=Step.model_validate({"id":"terrain","tool":"building_terrain","params":{"source_step":"build","buffer_m":10},"depends_on":["build"]})
+    rows=[{"step":v.model_dump(mode="json"),"status":"completed"} for v in (b,s)]
+    data={"previous_steps":rows,"seen_computations":[_signature(s)],"historical_step_ids":["build","terrain"],
+          "envelope":{"allowed_tools":["building_terrain"]},"effective_new_job_limit":1,
+          "reviewable_sensitivity_options":reviewable_sensitivity_options(rows,["building_terrain"],{_signature(s)})}
+    patches=reviewed_novel_variants(data)
+    assert {p.steps[0].params["buffer_m"] for p in patches}=={5,20}
+    assert all(p.reuse==["build"] and p.evidence_steps==["terrain"] for p in patches)
+    data["seen_computations"] += [_signature(p.steps[0]) for p in patches]
+    assert reviewed_novel_variants(data)==[]
+    data["effective_new_job_limit"]=0
+    assert reviewed_novel_variants(data)==[]
