@@ -335,12 +335,18 @@ def discover_lidar(bbox,start,end):
     chosen=ranked[:2]+mosaics[:1] if ranked and mosaics else (ranked or mosaics)[:3]
     if len(chosen)<3:chosen.extend(r for r in ranked[2:] if r not in chosen)
     diagnostics=[]
-    if not chosen:
-        # A separate project-footprint inventory can reveal surveys missed
-        # by tile catalogs, but does not itself authorize native data.
+    if len(chosen)<2:
+        # A separate project-footprint inventory selects additional public
+        # catalogs, but cannot itself authorize native point-cloud data.
         from imagery.lidar_inventory import discover as inventory
+        from imagery.noaa_lidar_sources import discover as noaa_discover
         with client() as session:
             diagnostics=inventory(session,bbox,start,end)
+            noaa,diagnostic=noaa_discover(session,bbox,start,end,diagnostics)
+            diagnostics.append(diagnostic)
+            if noaa:
+                # Reserve independent provider coverage in the reviewed set.
+                chosen=noaa[:1]+chosen+[r for r in noaa[1:] if r not in chosen]
     return {"candidates":chosen[:3],"rejected":rejected,"attempts":attempts,
             "coverage":coverage,"alternative_dates":list(alternatives.values())[:12],
             "provider_diagnostics":diagnostics,
@@ -410,6 +416,10 @@ def acquire_lidar(project,area,selected,start,end,ground):
                 sources,receipt=acquire_tiles(session,selected,bbox,start,end,folder)
                 main,bare,epsg,datum,n,g,merge=crop_tiles(sources,area,folder,ground)
                 receipt["native_merge"]=merge
+            elif selected.get("collection")=="noaa-digital-coast-copc":
+                from imagery.noaa_lidar_sources import download as download_noaa
+                raw=folder/"source-noaa.copc.laz"
+                receipt=download_noaa(session,selected,list(shape(area).bounds),start,end,raw)
             elif selected.get("collection")=="usgs-tnm-laz":
                 from imagery.usgs_lidar_sources import download as download_usgs
                 raw=folder/"source.laz"
