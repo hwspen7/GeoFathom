@@ -3339,3 +3339,42 @@ def test_live_general_illustration_does_not_require_unrequested_recipes(client,m
     assert result["status"]=="designed" and result["plan"]["figure_policy"]=="professional"
     assert result["plan"]["intent_requirements"]["required_figures"]==[]
     assert len(calls)==2
+
+
+def test_dense_native_research_full_population_and_strict_legacy_limit(client,tmp_path):
+    import laspy
+    from pyproj import CRS
+    from intelligence import research_cloud as cloud
+    from shapely.geometry import mapping,box
+    from shapely.ops import transform
+    from pyproj import Transformer
+    pid=project(client)
+    def upload(name,xyz):
+        h=laspy.LasHeader(point_format=6,version="1.4")
+        h.scales=[.001,.001,.001];h.offsets=[500000,4500000,0]
+        h.add_crs(CRS.from_user_input("EPSG:32617+5703"))
+        data=laspy.LasData(h);data.x,data.y,data.z=xyz.T
+        path=tmp_path/name;data.write(path)
+        with path.open("rb") as stream:return cloud.upload_stream(pid,stream,name,32617,"NAVD88 height")
+    x,y=np.meshgrid(np.arange(320)*.05+500000,np.arange(320)*.05+4500000)
+    p=np.column_stack((x.ravel(),y.ravel(),np.full(x.size,12.)))
+    rx,ry=np.meshgrid(np.arange(18)+499999,np.arange(18)+4499999)
+    q=np.column_stack((rx.ravel(),ry.ravel(),np.full(rx.size,10.)))
+    a=upload("dense.las",p);b=upload("ground.las",q)
+    assert a["points"]==102400
+    assert cloud.dense_eligible({"lidar_quality","lidar_geometry","lidar_canopy"})
+    assert not cloud.dense_eligible({"lidar_geometry","lidar_registration"})
+    with pytest.raises(ValueError):cloud.approved_asset(pid,a["id"])
+    assert cloud.approved_asset(pid,a["id"],dense=True)==a
+    area=mapping(transform(Transformer.from_crs(32617,4326,always_xy=True).transform,
+                           box(499999.5,4499999.5,500016.5,4500016.5)))
+    base={"geometry":area,"cloud":a,"reference_cloud":b}
+    quality=cloud.execute(pid,{**base,"operation":"lidar_quality","options":{}},lambda:None)
+    geometry=cloud.execute(pid,{**base,"operation":"lidar_geometry","options":{"neighbors":16}},lambda:None)
+    canopy=cloud.execute(pid,{**base,"operation":"lidar_canopy","options":{"cell_size_m":1.,"max_ground_edge_m":3.,"height_threshold_m":1.}},lambda:None)
+    assert quality["input_points"]==quality["unique_points"]==102400
+    assert quality["cloud_figure_data"]["elevation"]["population"]==102400
+    assert geometry["valid_neighborhoods"]==102400
+    assert geometry["mean_roughness_m"]==pytest.approx(0.)
+    assert canopy["supported_returns"]==102400 and canopy["unsupported_returns"]==0
+    assert canopy["return_fraction_above_threshold"]==1.

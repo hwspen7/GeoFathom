@@ -136,12 +136,13 @@ def _median_cells(p, size):
     groups = np.split(p[order,2], np.cumsum(counts)[:-1])
     return {tuple(key):(float(np.median(z)),int(n)) for key,z,n in zip(keys,groups,counts)}
 
-def _local_geometry(p, k):
+def _local_geometry(p, k, *, check=lambda:None):
     if len(p) < k:
         raise ValueError("Cloud has fewer points than the requested neighborhood.")
     tree = cKDTree(p)
     result = np.full((len(p), 7), np.nan)
     for start in range(0,len(p),4096):
+        check()
         stop = min(start+4096,len(p))
         _, idx = tree.query(p[start:stop], k=k)
         samples = p[idx]
@@ -158,7 +159,7 @@ def _local_geometry(p, k):
         result[start:stop][valid] = np.column_stack((n[valid],np.sqrt(a),(b-a)/c,a/(a+b+c),(c-b)/c))
     return result
 
-def _ground(p, reference, max_edge):
+def _ground(p, reference, max_edge, *, check=lambda:None):
     xy, inverse = np.unique(reference[:,:2],axis=0,return_inverse=True)
     if len(xy) < 3:
         raise ValueError("Ground reference needs three non-collinear XY points.")
@@ -170,18 +171,20 @@ def _ground(p, reference, max_edge):
         tri = Delaunay(xy-origin)
     except QhullError as exc:
         raise ValueError("Ground reference cannot form a nondegenerate TIN.") from exc
-    q = p[:,:2]-origin
-    simplex = tri.find_simplex(q)
     ground = np.full(len(p),np.nan)
-    ii = np.flatnonzero(simplex>=0)
-    s = simplex[ii]
-    v = xy[tri.simplices[s]]
-    edge = np.max(np.linalg.norm(v-np.roll(v,1,axis=1),axis=2),axis=1)
-    ii, s = ii[edge<=max_edge], s[edge<=max_edge]
-    transform = tri.transform[s]
-    bary = np.einsum("nij,nj->ni",transform[:,:2],q[ii]-transform[:,2])
-    weights = np.column_stack((bary,1-bary.sum(axis=1)))
-    ground[ii] = np.sum(z[tri.simplices[s]]*weights,axis=1)
+    for start in range(0,len(p),16384):
+        check()
+        q=p[start:start+16384,:2]-origin
+        simplex=tri.find_simplex(q)
+        ii=np.flatnonzero(simplex>=0)
+        s=simplex[ii]
+        v=xy[tri.simplices[s]]
+        edge=np.max(np.linalg.norm(v-np.roll(v,1,axis=1),axis=2),axis=1)
+        ii,s=ii[edge<=max_edge],s[edge<=max_edge]
+        transform=tri.transform[s]
+        bary=np.einsum("nij,nj->ni",transform[:,:2],q[ii]-transform[:,2])
+        weights=np.column_stack((bary,1-bary.sum(axis=1)))
+        ground[start+ii]=np.sum(z[tri.simplices[s]]*weights,axis=1)
     return ground
 
 def _serialize(columns, table):

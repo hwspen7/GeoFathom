@@ -19,6 +19,14 @@ TOOLS={"lidar_quality","lidar_geometry","lidar_canopy","lidar_surface_change","l
 PAIRED={"lidar_canopy","lidar_surface_change","lidar_registration","lidar_covariance_change"}
 MAX_STREAM_UPLOAD=128*1024*1024
 MAX_PROJECT_BYTES=512*1024*1024
+# Separate resource class for exact native research operations. The legacy
+# interactive/general-purpose point-cloud algorithms retain their own caps.
+DENSE_TOOLS={"lidar_quality","lidar_geometry","lidar_canopy"}
+MAX_DENSE_POINTS=500_000
+MAX_DENSE_NEIGHBOR_WORK=MAX_DENSE_POINTS*64
+
+def dense_eligible(tools):
+    return bool(set(tools)&DENSE_TOOLS) and set(tools)<=DENSE_TOOLS|{"lidar_stream_radius"}
 
 
 def _decode(raw,name,epsg):
@@ -120,10 +128,13 @@ def snapshot(project,uid,check=lambda:None):
         yield asset,tmp
 
 
-def approved_asset(project,uid,streaming=False):
+def approved_asset(project,uid,streaming=False,dense=False):
     with snapshot(project,uid) as (asset,stream):
         if streaming:
             if not asset["name"].lower().endswith((".las",".laz")):raise ValueError("Streaming requires LAS/LAZ.")
+        elif dense and asset["name"].lower().endswith((".las",".laz")):
+            if asset["points"]>MAX_DENSE_POINTS or stream.seek(0,2)>MAX_STREAM_UPLOAD:
+                raise ValueError("Exact dense native research cloud exceeds the bounded point or byte budget.")
         elif asset["points"]>MAX_POINTS or stream.seek(0,2)>MAX_BYTES:
             raise ValueError("Use lidar_stream_radius for large point clouds.")
         return asset
@@ -136,8 +147,23 @@ def catalog(project):
         return [dict(row) for row in conn.execute("SELECT id,name,epsg,datum,points,sha256 FROM research_clouds WHERE project_id=? ORDER BY name,id",(project,))]
 
 
-def load(project,uid):
-    with snapshot(project,uid) as (data,stream):
+def load(project,uid,*,dense=False,check=lambda:None):
+    with snapshot(project,uid,check) as (data,stream):
+        if dense and data["name"].lower().endswith((".las",".laz")):
+            from analysis.lidar_disk import _laspy,_metadata,_points,CHUNK
+            n=data["points"]
+            if not 0<n<=MAX_DENSE_POINTS:raise ValueError("Exact dense native research point budget exceeded.")
+            xyz=np.empty((n,3),dtype=np.float64);count=0
+            laspy=_laspy()
+            with laspy.open(stream,closefd=False) as reader:
+                _metadata(reader.header,data["epsg"])
+                if reader.header.point_count!=n:raise ValueError("Point cloud count changed.")
+                for records in reader.chunk_iterator(CHUNK):
+                    check();part=_points(records)
+                    if count+len(part)>n:raise ValueError("Point cloud count changed.")
+                    xyz[count:count+len(part)]=part;count+=len(part)
+            if count!=n:raise ValueError("Point cloud count changed.")
+            return data,xyz
         if data["points"]>MAX_POINTS:raise ValueError("Use lidar_stream_radius for large point clouds.")
         raw=stream.read(MAX_BYTES+1)
         if len(raw)>MAX_BYTES:raise ValueError("Use lidar_stream_radius for large point clouds.")
@@ -179,7 +205,8 @@ def execute(project,payload,check):
             if count!=asset["points"]:raise ValueError("Streamed source count changed.")
         return {**metrics,"source_points":count,"source_sha256":asset["sha256"],"horizontal_epsg":asset["epsg"],"vertical_datum":asset["datum"],
                 "warning":"Exact AOI-cropped point neighborhoods with complete tile halos within selected AOI; outside returns and boundary correction excluded."}
-    asset,xyz=load(project,payload["cloud"]["id"])
+    dense=op in DENSE_TOOLS
+    asset,xyz=load(project,payload["cloud"]["id"],dense=dense,check=check)
     if asset!=payload["cloud"]:raise ValueError("Cloud identity differs from approval.")
     p=crop(xyz,payload["geometry"],asset["epsg"])
     if not len(p):raise ValueError("No point-cloud returns within AOI.")
@@ -187,7 +214,7 @@ def execute(project,payload,check):
     result={"input_points":int(len(p)),"source_points":int(len(xyz)),
             "source_sha256":asset["sha256"],"horizontal_epsg":asset["epsg"],"vertical_datum":asset["datum"]}
     if op in PAIRED:
-        reference,q=load(project,payload["reference_cloud"]["id"])
+        reference,q=load(project,payload["reference_cloud"]["id"],dense=dense,check=check)
         if reference!=payload["reference_cloud"] or reference["epsg"]!=asset["epsg"] or reference["datum"]!=asset["datum"]:
             raise ValueError("Reference cloud identity or common CRS/datum mismatch.")
         q=crop(q,payload["geometry"],asset["epsg"])
@@ -202,8 +229,8 @@ def execute(project,payload,check):
                       warning="Observed XYZ returns only, operator-declared vertical datum; not a completeness or survey accuracy assessment.")
     elif op=="lidar_geometry":
         k=options["neighbors"]
-        if len(p)*k>2_000_000:raise ValueError("Point neighborhood work budget exceeded.")
-        geom=_local_geometry(p,k);good=np.isfinite(geom).all(axis=1)
+        if len(p)*k>MAX_DENSE_NEIGHBOR_WORK:raise ValueError("Point neighborhood work budget exceeded.")
+        geom=_local_geometry(p,k,check=check);good=np.isfinite(geom).all(axis=1)
         if not good.any():raise ValueError("No identifiable local point neighborhoods.")
         from .research_figure_renderers import capture_histogram
         result["cloud_figure_data"]={"roughness":capture_histogram(geom[good,3])}
@@ -211,8 +238,19 @@ def execute(project,payload,check):
                       mean_planarity=float(np.mean(geom[good,4])),
                       warning="Local PCA geometric statistics on identifiable native returns. Neighborhoods are not independent and edge support may be incomplete.")
     elif op=="lidar_canopy":
-        output=analyze("canopy_structure",p,q,size=options["cell_size_m"],max_edge=options["max_ground_edge_m"],threshold=options["height_threshold_m"])
-        result.update(output["metrics"],warning="Ground-normalized return statistics using supplied ground cloud and supported TIN interpolation only; not canopy areal cover, LAI or biomass.")
+        # The research tool publishes summary statistics, not the interactive
+        # endpoint's full per-cell CSV. Preserve its exact population and
+        # avoid materializing unused per-cell quantile tables.
+        from analysis.lidar_science import _ground
+        ground=_ground(p,q,options["max_ground_edge_m"],check=check)
+        height=p[:,2]-ground;valid=np.isfinite(height)
+        if not valid.any():raise ValueError("No supported ground-normalized returns.")
+        h=height[valid];size=options["cell_size_m"];threshold=options["height_threshold_m"]
+        cells=np.unique(np.floor(p[valid,:2]/size).astype(np.int64),axis=0)
+        result.update(supported_returns=int(valid.sum()),unsupported_returns=int((~valid).sum()),
+            negative_height_returns=int((h<0).sum()),occupied_cells=len(cells),
+            height_threshold_m=threshold,return_fraction_above_threshold=float(np.mean(h>threshold)),
+            warning="Ground-normalized return statistics using supplied ground cloud and supported TIN interpolation only; not canopy areal cover, LAI or biomass.")
     elif op=="lidar_registration":
         from analysis.lidar_advanced import register
         from scipy.spatial import cKDTree

@@ -838,13 +838,14 @@ def freeze_context(project_id, supplied, plan):
                 if max(cfg.bands)>assets[role]["bands"] or not assets[role]["covers_aoi"]:
                     raise ValueError("Native raster science requires full AOI coverage and approved available bands.")
     cloud_assets={}
-    from .research_cloud import TOOLS as CLOUD_TOOLS,PAIRED as CLOUD_PAIRED,approved_asset
+    from .research_cloud import TOOLS as CLOUD_TOOLS,PAIRED as CLOUD_PAIRED,approved_asset,dense_eligible
     if used & CLOUD_TOOLS:
         if not supplied.cloud_id:raise ValueError("Choose a project point cloud.")
-        cloud_assets["cloud"]=approved_asset(project_id,supplied.cloud_id,streaming=not bool((used&CLOUD_TOOLS)-{"lidar_stream_radius"}))
+        dense=dense_eligible(used&CLOUD_TOOLS)
+        cloud_assets["cloud"]=approved_asset(project_id,supplied.cloud_id,streaming=not bool((used&CLOUD_TOOLS)-{"lidar_stream_radius"}),dense=dense)
         if used & CLOUD_PAIRED:
             if not supplied.reference_cloud_id:raise ValueError("Choose a separate reference point cloud.")
-            cloud_assets["reference_cloud"]=approved_asset(project_id,supplied.reference_cloud_id)
+            cloud_assets["reference_cloud"]=approved_asset(project_id,supplied.reference_cloud_id,dense=dense)
             a,b=cloud_assets["cloud"],cloud_assets["reference_cloud"]
             if a["epsg"]!=b["epsg"] or a["datum"]!=b["datum"]:
                 raise ValueError("Point clouds require the same declared metric CRS and vertical datum.")

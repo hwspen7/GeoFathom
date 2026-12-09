@@ -463,8 +463,11 @@ async def acquire(project,body,request,token):
             updated["model_ids"]=choices
             receipts.append({"role":role,"asset":asset,"acquisition":evidence,"candidate_attempts":attempts})
         elif action["mode"]=="native_lidar" and action.get("status")=="candidates_found":
+            from .research_cloud import TOOLS as CLOUD_TOOLS,MAX_DENSE_POINTS,dense_eligible
+            used={step.tool for step in body.plan.steps}&CLOUD_TOOLS
+            point_budget=MAX_DENSE_POINTS if dense_eligible(used) else 100000
             def lidar_operation(selected):
-                return public.acquire_lidar(project,area,selected,*public.interval(body.lidar_start,body.lidar_end),action["class_2_ground"])
+                return public.acquire_lidar(project,area,selected,*public.interval(body.lidar_start,body.lidar_end),action["class_2_ground"],max_points=point_budget)
             results,attempts=await acquire_reviewed_candidates(source_orders["native_lidar"],lidar_operation)
             for role,result in results.items():
                 updated[role+"_id"]=result["asset"]["id"];receipts.append({"role":role,**result,"candidate_attempts":attempts})

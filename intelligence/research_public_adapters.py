@@ -403,7 +403,7 @@ def crop_lidar(source,area,folder,ground=False,max_points=100000,*,normalization
     return main,bare if ground else None,epsg,datum,count,ground_count
 
 
-def acquire_lidar(project,area,selected,start,end,ground):
+def acquire_lidar(project,area,selected,start,end,ground,*,max_points=100000):
     from imagery.trusted_sources import resolve,download,instant
     from imagery.research_acquisition import client
     from imagery.store import imagery_dir
@@ -421,18 +421,18 @@ def acquire_lidar(project,area,selected,start,end,ground):
                 if selected not in refreshed["candidates"]:
                     raise ValueError("Reviewed native point-cloud source-set changed; preview again.")
                 sources,receipt=acquire_tiles(session,selected,bbox,start,end,folder)
-                main,bare,epsg,datum,n,g,merge=crop_tiles(sources,area,folder,ground)
+                main,bare,epsg,datum,n,g,merge=crop_tiles(sources,area,folder,ground,max_points=max_points)
                 receipt["native_merge"]=merge
             elif selected.get("collection")=="regional-native-lidar":
                 from imagery.regional_lidar_sources import acquire as acquire_regional
                 paths,receipt=acquire_regional(selected,list(shape(area).bounds),start,end,folder)
                 if len(paths)==1:
                     normalization={}
-                    main,bare,epsg,datum,n,g=crop_lidar(paths[0],area,folder,ground,normalization_receipt=normalization)
+                    main,bare,epsg,datum,n,g=crop_lidar(paths[0],area,folder,ground,max_points=max_points,normalization_receipt=normalization)
                     receipt["coordinate_normalization"]=normalization
                 else:
                     from imagery.research_lidar_mosaic import crop_tiles
-                    main,bare,epsg,datum,n,g,merge=crop_tiles(paths,area,folder,ground)
+                    main,bare,epsg,datum,n,g,merge=crop_tiles(paths,area,folder,ground,max_points=max_points)
                     receipt["native_merge"]=merge
             elif selected.get("collection")=="noaa-digital-coast-copc":
                 from imagery.noaa_lidar_sources import download as download_noaa
@@ -456,7 +456,7 @@ def acquire_lidar(project,area,selected,start,end,ground):
                 receipt=download(session,current,raw,1024)
             if selected.get("collection") not in ("native-lidar-mosaic","regional-native-lidar"):
                 normalization={}
-                main,bare,epsg,datum,n,g=crop_lidar(raw,area,folder,ground,normalization_receipt=normalization)
+                main,bare,epsg,datum,n,g=crop_lidar(raw,area,folder,ground,max_points=max_points,normalization_receipt=normalization)
                 receipt["coordinate_normalization"]=normalization
         results={}
         for role,path in (("cloud",main),("reference_cloud",bare)):
