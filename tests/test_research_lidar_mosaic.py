@@ -123,3 +123,30 @@ def test_vendor_vertical_geoid_label_uses_exact_authoritative_identity():
     wrong["name"]=definition["name"]
     assert metric_counterpart(CRS.from_json_dict(wrong)).to_epsg()==5703
     assert CRS.from_json_dict(wrong).axis_info[0].unit_conversion_factor!=source.axis_info[0].unit_conversion_factor
+
+
+def test_multi_tile_foot_lattice_normalizes_without_resampling(tmp_path):
+    import laspy
+    import numpy as np
+    from pyproj import CRS,Transformer
+    from shapely.geometry import box,mapping
+    from shapely.ops import transform
+    paths=[]
+    for i in range(2):
+        left=6500000+i*10
+        h=laspy.LasHeader(point_format=6,version="1.4")
+        h.scales=[.01,.01,.01];h.offsets=[left,2000000,0]
+        h.add_crs(CRS.from_user_input("EPSG:2227+6360"))
+        data=laspy.LasData(h)
+        x,y=np.meshgrid(np.arange(left,left+11),np.arange(2000000,2000011))
+        data.x=x.ravel();data.y=y.ravel();data.z=np.full(x.size,100.)
+        data.gps_time=(x.ravel()-6500000)*100+(y.ravel()-2000000)+1.
+        data.classification=np.where((y.ravel()-2000000)%2==0,2,1)
+        path=tmp_path/f"source-{i}.las";data.write(path);paths.append(path)
+    area=mapping(transform(Transformer.from_crs(2227,4326,always_xy=True).transform,
+                          box(6500000.1,2000000.1,6500019.9,2000009.9)))
+    main,ground,epsg,datum,count,g,receipt=crop_tiles(paths,area,tmp_path,True)
+    assert epsg==26943 and "NAVD88" in datum and count==171 and g==76
+    assert receipt["cross_tile_exact_duplicates"]==9
+    assert receipt["coordinate_normalization"]["output_vertical_epsg"]==5703
+    assert np.allclose(laspy.read(main).z,100*1200/3937,rtol=0,atol=1e-9)

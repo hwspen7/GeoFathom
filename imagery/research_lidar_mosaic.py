@@ -97,13 +97,14 @@ def crop_tiles(sources,area,folder,ground=False,max_points=100000):
     from pyproj import Transformer
     from shapely import intersects_xy
     from shapely.ops import transform
-    from scripts.research_public_sources import cloud_crs
+    from imagery.research_lidar_crs import metric_lattice,components
     if not 2<=len(sources)<=MAX_TILES:raise ValueError("Invalid native point-cloud source count.")
     main=folder/"returns.las";bare=folder/"ground.las"
     with ExitStack() as stack:
         readers=[stack.enter_context(laspy.open(src)) for src in sources]
-        first=readers[0].header;epsg,datum=cloud_crs(first);crs=first.parse_crs()
-        geom=transform(Transformer.from_crs(4326,epsg,always_xy=True).transform,shape(area))
+        first=readers[0].header;lattice=metric_lattice(first)
+        crs=first.parse_crs();epsg=lattice.target_horizontal.to_epsg();datum=lattice.target_vertical.name
+        geom=transform(Transformer.from_crs(4326,lattice.source_horizontal,always_xy=True).transform,shape(area))
         if geom.is_empty or not geom.is_valid:raise ValueError("Invalid native point-cloud AOI.")
         scales=np.asarray(first.scales,dtype=float)
         if not np.all(np.isfinite(scales)&(scales>0)):
@@ -115,7 +116,7 @@ def crop_tiles(sources,area,folder,ground=False,max_points=100000):
             raise ValueError("Aggregate native point count exceeds budget.")
         for reader in readers:
             h=reader.header
-            if cloud_crs(h)!=(epsg,datum) or h.parse_crs()!=crs:
+            if h.parse_crs()!=crs:
                 raise ValueError("Native point-cloud tile CRS or vertical datum differs.")
             if (h.point_format!=first.point_format or h.version!=first.version
                     or not np.array_equal(h.scales,scales)):
@@ -132,8 +133,11 @@ def crop_tiles(sources,area,folder,ground=False,max_points=100000):
         if not has_gps and any(not geom.intersection(bounds[i]).intersection(bounds[j]).is_empty
                                for i in range(len(bounds)) for j in range(i)):
             raise ValueError("Overlapping native tiles without GPS time cannot be safely deduplicated.")
-        dst=laspy.LasHeader(point_format=deepcopy(first.point_format),version=str(first.version))
-        dst.scales=scales.copy();dst.offsets=first.offsets.copy();dst.add_crs(crs)
+        dst=laspy.LasHeader(point_format=deepcopy(first.point_format),version="1.4" if lattice.changed else str(first.version))
+        dst.scales=scales*lattice.factors;dst.offsets=first.offsets*lattice.factors+lattice.translation
+        if not np.all(np.isfinite(dst.scales)&(dst.scales>0)) or not np.isfinite(dst.offsets).all():
+            raise ValueError("Invalid normalized native point-coordinate lattice.")
+        dst.add_crs(lattice.output_crs,keep_compatibility=not lattice.changed)
         count=ground_count=duplicates=0;seen=set();selected_total=0;tile_receipts=[]
         with laspy.open(main,mode="w",header=dst) as full,laspy.open(bare,mode="w",header=dst) as reference:
             for reader,shift in zip(readers,offsets):
@@ -153,9 +157,10 @@ def crop_tiles(sources,area,folder,ground=False,max_points=100000):
                         if np.any(v<np.iinfo(np.int32).min) or np.any(v>np.iinfo(np.int32).max):
                             raise ValueError("Native point-coordinate union exceeds integer lattice.")
                         points[name]=v.astype(np.int32)
-                        if not np.allclose(np.asarray(getattr(points,name.lower())),
+                        if not lattice.changed and not np.allclose(np.asarray(getattr(points,name.lower())),
                                            np.asarray(getattr(selected,name.lower())),rtol=0,atol=scales[i]*1e-5):
                             raise ValueError("Native point-coordinate union changes physical samples.")
+                    lattice.verify(selected,points)
                     unique=np.ones(len(points),dtype=bool)
                     for i,row in enumerate(points.array):
                         key=row.tobytes()
@@ -179,6 +184,8 @@ def crop_tiles(sources,area,folder,ground=False,max_points=100000):
         {"tile_count":len(sources),"tile_returns":tile_receipts,
          "cross_tile_exact_duplicates":duplicates,"input_aoi_returns":selected_total,
          "retained_aoi_returns":count,"resampling":"none",
+         "coordinate_normalization":{**lattice.evidence(),"integer_point_records_preserved":False,
+           "integer_lattice_rebased":True,"sample_positions_preserved":True},
          "duplicate_policy":"Only byte-identical normalized GPS-tagged records across verified same-survey tiles; within-tile multiplicity retained."})
 
 
