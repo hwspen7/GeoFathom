@@ -233,7 +233,10 @@ def test_float_dem_preview_is_transparent_where_nodata_or_nan(tmp_path):
                        transform=from_origin(500000,4500000,10,10),
                        nodata=-9999) as dst:
         dst.write(values,1)
-    rendered=np.array(Image.open(BytesIO(preview_png(path))).convert("RGBA"))
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        rendered=np.array(Image.open(BytesIO(preview_png(path))).convert("RGBA"))
     assert rendered[0,0,3]==0
     assert rendered[25,18,3]==0
     assert rendered[22,4,3]==255 and rendered[22,20,3]==255
