@@ -14,6 +14,11 @@ import zipfile
 
 import httpx
 import rasterio
+import laspy
+import numpy as np
+import shapely
+from pyproj import CRS, Transformer
+from shapely.geometry import shape
 
 from scripts.verify_dnr_native import digest
 
@@ -127,14 +132,127 @@ def acquire_reference(root, output):
     return report
 
 
+def compare_ground(root, preview, report, candidates):
+    """Compare exactly the same ground points under all candidate interpretations.
+
+    Restrict comparisons to common valid points and use raw elevation residuals
+    under explicitly labeled unit hypotheses. Never choose or apply a CRS.
+    """
+    if not 2 <= len(candidates) <= 4 or len(set(candidates)) != len(candidates):
+        raise ValueError("Provide two to four distinct candidate EPSG codes.")
+    doc = read_json(preview)
+    area = shape(doc["identity"]["context"]["area"])
+    diagnostic = read_json(root / "crs-diagnostics" / "native-verification.json")
+    if diagnostic["source_preview_sha256"] != digest(preview):
+        raise ValueError("CRS diagnostic does not match source preview.")
+    if diagnostic["receipt_sha256"] != digest(root / "acquisition-summary.json"):
+        raise ValueError("CRS diagnostic does not match acquisition receipt.")
+    candidates = [CRS.from_epsg(code) for code in candidates]
+    if any(not c.is_projected for c in candidates):
+        raise ValueError("Expected projected candidate CRSs.")
+    transforms = [Transformer.from_crs(c, 4326, always_xy=True, allow_ballpark=False)
+                  for c in candidates]
+    all_ground = []
+    count = 0
+    for archive in diagnostic["archives"]:
+        if archive["dataset_name"] != "Point Cloud":
+            continue
+        for member in archive["members"]:
+            path = root / "crs-diagnostics" / Path(member["path"]).name
+            if path.suffix.lower() not in {".las", ".laz"} or digest(path) != member["sha256"]:
+                raise ValueError("Point file does not match verified receipt.")
+            with laspy.open(path) as reader:
+                if not 0 < reader.header.point_count <= 50_000_000:
+                    raise ValueError("Point count exceeds diagnostic budget.")
+                for points in reader.chunk_iterator(250_000):
+                    count += len(points)
+                    if count > 50_000_000:
+                        raise ValueError("Combined native point budget exceeded.")
+                    ground = np.asarray(points.classification) == 2
+                    if hasattr(points, "withheld"):
+                        ground &= ~np.asarray(points.withheld, dtype=bool)
+                    x, y, z = (np.asarray(getattr(points, k))[ground] for k in ("x", "y", "z"))
+                    common = np.ones(len(x), dtype=bool)
+                    for t in transforms:
+                        lon, lat = t.transform(x, y, errcheck=True)
+                        common &= shapely.intersects_xy(area, lon, lat)
+                    if np.any(common):
+                        all_ground.append(np.column_stack((x[common], y[common], z[common])))
+                    if sum(len(p) for p in all_ground) > 500_000:
+                        raise ValueError("Common ground diagnostic budget exceeded.")
+    if not all_ground:
+        raise ValueError("No common native ground points under the candidate interpretations.")
+    native = np.concatenate(all_ground)
+    output = {"common_aoi_ground_points": len(native), "decoded_native_points": count,
+              "comparisons": [], "execution_authorized": False,
+              "interpretation": "Same-survey DTM corroboration only, not independent survey accuracy."}
+    for record in report["rasters"]:
+        with rasterio.open(record["path"]) as ds:
+            if not ds.crs or ds.count != 1:
+                raise ValueError("Expected single-band georeferenced terrain reference.")
+            to_grid = Transformer.from_crs(4326, CRS.from_user_input(ds.crs),
+                                          always_xy=True, allow_ballpark=False)
+            samples = []
+            for t in transforms:
+                lon, lat = t.transform(native[:, 0], native[:, 1], errcheck=True)
+                gx, gy = to_grid.transform(lon, lat, errcheck=True)
+                cols, rows = (~ds.transform) * (gx, gy)
+                inside = ((cols >= 0) & (cols < ds.width) &
+                          (rows >= 0) & (rows < ds.height))
+                values = np.full(len(native), np.nan)
+                if np.any(inside):
+                    locations = zip(gx[inside], gy[inside])
+                    values[inside] = [float(v[0]) if not np.ma.is_masked(v[0]) else np.nan
+                                      for v in ds.sample(locations, indexes=1, masked=True)]
+                samples.append(values)
+            common_valid = np.logical_and.reduce([np.isfinite(x) for x in samples])
+            raster_report = {"reference": record["path"],
+                             "reference_epsg": record["epsg"],
+                             "common_valid_points": int(common_valid.sum()),
+                             "reference_band_units": record["band_units"],
+                             "candidate_residuals": []}
+            if np.any(common_valid):
+                # Explicit hypotheses only: raw raster Z can be feet or metres.
+                for candidate, values in zip(candidates, samples):
+                    r = {"epsg": candidate.to_epsg(), "unit_hypotheses": []}
+                    for label, scale in (("same_raw_z_units", 1.0),
+                                         ("native_ftUS_reference_metres", 1200.0 / 3937.0),
+                                         ("native_metres_reference_ftUS", 3937.0 / 1200.0)):
+                        residual = native[common_valid, 2] * scale - values[common_valid]
+                        r["unit_hypotheses"].append({
+                            "hypothesis": label, "median": float(np.median(residual)),
+                            "mae": float(np.mean(np.abs(residual))),
+                            "rmse": float(np.sqrt(np.mean(residual ** 2))),
+                            "p95_absolute": float(np.percentile(np.abs(residual), 95)),
+                        })
+                    raster_report["candidate_residuals"].append(r)
+            output["comparisons"].append(raster_report)
+    if not any(r["common_valid_points"] for r in output["comparisons"]):
+        raise ValueError("No common valid DTM samples.")
+    return output
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--receipt-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--preview", type=Path, required=True)
+    parser.add_argument("--candidate-crs", type=int, action="append", required=True)
     args = parser.parse_args()
     report = acquire_reference(args.receipt_dir, args.output)
+    try:
+        report["ground_comparison"] = compare_ground(
+            args.receipt_dir, args.preview, report, args.candidate_crs)
+        report["status"] = "reference_comparison_complete"
+    except Exception as exc:
+        report["status"] = "reference_comparison_failed"
+        report["comparison_error"] = str(exc)
+        raise
+    finally:
+        (args.output / "terrain-reference.json").write_text(
+            json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
     print(json.dumps(report, indent=2, allow_nan=False))
-    print("DNR TERRAIN REFERENCE: METADATA RECEIVED; NOT CRS APPROVAL")
+    print("DNR TERRAIN REFERENCE: COMPARISON COMPLETE; NOT CRS APPROVAL")
 
 
 if __name__ == "__main__":
