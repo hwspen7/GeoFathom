@@ -30,7 +30,7 @@ except ImportError as error:
     raise RuntimeError("Python SSL preflight failed; verify the base interpreter's OpenSSL DLLs and competing GDAL/CUDA paths before any source query.") from error
 
 from jobs.reproducibility import canonical_hash
-from scripts.research_live_replay import require, save
+from scripts.research_live_replay import require, save, read_cases
 
 OPTICAL=("optical","Chiang Mai, Thailand")
 LIDAR=("lidar","Bellingham, Washington, USA")
@@ -75,7 +75,7 @@ def load_campaign(root):
                     and audit.get("requirements_bound") is True,"Incomplete scientific audit.")
         design=read(folder/"design.json") if (folder/"design.json").is_file() else {}
         rows[key(case)]={"case":case,"status":status,"folder":str(folder.resolve()),"sha256":evidence,
-                         "area_sha256":design.get("area_sha256")}
+                         "area_sha256":design.get("area_sha256"),"area":(design.get("context") or {}).get("area")}
     return rows
 
 
@@ -103,6 +103,59 @@ def replace_date(question,old_start,old_end,start,end):
     raise ValueError("Original LiDAR question date cannot be revised unambiguously: "+question)
 
 
+def replacement_lidar(args,base,attempts):
+    """A new, explicitly reviewed benchmark AOI, not a Bellingham pass."""
+    from shapely.geometry import shape,Polygon,mapping
+    from pyproj import Geod
+    from intelligence.research_public_adapters import discover_lidar
+    from scripts.research_mission_blind import POOLS
+    require(args.campaign is not None,"Historical campaign required for replacement disjointness.")
+    old=[shape(r["report"]["context"]["area"]) for r in read_cases(args.campaign)]
+    for row in base.values():
+        require(row["area"] is not None,"Missing original reviewed area.")
+        old.append(shape(row["area"]))
+    original=base[LIDAR]["case"]
+    radius=original["radius_m"]
+    require(isinstance(radius,(int,float)) and 0<radius<=250,"Invalid original LiDAR radius.")
+    # Candidate centers are prospective study designs, not claims of
+    # data availability. Prefer the existing registered benchmark pool.
+    sites=list(POOLS["lidar"])+[
+        ("Colorado Springs, Colorado, USA",-104.8214,38.8339),
+        ("Boise, Idaho, USA",-116.2023,43.6150),
+        ("Spokane, Washington, USA",-117.4260,47.6588),
+        ("Fort Collins, Colorado, USA",-105.0844,40.5853)]
+    geod=Geod(ellps="WGS84")
+    for place,lon,lat in sites:
+        if ("lidar",place) in base or any(k[1]==place for k in base):continue
+        # Exact geodesic-radius polygon frozen before source discovery.
+        ring=[geod.fwd(lon,lat,az,radius)[:2] for az in range(0,360,5)]
+        area=Polygon(ring)
+        if not area.is_valid or any(area.intersects(a) for a in old):continue
+        bbox=list(area.bounds)
+        for year in (2020,2021,2022,2023,2024):
+            lo,hi=f"{year}-01-01",f"{year}-12-31"
+            print("Replacement LiDAR source preflight:",place,lo,hi,flush=True)
+            try:
+                result=discover_lidar(bbox,date.fromisoformat(lo),date.fromisoformat(hi))
+                attempts.append({"place":place,"bbox":bbox,"start":lo,"end":hi,"result":result})
+            except (ValueError,OSError,RuntimeError) as error:
+                attempts.append({"place":place,"bbox":bbox,"start":lo,"end":hi,"error":str(error)})
+                save(args.output/"lidar-source-preflight.json",attempts)
+                continue
+            save(args.output/"lidar-source-preflight.json",attempts)
+            if not result["candidates"]:continue
+            case=deepcopy(original)
+            opts=case["source_options"]
+            question=replace_date(case["question"],opts["lidar_start"],opts["lidar_end"],lo,hi)
+            require(question.count(original["place"])==1,"Cannot unambiguously replace the original location.")
+            case.update(place=place,center=[lon,lat],radius_m=None,
+                        context={"area":json.loads(json.dumps(mapping(area)))},
+                        question=question.replace(original["place"],place,1))
+            opts.update(lidar_start=lo,lidar_end=hi)
+            return case
+    raise ValueError("No verified disjoint replacement LiDAR candidate in the bounded pool. No pass recorded.")
+
+
 def prepare(args):
     base,extra=prior(args.baseline,args.retry)
     require(not args.output.exists(),"Refusing to overwrite closure evidence.")
@@ -121,7 +174,7 @@ def prepare(args):
     windows=[(old_start,old_end),("2022-07-23","2023-02-24"),("2006-05-05","2006-09-03")]
     attempts=[]
     selected=None
-    for lo,hi in windows:
+    for lo,hi in ([] if args.replace_lidar else windows):
         print("Bellingham source preflight:",lo,hi,flush=True)
         try:
             result=discover_lidar(bbox,date.fromisoformat(lo),date.fromisoformat(hi))
@@ -133,17 +186,22 @@ def prepare(args):
         except (ValueError,OSError,RuntimeError) as error:
             attempts.append({"start":lo,"end":hi,"error":str(error)})
             save(args.output/"lidar-source-preflight.json",attempts)
-    require(selected is not None,"No verified same-area LiDAR candidate. Evidence retained; no mission substituted.")
-    lo,hi=selected
-    if (lo,hi)!=(old_start,old_end):
-        lidar["question"]=replace_date(lidar["question"],old_start,old_end,lo,hi)
-        opts.update(lidar_start=lo,lidar_end=hi)
+    if selected is None:
+        require(args.replace_lidar,"No verified same-area LiDAR candidate. Evidence retained; no mission substituted.")
+        lidar=replacement_lidar(args,base,attempts)
+    else:
+        lo,hi=selected
+        if (lo,hi)!=(old_start,old_end):
+            lidar["question"]=replace_date(lidar["question"],old_start,old_end,lo,hi)
+            opts.update(lidar_start=lo,lidar_end=hi)
     cases=[optical,lidar]
     save(args.output/"manifest.json",{"cases":cases})
     save(args.output/"revision.json",{
         "original_baseline":str(args.baseline.resolve()),
         "original_retry":str(args.retry.resolve()),
-        "operator_approved_scope":"Optical period composite and verified alternative LiDAR observation dates at original AOI.",
+        "operator_approved_scope":"Optical period composite and verified alternative LiDAR dates or explicitly authorized disjoint replacement AOI.",
+        "replacement_authorized":args.replace_lidar,
+        "original_lidar_failure_retained":True,
         "original_cases":[base[OPTICAL]["case"],base[LIDAR]["case"]],
         "revised_cases":cases,"revised_cases_sha256":canonical_hash(cases),
         "prior_completed":23,"status":"prepared_not_qualified"})
@@ -157,13 +215,27 @@ def audit(args):
     require(revision["revised_cases"]==revised and revision["revised_cases_sha256"]==canonical_hash(revised),
             "Revised manifest identity differs.")
     final=load_campaign(args.final)
-    require(set(final)==PENDING and all(final[key(c)]["case"]==c for c in revised),"Final mission baseline differs.")
+    require(len(revised)==2 and key(revised[0])==OPTICAL and revised[1]["family"]=="lidar",
+            "Unexpected revised mission roles.")
+    replacement_key=key(revised[1])
+    require(replacement_key==LIDAR or (revision.get("replacement_authorized") is True and replacement_key not in base),
+            "Unauthorized or duplicate replacement identity.")
+    require(set(final)=={key(c) for c in revised} and all(final[key(c)]["case"]==c for c in revised),"Final mission baseline differs.")
+    from shapely.geometry import shape
+    if replacement_key!=LIDAR:
+        replacement=final[replacement_key]
+        require(replacement["area"] is not None and shape(replacement["area"]).equals(shape(revised[1]["context"]["area"])),
+                "Replacement actual AOI differs from preregistered geometry.")
+        require(all(v["area"] is not None and not shape(replacement["area"]).intersects(shape(v["area"])) for v in base.values()),
+                "Replacement overlaps original campaign.")
     rows=[]
     for k,row in base.items():
-        current=final.get(k,extra.get(k,row))
-        require(row["area_sha256"] and row["area_sha256"]==current["area_sha256"],
-                "Actual reviewed AOI changed: "+k[1])
-        rows.append({"family":k[0],"place":k[1],"original_case_sha256":canonical_hash(row["case"]),
+        current=final[replacement_key] if k==LIDAR else final.get(k,extra.get(k,row))
+        if k!=LIDAR or replacement_key==LIDAR:
+            require(row["area_sha256"] and row["area_sha256"]==current["area_sha256"],
+                    "Actual reviewed AOI changed: "+k[1])
+        rows.append({"family":k[0],"place":current["case"]["place"],"original_place":k[1],
+                     "replacement":k==LIDAR and replacement_key!=LIDAR,"original_case_sha256":canonical_hash(row["case"]),
                      "accepted_case_sha256":canonical_hash(current["case"]),
                      "revised":row["case"]!=current["case"],"passed":current["status"]["passed"] is True,
                      "area_sha256":current["area_sha256"],
@@ -182,6 +254,8 @@ def main():
     parser.add_argument("--retry",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--final",type=Path)
+    parser.add_argument("--campaign",type=Path)
+    parser.add_argument("--replace-lidar",action="store_true",help="Explicitly authorize a disjoint replacement for the blocked original LiDAR mission.")
     args=parser.parse_args()
     if args.mode=="prepare":
         prepare(args)
