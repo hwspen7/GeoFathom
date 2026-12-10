@@ -221,6 +221,15 @@ def audit(args):
     require(replacement_key==LIDAR or (revision.get("replacement_authorized") is True and replacement_key not in base),
             "Unauthorized or duplicate replacement identity.")
     require(set(final)=={key(c) for c in revised} and all(final[key(c)]["case"]==c for c in revised),"Final mission baseline differs.")
+    if args.final_retry is not None:
+        retry_rows=load_campaign(args.final_retry)
+        require(set(retry_rows)=={replacement_key},"Unexpected final LiDAR retry identity.")
+        replacement=retry_rows[replacement_key]
+        require(final[replacement_key]["status"]["passed"] is False
+                and replacement["case"]==final[replacement_key]["case"]
+                and replacement["status"]["passed"] is True,
+                "Final retry must pass the exact failed revised LiDAR case.")
+        final[replacement_key]=replacement
     from shapely.geometry import shape
     if replacement_key!=LIDAR:
         replacement=final[replacement_key]
@@ -254,6 +263,7 @@ def main():
     parser.add_argument("--retry",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--final",type=Path)
+    parser.add_argument("--final-retry",type=Path,help="Exact successful retry of the failed revised LiDAR case.")
     parser.add_argument("--campaign",type=Path)
     parser.add_argument("--replace-lidar",action="store_true",help="Explicitly authorize a disjoint replacement for the blocked original LiDAR mission.")
     args=parser.parse_args()
