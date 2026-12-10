@@ -46,8 +46,13 @@ def validate_budgets(max_bytes, max_expanded, max_seconds):
 
 
 def acquire_reference(root, output, *, max_bytes=MAX_BYTES,
-                      max_expanded=MAX_EXPANDED, max_seconds=MAX_SECONDS):
+                      max_expanded=MAX_EXPANDED, max_seconds=MAX_SECONDS,
+                      reference_archive=None, reference_source=None):
     validate_budgets(max_bytes, max_expanded, max_seconds)
+    if (reference_archive is None) != (reference_source is None):
+        raise ValueError("Provide both a local reference archive and its provenance description.")
+    if reference_source is not None and not reference_source.strip():
+        raise ValueError("Reference provenance description is empty.")
     geometry = read_json(root / "query-geometry.json")["provider_geometry"]
     receipt = read_json(root / "acquisition-summary.json")
     targets = read_json(root / "target-projects.json")
@@ -76,6 +81,9 @@ def acquire_reference(root, output, *, max_bytes=MAX_BYTES,
               "query_geometry": geometry, "execution_authorized": False,
               "crs_override_applied": False, "independent_accuracy_verified": False,
               "rasters": [], "estimated_bytes": estimated_bytes,
+              "reference_access": "operator_supplied_archive" if reference_archive else "dnr_public_download",
+              "operator_attested_source": reference_source,
+              "reference_survey_association_independently_verified": False,
               "estimated_files": int(row["files"]),
               "budgets": {"transfer_bytes": max_bytes, "expanded_bytes": max_expanded,
                           "transfer_seconds": max_seconds}}
@@ -86,7 +94,7 @@ def acquire_reference(root, output, *, max_bytes=MAX_BYTES,
               f"transfer limit {max_bytes:,} bytes", flush=True)
         if estimated_bytes <= 0:
             raise ValueError("Reference DTM catalog has no positive byte estimate.")
-        if estimated_bytes > max_bytes:
+        if reference_archive is None and estimated_bytes > max_bytes:
             raise ValueError(f"Reference DTM estimate {estimated_bytes:,} bytes exceeds "
                              f"configured transfer budget {max_bytes:,} bytes.")
         free = shutil.disk_usage(output).free
@@ -96,35 +104,60 @@ def acquire_reference(root, output, *, max_bytes=MAX_BYTES,
         start = time.monotonic()
         size = 0
         next_progress = 64 * 1024**2
-        with httpx.Client(timeout=httpx.Timeout(30., connect=10.),
-                          follow_redirects=False) as client:
-            request = client.build_request("GET", BASE + "download", params={
-                "geojson": json.dumps(geometry, separators=(",", ":")), "ids": dataset_id})
-            report["source_url"] = str(request.url)
-            with client.stream("GET", request.url,
-                               headers={"Accept-Encoding": "identity"}) as response:
-                response.raise_for_status()
-                if response.status_code != 200:
-                    raise ValueError("Expected complete HTTP 200 archive response.")
-                if response.headers.get("content-encoding", "identity").lower() != "identity":
-                    raise ValueError("Unexpected encoded reference response.")
-                length = response.headers.get("content-length")
-                if length is not None:
-                    if not length.isascii() or not length.isdecimal() or len(length) > 12:
-                        raise ValueError("Invalid reference Content-Length.")
-                    if not 0 < int(length) <= max_bytes:
-                        raise ValueError(f"Reference Content-Length {length} exceeds transfer budget.")
-                with partial.open("xb") as stream:
-                    for block in response.iter_raw(chunk_size=1024**2):
-                        size += len(block)
-                        if size > max_bytes or time.monotonic() - start > max_seconds:
-                            raise ValueError(f"Reference download budget exceeded after {size:,} bytes.")
-                        stream.write(block)
-                        if size >= next_progress:
-                            print(f"DTM download: {size / 1024**2:.1f} MiB", flush=True)
-                            next_progress += 64 * 1024**2
-                if not size or (length is not None and size != int(length)):
-                    raise ValueError("Incomplete reference download.")
+        if reference_archive is not None:
+            source = Path(reference_archive)
+            if not source.is_file() or not 0 < source.stat().st_size <= max_bytes:
+                raise ValueError("Local reference archive missing or outside transfer budget.")
+            if not zipfile.is_zipfile(source):
+                raise ValueError("Local reference archive must be a ZIP.")
+            report["operator_archive_sha256"] = digest(source)
+            with source.open("rb") as src, partial.open("xb") as dst:
+                while True:
+                    block = src.read(1024**2)
+                    if not block:
+                        break
+                    size += len(block)
+                    if size > max_bytes or time.monotonic() - start > max_seconds:
+                        raise ValueError("Local archive copy exceeded configured budget.")
+                    dst.write(block)
+            if digest(partial) != report["operator_archive_sha256"]:
+                raise ValueError("Local archive checksum changed during copy.")
+        else:
+            with httpx.Client(timeout=httpx.Timeout(30., connect=10.),
+                              follow_redirects=False) as client:
+                request = client.build_request("GET", BASE + "download", params={
+                    "geojson": json.dumps(geometry, separators=(",", ":")), "ids": dataset_id})
+                report["source_url"] = str(request.url)
+                with client.stream("GET", request.url,
+                                   headers={"Accept-Encoding": "identity"}) as response:
+                    report["http_status"] = response.status_code
+                    if response.status_code in (401, 403):
+                        report["access_state"] = "provider_access_denied"
+                        report["retryable"] = False
+                        raise ValueError(f"DNR reference download denied (HTTP {response.status_code}); "
+                                         "use a legitimately obtained same-survey DTM archive or contact the provider.")
+                    response.raise_for_status()
+                    if response.status_code != 200:
+                        raise ValueError("Expected complete HTTP 200 archive response.")
+                    if response.headers.get("content-encoding", "identity").lower() != "identity":
+                        raise ValueError("Unexpected encoded reference response.")
+                    length = response.headers.get("content-length")
+                    if length is not None:
+                        if not length.isascii() or not length.isdecimal() or len(length) > 12:
+                            raise ValueError("Invalid reference Content-Length.")
+                        if not 0 < int(length) <= max_bytes:
+                            raise ValueError(f"Reference Content-Length {length} exceeds transfer budget.")
+                    with partial.open("xb") as stream:
+                        for block in response.iter_raw(chunk_size=1024**2):
+                            size += len(block)
+                            if size > max_bytes or time.monotonic() - start > max_seconds:
+                                raise ValueError(f"Reference download budget exceeded after {size:,} bytes.")
+                            stream.write(block)
+                            if size >= next_progress:
+                                print(f"DTM download: {size / 1024**2:.1f} MiB", flush=True)
+                                next_progress += 64 * 1024**2
+                    if not size or (length is not None and size != int(length)):
+                        raise ValueError("Incomplete reference download.")
         if not zipfile.is_zipfile(partial):
             raise ValueError("Reference response is not a ZIP archive.")
         partial.replace(archive)
@@ -295,12 +328,17 @@ def main():
     parser.add_argument("--max-download-mib", type=int, default=MAX_BYTES // 1024**2)
     parser.add_argument("--max-expanded-mib", type=int, default=MAX_EXPANDED // 1024**2)
     parser.add_argument("--max-download-seconds", type=int, default=MAX_SECONDS)
+    parser.add_argument("--reference-archive", type=Path,
+                        help="Legitimately acquired same-survey DTM ZIP; no network download.")
+    parser.add_argument("--reference-source",
+                        help="Operator-attested source, survey and acquisition provenance.")
     args = parser.parse_args()
     report = acquire_reference(
         args.receipt_dir, args.output,
         max_bytes=args.max_download_mib * 1024**2,
         max_expanded=args.max_expanded_mib * 1024**2,
-        max_seconds=args.max_download_seconds)
+        max_seconds=args.max_download_seconds,
+        reference_archive=args.reference_archive, reference_source=args.reference_source)
     try:
         report["ground_comparison"] = compare_ground(
             args.receipt_dir, args.preview, report, args.candidate_crs)
