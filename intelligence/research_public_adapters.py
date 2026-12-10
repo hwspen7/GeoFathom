@@ -366,14 +366,18 @@ def discover_lidar(bbox,start,end):
             "status":"candidates_found" if chosen else "no_verified_candidate"}
 
 
-def crop_lidar(source,area,folder,ground=False,max_points=100000,*,normalization_receipt=None):
+def crop_lidar(source,area,folder,ground=False,max_points=100000,*,normalization_receipt=None,reconciliation=None):
     import laspy
     from copy import deepcopy
     from pyproj import Transformer
     from shapely import intersects_xy
     from imagery.research_lidar_crs import metric_lattice
     with laspy.open(source) as reader:
-        header=reader.header;lattice=metric_lattice(header)
+        header=reader.header
+        if reconciliation is not None:
+            from imagery.research_lidar_reconciliation import reconciled_header
+            header=reconciled_header(header,reconciliation)
+        lattice=metric_lattice(header)
         epsg=lattice.target_horizontal.to_epsg();datum=lattice.target_vertical.name
         geom=transform(Transformer.from_crs(4326,lattice.source_horizontal,always_xy=True).transform,shape(area))
         w,s,e,n=geom.bounds
@@ -386,7 +390,7 @@ def crop_lidar(source,area,folder,ground=False,max_points=100000,*,normalization
         dst.offsets=header.offsets*lattice.factors+lattice.translation
         if not np.all(np.isfinite(dst.scales)&(dst.scales>0)) or not np.isfinite(dst.offsets).all():
             raise ValueError("Invalid native point-coordinate lattice.")
-        dst.add_crs(lattice.output_crs,keep_compatibility=False if lattice.changed else True)
+        dst.add_crs(lattice.output_crs,keep_compatibility=not (lattice.changed or reconciliation is not None))
         main=folder/"returns.las";bare=folder/"ground.las";count=ground_count=0
         with laspy.open(main,mode="w",header=dst) as full,laspy.open(bare,mode="w",header=dst) as reference:
             for rec in reader.chunk_iterator(100000):
@@ -405,7 +409,9 @@ def crop_lidar(source,area,folder,ground=False,max_points=100000,*,normalization
                     g=np.asarray(points.classification)==2
                     if g.any():reference.write_points(points[g]);ground_count+=int(g.sum())
         if count<30 or (ground and not 3<=ground_count<count):raise ValueError("Insufficient native return or class-2 ground support.")
-        if normalization_receipt is not None:normalization_receipt.update(lattice.evidence())
+        if normalization_receipt is not None:
+            normalization_receipt.update(lattice.evidence())
+            normalization_receipt["reviewed_crs_reconciliation_applied"]=reconciliation is not None
     return main,bare if ground else None,epsg,datum,count,ground_count
 
 
@@ -433,8 +439,18 @@ def acquire_lidar(project,area,selected,start,end,ground,*,max_points=100000):
                 from imagery.regional_lidar_sources import acquire as acquire_regional
                 paths,receipt=acquire_regional(selected,list(shape(area).bounds),start,end,folder)
                 if len(paths)==1:
-                    normalization={}
-                    main,bare,epsg,datum,n,g=crop_lidar(paths[0],area,folder,ground,max_points=max_points,normalization_receipt=normalization)
+                    normalization={};resolution=None
+                    # Only the already revalidated immutable regional registry
+                    # may provide a file-bound operator CRS review.
+                    approved=receipt["manifest"]
+                    if "crs_review" in approved:
+                        import laspy
+                        from imagery.research_lidar_reconciliation import reviewed_crs
+                        with laspy.open(paths[0]) as reader:
+                            resolution=reviewed_crs(approved["crs_review"],approved["tiles"][0]["sha256"],
+                                approved["crs_evidence_sha256"],reader.header,approved["provider"])
+                    main,bare,epsg,datum,n,g=crop_lidar(paths[0],area,folder,ground,max_points=max_points,
+                        normalization_receipt=normalization,reconciliation=resolution)
                     receipt["coordinate_normalization"]=normalization
                 else:
                     from imagery.research_lidar_mosaic import crop_tiles
