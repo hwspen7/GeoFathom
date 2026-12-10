@@ -25,6 +25,7 @@ from .research_lidar_mosaic import MAX_TILES,MAX_AGGREGATE_BYTES,MAX_NATIVE_POIN
 SCHEMA="geofathom-regional-native-lidar-1"
 MAX_ENTRIES=32
 MAX_METADATA=2*1024**2
+MAX_REVIEWED_METADATA=8*1024**2
 PROVIDERS={"lidarportal.dnr.wa.gov":"washington_dnr",
            "pugetsoundlidar.ess.washington.edu":"puget_sound_lidar_consortium"}
 
@@ -55,13 +56,17 @@ def digest(path,limit):
     return count,checksum.hexdigest()
 
 
-def native_header(path,*,decode=False):
+def native_header(path,*,decode=False,reconciliation=None):
     import laspy
     import numpy as np
     from pyproj import Transformer
     from .research_lidar_crs import metric_lattice
     with laspy.open(path) as reader:
-        h=reader.header;lattice=metric_lattice(h)
+        h=reader.header
+        if reconciliation is not None:
+            from .research_lidar_reconciliation import reconciled_header
+            h=reconciled_header(h,reconciliation)
+        lattice=metric_lattice(h)
         if not 0<h.point_count<=100_000_000 or h.point_format.id in (4,5,9,10):
             raise ValueError("Unsupported regional native point format or count.")
         if not np.isfinite(h.mins).all() or not np.isfinite(h.maxs).all():
@@ -87,17 +92,37 @@ def _copy(source,target,size,checksum):
     _copy_verified(source,target,size,checksum)
 
 
-def register(metadata,tiles,source_url,*,confirm=False,archive=None):
+def _observation_dates(raw, review, metadata_hash):
+    if review is None:
+        return observation_interval(raw)
+    expected={"metadata_sha256","start","end","evidence_locator","operator_confirmed"}
+    if not isinstance(review,dict) or set(review)!=expected or review["operator_confirmed"] is not True:
+        raise ValueError("Explicit vendor observation review required for non-FGDC metadata.")
+    if review["metadata_sha256"]!=metadata_hash or not raw.startswith(b"%PDF-"):
+        raise ValueError("Observation review does not match the vendor PDF.")
+    if not isinstance(review["evidence_locator"],str) or not 12<=len(review["evidence_locator"].strip())<=2000:
+        raise ValueError("Precise vendor acquisition date evidence locator required.")
+    lo,hi=date.fromisoformat(review["start"]),date.fromisoformat(review["end"])
+    if lo>hi:raise ValueError("Invalid reviewed observation interval.")
+    return lo,hi
+
+
+def register(metadata,tiles,source_url,*,confirm=False,archive=None,
+             observation_review=None,crs_review=None,crs_evidence=None):
     if confirm is not True:raise ValueError("Explicit operator confirmation of provider/file/metadata association required.")
     provider=source_provider(source_url)
+    if (crs_review is None)!=(crs_evidence is None):
+        raise ValueError("Provide both CRS review and its authoritative evidence file.")
+    if crs_review is not None and len(tiles)!=1:
+        raise ValueError("Reviewed CRS correction currently supports a single original tile.")
     if not 1<=len(tiles)<=MAX_TILES:raise ValueError("Register one to four original survey tiles.")
     archive=Path(archive) if archive is not None else root()
     archive.mkdir(parents=True,exist_ok=True)
     if not plain(archive,"directory"):raise ValueError("Invalid regional archive root.")
-    metadata=Path(metadata);msize,mhash=digest(metadata,MAX_METADATA)
+    metadata=Path(metadata);msize,mhash=digest(metadata,MAX_REVIEWED_METADATA if observation_review is not None else MAX_METADATA)
     raw=metadata.read_bytes()
     if hashlib.sha256(raw).hexdigest()!=mhash:raise ValueError("Regional metadata changed.")
-    lo,hi=observation_interval(raw)
+    lo,hi=_observation_dates(raw,observation_review,mhash)
     if (hi-lo).days>366:raise ValueError("Regional metadata exceeds approved survey interval budget.")
     lock=archive/".register-lock"
     lock.mkdir()
@@ -110,7 +135,17 @@ def register(metadata,tiles,source_url,*,confirm=False,archive=None):
                 size,sha=digest(source,NATIVE_LAZ_MAX_BYTES)
                 filename=f"tile-{index}"+source.suffix.lower()
                 target=staged/filename;_copy(source,target,size,sha)
-                header=native_header(target,decode=True)
+                if crs_review is not None:
+                    from .research_lidar_reconciliation import reviewed_crs,MAX_EVIDENCE_BYTES
+                    import laspy
+                    evidence_path=Path(crs_evidence)
+                    evidence_size,evidence_hash=digest(evidence_path,MAX_EVIDENCE_BYTES)
+                    _copy(evidence_path,staged/"crs-evidence",evidence_size,evidence_hash)
+                    with laspy.open(target) as reader:
+                        resolution=reviewed_crs(crs_review,sha,evidence_hash,reader.header,provider)
+                    header=native_header(target,decode=True,reconciliation=resolution)
+                else:
+                    header=native_header(target,decode=True)
                 rows.append({"file":filename,"original_name":source.name,"bytes":size,"sha256":sha,**header})
             if len({r["sha256"] for r in rows})!=len(rows):
                 raise ValueError("Duplicate regional tile bytes.")
@@ -125,6 +160,14 @@ def register(metadata,tiles,source_url,*,confirm=False,archive=None):
                 "tiles":rows,"bbox":list(geom.bounds),
                 "source_association":"explicit_operator_attestation",
                 "qualification":"Operator-supplied original survey bytes and vendor metadata; not independently verified online."}
+            if observation_review is not None:
+                record["observation_review"]=observation_review
+                record["metadata_format"]="operator_reviewed_vendor_pdf"
+            if crs_review is not None:
+                record["crs_review"]=crs_review
+                record["crs_evidence_bytes"]=evidence_size
+                record["crs_evidence_sha256"]=evidence_hash
+                record["qualification"]+=" Operator-attested file-level CRS correction; original source bytes preserved."
             record["id"]="regional-"+canonical_hash(record)[:32]
             record["manifest_sha256"]=canonical_hash(record)
             dest=archive/record["id"]
@@ -181,16 +224,26 @@ def acquire(approved,bbox,start,end,folder,*,archive=None):
     if approved not in discover(bbox,start,end,archive=archive):
         raise ValueError("Reviewed regional source is no longer registered.")
     entry=archive/approved["id"]
-    size,sha=digest(entry/"metadata.xml",MAX_METADATA)
+    size,sha=digest(entry/"metadata.xml",MAX_REVIEWED_METADATA if "observation_review" in approved else MAX_METADATA)
     if (size,sha)!=(approved["metadata_bytes"],approved["metadata_sha256"]):
         raise ValueError("Regional survey metadata changed.")
-    if observation_interval((entry/"metadata.xml").read_bytes())!=(date.fromisoformat(approved["start_datetime"][:10]),date.fromisoformat(approved["end_datetime"][:10])):
+    if _observation_dates((entry/"metadata.xml").read_bytes(),approved.get("observation_review"),sha)!=(date.fromisoformat(approved["start_datetime"][:10]),date.fromisoformat(approved["end_datetime"][:10])):
         raise ValueError("Regional observation dates changed.")
     paths=[]
     for tile in approved["tiles"]:
         source=entry/tile["file"];target=Path(folder)/tile["file"]
         _copy(source,target,tile["bytes"],tile["sha256"])
-        actual=native_header(target,decode=True)
+        if "crs_review" in approved:
+            from .research_lidar_reconciliation import reviewed_crs,MAX_EVIDENCE_BYTES
+            import laspy
+            es,eh=digest(entry/"crs-evidence",MAX_EVIDENCE_BYTES)
+            if (es,eh)!=(approved["crs_evidence_bytes"],approved["crs_evidence_sha256"]):
+                raise ValueError("Reviewed CRS evidence changed.")
+            with laspy.open(target) as reader:
+                resolution=reviewed_crs(approved["crs_review"],tile["sha256"],eh,reader.header,approved["provider"])
+            actual=native_header(target,decode=True,reconciliation=resolution)
+        else:
+            actual=native_header(target,decode=True)
         if any(tile[k]!=v for k,v in actual.items()):
             raise ValueError("Regional native point metadata changed.")
         paths.append(target)
@@ -204,8 +257,17 @@ def main():
     parser.add_argument("--tile",type=Path,action="append",required=True)
     parser.add_argument("--source-url",required=True)
     parser.add_argument("--confirm-provider-association",action="store_true")
+    parser.add_argument("--observation-review",type=Path)
+    parser.add_argument("--crs-review",type=Path)
+    parser.add_argument("--crs-evidence",type=Path)
     args=parser.parse_args()
-    print(json.dumps(register(args.metadata,args.tile,args.source_url,confirm=args.confirm_provider_association),indent=2))
+    def review(path):
+        if path is None:return None
+        if not 0<path.stat().st_size<=64*1024:raise ValueError("Review document exceeds byte budget.")
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    print(json.dumps(register(args.metadata,args.tile,args.source_url,confirm=args.confirm_provider_association,
+          observation_review=review(args.observation_review),crs_review=review(args.crs_review),
+          crs_evidence=args.crs_evidence),indent=2))
 
 
 if __name__=="__main__":main()
