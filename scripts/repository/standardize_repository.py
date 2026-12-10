@@ -286,6 +286,41 @@ def update_config(text, old):
     return text
 
 
+def direct_entrypoint(text, old, new):
+    # A directly executed script has its new category (not the repository)
+    # as sys.path[0]. Keep the documented file-based entrypoints usable
+    # without changing the canonical imports during normal module loading.
+    if old == new or not old.endswith(".py") or old.split("/")[0] not in {
+            "scripts", "benchmarks", "examples"}:
+        return text
+    tree = ast.parse(text, filename=old)
+    index = 0
+    if tree.body and isinstance(tree.body[0], ast.Expr) and isinstance(
+            tree.body[0].value, ast.Constant) and isinstance(tree.body[0].value.value, str):
+        index = tree.body[0].end_lineno
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+            index = max(index, node.end_lineno)
+    # Preserve shebangs, coding comments, docstrings and future imports.
+    if index == 0:
+        for i, line in enumerate(text.splitlines()[:2], 1):
+            if line.startswith("#!") or re.match(r"^#.*coding[:=]", line):
+                index = i
+    setup = (
+        "\n# Resolve project imports consistently when invoked as a file.\n"
+        "if __package__ in (None, ''):\n"
+        "    import sys as _entry_sys\n"
+        "    from pathlib import Path as _EntryPath\n"
+        "    _entry_root = str(_EntryPath(__file__).resolve().parents[2])\n"
+        "    if _entry_root not in _entry_sys.path:\n"
+        "        _entry_sys.path.insert(0, _entry_root)\n"
+        "    del _entry_sys, _EntryPath, _entry_root\n\n"
+    )
+    lines = text.splitlines(keepends=True)
+    lines.insert(index, setup)
+    return "".join(lines)
+
+
 def transform(text, old, new, mapping, literal, split):
     if old.endswith(".py"):
         text = anchor_rewrite(text, old, new, mapping)
@@ -304,7 +339,7 @@ def transform(text, old, new, mapping, literal, split):
         text = re.sub(r'(?m)^(\s*)script\s*=\s*Path\(__file__\).*?/\s*\(name\s*\+\s*["' + "'" + r']\.py["' + "'" + r']\)\s*$',
                       lambda m: m[1] + "from scripts import repository_script_path\n" +
                       m[1] + 'script = repository_script_path(name + ".py")', text)
-    return text
+    return direct_entrypoint(text, old, new)
 
 
 def markdown_links(text, old, new, mapping):
