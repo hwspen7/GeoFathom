@@ -22,6 +22,9 @@ HOST="noaa-nos-coastal-lidar-pds.s3.amazonaws.com"
 BASE="https://"+HOST+"/laz/"
 INDEX=BASE+"index.html"
 MAX_INDEX=8*1024**2
+# STAC collection documents may contain many published item links. Keep
+# the separate HTML, item, link-count and transfer-time limits unchanged.
+MAX_COLLECTION=32*1024**2
 MAX_ITEMS=32*1024**2
 
 
@@ -133,7 +136,7 @@ def item_manifest(doc,collection,url,target,start,end):
 
 def scan_collection(session,url,bbox,start,end,*,hints=(),selected_item=None):
     target=box(*bbox)
-    collection=json.loads(get(session,url,MAX_INDEX))
+    collection=json.loads(get(session,url,MAX_COLLECTION))
     root=collection_info(collection,url,target,start,end)
     # Existing reviewed native file names are only discovery hints. A
     # matched NOAA STAC item still has to independently prove geometry,
