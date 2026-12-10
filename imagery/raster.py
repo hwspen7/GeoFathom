@@ -117,7 +117,9 @@ def _rgb(data: np.ndarray, valid: np.ndarray | None = None) -> np.ndarray:
             continue
         low, high = np.percentile(finite, [2, 98])
         if high > low:
-            converted[band] = np.clip((values - low) * (255.0 / (high - low)), 0, 255)
+            # Never cast invalid or masked samples to integers. Their RGB
+            # stays zero; the caller retains the original transparency mask.
+            converted[band, pixels] = np.clip((finite - low) * (255.0 / (high - low)), 0, 255)
     return np.ascontiguousarray(np.moveaxis(converted, 0, -1))
 
 
