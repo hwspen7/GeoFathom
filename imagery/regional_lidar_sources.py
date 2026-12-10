@@ -108,7 +108,8 @@ def _observation_dates(raw, review, metadata_hash):
 
 
 def register(metadata,tiles,source_url,*,confirm=False,archive=None,
-             observation_review=None,crs_review=None,crs_evidence=None):
+             observation_review=None,crs_review=None,crs_evidence=None,
+             required_bbox=None,requested_interval=None,acquisition_receipt=None):
     if confirm is not True:raise ValueError("Explicit operator confirmation of provider/file/metadata association required.")
     provider=source_provider(source_url)
     if (crs_review is None)!=(crs_evidence is None):
@@ -123,6 +124,8 @@ def register(metadata,tiles,source_url,*,confirm=False,archive=None,
     raw=metadata.read_bytes()
     if hashlib.sha256(raw).hexdigest()!=mhash:raise ValueError("Regional metadata changed.")
     lo,hi=_observation_dates(raw,observation_review,mhash)
+    if requested_interval is not None and not requested_interval[0]<=lo<=hi<=requested_interval[1]:
+        raise ValueError("Vendor observation dates are outside the reviewed research interval.")
     if (hi-lo).days>366:raise ValueError("Regional metadata exceeds approved survey interval budget.")
     lock=archive/".register-lock"
     lock.mkdir()
@@ -154,12 +157,22 @@ def register(metadata,tiles,source_url,*,confirm=False,archive=None,
             if sum(r["bytes"] for r in rows)>MAX_AGGREGATE_BYTES or sum(r["points"] for r in rows)>MAX_NATIVE_POINTS:
                 raise ValueError("Aggregate regional source budget exceeded.")
             geom=unary_union([box(*r["bbox"]) for r in rows])
+            if required_bbox is not None:
+                from intelligence.research_discovery import _bbox
+                if not geom.covers(box(*_bbox(required_bbox))):
+                    raise ValueError("Native survey bounds do not cover the reviewed AOI.")
             record={"schema":SCHEMA,"collection":"regional-native-lidar","quantity":"point_cloud",
                 "provider":provider,"source_url":source_url,"metadata_sha256":mhash,"metadata_bytes":msize,
                 "start_datetime":str(lo)+"T00:00:00Z","end_datetime":str(hi)+"T23:59:59Z",
                 "tiles":rows,"bbox":list(geom.bounds),
                 "source_association":"explicit_operator_attestation",
                 "qualification":"Operator-supplied original survey bytes and vendor metadata; not independently verified online."}
+            if acquisition_receipt is not None:
+                if provider!="washington_dnr" or acquisition_receipt.get("provider")!=provider:
+                    raise ValueError("Unexpected regional public acquisition provenance.")
+                if acquisition_receipt.get("native_member_sha256")!=sorted(r["sha256"] for r in rows) or acquisition_receipt.get("metadata_member_sha256")!=mhash:
+                    raise ValueError("DNR acquisition receipt does not bind registered bytes.")
+                record["public_acquisition_receipt"]=acquisition_receipt
             if observation_review is not None:
                 record["observation_review"]=observation_review
                 record["metadata_format"]="operator_reviewed_vendor_pdf"
