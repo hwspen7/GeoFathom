@@ -107,15 +107,51 @@ def _observation_dates(raw, review, metadata_hash):
     return lo,hi
 
 
+def _tile_review(approved,index):
+    if "crs_reviews" in approved:
+        return approved["crs_reviews"][index]
+    if "crs_review" in approved:
+        return {"review":approved["crs_review"],"evidence_file":"crs-evidence",
+                "evidence_bytes":approved["crs_evidence_bytes"],
+                "evidence_sha256":approved["crs_evidence_sha256"]}
+    return None
+
+
+def tile_resolution(approved,index,path,entry):
+    record=_tile_review(approved,index)
+    if record is None:return None
+    from .research_lidar_reconciliation import reviewed_crs,MAX_EVIDENCE_BYTES
+    import laspy
+    expected="crs-evidence" if "crs_review" in approved else f"crs-evidence-{index}"
+    if record["evidence_file"]!=expected:
+        raise ValueError("Invalid reviewed CRS evidence path.")
+    es,eh=digest(Path(entry)/expected,MAX_EVIDENCE_BYTES)
+    if (es,eh)!=(record["evidence_bytes"],record["evidence_sha256"]):
+        raise ValueError("Reviewed CRS evidence changed.")
+    tile=approved["tiles"][index]
+    if digest(Path(path),NATIVE_LAZ_MAX_BYTES)!=(tile["bytes"],tile["sha256"]):
+        raise ValueError("Reviewed CRS original tile changed.")
+    with laspy.open(path) as reader:
+        return reviewed_crs(record["review"],tile["sha256"],eh,reader.header,approved["provider"])
+
+
 def register(metadata,tiles,source_url,*,confirm=False,archive=None,
              observation_review=None,crs_review=None,crs_evidence=None,
-             required_bbox=None,requested_interval=None,acquisition_receipt=None):
+             required_bbox=None,requested_interval=None,acquisition_receipt=None,
+             crs_reviews=None,crs_evidences=None):
     if confirm is not True:raise ValueError("Explicit operator confirmation of provider/file/metadata association required.")
     provider=source_provider(source_url)
     if (crs_review is None)!=(crs_evidence is None):
         raise ValueError("Provide both CRS review and its authoritative evidence file.")
+    if (crs_reviews is None)!=(crs_evidences is None):
+        raise ValueError("Provide matching per-tile CRS reviews and evidence files.")
+    if crs_reviews is not None:
+        if crs_review is not None or len(crs_reviews)!=len(tiles) or len(crs_evidences)!=len(tiles):
+            raise ValueError("Supply one explicit CRS review and evidence file per tile.")
+        if any(x is None for x in crs_reviews) or any(x is None for x in crs_evidences):
+            raise ValueError("Incomplete per-tile CRS review.")
     if crs_review is not None and len(tiles)!=1:
-        raise ValueError("Reviewed CRS correction currently supports a single original tile.")
+        raise ValueError("Use per-tile CRS reviews for multi-tile reconciliation.")
     if not 1<=len(tiles)<=MAX_TILES:raise ValueError("Register one to four original survey tiles.")
     archive=Path(archive) if archive is not None else root()
     archive.mkdir(parents=True,exist_ok=True)
@@ -131,22 +167,26 @@ def register(metadata,tiles,source_url,*,confirm=False,archive=None,
     lock.mkdir()
     try:
         with TemporaryDirectory(prefix=".pending-",dir=archive) as work:
-            staged=Path(work)/"entry";staged.mkdir();rows=[]
+            staged=Path(work)/"entry";staged.mkdir();rows=[];review_records=[]
             for index,source in enumerate(tiles):
                 source=Path(source)
                 if source.suffix.lower() not in (".las",".laz"):raise ValueError("Only original LAS/LAZ tiles may be registered.")
                 size,sha=digest(source,NATIVE_LAZ_MAX_BYTES)
                 filename=f"tile-{index}"+source.suffix.lower()
                 target=staged/filename;_copy(source,target,size,sha)
-                if crs_review is not None:
+                tile_review=crs_reviews[index] if crs_reviews is not None else crs_review
+                if tile_review is not None:
                     from .research_lidar_reconciliation import reviewed_crs,MAX_EVIDENCE_BYTES
                     import laspy
-                    evidence_path=Path(crs_evidence)
+                    evidence_path=Path(crs_evidences[index] if crs_evidences is not None else crs_evidence)
                     evidence_size,evidence_hash=digest(evidence_path,MAX_EVIDENCE_BYTES)
-                    _copy(evidence_path,staged/"crs-evidence",evidence_size,evidence_hash)
+                    evidence_name=f"crs-evidence-{index}" if crs_reviews is not None else "crs-evidence"
+                    _copy(evidence_path,staged/evidence_name,evidence_size,evidence_hash)
                     with laspy.open(target) as reader:
-                        resolution=reviewed_crs(crs_review,sha,evidence_hash,reader.header,provider)
+                        resolution=reviewed_crs(tile_review,sha,evidence_hash,reader.header,provider)
                     header=native_header(target,decode=True,reconciliation=resolution)
+                    review_records.append({"review":tile_review,"evidence_file":evidence_name,
+                                           "evidence_bytes":evidence_size,"evidence_sha256":evidence_hash})
                 else:
                     header=native_header(target,decode=True)
                 rows.append({"file":filename,"original_name":source.name,"bytes":size,"sha256":sha,**header})
@@ -181,6 +221,9 @@ def register(metadata,tiles,source_url,*,confirm=False,archive=None,
                 record["crs_evidence_bytes"]=evidence_size
                 record["crs_evidence_sha256"]=evidence_hash
                 record["qualification"]+=" Operator-attested file-level CRS correction; original source bytes preserved."
+            if crs_reviews is not None:
+                record["crs_reviews"]=review_records
+                record["qualification"]+=" Operator-attested per-tile CRS corrections; original source bytes preserved."
             record["id"]="regional-"+canonical_hash(record)[:32]
             record["manifest_sha256"]=canonical_hash(record)
             dest=archive/record["id"]
@@ -212,6 +255,9 @@ def _record(entry):
         raise ValueError("Regional manifest content changed.")
     if not 1<=len(row["tiles"])<=MAX_TILES:
         raise ValueError("Invalid regional tile count.")
+    if "crs_reviews" in row:
+        if "crs_review" in row or len(row["crs_reviews"])!=len(row["tiles"]):
+            raise ValueError("Invalid regional per-tile review set.")
     for i,tile in enumerate(row["tiles"]):
         if tile["file"] not in (f"tile-{i}.las",f"tile-{i}.laz"):
             raise ValueError("Invalid regional tile path.")
@@ -244,20 +290,11 @@ def acquire(approved,bbox,start,end,folder,*,archive=None):
     if _observation_dates(metadata_path.read_bytes(),approved.get("observation_review"),sha)!=(date.fromisoformat(approved["start_datetime"][:10]),date.fromisoformat(approved["end_datetime"][:10])):
         raise ValueError("Regional observation dates changed.")
     paths=[]
-    for tile in approved["tiles"]:
+    for index,tile in enumerate(approved["tiles"]):
         source=entry/tile["file"];target=Path(folder)/tile["file"]
         _copy(source,target,tile["bytes"],tile["sha256"])
-        if "crs_review" in approved:
-            from .research_lidar_reconciliation import reviewed_crs,MAX_EVIDENCE_BYTES
-            import laspy
-            es,eh=digest(entry/"crs-evidence",MAX_EVIDENCE_BYTES)
-            if (es,eh)!=(approved["crs_evidence_bytes"],approved["crs_evidence_sha256"]):
-                raise ValueError("Reviewed CRS evidence changed.")
-            with laspy.open(target) as reader:
-                resolution=reviewed_crs(approved["crs_review"],tile["sha256"],eh,reader.header,approved["provider"])
-            actual=native_header(target,decode=True,reconciliation=resolution)
-        else:
-            actual=native_header(target,decode=True)
+        resolution=tile_resolution(approved,index,target,entry)
+        actual=native_header(target,decode=True,reconciliation=resolution) if resolution is not None else native_header(target,decode=True)
         if any(tile[k]!=v for k,v in actual.items()):
             raise ValueError("Regional native point metadata changed.")
         paths.append(target)
@@ -274,6 +311,8 @@ def main():
     parser.add_argument("--observation-review",type=Path)
     parser.add_argument("--crs-review",type=Path)
     parser.add_argument("--crs-evidence",type=Path)
+    parser.add_argument("--tile-crs-review",type=Path,action="append")
+    parser.add_argument("--tile-crs-evidence",type=Path,action="append")
     args=parser.parse_args()
     def review(path):
         if path is None:return None
@@ -281,7 +320,9 @@ def main():
         return json.loads(path.read_text(encoding="utf-8-sig"))
     print(json.dumps(register(args.metadata,args.tile,args.source_url,confirm=args.confirm_provider_association,
           observation_review=review(args.observation_review),crs_review=review(args.crs_review),
-          crs_evidence=args.crs_evidence),indent=2))
+          crs_evidence=args.crs_evidence,
+          crs_reviews=[review(p) for p in args.tile_crs_review] if args.tile_crs_review else None,
+          crs_evidences=args.tile_crs_evidence),indent=2))
 
 
 if __name__=="__main__":main()
