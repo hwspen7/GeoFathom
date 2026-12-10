@@ -38,7 +38,11 @@ def candidate_validation():
     from rasterio.errors import RasterioError
     from pyproj.exceptions import ProjError
     from zipfile import BadZipFile
-    from laspy.errors import LaspyException
+    try:
+        from laspy.errors import LaspyException
+        point_errors=(LaspyException,)
+    except ImportError:
+        point_errors=()
     try:
         yield
     except httpx.HTTPStatusError as error:
@@ -49,7 +53,7 @@ def candidate_validation():
         # is eligible for publication. Other errors may contain credentials.
         detail=message if message.startswith("Native point-cloud transfer exhausted after ") else type(error).__name__
         raise CandidateUnavailable("Source transport failed: "+detail[:500]) from error
-    except (ProjError,BadZipFile,LaspyException) as error:
+    except (ProjError,BadZipFile)+point_errors as error:
         from imagery.provider_health import classify_failure
         failure=classify_failure(error)
         raise CandidateUnavailable(failure["status"]+": "+failure["reason"]) from error
