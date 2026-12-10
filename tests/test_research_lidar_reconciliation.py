@@ -135,3 +135,41 @@ def test_dnr_registration_blocks_dates_before_native_transfer(tmp_path,monkeypat
         pipeline.register_reviewed(None,row,metadata_id="1",point_id="2",
                                    confirm=True,archive=tmp_path)
     assert calls==["1"] and not list(tmp_path.glob("regional-*"))
+
+
+def test_dnr_reviewed_archive_registration_preserves_public_provenance(tmp_path,monkeypatch):
+    from imagery import dnr_lidar_registration as pipeline
+    from pyproj.crs import CompoundCRS
+    laspy=pytest.importorskip("laspy")
+    path=original(tmp_path)
+    data=laspy.read(path)
+    data.header= reconciled_header(data.header,CompoundCRS(
+        name="Synthetic projected + vertical CRS",
+        components=[CRS.from_epsg(32610),CRS.from_epsg(5703)]))
+    valid=tmp_path/"valid.las"
+    data.write(valid)
+    raw=valid.read_bytes()
+    metadata=b"<metadata><idinfo><timeperd><timeinfo><rngdates><begdate>20130326</begdate><enddate>20130416</enddate></rngdates></timeinfo><current>ground condition</current></timeperd></idinfo></metadata>"
+    calls=[]
+    def download(session,row,dataset_id,output,**kwargs):
+        assert kwargs["confirm"] is True
+        calls.append(dataset_id)
+        name,payload=("survey.xml",metadata) if dataset_id=="1" else ("tile.las",raw)
+        with zipfile.ZipFile(output,"w") as z:z.writestr(name,payload)
+        return {"provider":"washington_dnr","dataset_id":dataset_id,
+                "sha256":sha256(output.read_bytes()).hexdigest(),
+                "members":[{"member":name,"bytes":len(payload),"sha256":sha256(payload).hexdigest()}]}
+    monkeypatch.setattr(pipeline.dnr,"download",download)
+    to_geo=Transformer.from_crs(32610,4326,always_xy=True)
+    bounds=to_geo.transform_bounds(500000.5,5400000.5,500008.5,5400008.5)
+    row={"project":"Synthetic test survey","requested_start":"2013-01-01","requested_end":"2013-12-31",
+         "bbox":list(bounds),"datasets":[{"dataset_id":"1","dataset_name":"metadata"},
+                 {"dataset_id":"2","dataset_name":"point cloud"}]}
+    root=tmp_path/"registry"
+    result=pipeline.register_reviewed(None,row,metadata_id="1",point_id="2",confirm=True,archive=root)
+    assert calls==["1","2"]
+    provenance=result["public_acquisition_receipt"]
+    assert provenance["native_member_sha256"]==[sha256(raw).hexdigest()]
+    assert provenance["metadata_member_sha256"]==sha256(metadata).hexdigest()
+    assert provenance["execution_authorized"] is False
+    assert (root/result["id"]/"tile-0.las").read_bytes()==raw
