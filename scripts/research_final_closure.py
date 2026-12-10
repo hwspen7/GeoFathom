@@ -47,11 +47,17 @@ def load_campaign(root):
             for name in ("report.json","audit.json","review.json","research.zip","synthesis.md"):
                 path=folder/name
                 require(path.is_file() and path.stat().st_size>0,"Missing evidence: "+str(path))
-                evidence[name]=hashlib.file_digest(path.open("rb"),"sha256").hexdigest()
+                with path.open("rb") as stream:
+                    evidence[name]=hashlib.file_digest(stream,"sha256").hexdigest()
             report=read(folder/"report.json");audit=read(folder/"audit.json")
+            require(canonical_hash({k:v for k,v in report.items() if k!="report_sha256"})==report.get("report_sha256"),
+                    "Scientific report checksum mismatch.")
+            require(read(folder/"review.json").get("stage")=="reviewed","Missing scientific interpretation.")
             require(report.get("complete") is True and audit.get("complete") is True
                     and audit.get("requirements_bound") is True,"Incomplete scientific audit.")
-        rows[key(case)]={"case":case,"status":status,"folder":str(folder.resolve()),"sha256":evidence}
+        design=read(folder/"design.json") if (folder/"design.json").is_file() else {}
+        rows[key(case)]={"case":case,"status":status,"folder":str(folder.resolve()),"sha256":evidence,
+                         "area_sha256":design.get("area_sha256")}
     return rows
 
 
@@ -137,9 +143,12 @@ def audit(args):
     rows=[]
     for k,row in base.items():
         current=final.get(k,extra.get(k,row))
+        require(row["area_sha256"] and row["area_sha256"]==current["area_sha256"],
+                "Actual reviewed AOI changed: "+k[1])
         rows.append({"family":k[0],"place":k[1],"original_case_sha256":canonical_hash(row["case"]),
                      "accepted_case_sha256":canonical_hash(current["case"]),
                      "revised":row["case"]!=current["case"],"passed":current["status"]["passed"] is True,
+                     "area_sha256":current["area_sha256"],
                      "evidence":current["folder"],"sha256":current["sha256"]})
     passed=sum(row["passed"] for row in rows)
     save(args.output/"closure-summary.json",{"expected":25,"passed":passed,"results":rows,
