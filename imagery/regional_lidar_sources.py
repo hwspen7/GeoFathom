@@ -187,7 +187,7 @@ def register(metadata,tiles,source_url,*,confirm=False,archive=None,
             if dest.exists():raise FileExistsError("Regional survey already registered.")
             if sum(1 for p in archive.iterdir() if p.name.startswith("regional-"))>=MAX_ENTRIES:
                 raise ValueError("Regional survey registry capacity reached.")
-            (staged/"metadata.xml").write_bytes(raw)
+            (staged/("metadata.pdf" if observation_review is not None else "metadata.xml")).write_bytes(raw)
             (staged/"manifest.json").write_text(json.dumps(record,allow_nan=False,sort_keys=True),encoding="utf-8")
             os.rename(staged,dest)
             return record
@@ -237,10 +237,11 @@ def acquire(approved,bbox,start,end,folder,*,archive=None):
     if approved not in discover(bbox,start,end,archive=archive):
         raise ValueError("Reviewed regional source is no longer registered.")
     entry=archive/approved["id"]
-    size,sha=digest(entry/"metadata.xml",MAX_REVIEWED_METADATA if "observation_review" in approved else MAX_METADATA)
+    metadata_path=entry/("metadata.pdf" if "observation_review" in approved else "metadata.xml")
+    size,sha=digest(metadata_path,MAX_REVIEWED_METADATA if "observation_review" in approved else MAX_METADATA)
     if (size,sha)!=(approved["metadata_bytes"],approved["metadata_sha256"]):
         raise ValueError("Regional survey metadata changed.")
-    if _observation_dates((entry/"metadata.xml").read_bytes(),approved.get("observation_review"),sha)!=(date.fromisoformat(approved["start_datetime"][:10]),date.fromisoformat(approved["end_datetime"][:10])):
+    if _observation_dates(metadata_path.read_bytes(),approved.get("observation_review"),sha)!=(date.fromisoformat(approved["start_datetime"][:10]),date.fromisoformat(approved["end_datetime"][:10])):
         raise ValueError("Regional observation dates changed.")
     paths=[]
     for tile in approved["tiles"]:
