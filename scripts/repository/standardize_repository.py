@@ -197,7 +197,7 @@ def anchor_rewrite(text, old, new, mapping):
         target = mapping.get(before, before)
         if posixpath.normpath(str(after)) == target:
             continue
-        expr = "Path(__file__).resolve().parents[" + str(len(PurePosixPath(new).parts)-2) + "]"
+        expr = "Path(__file__).resolve().parents[" + str(len(PurePosixPath(new).parts)-1) + "]"
         if target != ".":
             expr += " / " + json.dumps(target)
         start = starts[n.lineno-1] + n.col_offset
@@ -294,6 +294,10 @@ def transform(text, old, new, mapping, literal, split):
     text = literal(text)
     text = split(text)
     text = update_config(text, old)
+    if old == "scripts/Test-WindowsLaunchers.ps1":
+        # The launcher contract builds a miniature checkout in a temp dir.
+        # Create its new categorized parent before writing the stub.
+        text = text.replace("Join-Path $checkout 'scripts'", "Join-Path $checkout 'scripts\\launchers'")
     if old == "tests/test_acceptance_launcher.py":
         # This test deliberately loads script files through importlib
         # rather than normal imports; retain the same loading contract.
