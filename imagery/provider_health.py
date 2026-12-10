@@ -67,3 +67,26 @@ class Circuit:
             row["failures"]+=1
             if row["failures"]>=2:row["until"]=max(row["until"],self.clock()+60.)
         # 404 is object-specific. Never clear a live rate-limit cooldown.
+
+
+def classify_failure(error):
+    """Stable, sanitized provider failure semantics; never exposes signed URLs."""
+    import httpx
+    status=getattr(error,"status",None)
+    if isinstance(error,httpx.HTTPStatusError):status=error.response.status_code
+    if type(status) is int:
+        if status in (401,403):kind,retryable="provider_access_denied",False
+        elif status==429:kind,retryable="provider_rate_limited",True
+        elif status>=500:kind,retryable="provider_service_error",True
+        elif status==404:kind,retryable="source_not_found",False
+        else:kind,retryable="provider_http_error",False
+        return {"status":kind,"http_status":status,"retryable":retryable,
+                "reason":"HTTP "+str(status)}
+    if isinstance(error,(httpx.TimeoutException,TimeoutError)):
+        return {"status":"provider_timeout","retryable":True,"reason":type(error).__name__}
+    if isinstance(error,httpx.TransportError):
+        return {"status":"provider_transport_error","retryable":True,"reason":type(error).__name__}
+    from pyproj.exceptions import ProjError
+    if isinstance(error,ProjError):
+        return {"status":"crs_conflict_or_invalid_projection","retryable":False,"reason":type(error).__name__}
+    return {"status":"source_validation_failed","retryable":False,"reason":type(error).__name__}
