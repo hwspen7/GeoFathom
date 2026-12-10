@@ -36,6 +36,9 @@ class CandidateUnavailable(ValueError):
 def candidate_validation():
     import httpx
     from rasterio.errors import RasterioError
+    from pyproj.exceptions import ProjError
+    from zipfile import BadZipFile
+    from laspy.errors import LaspyException
     try:
         yield
     except httpx.HTTPStatusError as error:
@@ -46,6 +49,10 @@ def candidate_validation():
         # is eligible for publication. Other errors may contain credentials.
         detail=message if message.startswith("Native point-cloud transfer exhausted after ") else type(error).__name__
         raise CandidateUnavailable("Source transport failed: "+detail[:500]) from error
+    except (ProjError,BadZipFile,LaspyException) as error:
+        from imagery.provider_health import classify_failure
+        failure=classify_failure(error)
+        raise CandidateUnavailable(failure["status"]+": "+failure["reason"]) from error
     except (ValueError,RasterioError) as error:
         reason=re.sub(r"(https?://[^\s?]+)\?[^\s]+",r"\1",str(error))
         raise CandidateUnavailable(reason[:600]) from error
@@ -283,6 +290,9 @@ def discover_lidar(bbox,start,end):
     from imagery.research_acquisition import client
     from imagery.trusted_sources import instant
     attempts=[];rejected=[];candidates={};coverage_tiles={};alternatives={}
+    import httpx
+    from imagery.provider_health import classify_failure
+    from imagery.research_acquisition import PublicResponseError
     from imagery.research_lidar_mosaic import candidates as mosaic_candidates
     with client() as session:
         for dated in (True,False):
@@ -292,9 +302,9 @@ def discover_lidar(bbox,start,end):
                 result=search(session,"3dep-lidar-copc",bbox,
                     start=str(start)+"T00:00:00Z" if dated else None,
                     end=str(end)+"T23:59:59Z" if dated else None,max_pages=4,require_complete_bbox=True)
-            except (ValueError,KeyError,TypeError,httpx.HTTPError) as error:
+            except (ValueError,KeyError,TypeError,OSError,httpx.HTTPError) as error:
                 attempts.append({"mode":"date_and_space" if dated else "space_then_verify_dates",
-                                 "provider":"planetary_computer","status":"unavailable","reason":str(error)[:240]})
+                                 "provider":"planetary_computer",**classify_failure(error)})
                 continue
             attempts.append({"mode":"date_and_space" if dated else "space_then_verify_dates",
                 "pages":result.get("pages"),"catalog_items":result.get("catalog_items"),
@@ -325,9 +335,13 @@ def discover_lidar(bbox,start,end):
                 candidates.update({m["id"]:m for m in other["candidates"]})
                 coverage_tiles.update({row["manifest"]["id"]:row for row in other.get("coverage_tiles",[])})
                 alternatives.update({row["id"]:row for row in other.get("alternative_dates",[])})
-            except (ValueError,KeyError,TypeError,httpx.HTTPError,PublicResponseError) as error:
-                attempts.append({"mode":"usgs_tnm_vendor_metadata","status":"unavailable","reason":str(error)[:240]})
-    mosaics,coverage=mosaic_candidates(bbox,list(coverage_tiles.values()))
+            except (ValueError,KeyError,TypeError,OSError,httpx.HTTPError,PublicResponseError) as error:
+                attempts.append({"mode":"usgs_tnm_vendor_metadata","provider":"usgs_tnm",**classify_failure(error)})
+    try:
+        mosaics,coverage=mosaic_candidates(bbox,list(coverage_tiles.values()))
+    except (ValueError,KeyError,TypeError) as error:
+        mosaics,coverage=[],[]
+        attempts.append({"provider":"native_lidar_mosaic",**classify_failure(error)})
     ranked=sorted(candidates.values(),key=lambda x:(x["start_datetime"],x["id"]),reverse=True)
     mosaics.sort(key=lambda x:(len(x["tiles"]),x["id"]))
     # Reserve one alternative for an independently verified tile union where
@@ -341,9 +355,15 @@ def discover_lidar(bbox,start,end):
         from imagery.lidar_inventory import discover as inventory
         from imagery.noaa_lidar_sources import discover as noaa_discover
         with client() as session:
-            diagnostics=inventory(session,bbox,start,end)
+            try:
+                diagnostics=inventory(session,bbox,start,end)
+            except (ValueError,KeyError,TypeError,OSError,httpx.HTTPError) as error:
+                diagnostics=[{"provider":"lidar_inventory",**classify_failure(error)}]
             hints=[m["id"] for m in ranked]+[m.get("href","").rsplit("/",1)[-1] for m in ranked]
-            noaa,diagnostic=noaa_discover(session,bbox,start,end,diagnostics,hints=hints)
+            try:
+                noaa,diagnostic=noaa_discover(session,bbox,start,end,diagnostics,hints=hints)
+            except (ValueError,KeyError,TypeError,OSError,httpx.HTTPError) as error:
+                noaa,diagnostic=[],{"provider":"noaa_digital_coast",**classify_failure(error)}
             diagnostics.append(diagnostic)
             if noaa:
                 # Reserve independent provider coverage in the reviewed set.
@@ -352,10 +372,24 @@ def discover_lidar(bbox,start,end):
     # native candidates: a catalog intersection is not a date/CRS/coverage proof.
     from imagery import dnr_lidar_sources as dnr
     if len(chosen)<2 and dnr.applies(bbox):
+        from imagery.dnr_lidar_registration import discover_verified
         with client() as session:
-            diagnostics.append(dnr.discover(session,bbox,start,end))
+            try:
+                diagnostic=dnr.discover(session,bbox,start,end)
+                diagnostics.append(diagnostic)
+                if diagnostic.get("status")=="native_archive_discovered_unverified":
+                    verified,metadata_diagnostic=discover_verified(session,diagnostic)
+                    diagnostics.append(metadata_diagnostic)
+                    if verified:
+                        chosen=chosen[:2]+verified[:max(1,3-len(chosen))]
+            except (ValueError,KeyError,TypeError,OSError,httpx.HTTPError) as error:
+                diagnostics.append({"provider":"washington_dnr",**classify_failure(error)})
     from imagery.regional_lidar_sources import discover as registered_regional
-    regional=registered_regional(bbox,start,end)
+    try:
+        regional=registered_regional(bbox,start,end)
+    except (ValueError,KeyError,TypeError,OSError) as error:
+        regional=[]
+        diagnostics.append({"provider":"regional_native_archive",**classify_failure(error)})
     if regional:
         diagnostics.append({"provider":"regional_native_archive","status":"candidates_found",
                             "source_association":"explicit_operator_attestation","count":len(regional)})
@@ -435,6 +469,18 @@ def acquire_lidar(project,area,selected,start,end,ground,*,max_points=100000):
                 sources,receipt=acquire_tiles(session,selected,bbox,start,end,folder)
                 main,bare,epsg,datum,n,g,merge=crop_tiles(sources,area,folder,ground,max_points=max_points)
                 receipt["native_merge"]=merge
+            elif selected.get("collection")=="washington-dnr-native":
+                from imagery.dnr_lidar_registration import acquire_verified
+                paths,receipt=acquire_verified(session,selected,list(shape(area).bounds),start,end,folder)
+                if len(paths)==1:
+                    normalization={}
+                    main,bare,epsg,datum,n,g=crop_lidar(paths[0],area,folder,ground,max_points=max_points,
+                        normalization_receipt=normalization)
+                    receipt["coordinate_normalization"]=normalization
+                else:
+                    from imagery.research_lidar_mosaic import crop_tiles
+                    main,bare,epsg,datum,n,g,merge=crop_tiles(paths,area,folder,ground,max_points=max_points)
+                    receipt["native_merge"]=merge
             elif selected.get("collection")=="regional-native-lidar":
                 from imagery.regional_lidar_sources import acquire as acquire_regional
                 paths,receipt=acquire_regional(selected,list(shape(area).bounds),start,end,folder)
@@ -472,7 +518,7 @@ def acquire_lidar(project,area,selected,start,end,ground,*,max_points=100000):
                 # COPC is native point-cloud data as well; use its bounded
                 # transfer class, not the former 128 MiB raster-sized cap.
                 receipt=download(session,current,raw,1024)
-            if selected.get("collection") not in ("native-lidar-mosaic","regional-native-lidar"):
+            if selected.get("collection") not in ("native-lidar-mosaic","regional-native-lidar","washington-dnr-native"):
                 normalization={}
                 main,bare,epsg,datum,n,g=crop_lidar(raw,area,folder,ground,max_points=max_points,normalization_receipt=normalization)
                 receipt["coordinate_normalization"]=normalization
