@@ -15,3 +15,20 @@ def test_health_receipt_never_records_signed_query():
     row=next(r for r in snapshot()["observations"] if r["origin"]=="health.example")
     assert row["http_429"]==1 and row["last_status"]==429
     assert "secret" not in str(row)
+
+
+def test_provider_failure_categories_are_distinct_and_sanitized():
+    import httpx
+    from imagery.provider_health import classify_failure
+    from imagery.research_acquisition import PublicResponseError
+    from pyproj.exceptions import ProjError
+    url="https://example.invalid/data?token=secret"
+    for code,expected,retryable in (
+        (403,"provider_access_denied",False),(429,"provider_rate_limited",True),
+        (502,"provider_service_error",True),(404,"source_not_found",False)):
+        failure=classify_failure(PublicResponseError(code,url))
+        assert failure["status"]==expected and failure["retryable"] is retryable
+        assert failure["http_status"]==code and "secret" not in str(failure)
+    assert classify_failure(httpx.ConnectTimeout("secret"))["status"]=="provider_timeout"
+    assert classify_failure(httpx.ConnectError("secret"))["status"]=="provider_transport_error"
+    assert classify_failure(ProjError("invalid"))["status"]=="crs_conflict_or_invalid_projection"
