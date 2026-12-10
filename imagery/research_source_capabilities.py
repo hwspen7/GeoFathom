@@ -29,11 +29,12 @@ CAPABILITIES={
         {"provider":"usgs_tnm","collection":"usgs-tnm-laz","quantity":"native_classified_point_returns",
          "coverage":"United States regional survey coverage","access":"automatic","format":"LAZ",
          "temporal_evidence":"tile metadata or authoritative work-unit acquisition interval"},
-        {"provider":"washington_dnr","quantity":"native_classified_point_returns",
-         "coverage":"Washington regional surveys; project/AOI lookup only",
-         "access":"catalog_and_reviewed_archive_transport","format":"ZIP/LAS/LAZ",
-         "assembly":"native coverage, observation dates and CRS verification required",
-         "automatic_execution_eligible":False},
+        {"provider":"washington_dnr","collection":"washington-dnr-native","quantity":"native_classified_point_returns",
+         "coverage":"Washington regional surveys; project/AOI lookup",
+         "access":"automatic_for_date_verified_fgdc_after_download_approval","format":"ZIP/LAS/LAZ",
+         "assembly":"native coverage, embedded horizontal/vertical CRS and exact crop required",
+         "automatic_execution_eligible":False,"automatic_acquisition_supported":True,
+         "unresolved_crs_policy":"operator_file_level_review_required"},
         {"provider":"regional_native_archive","collection":"regional-native-lidar","quantity":"native_classified_point_returns",
          "coverage":"Explicitly registered regional original survey files","access":"operator_registered",
          "format":"LAS/LAZ","temporal_evidence":"Vendor ground-observation metadata and operator-attested association"},
@@ -83,7 +84,9 @@ def availability(actions):
             state="provider_unavailable"
         elif status in ("no_verified_candidate","no_verified_pair"):
             state=("provider_unavailable" if attempts and
-                   all(a.get("status")=="unavailable" for a in attempts)
+                   all(a.get("status") in ("unavailable","provider_access_denied","provider_rate_limited",
+                                           "provider_service_error","provider_timeout","provider_transport_error",
+                                           "provider_http_error") for a in attempts)
                    else "no_verified_source")
         else:
             state="not_assessed"
