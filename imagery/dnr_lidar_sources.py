@@ -205,7 +205,7 @@ def archive_members(path,kind):
     return members
 
 
-def download(session, reviewed, dataset_id, output, *, confirm=False):
+def download(session, reviewed, dataset_id, output, *, confirm=False, max_bytes=MAX_BYTES):
     """Requery exact project and AOI; acquire only expressly approved archives."""
     if confirm is not True:
         raise ValueError("Explicit DNR archive acquisition approval is required.")
@@ -219,8 +219,10 @@ def download(session, reviewed, dataset_id, output, *, confirm=False):
     if len(rows)!=1:
         raise ValueError("Requested DNR dataset is not in the reviewed project.")
     row = rows[0]
-    if row["estimated_bytes"]>MAX_BYTES:
-        raise ValueError("DNR native archive exceeds transfer budget.")
+    if type(max_bytes) is not int or not 0<max_bytes<=MAX_BYTES:
+        raise ValueError("Invalid DNR archive transfer budget.")
+    if row["estimated_bytes"]>max_bytes:
+        raise ValueError("DNR archive exceeds transfer budget.")
     url = BASE+"download?"+urlencode({"geojson":json.dumps(query_geometry(bbox),separators=(",",":")),"ids":dataset_id})
     output = Path(output)
     if output.exists():
@@ -233,7 +235,7 @@ def download(session, reviewed, dataset_id, output, *, confirm=False):
             raise ValueError("DNR acquisition requires redirects disabled.")
         with output.open("xb") as stream:
             created=True
-            size,checksum=_stream(session,url,MAX_BYTES,stream,attempt_seconds=180)
+            size,checksum=_stream(session,url,max_bytes,stream,attempt_seconds=180)
         members=archive_members(output,row["dataset_name"])
         return {"provider":PROVIDER,"dataset_id":dataset_id,"dataset_name":row["dataset_name"],
                 "project":reviewed["project"],"source_url":url,"bytes":size,"sha256":checksum,
