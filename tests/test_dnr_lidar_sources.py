@@ -146,6 +146,7 @@ def test_agent_retains_dnr_provisional_records_without_approving_them(monkeypatc
     provisional={"provider":dnr.PROVIDER,"status":"native_archive_discovered_unverified",
                  "projects":dnr.catalog_rows(p,r,BBOX,START,END),"execution_authorized":False}
     monkeypatch.setattr(dnr,"discover",lambda *a:provisional)
+    monkeypatch.setattr("imagery.dnr_lidar_registration.discover_verified",lambda *a:([],{"provider":"washington_dnr","status":"no_verified_candidate"}))
     result=public.discover_lidar(BBOX,START,END)
     assert provisional in result["provider_diagnostics"]
     assert result["status"]=="no_verified_candidate" and not result["candidates"]
@@ -169,3 +170,71 @@ def test_dnr_denial_does_not_discard_independent_registered_candidate(monkeypatc
     result=public.discover_lidar(BBOX,START,END)
     assert denial in result["provider_diagnostics"]
     assert result["candidates"]==[approved] and result["status"]=="candidates_found"
+
+
+def fgdc_fixture():
+    return b"""<metadata><idinfo><timeperd><timeinfo><rngdates><begdate>20130326</begdate>
+    <enddate>20130416</enddate></rngdates></timeinfo><current>ground condition</current></timeperd></idinfo>
+    <spref><horizsys><geodetic><horizdn>NAD83(HARN)</horizdn></geodetic>
+    <planar><gridsys><gridsysn>State Plane Coordinate System 1983</gridsysn>
+    <spcs><spcszone>4602</spcszone></spcs></gridsys><planci><plandu>US Survey Feet</plandu>
+    </planci></planar></horizsys><vertdef><altsys><altdatum>NAVD88</altdatum>
+    <altunits>US Survey Feet</altunits></altsys></vertdef></spref></metadata>"""
+
+
+def test_fgdc_crs_requires_matching_datum_zone_and_units():
+    from imagery.dnr_lidar_registration import verify_fgdc_crs
+    from pyproj import CRS
+    from pyproj.crs import CompoundCRS
+    def wkt(h,v):
+        return CompoundCRS(name="Test",components=[CRS.from_epsg(h),CRS.from_epsg(v)]).to_wkt()
+    raw=fgdc_fixture()
+    assert verify_fgdc_crs(raw,wkt(2927,6360))["horizontal_epsg"]==2927
+    for codes in [(2286,6360),(2926,6360),(2927,5703)]:
+        with pytest.raises(ValueError):verify_fgdc_crs(raw,wkt(*codes))
+    with pytest.raises(ValueError,match="ambiguous"):
+        verify_fgdc_crs(raw.replace(b"US Survey Feet",b"feet"),wkt(2927,6360))
+
+
+def test_dnr_date_verified_candidate_then_native_validation(tmp_path,monkeypatch):
+    from imagery import dnr_lidar_registration as pipeline
+    from hashlib import sha256
+    p,r=fixture()
+    project=dnr.catalog_rows(p,r,BBOX,START,END)[0]
+    raw=fgdc_fixture()
+    calls=[]
+    def download(session,reviewed,dataset_id,output,**kwargs):
+        calls.append(dataset_id)
+        assert kwargs["confirm"] is True
+        name,payload=("survey.xml",raw) if dataset_id=="17" else ("tile.laz",b"LASF fixture")
+        output.write_bytes(make_archive(name,payload))
+        return {"dataset_name":"metadata" if dataset_id=="17" else "point cloud",
+                "members":[{"member":name,"bytes":len(payload),"sha256":sha256(payload).hexdigest()}]}
+    monkeypatch.setattr(dnr,"download",download)
+    rows,diagnostic=pipeline.discover_verified(None,{"projects":[project]})
+    assert calls==["17"] and len(rows)==1 and rows[0]["native_validation_required"]
+    assert not rows[0]["execution_authorized"]
+    from pyproj import CRS
+    from pyproj.crs import CompoundCRS
+    wkt=CompoundCRS(name="Test",components=[CRS.from_epsg(2927),CRS.from_epsg(6360)]).to_wkt()
+    monkeypatch.setattr(pipeline.regional,"native_header",lambda *a,**kw:
+        {"crs_wkt":wkt,"points":100,"bbox":[-123,48,-122,49]})
+    paths,receipt=pipeline.acquire_verified(None,rows[0],BBOX,START,END,tmp_path)
+    assert calls==["17","17","25"]
+    assert paths[0].read_bytes()==b"LASF fixture"
+    assert receipt["metadata_crs_crosscheck"][0]["coordinate_metadata_crosschecked"]
+    assert not receipt["research_approval"]
+    other=tmp_path/"other";other.mkdir()
+    monkeypatch.setattr(pipeline.regional,"native_header",lambda *a,**kw:
+        {"crs_wkt":CompoundCRS(name="Test",components=[CRS.from_epsg(2286),CRS.from_epsg(6360)]).to_wkt(),
+         "points":100,"bbox":[-123,48,-122,49]})
+    with pytest.raises(ValueError,match="datum"):
+        pipeline.acquire_verified(None,rows[0],BBOX,START,END,other)
+
+
+def test_dnr_pdf_only_metadata_never_admitted(monkeypatch):
+    from imagery import dnr_lidar_registration as pipeline
+    p,r=fixture();project=dnr.catalog_rows(p,r,BBOX,START,END)[0]
+    monkeypatch.setattr(dnr,"download",lambda *a,**kw:{"members":[{"member":"survey.pdf"}]})
+    rows,diagnostic=pipeline.discover_verified(None,{"projects":[project]})
+    assert not rows and diagnostic["status"]=="no_verified_candidate"
