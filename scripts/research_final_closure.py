@@ -10,6 +10,24 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import os
+import sys
+
+# A Windows venv created from Conda still uses the base interpreter's
+# _ssl extension and OpenSSL libraries. Load them before importing any
+# scientific dependency that may load a different OpenSSL build.
+_base_dll_handle=None
+if os.name=="nt":
+    base=Path(sys.base_prefix)
+    if (base/"conda-meta").is_dir():
+        dll_dir=base/"Library"/"bin"
+        if not dll_dir.is_dir():
+            raise RuntimeError("Base Conda DLL directory missing: "+str(dll_dir))
+        _base_dll_handle=os.add_dll_directory(str(dll_dir))
+try:
+    import ssl
+except ImportError as error:
+    raise RuntimeError("Python SSL preflight failed; verify the base interpreter's OpenSSL DLLs and competing GDAL/CUDA paths before any source query.") from error
 
 from jobs.reproducibility import canonical_hash
 from scripts.research_live_replay import require, save
