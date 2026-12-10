@@ -128,3 +128,44 @@ def test_capability_does_not_claim_operational_native_readiness():
     assert not result["all_roles_ready"] and not result["execution_authorized"]
     provider=next(p for p in result["roles"][0]["providers"] if p["provider"]=="washington_dnr")
     assert not provider["automatic_execution_eligible"]
+
+
+def test_agent_retains_dnr_provisional_records_without_approving_them(monkeypatch):
+    from contextlib import nullcontext
+    from intelligence import research_public_adapters as public
+    monkeypatch.setattr("imagery.research_acquisition.client",lambda:nullcontext(None))
+    empty={"rejected":[],"candidates":[],"catalog_items":0,"pages":1,"continuation":"none"}
+    monkeypatch.setattr("imagery.trusted_sources.search",lambda *a,**kw:empty)
+    monkeypatch.setattr("imagery.usgs_lidar_sources.discover",
+                        lambda *a:{"candidates":[],"rejected":[],"attempt":{"mode":"tnm"}})
+    monkeypatch.setattr("imagery.lidar_inventory.discover",lambda *a:[])
+    monkeypatch.setattr("imagery.noaa_lidar_sources.discover",
+                        lambda *a,**kw:([],{"provider":"noaa_digital_coast","status":"unavailable"}))
+    monkeypatch.setattr("imagery.regional_lidar_sources.discover",lambda *a:[])
+    p,r=fixture()
+    provisional={"provider":dnr.PROVIDER,"status":"native_archive_discovered_unverified",
+                 "projects":dnr.catalog_rows(p,r,BBOX,START,END),"execution_authorized":False}
+    monkeypatch.setattr(dnr,"discover",lambda *a:provisional)
+    result=public.discover_lidar(BBOX,START,END)
+    assert provisional in result["provider_diagnostics"]
+    assert result["status"]=="no_verified_candidate" and not result["candidates"]
+
+
+def test_dnr_denial_does_not_discard_independent_registered_candidate(monkeypatch):
+    from contextlib import nullcontext
+    from intelligence import research_public_adapters as public
+    monkeypatch.setattr("imagery.research_acquisition.client",lambda:nullcontext(None))
+    monkeypatch.setattr("imagery.trusted_sources.search",
+                        lambda *a,**kw:{"rejected":[],"candidates":[]})
+    monkeypatch.setattr("imagery.usgs_lidar_sources.discover",
+                        lambda *a:{"candidates":[],"rejected":[],"attempt":{}})
+    monkeypatch.setattr("imagery.lidar_inventory.discover",lambda *a:[])
+    monkeypatch.setattr("imagery.noaa_lidar_sources.discover",
+                        lambda *a,**kw:([],{"provider":"noaa_digital_coast","status":"unavailable"}))
+    denial={"provider":dnr.PROVIDER,"status":"provider_access_denied","http_status":403}
+    monkeypatch.setattr(dnr,"discover",lambda *a:denial)
+    approved={"id":"registered-example","collection":"regional-native-lidar"}
+    monkeypatch.setattr("imagery.regional_lidar_sources.discover",lambda *a:[approved])
+    result=public.discover_lidar(BBOX,START,END)
+    assert denial in result["provider_diagnostics"]
+    assert result["candidates"]==[approved] and result["status"]=="candidates_found"
