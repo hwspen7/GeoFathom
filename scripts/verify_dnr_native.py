@@ -15,7 +15,7 @@ import zipfile
 import laspy
 import numpy as np
 import shapely
-from pyproj import Transformer
+from pyproj import CRS, Transformer
 from shapely.geometry import shape
 
 MAX_BYTES = 512 * 1024**2
@@ -87,7 +87,58 @@ def axes(crs):
              "unit_conversion_factor": a.unit_conversion_factor} for a in crs.axis_info]
 
 
-def inspect_tile(path, area):
+def diagnostic_interpretations(horizontal, candidates, h, area):
+    """Compare explicit coordinate interpretations without authorizing an override."""
+    records = []
+    for epsg in dict.fromkeys(candidates):
+        candidate = CRS.from_epsg(epsg)
+        if not candidate.is_projected:
+            raise ValueError("Diagnostic CRS must be projected.")
+        if candidate.equals(horizontal):
+            continue
+        transformer = Transformer.from_crs(candidate, 4326, always_xy=True,
+                                           allow_ballpark=False)
+        inverse = Transformer.from_crs(4326, candidate, always_xy=True,
+                                       allow_ballpark=False)
+        bounds = transformer.transform_bounds(
+            float(h.mins[0]), float(h.mins[1]), float(h.maxs[0]),
+            float(h.maxs[1]), densify_pts=21, errcheck=True)
+        center = transformer.transform(float((h.mins[0] + h.maxs[0]) / 2),
+                                       float((h.mins[1] + h.maxs[1]) / 2),
+                                       errcheck=True)
+        aoi_bounds = inverse.transform_bounds(*area.bounds, densify_pts=21,
+                                               errcheck=True)
+        records.append((transformer, {
+            "epsg": epsg, "name": candidate.name, "axes": axes(candidate),
+            "transformed_tile_bbox": list(bounds), "transformed_tile_center": list(center),
+            "aoi_bbox_in_candidate_crs": list(aoi_bounds),
+            "aoi_point_count": 0, "aoi_class_2_ground_count": 0,
+            "aoi_classification_counts": Counter(),
+            "aoi_native_z_min": None, "aoi_native_z_max": None,
+            "coordinate_interpretation_only": True, "execution_authorized": False,
+        }))
+    return records
+
+
+def count_interpretation(points, area, transformer, record, x, y, z, classification):
+    # The actual original polygon is tested under each explicit interpretation.
+    # No points are removed from the source and no alternative CRS is adopted.
+    lon, lat = transformer.transform(x, y, errcheck=True)
+    inside = shapely.intersects_xy(area, lon, lat)
+    count = int(np.count_nonzero(inside))
+    record["aoi_point_count"] += count
+    if count:
+        ids, counts = np.unique(classification[inside], return_counts=True)
+        record["aoi_classification_counts"].update(
+            {int(k): int(v) for k, v in zip(ids, counts)})
+        record["aoi_class_2_ground_count"] += int(np.count_nonzero(classification[inside] == 2))
+        low, high = float(z[inside].min()), float(z[inside].max())
+        previous_low, previous_high = record["aoi_native_z_min"], record["aoi_native_z_max"]
+        record["aoi_native_z_min"] = low if previous_low is None else min(low, previous_low)
+        record["aoi_native_z_max"] = high if previous_high is None else max(high, previous_high)
+
+
+def inspect_tile(path, area, diagnostic_crs=()):
     with laspy.open(path) as reader:
         h = reader.header
         if not 0 < h.point_count <= MAX_POINTS:
@@ -102,6 +153,10 @@ def inspect_tile(path, area):
             raise ValueError("Horizontal CRS not resolved.")
         horizontal = horizontal.to_2d()
         transformer = Transformer.from_crs(horizontal, 4326, always_xy=True, allow_ballpark=False)
+        embedded_bounds = transformer.transform_bounds(
+            float(h.mins[0]), float(h.mins[1]), float(h.maxs[0]), float(h.maxs[1]),
+            densify_pts=21, errcheck=True)
+        alternatives = diagnostic_interpretations(horizontal, diagnostic_crs, h, area)
         total = selected = 0
         classes, all_classes = Counter(), Counter()
         z_min = z_max = None
@@ -115,6 +170,9 @@ def inspect_tile(path, area):
             classification = np.asarray(points.classification)
             ids, counts = np.unique(classification, return_counts=True)
             all_classes.update({int(k): int(v) for k, v in zip(ids, counts)})
+            for candidate_transformer, record in alternatives:
+                count_interpretation(points, area, candidate_transformer, record,
+                                     x, y, z, classification)
             lon, lat = transformer.transform(x, y, errcheck=True)
             inside = shapely.intersects_xy(area, lon, lat)
             count = int(np.count_nonzero(inside))
@@ -136,6 +194,8 @@ def inspect_tile(path, area):
             "dimensions": list(h.point_format.dimension_names),
             "vlrs": [{"user_id": v.user_id, "record_id": v.record_id,
                       "description": v.description} for v in h.vlrs],
+            "embedded_transformed_tile_bbox": list(embedded_bounds),
+            "alternative_crs_diagnostics": [record for _, record in alternatives],
             "crs_wkt": crs.to_wkt(), "horizontal_crs": horizontal.name,
             "horizontal_epsg": horizontal.to_epsg(), "horizontal_axes": axes(horizontal),
             "vertical_crs": vertical.name if vertical else None,
@@ -148,7 +208,7 @@ def inspect_tile(path, area):
         }
 
 
-def verify(preview, root, output):
+def verify(preview, root, output, diagnostic_crs=()):
     doc = json.loads(preview.read_text(encoding="utf-8-sig"))
     receipt = json.loads((root / "acquisition-summary.json").read_text(encoding="utf-8-sig"))
     if receipt.get("provider") != "washington_dnr":
@@ -159,6 +219,8 @@ def verify(preview, root, output):
             or not area.area > 0 or not (-180 <= area.bounds[0] < area.bounds[2] <= 180)
             or not (-90 <= area.bounds[1] < area.bounds[3] <= 90)):
         raise ValueError("Invalid original WGS84 AOI.")
+    if len(diagnostic_crs) > 4:
+        raise ValueError("At most four explicit alternative CRS interpretations are allowed.")
     output.mkdir(parents=True, exist_ok=False)
     report = {"schema": "geofathom-dnr-native-diagnostic-1",
               "provider": "washington_dnr", "source_preview_sha256": digest(preview),
@@ -167,7 +229,8 @@ def verify(preview, root, output):
               "requested_end": doc["identity"].get("lidar_end"), "archives": [], "tiles": [],
               "thinning_applied": False, "execution_authorized": False,
               "acquisition_dates_verified": False, "vertical_datum_verified": False,
-              "spatial_coverage_certified": False, "independent_accuracy_verified": False}
+              "spatial_coverage_certified": False, "independent_accuracy_verified": False,
+              "diagnostic_crs": list(diagnostic_crs), "crs_override_applied": False}
     try:
         entries = receipt["downloads"]
         if not isinstance(entries, list) or not 1 <= len(entries) <= 8:
@@ -183,12 +246,22 @@ def verify(preview, root, output):
             report["archives"].append(archive)
             if entry["dataset_name"] == "Point Cloud":
                 for member in archive["members"]:
-                    report["tiles"].append(inspect_tile(Path(member["path"]), area))
+                    report["tiles"].append(inspect_tile(Path(member["path"]), area, diagnostic_crs))
         report["aoi_point_count_before_cross_tile_deduplication"] = sum(
             t["aoi_point_count"] for t in report["tiles"])
         report["aoi_class_2_count_before_cross_tile_deduplication"] = sum(
             t["aoi_class_2_ground_count"] for t in report["tiles"])
         if not report["tiles"] or not report["aoi_point_count_before_cross_tile_deduplication"]:
+            matches = sorted({a["epsg"] for t in report["tiles"]
+                              for a in t["alternative_crs_diagnostics"]
+                              if a["aoi_point_count"] > 0})
+            if matches:
+                report["status"] = "crs_conflict_unresolved"
+                report["candidate_epsg_with_returns"] = matches
+                report["error"] = ("Embedded CRS yields no returns; explicit alternative "
+                                   "interpretations yield returns. Authoritative tile-level "
+                                   "CRS evidence is required before any override.")
+                return report
             raise ValueError("No native returns inside the original AOI.")
         if not report["aoi_class_2_count_before_cross_tile_deduplication"]:
             raise ValueError("No classified ground returns inside the AOI.")
@@ -209,10 +282,15 @@ def main():
     parser.add_argument("--receipt-dir", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path,
                         help="New directory for extracted members and verification evidence.")
+    parser.add_argument("--diagnostic-crs", type=int, action="append", default=[],
+                        help="Explicit alternative EPSG for comparison only; repeat up to four times.")
     args = parser.parse_args()
-    result = verify(args.preview, args.receipt_dir, args.output)
+    result = verify(args.preview, args.receipt_dir, args.output, args.diagnostic_crs)
     print(json.dumps(result, indent=2, allow_nan=False))
-    print("DNR NATIVE CROP DIAGNOSTIC: PASS (not research execution approval)")
+    if result["status"] == "crs_conflict_unresolved":
+        print("DNR CRS DIAGNOSTIC: COMPLETE; CRS CONFLICT UNRESOLVED; NOT QUALIFIED")
+    else:
+        print("DNR NATIVE CROP DIAGNOSTIC: PASS (not research execution approval)")
 
 
 if __name__ == "__main__":
