@@ -22,4 +22,4 @@ jobs:
           cmake -S . -B build/cuda -DGEOFATHOM_NATIVE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=89 -DCMAKE_BUILD_TYPE=Release
           cmake --build build/cuda --parallel 2
           # GPU runtime tests require a physical GPU and have a separate gate.
-          ctest --test-dir build/cuda --output-on-failure --no-tests=error -E '^(cuda_runtime|figure_cuda_runtime)
+          ctest --test-dir build/cuda --output-on-failure --no-tests=error -E "^(cuda_runtime|figure_cuda_runtime)$"
