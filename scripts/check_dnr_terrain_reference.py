@@ -26,13 +26,28 @@ BASE = "https://lidarportal.dnr.wa.gov/"
 MAX_BYTES = 256 * 1024**2
 MAX_EXPANDED = 512 * 1024**2
 MAX_SECONDS = 180
+HARD_MAX_BYTES = 4 * 1024**3
+HARD_MAX_EXPANDED = 8 * 1024**3
+HARD_MAX_SECONDS = 1800
+MAX_MEMBERS = 512
 
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
-def acquire_reference(root, output):
+def validate_budgets(max_bytes, max_expanded, max_seconds):
+    if not 0 < max_bytes <= HARD_MAX_BYTES:
+        raise ValueError("Transfer budget must be in (0, 4 GiB].")
+    if not 0 < max_expanded <= HARD_MAX_EXPANDED:
+        raise ValueError("Expansion budget must be in (0, 8 GiB].")
+    if not 0 < max_seconds <= HARD_MAX_SECONDS:
+        raise ValueError("Transfer duration must be in (0, 1800 seconds].")
+
+
+def acquire_reference(root, output, *, max_bytes=MAX_BYTES,
+                      max_expanded=MAX_EXPANDED, max_seconds=MAX_SECONDS):
+    validate_budgets(max_bytes, max_expanded, max_seconds)
     geometry = read_json(root / "query-geometry.json")["provider_geometry"]
     receipt = read_json(root / "acquisition-summary.json")
     targets = read_json(root / "target-projects.json")
@@ -53,19 +68,34 @@ def acquire_reference(root, output):
     dataset_id = str(row["dataset_id"])
     if not dataset_id.isascii() or not dataset_id.isdecimal():
         raise ValueError("Invalid DTM dataset ID.")
-    if not 0 < int(row["bytes"]) <= MAX_BYTES:
-        raise ValueError("Reference DTM exceeds transfer budget.")
+    estimated_bytes = int(row["bytes"])
     output.mkdir(parents=True, exist_ok=False)
     report = {"schema": "geofathom-dnr-terrain-reference",
               "project": project["name"], "dataset_id": dataset_id,
               "acquisition_receipt_sha256": digest(root / "acquisition-summary.json"),
               "query_geometry": geometry, "execution_authorized": False,
               "crs_override_applied": False, "independent_accuracy_verified": False,
-              "rasters": []}
+              "rasters": [], "estimated_bytes": estimated_bytes,
+              "estimated_files": int(row["files"]),
+              "budgets": {"transfer_bytes": max_bytes, "expanded_bytes": max_expanded,
+                          "transfer_seconds": max_seconds}}
+    archive = output / "terrain-reference.zip"
+    partial = output / "terrain-reference.zip.part"
     try:
-        archive = output / "terrain-reference.zip"
+        print(f"DTM dataset {dataset_id}: {estimated_bytes:,} estimated bytes; "
+              f"transfer limit {max_bytes:,} bytes", flush=True)
+        if estimated_bytes <= 0:
+            raise ValueError("Reference DTM catalog has no positive byte estimate.")
+        if estimated_bytes > max_bytes:
+            raise ValueError(f"Reference DTM estimate {estimated_bytes:,} bytes exceeds "
+                             f"configured transfer budget {max_bytes:,} bytes.")
+        free = shutil.disk_usage(output).free
+        if free < max_bytes + max_expanded:
+            raise ValueError(f"Insufficient free disk space: {free:,} bytes; "
+                             f"configured worst case {max_bytes + max_expanded:,} bytes.")
         start = time.monotonic()
         size = 0
+        next_progress = 64 * 1024**2
         with httpx.Client(timeout=httpx.Timeout(30., connect=10.),
                           follow_redirects=False) as client:
             request = client.build_request("GET", BASE + "download", params={
@@ -74,18 +104,41 @@ def acquire_reference(root, output):
             with client.stream("GET", request.url,
                                headers={"Accept-Encoding": "identity"}) as response:
                 response.raise_for_status()
-                with archive.open("xb") as stream:
-                    for block in response.iter_bytes():
+                if response.status_code != 200:
+                    raise ValueError("Expected complete HTTP 200 archive response.")
+                if response.headers.get("content-encoding", "identity").lower() != "identity":
+                    raise ValueError("Unexpected encoded reference response.")
+                length = response.headers.get("content-length")
+                if length is not None:
+                    if not length.isascii() or not length.isdecimal() or len(length) > 12:
+                        raise ValueError("Invalid reference Content-Length.")
+                    if not 0 < int(length) <= max_bytes:
+                        raise ValueError(f"Reference Content-Length {length} exceeds transfer budget.")
+                with partial.open("xb") as stream:
+                    for block in response.iter_raw(chunk_size=1024**2):
                         size += len(block)
-                        if size > MAX_BYTES or time.monotonic() - start > MAX_SECONDS:
-                            raise ValueError("Reference download budget exceeded.")
+                        if size > max_bytes or time.monotonic() - start > max_seconds:
+                            raise ValueError(f"Reference download budget exceeded after {size:,} bytes.")
                         stream.write(block)
+                        if size >= next_progress:
+                            print(f"DTM download: {size / 1024**2:.1f} MiB", flush=True)
+                            next_progress += 64 * 1024**2
+                if not size or (length is not None and size != int(length)):
+                    raise ValueError("Incomplete reference download.")
+        if not zipfile.is_zipfile(partial):
+            raise ValueError("Reference response is not a ZIP archive.")
+        partial.replace(archive)
         report["archive_sha256"] = digest(archive)
         report["archive_bytes"] = size
         with zipfile.ZipFile(archive) as z:
             entries = [i for i in z.infolist() if not i.is_dir()]
-            if not entries or len(entries) > 64 or sum(i.file_size for i in entries) > MAX_EXPANDED:
-                raise ValueError("Reference archive expansion budget exceeded.")
+            expanded = sum(i.file_size for i in entries)
+            report["expanded_bytes"] = expanded
+            if not entries or len(entries) > MAX_MEMBERS or expanded > max_expanded:
+                raise ValueError(f"Reference archive expansion budget exceeded: "
+                                 f"{len(entries)} members, {expanded:,} bytes.")
+            if shutil.disk_usage(output).free < expanded:
+                raise ValueError("Insufficient disk space for reference archive expansion.")
             report["archive_members"] = [i.filename for i in entries]
             # Preserve relative paths for raster formats that use sidecar files.
             allowed = {".tif", ".tiff", ".img", ".hdr", ".adf", ".prj", ".tfw", ".aux", ".xml", ".ovr"}
@@ -127,6 +180,7 @@ def acquire_reference(root, output):
         report["error"] = str(exc)
         raise
     finally:
+        partial.unlink(missing_ok=True)
         (output / "terrain-reference.json").write_text(
             json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
     return report
@@ -238,8 +292,15 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--preview", type=Path, required=True)
     parser.add_argument("--candidate-crs", type=int, action="append", required=True)
+    parser.add_argument("--max-download-mib", type=int, default=MAX_BYTES // 1024**2)
+    parser.add_argument("--max-expanded-mib", type=int, default=MAX_EXPANDED // 1024**2)
+    parser.add_argument("--max-download-seconds", type=int, default=MAX_SECONDS)
     args = parser.parse_args()
-    report = acquire_reference(args.receipt_dir, args.output)
+    report = acquire_reference(
+        args.receipt_dir, args.output,
+        max_bytes=args.max_download_mib * 1024**2,
+        max_expanded=args.max_expanded_mib * 1024**2,
+        max_seconds=args.max_download_seconds)
     try:
         report["ground_comparison"] = compare_ground(
             args.receipt_dir, args.preview, report, args.candidate_crs)
