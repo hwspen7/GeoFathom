@@ -4,11 +4,8 @@ This is an operator-reviewed metadata correction, not an automatic CRS
 inference. Original coordinates and source bytes must remain unchanged.
 The review is never accepted from an LLM or a public source request.
 """
-import hashlib
 import re
 from copy import deepcopy
-from pathlib import Path
-from urllib.parse import urlsplit
 
 from pyproj import CRS
 from pyproj.crs import CompoundCRS
@@ -16,19 +13,6 @@ from pyproj.crs import CompoundCRS
 MAX_EVIDENCE_BYTES=8*1024**2
 KEYS={"source_sha256","evidence_sha256","evidence_url","evidence_locator",
       "horizontal_epsg","vertical_epsg","original_crs_wkt","operator_confirmed"}
-
-
-def file_digest(path,limit):
-    path=Path(path)
-    if not path.is_file() or path.is_symlink() or not 0<path.stat().st_size<=limit:
-        raise ValueError("CRS review evidence is missing or outside the byte budget.")
-    h=hashlib.sha256();size=0
-    with path.open("rb") as src:
-        while block:=src.read(1024**2):
-            size+=len(block)
-            if size>limit:raise ValueError("CRS review evidence exceeds byte budget.")
-            h.update(block)
-    return h.hexdigest()
 
 
 def reviewed_crs(review,source_sha256,evidence_sha256,header,provider):
@@ -66,7 +50,6 @@ def reviewed_crs(review,source_sha256,evidence_sha256,header,provider):
 def reconciled_header(header,crs):
     """Create a header view for validation/crop only; never relabel source bytes."""
     import laspy
-    from laspy.vlrs.vlrlist import VLRList
     if header.point_format.id in (4,5,9,10):
         raise ValueError("Waveform-bearing files require a separate reconciliation path.")
     # A fresh header avoids retaining conflicting legacy GeoTIFF/WKT records.
