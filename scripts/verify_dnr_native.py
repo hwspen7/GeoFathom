@@ -16,6 +16,7 @@ import laspy
 import numpy as np
 import shapely
 from pyproj import CRS, Transformer
+from pyproj.exceptions import ProjError
 from shapely.geometry import shape
 
 MAX_BYTES = 512 * 1024**2
@@ -87,45 +88,86 @@ def axes(crs):
              "unit_conversion_factor": a.unit_conversion_factor} for a in crs.axis_info]
 
 
+def new_interpretation(crs, h, area):
+    """Isolate transform construction, bounds diagnostics and native point tests."""
+    record = {
+        "epsg": crs.to_epsg(), "name": crs.name, "axes": axes(crs),
+        "transformed_tile_bbox": None, "transformed_tile_center": None,
+        "aoi_bbox_in_candidate_crs": None, "bounds_errors": {},
+        "aoi_point_count": 0, "aoi_class_2_ground_count": 0,
+        "aoi_classification_counts": Counter(),
+        "aoi_native_z_min": None, "aoi_native_z_max": None,
+        "points_examined": 0, "point_transform_status": "pending",
+        "coordinate_interpretation_only": True, "execution_authorized": False,
+    }
+    try:
+        transformer = Transformer.from_crs(crs, 4326, always_xy=True,
+                                           allow_ballpark=False)
+    except ProjError as exc:
+        record["point_transform_status"] = "failed"
+        record["point_transform_error"] = str(exc)
+        return None, record
+    operations = {
+        "transformed_tile_bbox": lambda: transformer.transform_bounds(
+            float(h.mins[0]), float(h.mins[1]), float(h.maxs[0]),
+            float(h.maxs[1]), densify_pts=21, errcheck=True),
+        "transformed_tile_center": lambda: transformer.transform(
+            float((h.mins[0] + h.maxs[0]) / 2),
+            float((h.mins[1] + h.maxs[1]) / 2), errcheck=True),
+        "aoi_bbox_in_candidate_crs": lambda: Transformer.from_crs(
+            4326, crs, always_xy=True, allow_ballpark=False).transform_bounds(
+                *area.bounds, densify_pts=21, errcheck=True),
+    }
+    for name, operation in operations.items():
+        try:
+            values = operation()
+            if not np.isfinite(values).all():
+                raise ValueError("Non-finite transformation result.")
+            record[name] = list(values)
+        except (ProjError, ValueError) as exc:
+            record["bounds_errors"][name] = str(exc)
+    return transformer, record
+
+
 def diagnostic_interpretations(horizontal, candidates, h, area):
     """Compare explicit coordinate interpretations without authorizing an override."""
     records = []
     for epsg in dict.fromkeys(candidates):
-        candidate = CRS.from_epsg(epsg)
-        if not candidate.is_projected:
-            raise ValueError("Diagnostic CRS must be projected.")
-        if candidate.equals(horizontal):
-            continue
-        transformer = Transformer.from_crs(candidate, 4326, always_xy=True,
-                                           allow_ballpark=False)
-        inverse = Transformer.from_crs(4326, candidate, always_xy=True,
-                                       allow_ballpark=False)
-        bounds = transformer.transform_bounds(
-            float(h.mins[0]), float(h.mins[1]), float(h.maxs[0]),
-            float(h.maxs[1]), densify_pts=21, errcheck=True)
-        center = transformer.transform(float((h.mins[0] + h.maxs[0]) / 2),
-                                       float((h.mins[1] + h.maxs[1]) / 2),
-                                       errcheck=True)
-        aoi_bounds = inverse.transform_bounds(*area.bounds, densify_pts=21,
-                                               errcheck=True)
-        records.append((transformer, {
-            "epsg": epsg, "name": candidate.name, "axes": axes(candidate),
-            "transformed_tile_bbox": list(bounds), "transformed_tile_center": list(center),
-            "aoi_bbox_in_candidate_crs": list(aoi_bounds),
-            "aoi_point_count": 0, "aoi_class_2_ground_count": 0,
-            "aoi_classification_counts": Counter(),
-            "aoi_native_z_min": None, "aoi_native_z_max": None,
-            "coordinate_interpretation_only": True, "execution_authorized": False,
-        }))
+        try:
+            candidate = CRS.from_epsg(epsg)
+            if not candidate.is_projected:
+                raise ValueError("Diagnostic CRS must be projected.")
+            if candidate.equals(horizontal):
+                continue
+            records.append(new_interpretation(candidate, h, area))
+        except (ProjError, ValueError) as exc:
+            records.append((None, {
+                "epsg": epsg, "point_transform_status": "failed",
+                "point_transform_error": str(exc), "points_examined": 0,
+                "aoi_point_count": None, "aoi_class_2_ground_count": None,
+                "aoi_classification_counts": None, "aoi_native_z_min": None,
+                "aoi_native_z_max": None, "execution_authorized": False,
+                "coordinate_interpretation_only": True,
+            }))
     return records
 
 
-def count_interpretation(points, area, transformer, record, x, y, z, classification):
-    # The actual original polygon is tested under each explicit interpretation.
-    # No points are removed from the source and no alternative CRS is adopted.
-    lon, lat = transformer.transform(x, y, errcheck=True)
+def count_interpretation(area, transformer, record, x, y, z, classification):
+    # A failed interpretation must never contaminate other interpretations or
+    # be presented as a successful zero-return crop.
+    if transformer is None or record["point_transform_status"] == "failed":
+        return
+    try:
+        lon, lat = transformer.transform(x, y, errcheck=True)
+        if not np.isfinite(lon).all() or not np.isfinite(lat).all():
+            raise ValueError("Non-finite point transformation result.")
+    except (ProjError, ValueError) as exc:
+        record["point_transform_status"] = "failed"
+        record["point_transform_error"] = str(exc)
+        return
     inside = shapely.intersects_xy(area, lon, lat)
     count = int(np.count_nonzero(inside))
+    record["points_examined"] += len(x)
     record["aoi_point_count"] += count
     if count:
         ids, counts = np.unique(classification[inside], return_counts=True)
@@ -136,6 +178,20 @@ def count_interpretation(points, area, transformer, record, x, y, z, classificat
         previous_low, previous_high = record["aoi_native_z_min"], record["aoi_native_z_max"]
         record["aoi_native_z_min"] = low if previous_low is None else min(low, previous_low)
         record["aoi_native_z_max"] = high if previous_high is None else max(high, previous_high)
+
+
+def finalize_interpretation(record, total):
+    if record["point_transform_status"] == "pending" and record["points_examined"] == total:
+        record["point_transform_status"] = "complete"
+    else:
+        record["point_transform_status"] = "failed"
+        # Partial counts are not usable as full-tile crop evidence.
+        for key in ("aoi_point_count", "aoi_class_2_ground_count",
+                    "aoi_classification_counts", "aoi_native_z_min", "aoi_native_z_max"):
+            record[key] = None
+    if isinstance(record["aoi_classification_counts"], Counter):
+        record["aoi_classification_counts"] = dict(record["aoi_classification_counts"])
+    return record
 
 
 def inspect_tile(path, area, diagnostic_crs=()):
@@ -152,14 +208,10 @@ def inspect_tile(path, area, diagnostic_crs=()):
         if horizontal is None:
             raise ValueError("Horizontal CRS not resolved.")
         horizontal = horizontal.to_2d()
-        transformer = Transformer.from_crs(horizontal, 4326, always_xy=True, allow_ballpark=False)
-        embedded_bounds = transformer.transform_bounds(
-            float(h.mins[0]), float(h.mins[1]), float(h.maxs[0]), float(h.maxs[1]),
-            densify_pts=21, errcheck=True)
+        transformer, embedded = new_interpretation(horizontal, h, area)
         alternatives = diagnostic_interpretations(horizontal, diagnostic_crs, h, area)
-        total = selected = 0
-        classes, all_classes = Counter(), Counter()
-        z_min = z_max = None
+        total = 0
+        all_classes = Counter()
         for points in reader.chunk_iterator(CHUNK):
             total += len(points)
             if total > MAX_POINTS:
@@ -170,21 +222,14 @@ def inspect_tile(path, area, diagnostic_crs=()):
             classification = np.asarray(points.classification)
             ids, counts = np.unique(classification, return_counts=True)
             all_classes.update({int(k): int(v) for k, v in zip(ids, counts)})
-            for candidate_transformer, record in alternatives:
-                count_interpretation(points, area, candidate_transformer, record,
+            for candidate_transformer, record in [(transformer, embedded), *alternatives]:
+                count_interpretation(area, candidate_transformer, record,
                                      x, y, z, classification)
-            lon, lat = transformer.transform(x, y, errcheck=True)
-            inside = shapely.intersects_xy(area, lon, lat)
-            count = int(np.count_nonzero(inside))
-            selected += count
-            if count:
-                ids, counts = np.unique(classification[inside], return_counts=True)
-                classes.update({int(k): int(v) for k, v in zip(ids, counts)})
-                low, high = float(z[inside].min()), float(z[inside].max())
-                z_min = low if z_min is None else min(z_min, low)
-                z_max = high if z_max is None else max(z_max, high)
         if total != h.point_count:
             raise ValueError("Decoded point count differs from LAS header.")
+        finalize_interpretation(embedded, total)
+        for _, record in alternatives:
+            finalize_interpretation(record, total)
         return {
             "path": str(path), "las_version": str(h.version),
             "point_format": int(h.point_format.id), "header_point_count": int(h.point_count),
@@ -194,7 +239,8 @@ def inspect_tile(path, area, diagnostic_crs=()):
             "dimensions": list(h.point_format.dimension_names),
             "vlrs": [{"user_id": v.user_id, "record_id": v.record_id,
                       "description": v.description} for v in h.vlrs],
-            "embedded_transformed_tile_bbox": list(embedded_bounds),
+            "embedded_transformed_tile_bbox": embedded["transformed_tile_bbox"],
+            "embedded_crs_diagnostic": embedded,
             "alternative_crs_diagnostics": [record for _, record in alternatives],
             "crs_wkt": crs.to_wkt(), "horizontal_crs": horizontal.name,
             "horizontal_epsg": horizontal.to_epsg(), "horizontal_axes": axes(horizontal),
@@ -202,9 +248,12 @@ def inspect_tile(path, area, diagnostic_crs=()):
             "vertical_epsg": vertical.to_epsg() if vertical else None,
             "vertical_axes": axes(vertical) if vertical else [],
             "vertical_wkt": vertical.to_wkt() if vertical else None,
-            "aoi_point_count": selected, "aoi_class_2_ground_count": classes.get(2, 0),
-            "aoi_classification_counts": dict(classes), "tile_classification_counts": dict(all_classes),
-            "aoi_native_z_min": z_min, "aoi_native_z_max": z_max,
+            "aoi_point_count": embedded["aoi_point_count"],
+            "aoi_class_2_ground_count": embedded["aoi_class_2_ground_count"],
+            "aoi_classification_counts": embedded["aoi_classification_counts"],
+            "tile_classification_counts": dict(all_classes),
+            "aoi_native_z_min": embedded["aoi_native_z_min"],
+            "aoi_native_z_max": embedded["aoi_native_z_max"],
         }
 
 
@@ -247,20 +296,26 @@ def verify(preview, root, output, diagnostic_crs=()):
             if entry["dataset_name"] == "Point Cloud":
                 for member in archive["members"]:
                     report["tiles"].append(inspect_tile(Path(member["path"]), area, diagnostic_crs))
-        report["aoi_point_count_before_cross_tile_deduplication"] = sum(
-            t["aoi_point_count"] for t in report["tiles"])
-        report["aoi_class_2_count_before_cross_tile_deduplication"] = sum(
-            t["aoi_class_2_ground_count"] for t in report["tiles"])
-        if not report["tiles"] or not report["aoi_point_count_before_cross_tile_deduplication"]:
-            matches = sorted({a["epsg"] for t in report["tiles"]
-                              for a in t["alternative_crs_diagnostics"]
-                              if a["aoi_point_count"] > 0})
-            if matches:
+        complete = bool(report["tiles"]) and all(
+            t["embedded_crs_diagnostic"]["point_transform_status"] == "complete"
+            for t in report["tiles"])
+        report["embedded_point_transforms_complete"] = complete
+        for output_key, tile_key in (
+            ("aoi_point_count_before_cross_tile_deduplication", "aoi_point_count"),
+            ("aoi_class_2_count_before_cross_tile_deduplication", "aoi_class_2_ground_count"),
+        ):
+            report[output_key] = sum(t[tile_key] for t in report["tiles"]) if complete else None
+        matches = sorted({a["epsg"] for t in report["tiles"]
+                          for a in t["alternative_crs_diagnostics"]
+                          if a["point_transform_status"] == "complete"
+                          and a["aoi_point_count"] > 0})
+        report["candidate_epsg_with_returns"] = matches
+        if not complete or not report["aoi_point_count_before_cross_tile_deduplication"]:
+            if matches or not complete:
                 report["status"] = "crs_conflict_unresolved"
-                report["candidate_epsg_with_returns"] = matches
-                report["error"] = ("Embedded CRS yields no returns; explicit alternative "
-                                   "interpretations yield returns. Authoritative tile-level "
-                                   "CRS evidence is required before any override.")
+                report["error"] = ("Embedded CRS transformation failed or yielded no returns; "
+                                   "candidate results are diagnostic only. Authoritative "
+                                   "tile-level CRS evidence is required before any override.")
                 return report
             raise ValueError("No native returns inside the original AOI.")
         if not report["aoi_class_2_count_before_cross_tile_deduplication"]:
