@@ -296,10 +296,27 @@ def discover(session,bbox,start,end):
            "bbox":",".join(map(str,bbox)),"max":24,"outputFormat":"JSON"}
     def page(bounds):
         params={**query,"bbox":",".join(map(str,bounds))}
-        doc=json.loads(_bytes(session,API+"?"+urlencode(params)))
-        rows=doc.get("items") if isinstance(doc,dict) else None
-        if not isinstance(rows,list) or len(rows)>24:raise ValueError("Invalid or unbounded USGS product page.")
-        return rows
+        # TNM may return a malformed success response or ignore its requested
+        # page size. Retry malformed responses only, with a strict byte cap
+        # (_bytes), row cap and finite attempt count. Never bypass HTTP errors.
+        for attempt in range(3):
+            try:
+                doc=json.loads(_bytes(session,API+"?"+urlencode(params)))
+            except (json.JSONDecodeError,UnicodeDecodeError):
+                reason="invalid JSON"
+            else:
+                rows=doc.get("items") if isinstance(doc,dict) else None
+                if isinstance(rows,list):
+                    if len(rows)>100:
+                        raise ValueError(f"Invalid or unbounded USGS product page: {len(rows)} rows; hard limit 100.")
+                    if all(isinstance(row,dict) for row in rows):
+                        return rows
+                    reason="non-object product record"
+                else:
+                    reason="missing items list"
+            LOG.warning("USGS catalog response rejected (attempt %s/3): %s",attempt+1,reason)
+            if attempt<2:time.sleep(2*(attempt+1))
+        raise ValueError("Invalid or unbounded USGS product page: "+reason+" after 3 attempts.")
     items=page(bbox);queries=[{"mode":"exact_aoi","catalog_items":len(items)}]
     if not items:
         # Some service indexes suppress tiny-envelope searches. Bounded
