@@ -348,6 +348,12 @@ def discover_lidar(bbox,start,end):
             if noaa:
                 # Reserve independent provider coverage in the reviewed set.
                 chosen=noaa[:1]+chosen+[r for r in noaa[1:] if r not in chosen]
+    # Regional public archive discovery is intentionally separate from reviewed
+    # native candidates: a catalog intersection is not a date/CRS/coverage proof.
+    from imagery import dnr_lidar_sources as dnr
+    if len(chosen)<2 and dnr.applies(bbox):
+        with client() as session:
+            diagnostics.append(dnr.discover(session,bbox,start,end))
     from imagery.regional_lidar_sources import discover as registered_regional
     regional=registered_regional(bbox,start,end)
     if regional:
