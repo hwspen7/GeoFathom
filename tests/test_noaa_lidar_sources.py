@@ -46,7 +46,13 @@ def test_known_tile_hint_uses_published_item_link_without_aggregate_download(mon
     calls=[]
     def get(session,url,limit):
         calls.append(url)
-        if url==URL:return json.dumps(c).encode()
+        if url==URL:
+            # A published collection can exceed the HTML index allowance;
+            # collection, individual item and link-count caps stay separate.
+            raw=json.dumps(c).encode()
+            raw+=b" "*(22_182_562-len(raw))
+            assert n.MAX_INDEX<len(raw)<=limit==n.MAX_COLLECTION==32*1024**2
+            return raw
         if url==URL.rsplit("/",1)[0]+"/survey_123456.copc.laz.json":return json.dumps(i).encode()
         raise AssertionError("Unexpected or fabricated catalog link")
     monkeypatch.setattr(n,"get",get)
