@@ -184,6 +184,26 @@ def test_usgs_independent_catalog_requires_tile_and_verified_dates(monkeypatch):
     with pytest.raises(ValueError,match="approved dates"):usgs.manifest(None,item,[-83.9,39.1,-83.8,39.2],date(2021,1,1),date(2021,12,31))
     with pytest.raises(ValueError,match="original AOI"):usgs.manifest(None,item,[-85,39.1,-83.8,39.2],date(2020,1,1),date(2020,12,31))
 
+    # A malformed successful catalog response must not terminate a valid
+    # subsequent lookup, nor admit a record without independent validation.
+    import json
+    responses=iter([b'{"error":"temporary"}',json.dumps({"items":[item]*25}).encode()])
+    waits=[]
+    monkeypatch.setattr(usgs.time,"sleep",waits.append)
+    monkeypatch.setattr(usgs,"_bytes",lambda session,url:next(responses) if url.startswith(usgs.API+"?") else xml)
+    bbox=[-83.9,39.1,-83.8,39.2]
+    result=usgs.discover(None,bbox,date(2020,1,1),date(2020,12,31))
+    assert waits==[2] and len(result["candidates"])==1
+    assert result["candidates"][0]["item"]=="tile"
+    monkeypatch.setattr(usgs,"_bytes",lambda session,url:json.dumps({"items":[item]*101}).encode())
+    with pytest.raises(ValueError,match="hard limit 100"):
+        usgs.discover(None,bbox,date(2020,1,1),date(2020,12,31))
+    waits.clear()
+    monkeypatch.setattr(usgs,"_bytes",lambda session,url:b'{"error":"temporary"}')
+    with pytest.raises(ValueError,match="after 3 attempts"):
+        usgs.discover(None,bbox,date(2020,1,1),date(2020,12,31))
+    assert waits==[2,4]
+
 
 def test_usgs_registered_download_alias_fallback_and_safe_diagnostics():
     from imagery.usgs_lidar_sources import registered_download,describe_url
