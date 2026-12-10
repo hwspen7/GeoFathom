@@ -148,6 +148,74 @@ def discover_verified(session,diagnostic):
                        "attempts":attempts,"execution_authorized":False}
 
 
+def verify_fgdc_crs(raw,wkt):
+    """Conservative structured FGDC checks for supported Washington grid families.
+
+    Unspecified units, datum realizations or projection families need review;
+    never infer an EPSG from spatial overlap alone.
+    """
+    from xml.etree import ElementTree as ET
+    from pyproj import CRS
+    import math
+    import re
+    root=ET.fromstring(raw)
+    def key(text):
+        return re.sub(r"[^a-z0-9]","",text.casefold())
+    def field(path):
+        rows=root.findall(path)
+        if len(rows)!=1 or not (rows[0].text or "").strip():
+            raise ValueError("DNR FGDC coordinate metadata missing or ambiguous: "+path)
+        return key(rows[0].text)
+    h=field("./spref/horizsys/geodetic/horizdn")
+    hu=field("./spref/horizsys/planar/planci/plandu")
+    v=field("./spref/vertdef/altsys/altdatum")
+    vu=field("./spref/vertdef/altsys/altunits")
+    grid=field("./spref/horizsys/planar/gridsys/gridsysn")
+    crs=CRS.from_wkt(wkt)
+    horizontal=next((c for c in crs.sub_crs_list if c.is_projected),None)
+    vertical=next((c for c in crs.sub_crs_list if c.is_vertical),None)
+    if horizontal is None or vertical is None:
+        raise ValueError("DNR requires explicit embedded projected and vertical CRS.")
+    # Only aliases that explicitly identify the realization are accepted.
+    datum_aliases={
+        "nad83":"northamericandatum1983","northamericandatumof1983":"northamericandatum1983",
+        "northamericandatum1983":"northamericandatum1983",
+        "nad83harn":"nad83highaccuracyreferencenetwork",
+        "nad83highaccuracyreferencenetwork":"nad83highaccuracyreferencenetwork",
+        "northamericandatum1983harn":"nad83highaccuracyreferencenetwork",
+        "navd88":"northamericanverticaldatum1988",
+        "northamericanverticaldatumof1988":"northamericanverticaldatum1988",
+        "northamericanverticaldatum1988":"northamericanverticaldatum1988",
+        "wgs84":"worldgeodeticsystem1984ensemble","worldgeodeticsystem1984":"worldgeodeticsystem1984ensemble",
+    }
+    def datum(value):
+        return datum_aliases.get(value,value)
+    if datum(h)!=datum(key(horizontal.datum.name)) or datum(v)!=datum(key(vertical.datum.name)):
+        raise ValueError("DNR FGDC datum conflicts with embedded CRS or is unsupported.")
+    units={"meter":1.,"meters":1.,"metre":1.,"metres":1.,
+           "ussurveyfoot":1200./3937.,"ussurveyfeet":1200./3937.,
+           "internationalfoot":.3048,"internationalfeet":.3048}
+    if hu not in units or vu not in units:
+        raise ValueError("DNR FGDC linear units are ambiguous or unsupported.")
+    if not all(math.isclose(a.unit_conversion_factor,units[hu],rel_tol=0,abs_tol=1e-12)
+               for a in horizontal.axis_info) or not math.isclose(vertical.axis_info[0].unit_conversion_factor,units[vu],rel_tol=0,abs_tol=1e-12):
+        raise ValueError("DNR FGDC coordinate units conflict with embedded CRS.")
+    op=key(horizontal.coordinate_operation.name)
+    if grid in ("stateplanecoordinatesystem1983","stateplanecoordinatesystem","spcs"):
+        zone=field("./spref/horizsys/planar/gridsys/spcs/spcszone")
+        expected={"4601":"washingtonnorth","4602":"washingtonsouth"}.get(zone)
+        if expected is None or expected not in op:
+            raise ValueError("DNR FGDC State Plane zone conflicts with embedded CRS or is unsupported.")
+    elif grid in ("universaltransversemercator","utm"):
+        zone=field("./spref/horizsys/planar/gridsys/utm/utmzone")
+        if not zone.isdecimal() or "utmzone"+zone+"n"!=op:
+            raise ValueError("DNR FGDC UTM zone conflicts with embedded CRS or is unsupported.")
+    else:
+        raise ValueError("DNR FGDC grid family requires operator review.")
+    return {"horizontal_epsg":horizontal.to_epsg(),"vertical_epsg":vertical.to_epsg(),
+            "grid":grid,"coordinate_metadata_crosschecked":True}
+
+
 def acquire_verified(session,selected,bbox,start,end,folder):
     """Revalidate the exact approved candidate; download and inspect native tiles.
 
@@ -160,6 +228,9 @@ def acquire_verified(session,selected,bbox,start,end,folder):
     if (list(bbox)!=project["bbox"] or str(start)!=project["requested_start"]
         or str(end)!=project["requested_end"]):
         raise ValueError("DNR candidate differs from approved AOI or acquisition interval.")
+    datasets={d["dataset_id"]:d["dataset_name"] for d in project["datasets"]}
+    if datasets.get(selected["metadata_id"])!="metadata" or datasets.get(selected["point_id"])!="point cloud":
+        raise ValueError("DNR candidate has incompatible dataset roles.")
     work=Path(folder)/"dnr-acquisition";work.mkdir()
     row,lo,hi,meta,xml=_verified_metadata(session,project,selected["metadata_id"],work)
     if _candidate(project,selected["metadata_id"],selected["point_id"],row,lo,hi)!=selected:
@@ -181,10 +252,11 @@ def acquire_verified(session,selected,bbox,start,end,folder):
         raise ValueError("DNR native CRS or coordinate validation failed; authoritative file review required: "+str(error)[:240]) from error
     if len({h["crs_wkt"] for h in headers})!=1 or sum(h["points"] for h in headers)>MAX_NATIVE_POINTS:
         raise ValueError("DNR native CRS conflict or aggregate point budget exceeded.")
+    metadata_crs=[verify_fgdc_crs(xml.read_bytes(),h["crs_wkt"]) for h in headers]
     if not unary_union([box(*h["bbox"]) for h in headers]).covers(box(*bbox)):
         raise ValueError("DNR native bounds do not cover the approved AOI.")
     return paths,{"manifest":selected,"metadata_archive":meta,"native_archive":native,
-                  "native_headers":headers,"source_association":"official_catalog_dataset_association",
+                  "native_headers":headers,"metadata_crs_crosscheck":metadata_crs,"source_association":"official_catalog_dataset_association",
                   "research_approval":False,
                   "qualification":"Date metadata, original bytes, embedded coordinate reference and native bounds verified; exact crop and scientific execution remain separate."}
 
