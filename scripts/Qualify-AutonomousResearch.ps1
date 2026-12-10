@@ -2,7 +2,7 @@
 param([Parameter(Mandatory=$true)][string]$PreviousCampaign,
       [string]$ModelId='local-saluki', [string]$Manifest='',
       [ValidateRange(0,3)][int]$FollowupRounds=2,
-      [switch]$Execute, [switch]$UseRunningApi)
+      [switch]$Execute, [switch]$UseRunningApi, [string]$OutputDirectory='')
 $ErrorActionPreference='Stop'
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..'))
 if (!$Execute) { throw 'Specify -Execute to authorize actual source downloads and bounded scientific computation.' }
@@ -22,7 +22,8 @@ if (!$UseRunningApi) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\scripts\Local-Research.ps1' -Mode Start
     if ($LASTEXITCODE -ne 0) { throw 'API startup failed; close older server windows.' }
 }
-$out="build\autonomous-research-$(Get-Date -Format yyyyMMdd-HHmmss)"
+$out=if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { "build\autonomous-research-$(Get-Date -Format yyyyMMdd-HHmmss)" }
+if (Test-Path -LiteralPath $out) { throw "Refusing to overwrite mission evidence: $out" }
 $arguments=@('-u','-m','scripts.research_mission_blind','--campaign',$previous,'--output',$out,'--model-id',$ModelId,'--followup-rounds',"$FollowupRounds",'--execute')
 if ($Manifest) { $arguments+=@('--manifest',(Resolve-Path -LiteralPath $Manifest).Path) }
 & $python @arguments
