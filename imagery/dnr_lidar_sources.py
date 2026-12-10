@@ -34,6 +34,7 @@ MAX_MATCHES = 12
 MAX_BYTES = 512 * 1024**2
 MAX_MEMBERS = 64
 MAX_EXPANDED = 1024**3
+MAX_METADATA_EXPANDED = 32*1024**2
 
 
 def applies(bbox):
@@ -159,9 +160,8 @@ def discover(session,bbox,start,end):
                 "exhaustive":False,"execution_authorized":False,
                 "qualification":"Public catalog intersection and archive estimates only. Verify actual observation dates, native coverage, CRS and vertical datum before admission."}
     except (PublicResponseError,httpx.HTTPError,ValueError,KeyError,TypeError,OSError) as exc:
-        status = getattr(exc,"status",None)
-        return {"provider":PROVIDER,"status":"provider_access_denied" if status in (401,403) else "unavailable",
-                "http_status":status,"reason":str(exc)[:240],"projects":[],
+        from .provider_health import classify_failure
+        return {"provider":PROVIDER,**classify_failure(exc),"projects":[],
                 "execution_authorized":False}
 
 
@@ -171,7 +171,8 @@ def archive_members(path,kind):
     members = []
     with zipfile.ZipFile(path) as z:
         infos = [i for i in z.infolist() if not i.is_dir()]
-        if not infos or len(infos)>MAX_MEMBERS or sum(i.file_size for i in infos)>MAX_EXPANDED:
+        expansion_limit=MAX_EXPANDED if kind=="point cloud" else MAX_METADATA_EXPANDED
+        if not infos or len(infos)>MAX_MEMBERS or sum(i.file_size for i in infos)>expansion_limit:
             raise ValueError("DNR archive expansion budget exceeded.")
         seen = set()
         for i in infos:
