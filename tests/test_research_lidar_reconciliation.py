@@ -173,3 +173,47 @@ def test_dnr_reviewed_archive_registration_preserves_public_provenance(tmp_path,
     assert provenance["metadata_member_sha256"]==sha256(metadata).hexdigest()
     assert provenance["execution_authorized"] is False
     assert (root/result["id"]/"tile-0.las").read_bytes()==raw
+
+
+def test_multitile_reviewed_crs_registry_and_mosaic_preserve_native_samples(tmp_path):
+    from imagery.research_lidar_mosaic import crop_tiles
+    laspy=pytest.importorskip("laspy")
+    leftdir=tmp_path/"left";leftdir.mkdir()
+    rightdir=tmp_path/"right";rightdir.mkdir()
+    left=original(leftdir);right=original(rightdir)
+    data=laspy.read(right)
+    # Overlap one native grid column, but keep distinct pulse identities.
+    data.x=np.asarray(data.x)+8
+    data.gps_time=np.asarray(data.gps_time)+10000
+    data.write(right)
+    evidence1,review1=review_fixture(leftdir,left)
+    evidence2,review2=review_fixture(rightdir,right)
+    metadata=tmp_path/"survey.pdf"
+    metadata.write_bytes(b"%PDF-1.4\nSynthetic test fixture.")
+    dates={"metadata_sha256":sha256(metadata.read_bytes()).hexdigest(),
+           "start":"2013-03-26","end":"2013-04-16",
+           "evidence_locator":"Synthetic acquisition table page 1","operator_confirmed":True}
+    root=tmp_path/"registry";start,end=date(2013,1,1),date(2013,12,31)
+    geographic=Transformer.from_crs(32610,4326,always_xy=True)
+    bounds=geographic.transform_bounds(500000.5,5400001,500016.5,5400008)
+    with pytest.raises(ValueError,match="one explicit"):
+        regional.register(metadata,[left,right],URL,confirm=True,archive=root,
+            observation_review=dates,crs_reviews=[review1],crs_evidences=[evidence1])
+    doc=regional.register(metadata,[left,right],URL,confirm=True,archive=root,
+        observation_review=dates,crs_reviews=[review1,review2],crs_evidences=[evidence1,evidence2],
+        required_bbox=bounds,requested_interval=(start,end))
+    work=tmp_path/"work";work.mkdir()
+    paths,receipt=regional.acquire(doc,bounds,start,end,work,archive=root)
+    assert len(doc["crs_reviews"])==2
+    assert [sha256(p.read_bytes()).hexdigest() for p in paths]==[
+        review1["source_sha256"],review2["source_sha256"]]
+    resolutions=[regional.tile_resolution(doc,i,p,root/doc["id"]) for i,p in enumerate(paths)]
+    main,bare,epsg,datum,n,g,merge=crop_tiles(paths,mapping(box(*bounds)),work,True,
+                                           reconciliations=resolutions)
+    assert epsg==32610 and n>=30 and 3<=g<n
+    assert merge["coordinate_normalization"]["reviewed_crs_reconciliation_applied"]
+    source={row.tobytes() for p in paths for row in laspy.read(p).points.array}
+    assert all(row.tobytes() in source for row in laspy.read(main).points.array)
+    (root/doc["id"]/"crs-evidence-1").write_bytes(b"tampered")
+    with pytest.raises(ValueError,match="evidence changed"):
+        regional.tile_resolution(doc,1,paths[1],root/doc["id"])
