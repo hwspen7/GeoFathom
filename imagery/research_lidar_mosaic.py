@@ -88,7 +88,7 @@ def candidates(bbox,tiles):
     return result,coverage
 
 
-def crop_tiles(sources,area,folder,ground=False,max_points=100000):
+def crop_tiles(sources,area,folder,ground=False,max_points=100000,*,reconciliations=None):
     """Exact union crop; only identical cross-tile GPS-tagged returns deduped."""
     import laspy
     import numpy as np
@@ -102,7 +102,12 @@ def crop_tiles(sources,area,folder,ground=False,max_points=100000):
     main=folder/"returns.las";bare=folder/"ground.las"
     with ExitStack() as stack:
         readers=[stack.enter_context(laspy.open(src)) for src in sources]
-        first=readers[0].header;lattice=metric_lattice(first)
+        from imagery.research_lidar_reconciliation import reconciled_header
+        if reconciliations is None:reconciliations=[None]*len(readers)
+        if len(reconciliations)!=len(readers):raise ValueError("Incomplete native tile CRS review set.")
+        headers=[reconciled_header(r.header,c) if c is not None else r.header
+                 for r,c in zip(readers,reconciliations)]
+        first=headers[0];lattice=metric_lattice(first)
         crs=first.parse_crs();epsg=lattice.target_horizontal.to_epsg();datum=lattice.target_vertical.name
         geom=transform(Transformer.from_crs(4326,lattice.source_horizontal,always_xy=True).transform,shape(area))
         if geom.is_empty or not geom.is_valid:raise ValueError("Invalid native point-cloud AOI.")
@@ -114,8 +119,7 @@ def crop_tiles(sources,area,folder,ground=False,max_points=100000):
         offsets=[];bounds=[]
         if sum(r.header.point_count for r in readers)>MAX_NATIVE_POINTS:
             raise ValueError("Aggregate native point count exceeds budget.")
-        for reader in readers:
-            h=reader.header
+        for h in headers:
             if h.parse_crs()!=crs:
                 raise ValueError("Native point-cloud tile CRS or vertical datum differs.")
             if (h.point_format!=first.point_format or h.version!=first.version
@@ -137,7 +141,7 @@ def crop_tiles(sources,area,folder,ground=False,max_points=100000):
         dst.scales=scales*lattice.factors;dst.offsets=first.offsets*lattice.factors+lattice.translation
         if not np.all(np.isfinite(dst.scales)&(dst.scales>0)) or not np.isfinite(dst.offsets).all():
             raise ValueError("Invalid normalized native point-coordinate lattice.")
-        dst.add_crs(lattice.output_crs,keep_compatibility=not lattice.changed)
+        dst.add_crs(lattice.output_crs,keep_compatibility=not (lattice.changed or any(c is not None for c in reconciliations)))
         count=ground_count=duplicates=0;seen=set();selected_total=0;tile_receipts=[]
         with laspy.open(main,mode="w",header=dst) as full,laspy.open(bare,mode="w",header=dst) as reference:
             for reader,shift in zip(readers,offsets):
@@ -185,7 +189,8 @@ def crop_tiles(sources,area,folder,ground=False,max_points=100000):
          "cross_tile_exact_duplicates":duplicates,"input_aoi_returns":selected_total,
          "retained_aoi_returns":count,"resampling":"none",
          "coordinate_normalization":{**lattice.evidence(),"integer_point_records_preserved":False,
-           "integer_lattice_rebased":True,"sample_positions_preserved":True},
+           "integer_lattice_rebased":True,"sample_positions_preserved":True,
+           "reviewed_crs_reconciliation_applied":any(c is not None for c in reconciliations)},
          "duplicate_policy":"Only byte-identical normalized GPS-tagged records across verified same-survey tiles; within-tile multiplicity retained."})
 
 
