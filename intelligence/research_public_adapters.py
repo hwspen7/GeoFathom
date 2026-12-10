@@ -438,23 +438,19 @@ def acquire_lidar(project,area,selected,start,end,ground,*,max_points=100000):
             elif selected.get("collection")=="regional-native-lidar":
                 from imagery.regional_lidar_sources import acquire as acquire_regional
                 paths,receipt=acquire_regional(selected,list(shape(area).bounds),start,end,folder)
+                from imagery import regional_lidar_sources as regional
+                approved=receipt["manifest"]
+                resolutions=[regional.tile_resolution(approved,i,path,regional.root()/approved["id"])
+                             for i,path in enumerate(paths)]
                 if len(paths)==1:
-                    normalization={};resolution=None
-                    # Only the already revalidated immutable regional registry
-                    # may provide a file-bound operator CRS review.
-                    approved=receipt["manifest"]
-                    if "crs_review" in approved:
-                        import laspy
-                        from imagery.research_lidar_reconciliation import reviewed_crs
-                        with laspy.open(paths[0]) as reader:
-                            resolution=reviewed_crs(approved["crs_review"],approved["tiles"][0]["sha256"],
-                                approved["crs_evidence_sha256"],reader.header,approved["provider"])
+                    normalization={}
                     main,bare,epsg,datum,n,g=crop_lidar(paths[0],area,folder,ground,max_points=max_points,
-                        normalization_receipt=normalization,reconciliation=resolution)
+                        normalization_receipt=normalization,reconciliation=resolutions[0])
                     receipt["coordinate_normalization"]=normalization
                 else:
                     from imagery.research_lidar_mosaic import crop_tiles
-                    main,bare,epsg,datum,n,g,merge=crop_tiles(paths,area,folder,ground,max_points=max_points)
+                    main,bare,epsg,datum,n,g,merge=crop_tiles(paths,area,folder,ground,
+                        max_points=max_points,reconciliations=resolutions)
                     receipt["native_merge"]=merge
             elif selected.get("collection")=="noaa-digital-coast-copc":
                 from imagery.noaa_lidar_sources import download as download_noaa
