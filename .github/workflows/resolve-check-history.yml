@@ -41,7 +41,7 @@ jobs:
         id: eligibility
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/resolve_check_history.py prepare
+        run: python scripts/repository/resolve_check_history.py prepare
       - name: Preserve failed-run metadata and available recent failure logs
         if: steps.eligibility.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
@@ -55,7 +55,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GEOFATHOM_ARCHIVE_UPLOADED: '1'
-        run: python scripts/resolve_check_history.py delete
+        run: python scripts/repository/resolve_check_history.py delete
       - name: Preserve the exact cleanup receipt
         if: always() && steps.eligibility.outputs.ready == 'true'
         uses: actions/upload-artifact@v4

@@ -5094,7 +5094,7 @@
     },
     {
       "old": "tests/test_copilot_product_qualification.py",
-      "new": "tests/research/test_copilot_product_qualification.py",
+      "new": "tests/qualification/test_copilot_product_qualification.py",
       "blob": "51ad59672db3da774381259dba3be24af79d3c35",
       "mode": "100644",
       "reason": "Classify by functional responsibility"

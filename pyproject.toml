@@ -43,6 +43,7 @@ patch = ["subprocess"]
 source = ["geometry", "storage", "terrain", "vision", "jobs", "core", "imagery", "analysis", "services", "places", "intelligence", "cartography"]
 
 [tool.coverage.report]
+include_namespace_packages = true
 show_missing = true
 precision = 2
 
@@ -53,4 +54,4 @@ source = [".", "*/GeoFathom", '*\GeoFathom']
 [tool.setuptools.package-data]
 terrain = ["fonts/*.ttf", "fonts/*.txt"]
 vision = ["catalog/*.json"]
-intelligence = ["research_skill.md"]
+intelligence = ["prompts/research_skill.md"]

@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - develop
+      - repository-standardization
   pull_request:
     branches: [main, develop]
   workflow_dispatch:
@@ -29,27 +30,27 @@ jobs:
           sudo apt-get install -y --no-install-recommends gdal-bin
           gdalinfo --version
       - name: Install GeoFathom numerical dependencies
-        run: python -m pip install -c requirements/linux.lock -e ".[dev]"
+        run: python -m pip install -c requirements/locks/linux.lock -e ".[dev]"
       - name: Install independent PySheds D-infinity reference
         run: python -m pip install "pysheds==0.5"
       - name: Run independent GDAL cross-implementation comparisons
         run: |
           mkdir -p build
-          python benchmarks/terrain_reference.py --strict --output build/terrain-reference.json
+          python benchmarks/terrain/terrain_reference.py --strict --output build/terrain-reference.json
       - name: Test foundational scientific invariants and edge cases
         run: |
-          python -m pytest -q --junitxml=build/terrain-foundation-tests.xml tests/test_terrain_operation_matrix.py tests/test_terrain_numerical_gate.py tests/test_terrain_projection_validation.py tests/test_terrain_scope_validation.py tests/test_terrain_scientific_invariants.py tests/test_terrain_professional.py tests/test_terrain_conditioning.py tests/test_terrain_gradient_unification.py tests/test_terrain_catalog.py
+          python -m pytest -q --junitxml=build/terrain-foundation-tests.xml tests/terrain/test_terrain_operation_matrix.py tests/terrain/test_terrain_numerical_gate.py tests/terrain/test_terrain_projection_validation.py tests/terrain/test_terrain_scope_validation.py tests/terrain/test_terrain_scientific_invariants.py tests/terrain/test_terrain_professional.py tests/terrain/test_terrain_conditioning.py tests/terrain/test_terrain_gradient_unification.py tests/terrain/test_terrain_catalog.py
       - name: Run advanced scientific analytic and GeoTIFF integration checks
         run: |
-          GEOFATHOM_FIGURE_REVIEW_DIR=build/figure-review python -m pytest -q --junitxml=build/terrain-methods-tests.xml tests/test_terrain_scientific_methods.py tests/test_terrain_exact_coverage.py tests/test_terrain_uncertainty.py tests/test_terrain_mesh_streaming.py tests/test_terrain_independent_references.py tests/test_terrain_compiled_kernels.py tests/test_terrain_research.py tests/test_figure_library.py tests/test_figure_studio.py
+          GEOFATHOM_FIGURE_REVIEW_DIR=build/figure-review python -m pytest -q --junitxml=build/terrain-methods-tests.xml tests/terrain/test_terrain_scientific_methods.py tests/terrain/test_terrain_exact_coverage.py tests/terrain/test_terrain_uncertainty.py tests/terrain/test_terrain_mesh_streaming.py tests/terrain/test_terrain_independent_references.py tests/terrain/test_terrain_compiled_kernels.py tests/terrain/test_terrain_research.py tests/visualization/test_figure_library.py tests/visualization/test_figure_studio.py
       - name: Verify adaptive graph and resumable terrain scaling
         run: |
-          python -m pytest -q --junitxml=build/terrain-scaling-tests.xml tests/test_terrain_compute_resources.py tests/test_terrain_scaling.py tests/test_terrain_runtime_delivery.py
+          python -m pytest -q --junitxml=build/terrain-scaling-tests.xml tests/terrain/test_terrain_compute_resources.py tests/terrain/test_terrain_scaling.py tests/terrain/test_terrain_runtime_delivery.py
       - name: Measure hundred-million-cell streaming slope accuracy and memory
-        run: python benchmarks/terrain_scaling.py --output build/terrain-scaling-benchmark.json
+        run: python benchmarks/terrain/terrain_scaling.py --output build/terrain-scaling-benchmark.json
       - name: Enforce >=95 foundational synthetic numerical score for every Terrain operation
         run: |
-          python scripts/terrain_numerical_gate.py --junit build/terrain-foundation-tests.xml --reference build/terrain-reference.json --output build/terrain-foundation-matrix.json
+          python scripts/science/terrain_numerical_gate.py --junit build/terrain-foundation-tests.xml --reference build/terrain-reference.json --output build/terrain-foundation-matrix.json
           python - <<'PY'
           import json
           data=json.load(open("build/terrain-foundation-matrix.json"))
@@ -84,12 +85,12 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gdal-bin
-          python -m pip install -c requirements/linux.lock -e ".[dev]"
+          python -m pip install -c requirements/locks/linux.lock -e ".[dev]"
       - name: Run every spatial method and cross-module scientific workflow
         run: |
           mkdir -p build
-          GEOFATHOM_REQUIRE_SPATIAL_GDAL=1 python -m pytest -q --junitxml=build/spatial-science-tests.xml tests/test_spatial_science.py tests/test_spatial_workflows.py
-          python scripts/spatial_science_gate.py --junit build/spatial-science-tests.xml --output build/spatial-science-acceptance.json
+          GEOFATHOM_REQUIRE_SPATIAL_GDAL=1 python -m pytest -q --junitxml=build/spatial-science-tests.xml tests/spatial_science/test_spatial_science.py tests/spatial_science/test_spatial_workflows.py
+          python scripts/science/spatial_science_gate.py --junit build/spatial-science-tests.xml --output build/spatial-science-acceptance.json
       - name: Preserve spatial acceptance and failure evidence
         if: always()
         uses: actions/upload-artifact@v4

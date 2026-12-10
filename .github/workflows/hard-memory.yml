@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main, develop]
   push:
-    branches: [main, develop]
+    branches: [main, develop, repository-standardization]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
@@ -15,4 +15,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Enforce and exceed actual Linux cgroup limit
-        run: sudo bash scripts/test_cgroup_limit.sh
+        run: sudo bash scripts/hardware/test_cgroup_limit.sh

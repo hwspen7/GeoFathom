@@ -5,3 +5,10 @@
 # execution offline with respect to runtime usage reporting from startup.
 import os as _os
 _os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
+# Public module identities remain stable across physical categorization.
+from pathlib import Path as _LayoutPath
+_layout_root = _LayoutPath(__file__).resolve().parent
+_layout_categories = ('datasets', 'evaluation', 'execution', 'interfaces', 'models', 'reconstruction', 'training', 'workflows')
+__path__.extend(str(_layout_root / part) for part in _layout_categories)
+del _LayoutPath, _layout_root, _layout_categories

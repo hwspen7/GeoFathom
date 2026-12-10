@@ -8,7 +8,7 @@ Three **editable example presets** are provided: local Saluki 27B (selected by
 default), Groq GPT-OSS 120B and Gemini 3.8 Flash. They are not a model
 whitelist or fixed deployment plan. Users can add, modify and select any
 compatible Ollama or OpenAI-compatible local/cloud model in the web UI,
-using a server-side model catalog. See [model configuration](docs/MODEL_CONFIGURATION.md).
+using a server-side model catalog. See [model configuration](docs/research/MODEL_CONFIGURATION.md).
 
 GeoFathom uses **Python for orchestration, GIS analysis and provider adapters**
 and **C++17 for optional performance-sensitive geometric topology**. The
@@ -29,7 +29,7 @@ before users explicitly save editable, provenance-tagged GeoJSON features.
 ONNX model weights are not bundled and must be installed separately. Spectral
 thresholding is deterministic, not AI classification.
 
-See [GeoAI analysis setup, data contracts and limits](docs/GEOAI.md).
+See [GeoAI analysis setup, data contracts and limits](docs/research/GEOAI.md).
 
 ## Professional GIS workflows
 
@@ -39,8 +39,8 @@ graduated colors, advanced conditional labels, draggable label placement and cal
 OGC WMS/WMTS/WFS/Features connectors, an indexed SQLite R-tree, an optional
 PostGIS GiST mirror and a persistent local background task queue.
 
-See [Professional GIS workflows](docs/PROFESSIONAL_GIS.md) and
-[Automated validation](docs/TEST_MATRIX.md). External OGC and PostGIS
+See [Professional GIS workflows](docs/spatial_science/PROFESSIONAL_GIS.md) and
+[Automated validation](docs/qualification/TEST_MATRIX.md). External OGC and PostGIS
 services need independently configured endpoints and cannot be assumed
 operational on an unconfigured development machine.
 
@@ -51,8 +51,8 @@ attributes. Edit font size, halo, collision and zoom range, or add a
 standalone point note. Categorized symbology colors features by unique
 attribute values, with a matching legend. A scale bar, cursor coordinates
 and identify inspector support day-to-day cartography. See
-[Cartography guide](docs/CARTOGRAPHY.md) and
-[Multi-dimensional test matrix](docs/TEST_MATRIX.md).
+[Cartography guide](docs/visualization/CARTOGRAPHY.md) and
+[Multi-dimensional test matrix](docs/qualification/TEST_MATRIX.md).
 
 ## Advanced professional GIS tools
 
@@ -62,14 +62,14 @@ filterable and bulk-editable attribute tables, KML/GPX/Shapefile ZIP/GeoPackage
 interchange, local DEM slope/aspect and elevation profiles, and optional local
 SAM 2 positive/negative/box mask refinement. Native C++ BVH acceleration
 supports large nearest-edge queries, with a viewport spatial index in the
-browser. See [Advanced GIS workflows](docs/ADVANCED_GIS.md).
+browser. See [Advanced GIS workflows](docs/spatial_science/ADVANCED_GIS.md).
 
 CI includes Linux C++/Python/Web checks, Chromium Playwright UI tests,
 Windows MSVC validation and standalone native address/undefined-behavior
 sanitizers. Spectral pixels and change classes now use C++17 kernels when
 available, with deterministic NumPy fallback. The native metric BVH
 supports batched point queries to reduce Python/C++ ABI overhead.
-See [native engine contracts and verification](docs/NATIVE_ENGINE.md). Optional local CUDA segmentation still requires
+See [native engine contracts and verification](docs/architecture/NATIVE_ENGINE.md). Optional local CUDA segmentation still requires
 your own GPU and model installation.
 
 ## Interactive precision surveying and editing
@@ -79,7 +79,7 @@ movement, snapping, live approximate measurements, authoritative WGS84
 area/perimeter/distance, rectangles, geodesic circles, holes, polygon splits,
 boolean overlays, precise coordinate construction, multi-layer projects and
 versioned edits. The computational kernels are shared by Python + C++.
-See [Survey editor](docs/EDITOR.md) for controls, tested capabilities and
+See [Survey editor](docs/spatial_science/EDITOR.md) for controls, tested capabilities and
 limits.
 
 ## Georeferenced imagery and automatic outlines
@@ -98,11 +98,11 @@ or restricted raster assets.
 To try the workflow without outside datasets, run:
 
 ```bash
-python examples/create_demo.py
+python examples/demonstrations/create_demo.py
 ```
 
 Then upload `data/synthetic_trace_demo.tif` from the web workspace.
-See [Imagery and tracing](docs/IMAGERY.md) for setup and limitations.
+See [Imagery and tracing](docs/remote_sensing/IMAGERY.md) for setup and limitations.
 
 ## What works
 
@@ -164,8 +164,8 @@ in this file, transmitted from the browser, or committed to Git.
 Add remote API keys to the named variables in the server's `.env` and restart
 FastAPI. For local Ollama models, no API key is required. Both built-in cloud
 presets are optional and subject to their provider's free-tier constraints.
-See [Model configuration](docs/MODEL_CONFIGURATION.md) and
-[Models](docs/MODELS.md) for examples.
+See [Model configuration](docs/research/MODEL_CONFIGURATION.md) and
+[Models](docs/research/MODELS.md) for examples.
 
 The web UI's **Test API** uses `POST /models/probe`, which performs a real
 small model call. Plain GIS operations work even when no model is online.
@@ -231,7 +231,7 @@ docs/             Architecture, integration contracts, usage notes
 
 Public Nominatim and OpenStreetMap tile servers have usage policies. Configure a valid application identity and deploy dedicated or commercial providers for public/high-traffic use. Imagery analysis requires suitable imagery licenses.
 
-See [Architecture](docs/ARCHITECTURE.md) and [Providers](docs/PROVIDERS.md) for details.
+See [Architecture](docs/architecture/ARCHITECTURE.md) and [Providers](docs/remote_sensing/PROVIDERS.md) for details.
 
 ## Correctness and performance acceptance
 
@@ -245,7 +245,7 @@ Synthetic 4K and 8K GeoTIFF processing is covered by Linux CI. The native
 BVH supports concurrent reader leases, bounded traversal stacks and direct
 NumPy double buffers. Optional million-segment, CUDA model and hardware
 throughput acceptance are documented in
-[the native engine guide](docs/NATIVE_ENGINE.md).
+[the native engine guide](docs/architecture/NATIVE_ENGINE.md).
 
 ## Local COG / large GeoTIFF import
 
@@ -294,27 +294,27 @@ For cloud-native Sentinel-2 COGs, the **Remote STAC/COG NDVI** GeoAI operation
 resolves a validated Earth Search item and performs allowlisted GDAL range
 reads on the NIR, red and SCL assets. It does not accept arbitrary remote
 URLs or claim a full satellite scene was downloaded.
-See [GeoAI data and model validation](docs/GEOAI.md).
+See [GeoAI data and model validation](docs/research/GEOAI.md).
 
 For native-resolution AI building candidates, editable geographic footprints,
 probability/mask GeoTIFFs and scientific figures, see
-[Building extraction setup and measured public-data results](docs/BUILDING_EXTRACTION.md).
+[Building extraction setup and measured public-data results](docs/building/BUILDING_EXTRACTION.md).
 Frozen cross-city datasets, local model adaptation, model/instance evaluation,
 learning figures and CPU/CUDA acceptance are described in
-[Building model research](docs/BUILDING_RESEARCH.md).
+[Building model research](docs/building/BUILDING_RESEARCH.md).
 For physical-scale SAM/Pix inference, shared instance stitching, courtyard
 reconstruction and resumable eight-scene/full48 runs, see
-[Incremental urban reconstruction](docs/BUILDING_URBAN_UPGRADE.md).
+[Incremental urban reconstruction](docs/building/BUILDING_URBAN_UPGRADE.md).
 Complete disk-backed 8192 fusion, learned risk routing, CUDA kernel evidence,
 threshold studies and frozen geographic validation are described in
-[Large-scene reconstruction and validation](docs/BUILDING_URBAN_DEEP.md).
+[Large-scene reconstruction and validation](docs/building/BUILDING_URBAN_DEEP.md).
 
 ## Compute runtime qualification
 
-See [compute architecture and acceptance](docs/COMPUTE_ACCEPTANCE.md) for
+See [compute architecture and acceptance](docs/qualification/COMPUTE_ACCEPTANCE.md) for
 native scratch leases, optional CUDA, bounded model batching, persistent
 pyramids, version archiving, distributed workers, RBAC, and hardware tests.
 
 ### Research result analysis
 
-Terrain now supports named scenarios, common-cell algorithm differences, one-at-a-time sensitivity, seeded DEM uncertainty propagation and portable PDF/GeoTIFF/CSV experiment packages. See [Research analysis](docs/research-analysis.md) for methods, operation coverage, limits and reproduction.
+Terrain now supports named scenarios, common-cell algorithm differences, one-at-a-time sensitivity, seeded DEM uncertainty propagation and portable PDF/GeoTIFF/CSV experiment packages. See [Research analysis](docs/research/research-analysis.md) for methods, operation coverage, limits and reproduction.

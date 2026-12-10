@@ -1,10 +1,10 @@
 name: Offline scientific module oracles
 on:
   push:
-    branches: [feature/ai-research-agent]
+    branches: [feature/ai-research-agent, repository-standardization]
   pull_request:
     branches: [main, develop]
-    paths: ['intelligence/**','imagery/**','terrain/**','analysis/**','tests/**','scripts/offline*','.github/workflows/offline-science.yml']
+    paths: ['intelligence/**','imagery/**','terrain/**','analysis/**','tests/**','scripts/acceptance/offline*','.github/workflows/offline-science.yml']
   workflow_dispatch:
 jobs:
   offline-domain-oracles:
@@ -24,11 +24,11 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gdal-bin
-          python -m pip install -c requirements/linux.lock -e '.[dev,vision,lidar]' 'pysheds==0.5'
+          python -m pip install -c requirements/locks/linux.lock -e '.[dev,vision,lidar]' 'pysheds==0.5'
       - name: Exercise every offline scientific domain and its independent references
         run: |
           mkdir -p build
-          python -m pytest -q tests/test_spatial_science.py tests/test_spatial_workflows.py tests/test_network_science.py tests/test_spacetime_science.py tests/test_lidar_science.py tests/test_lidar_advanced.py tests/test_lidar_geometry.py tests/test_lidar_disk_uncertainty.py tests/test_lidar_registration.py tests/test_lidar_reconstruction.py tests/test_lidar_inference.py tests/test_lidar_structures.py tests/test_lidar_covariance_screen.py tests/test_lidar_tiles.py tests/test_terrain_research.py tests/test_terrain_professional.py tests/test_terrain_advanced.py tests/test_terrain_scientific_invariants.py tests/test_terrain_uncertainty.py tests/test_terrain_independent_references.py --junitxml=build/offline-oracles.xml
+          python -m pytest -q tests/spatial_science/test_spatial_science.py tests/spatial_science/test_spatial_workflows.py tests/spatial_science/test_network_science.py tests/spatiotemporal/test_spacetime_science.py tests/lidar/test_lidar_science.py tests/lidar/test_lidar_advanced.py tests/lidar/test_lidar_geometry.py tests/lidar/test_lidar_disk_uncertainty.py tests/lidar/test_lidar_registration.py tests/lidar/test_lidar_reconstruction.py tests/lidar/test_lidar_inference.py tests/lidar/test_lidar_structures.py tests/lidar/test_lidar_covariance_screen.py tests/lidar/test_lidar_tiles.py tests/terrain/test_terrain_research.py tests/terrain/test_terrain_professional.py tests/terrain/test_terrain_advanced.py tests/terrain/test_terrain_scientific_invariants.py tests/terrain/test_terrain_uncertainty.py tests/terrain/test_terrain_independent_references.py --junitxml=build/offline-oracles.xml
           python - <<'PY'
           from pathlib import Path
           from scripts.copilot_product_qualification import read_cases

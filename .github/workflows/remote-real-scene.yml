@@ -2,7 +2,7 @@ name: Remote sensing real-scene reference
 
 on:
   push:
-    branches: [main, develop, feature/remote-sensing-research]
+    branches: [main, develop, feature/remote-sensing-research, repository-standardization]
   pull_request:
     branches: [main, develop]
   workflow_dispatch:
@@ -22,13 +22,13 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install numerical dependencies
-        run: python -m pip install -c requirements/linux.lock -e ".[dev]"
+        run: python -m pip install -c requirements/locks/linux.lock -e ".[dev]"
       - name: Verify public OSCD annotation transfer subset
-        run: python scripts/remote_oscd_benchmark.py --cache build/oscd-cache --work build/oscd-work --output build/remote-oscd-reference.json
+        run: python scripts/remote_sensing/remote_oscd_benchmark.py --cache build/oscd-cache --work build/oscd-work --output build/remote-oscd-reference.json
       - name: Verify pinned author-sourced native scene arithmetic
-        run: python scripts/remote_scene_reference.py --oscd-native build/oscd-cache --output build/remote-scene-reference.json
+        run: python scripts/remote_sensing/remote_scene_reference.py --oscd-native build/oscd-cache --output build/remote-scene-reference.json
       - name: Verify metadata-calibrated L2A dates and native QA pipeline
-        run: python scripts/remote_stac_pipeline.py --cache build/stac-cache --work build/stac-work --output build/remote-stac-reference.json
+        run: python scripts/remote_sensing/remote_stac_pipeline.py --cache build/stac-cache --work build/stac-work --output build/remote-stac-reference.json
       - name: Preserve real-scene evidence
         if: always()
         uses: actions/upload-artifact@v4

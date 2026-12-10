@@ -2,7 +2,7 @@ name: Repository file check audit
 on:
   workflow_dispatch:
   push:
-    branches: [main, develop]
+    branches: [main, develop, repository-standardization]
   pull_request:
     branches: [main, develop]
 permissions:
@@ -24,7 +24,7 @@ jobs:
       - name: Inspect every tracked path and its last commit checks
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/audit_file_checks.py
+        run: python scripts/repository/audit_file_checks.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
