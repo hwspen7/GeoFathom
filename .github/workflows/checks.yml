@@ -21,7 +21,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install API and test dependencies
-        run: python -m pip install -c requirements/locks/linux.lock -e ".[dev,vision,lidar]" "onnx>=1.16,<2"
+        run: python -m pip install -c requirements/linux.lock -e ".[dev,vision,lidar]" "onnx>=1.16,<2"
       - name: Install CPU building training for Python acceptance
         run: |
           python -m pip install "torch==2.9.1+cpu" "torchvision==0.24.1+cpu" --index-url https://download.pytorch.org/whl/cpu
@@ -62,7 +62,7 @@ jobs:
       - name: Preserve raw Python coverage data
         run: cp .coverage coverage-data.bin
       - name: Native compute soak and performance smoke gate
-        run: python benchmarks/compute/soak.py --seconds 10 --output native-soak.json
+        run: python benchmarks/soak.py --seconds 10 --output native-soak.json
       - name: Upload native soak result
         uses: actions/upload-artifact@v4
         if: always()
@@ -136,7 +136,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install GIS API
-        run: python -m pip install -c requirements/locks/linux.lock -e ".[dev,vision,lidar]" "onnx>=1.16,<2"
+        run: python -m pip install -c requirements/linux.lock -e ".[dev,vision,lidar]" "onnx>=1.16,<2"
       - name: Install CPU building training for complete browser acceptance
         run: |
           python -m pip install "torch==2.9.1+cpu" "torchvision==0.24.1+cpu" --index-url https://download.pytorch.org/whl/cpu
@@ -214,7 +214,7 @@ jobs:
         shell: pwsh
         run: ./scripts/launchers/Test-WindowsLaunchers.ps1
       - name: Install Windows GIS and test dependencies
-        run: python -m pip install -c requirements/locks/windows.lock -e ".[dev,vision,lidar]" "onnx>=1.16,<2"
+        run: python -m pip install -c requirements/windows.lock -e ".[dev,vision,lidar]" "onnx>=1.16,<2"
       - name: Install CPU building training for Windows acceptance
         run: |
           python -m pip install "torch==2.9.1+cpu" "torchvision==0.24.1+cpu" --index-url https://download.pytorch.org/whl/cpu
@@ -267,7 +267,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install PostGIS integration dependencies
-        run: python -m pip install -c requirements/locks/postgis.lock -e ".[dev,postgis]"
+        run: python -m pip install -c requirements/postgis.lock -e ".[dev,postgis]"
       - name: Test real PostGIS sync, GiST indexed query and revision
         run: python scripts/acceptance/run_acceptance.py -v --cov --cov-branch --cov-report=xml:coverage.xml --cov-report=json:coverage.json --junitxml=postgis-junit.xml tests/storage/test_postgis.py tests/runtime/test_distributed.py
       - name: Preserve raw PostGIS coverage data

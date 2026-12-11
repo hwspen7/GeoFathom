@@ -98,7 +98,7 @@ or restricted raster assets.
 To try the workflow without outside datasets, run:
 
 ```bash
-python examples/demonstrations/create_demo.py
+python examples/create_demo.py
 ```
 
 Then upload `data/synthetic_trace_demo.tif` from the web workspace.

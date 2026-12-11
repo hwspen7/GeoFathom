@@ -16,7 +16,7 @@ from shapely.geometry import Point, shape
 
 from .measure import GeometryError
 
-_ROOT = Path(__file__).resolve().parents[2]
+_ROOT = Path(__file__).resolve().parents[1]
 
 
 @lru_cache(maxsize=1)
@@ -31,7 +31,7 @@ def _native() -> ctypes.CDLL | None:
     candidates = [Path(override)] if override else [
         _ROOT / "build" / "native" / filename,
         _ROOT / "build" / "native" / "Release" / filename,
-        Path(__file__).resolve().parents[2] / "geometry/native" / filename,
+        (Path(__file__).resolve().parents[1] / "geometry/native") / filename,
     ]
     failures = []
     for candidate in candidates:

@@ -73,7 +73,7 @@ training/development data. More development work must precede independent testin
 Install the locked project dependencies and independent engines:
 
 ```sh
-python -m pip install -c requirements/locks/linux.lock -e '.[dev,vision,lidar]' pysheds==0.5 'onnx>=1.16,<2'
+python -m pip install -c requirements/linux.lock -e '.[dev,vision,lidar]' pysheds==0.5 'onnx>=1.16,<2'
 ```
 
 The GDAL command-line utilities are required for independent terrain reference

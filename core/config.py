@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 
 # Acceptance runs must not load production credentials or data paths.
 if os.getenv("GEOFATHOM_SKIP_DOTENV") != "1":
-    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+    load_dotenv((Path(__file__).resolve().parents[1] / ".env"))
 
 
 @dataclass(frozen=True)

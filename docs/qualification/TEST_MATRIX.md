@@ -164,7 +164,7 @@ scale/performance guarantees.
 - `tests/vision/test_vision_runtime.py`: mocked CUDA I/O Binding API contract
   plus operator-only real GPU acceptance if `GEOFATHOM_GPU_ACCEPTANCE_MODEL`
   and configured model weights and CUDA hardware are available.
-- `benchmarks/compute/native_pipeline.py`: repeatable per-hardware native vs
+- `benchmarks/native_pipeline.py`: repeatable per-hardware native vs
   NumPy spectral and batched BVH throughput observations.
 
 ## Additional native, storage and imagery interface checks
@@ -204,7 +204,7 @@ GitHub runner, with no fixed speedup threshold.
   multiband grid alignment, SHA-256 attribution and cloud-exclusion metrics.
 - `tests/storage/test_maintenance.py`: SQLite online backup, partial R-tree loss
   detection and operator repair.
-- `benchmarks/compute/gpu_acceptance.py`: real RTX 4070 Ti SUPER memory and
+- `benchmarks/gpu_acceptance.py`: real RTX 4070 Ti SUPER memory and
   throughput sampling is **operator-only** until weights and actual hardware
   are provided. GPU and real annotation validation must not be marked
   successful based only on mocked CI results.

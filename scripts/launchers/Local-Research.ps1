@@ -39,7 +39,7 @@ function Ensure-Python {
         $depsReady=$false
     }
     if(-not $depsReady){
-        Checked $venv @('-m','pip','install','-c','requirements/locks/windows.lock','-e','.[dev]') 'Install locked Windows GIS dependencies'
+        Checked $venv @('-m','pip','install','-c','requirements/windows.lock','-e','.[dev]') 'Install locked Windows GIS dependencies'
     }
 }
 function Ensure-Node {

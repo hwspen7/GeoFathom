@@ -144,7 +144,7 @@ These are deliberately marked outstanding until implemented and tested.
   calibrated AI accuracy require additional acceptance runs.
 
 Performance measurements are available through
-`python benchmarks/compute/native_pipeline.py --size 4096 --segments 100000`.
+`python benchmarks/native_pipeline.py --size 4096 --segments 100000`.
 The measurements are environment-specific and exclude GDAL I/O and GPU
 transfer; do not treat synthetic microbenchmark speedup as proof of whole
 pipeline performance.
@@ -213,7 +213,7 @@ Run the local GPU acceptance with a real CUDA-enabled ONNX Runtime and
 operator-installed model weights:
 
 ```bash
-python benchmarks/compute/gpu_acceptance.py --model example_model --runs 100
+python benchmarks/gpu_acceptance.py --model example_model --runs 100
 ```
 
 The default expected GPU identifier is **RTX 4070 Ti SUPER**. Adjust

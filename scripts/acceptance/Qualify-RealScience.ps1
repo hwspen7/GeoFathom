@@ -41,10 +41,10 @@ if (!$Archive) {
 }
 $Archive=(Resolve-Path -LiteralPath $Archive).Path
 if ($Manifest) { $Manifest=(Resolve-Path -LiteralPath $Manifest).Path }
-& $python -m pip install -c requirements/locks/windows.lock 'h5py>=3.11,<4' 'laspy[lazrs]>=2.5,<3'
+& $python -m pip install -c requirements/windows.lock 'h5py>=3.11,<4' 'laspy[lazrs]>=2.5,<3'
 if ($LASTEXITCODE -ne 0) { throw 'Public science dependency installation failed.' }
 if ($PromptAsfCredentials) {
-    & $python -m pip install -c requirements/locks/windows.lock 'asf-search>=10.0.5,<12'
+    & $python -m pip install -c requirements/windows.lock 'asf-search>=10.0.5,<12'
     if ($LASTEXITCODE -ne 0) { throw 'Official ASF client installation failed.' }
     $env:GEOFATHOM_ASF_INTERACTIVE='1'
 } else {

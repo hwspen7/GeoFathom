@@ -1,6 +1,6 @@
 """Opt-in reproducible native-vs-NumPy microbenchmark; no speedup claims.
 
-Usage: python benchmarks/compute/native_pipeline.py --size 4096 --segments 100000
+Usage: python benchmarks/native_pipeline.py --size 4096 --segments 100000
 The measured times are local hardware observations, not CI pass/fail gates.
 """
 
@@ -8,7 +8,7 @@ The measured times are local hardware observations, not CI pass/fail gates.
 if __package__ in (None, ''):
     import sys as _entry_sys
     from pathlib import Path as _EntryPath
-    _entry_root = str(_EntryPath(__file__).resolve().parents[2])
+    _entry_root = str(_EntryPath(__file__).resolve().parents[1])
     if _entry_root not in _entry_sys.path:
         _entry_sys.path.insert(0, _entry_root)
     del _entry_sys, _EntryPath, _entry_root
@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import geometry.spectral as spectral
 from geometry.spatial import SegmentIndex
 

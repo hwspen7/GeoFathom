@@ -18,7 +18,7 @@ GeoFathom is a geospatial platform rather than a model-specific demo or an airpo
 - `core/`: FastAPI application assembly and environment configuration.
 - `places/`: geocoding, bounded object search and related API routes.
 - `analysis/`: local metric buffers, polygon overlays and geodesic comparisons.
-- `geometry/editing/editing.py`: precision vertex/snapping/shape construction with native kernels.
+- `geometry/editing.py`: precision vertex/snapping/shape construction with native kernels.
 - `storage/projects/workspace.py`: GIS layers, geometric revision history and optimistic edits.
 - `imagery/`: GeoTIFF library, bounded raster reads, STAC metadata search.
 - `vision/`: raster mask prediction, polygonization and optional SAM 2 adapter.
@@ -67,9 +67,9 @@ Place candidates are not guaranteed matches. A name lookup is not evidence of a 
 
 ## FastAPI service boundaries
 
-The FastAPI application in `core/application/main.py` assembles independent routers
-from `places/interfaces/routes.py`, `geometry/spatial/routes.py`, `analysis/operations/routes.py`,
-`storage/interfaces/routes.py` and `intelligence/interfaces/routes.py`.
+The FastAPI application in `core/main.py` assembles independent routers
+from `places/routes.py`, `geometry/routes.py`, `analysis/routes.py`,
+`storage/routes.py` and `intelligence/interfaces/routes.py`.
 Projects and saved features persist to a configurable SQLite database
 (default `data/geofathom.sqlite`), while area and distance operators remain
 stateless. Data contracts use standard GeoJSON WGS84 geometry.
@@ -87,15 +87,15 @@ The example is intended for local development. Do not expose the unprotected API
 
 ### Extended GIS capabilities
 
-- \`geometry/spatial/spatial.py\` and \`geometry/native/spatial.cpp\`: immutable C++ BVH indexing of metric segments, with
+- \`geometry/spatial.py\` and \`geometry/native/spatial.cpp\`: immutable C++ BVH indexing of metric segments, with
   scalar and batch queries, Shapely STRtree fallback and explicit handle ownership.
-- \`geometry/spectral/spectral.py\` and \`geometry/native/spectral.cpp\`: native
+- \`geometry/spectral.py\` and \`geometry/native/spectral.cpp\`: native
   normalized-difference and signed two-date change kernels, masked float32
   arrays and NumPy fallback. GDAL handles raster CRS, reprojection and nodata.
-- \`geometry/editing/tracing.py\`: noded vector network shortest connected paths.
-- \`storage/topology/topology.py\`: preview and atomic multi-feature shared-node edits.
-- \`storage/attributes/attributes.py\`: bounded searchable attributes and versioned bulk edits.
-- \`storage/exchange/vectorio.py\`: GDAL/OGR interchange and CRS transformation.
+- \`geometry/tracing.py\`: noded vector network shortest connected paths.
+- \`storage/topology.py\`: preview and atomic multi-feature shared-node edits.
+- \`storage/attributes.py\`: bounded searchable attributes and versioned bulk edits.
+- \`storage/vectorio.py\`: GDAL/OGR interchange and CRS transformation.
 - \`terrain/\` and \`geometry/native/terrain.cpp\`: projected DEM analysis and
   native slope/aspect calculations.
 - \`vision/reconstruction/refine.py\`: optional local SAM 2 georeferenced correction prompts.
@@ -135,10 +135,10 @@ for all routes, except public liveness and CORS preflight. In default
 local mode the HTTP boundary denies remote clients. Browser credentials
 are session-only. This is not multi-user authorization.
 
-`jobs/execution/leases.py` fences workers with a database lease, heartbeat and
-cross-process raster/inference slots; `jobs/resources/isolation.py` executes
+`jobs/leases.py` fences workers with a database lease, heartbeat and
+cross-process raster/inference slots; `jobs/isolation.py` executes
 full-resolution heavy tasks in a monitored, terminable subprocess.
-`jobs/execution/worker.py` starts a separately scheduled local worker or prunes
+`jobs/worker.py` starts a separately scheduled local worker or prunes
 terminal jobs. No network filesystem SQLite or multi-host leasing is
 supported.
 

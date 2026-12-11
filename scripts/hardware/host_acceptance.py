@@ -131,7 +131,7 @@ def native_stage(device,out,env,report,seconds,previous=None,prior=None):
         report.setdefault("resumed_stages",[]).append(device)
     else:
         env["GEOFATHOM_NATIVE_LIBRARY"]=build_native(out/f"native-{device}",env,cuda=device=="cuda")
-        run([sys.executable,"benchmarks/compute/soak.py","--seconds",seconds,
+        run([sys.executable,"benchmarks/soak.py","--seconds",seconds,
              "--device",device,"--output",out/f"{device}-soak.json"],env)
     env["GEOFATHOM_NATIVE_LIBRARY"]=str(out/f"native-{device}"/"Release"/"geofathom_native.dll")
     report.setdefault("native_checkpoints",{})[device]={name:sha256_file(out/name) for name in stage_files(device)}
@@ -276,7 +276,7 @@ def main():
              "--output", out / "strict-gpu.json"], env)
         benchmark_env = {**env, "GEOFATHOM_VISION_DEVICE_POSTPROCESS": "1",
                          "GEOFATHOM_VISION_IO_BINDING": "1"}
-        run([python, "benchmarks/compute/gpu_acceptance.py", "--model", "gpu_acceptance",
+        run([python, "benchmarks/gpu_acceptance.py", "--model", "gpu_acceptance",
              "--runs", "100", "--output", out / "gpu-inference.json"], benchmark_env)
         json.loads((out / "gpu-inference.json").read_text(encoding="utf-8"))
         report["stages"].append("Strict synthetic ONNX GPU inference")

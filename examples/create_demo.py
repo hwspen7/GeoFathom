@@ -1,14 +1,14 @@
 """Generate reproducible, synthetic GeoTIFF test data.
 
 The output is intentionally not an actual satellite image or real landmark.
-Run: python examples/demonstrations/create_demo.py
+Run: python examples/create_demo.py
 """
 
 # Resolve project imports consistently when invoked as a file.
 if __package__ in (None, ''):
     import sys as _entry_sys
     from pathlib import Path as _EntryPath
-    _entry_root = str(_EntryPath(__file__).resolve().parents[2])
+    _entry_root = str(_EntryPath(__file__).resolve().parents[1])
     if _entry_root not in _entry_sys.path:
         _entry_sys.path.insert(0, _entry_root)
     del _entry_sys, _EntryPath, _entry_root

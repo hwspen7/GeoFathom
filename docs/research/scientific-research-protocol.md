@@ -1,6 +1,6 @@
 # Scientific research standard
 
-The normative model instruction is [research_skill.md](../../intelligence/prompts/research_skill.md).
+The normative model instruction is [research_skill.md](../../intelligence/research_skill.md).
 The authoritative executable parameter definitions are the registered Pydantic
 models in research_plan.py. Do not maintain a hand-written duplicate schema.
 

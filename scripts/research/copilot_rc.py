@@ -181,7 +181,7 @@ def main():
         report["stages"]["real_regions"]={"sha256":sha(live_output),"cases":len(manifest)}
         gpu_output=out/"gpu-inference.json"
         env={**os.environ,"GEOFATHOM_VISION_DEVICE":"cuda","GEOFATHOM_GPU_EXPECTED_NAME":"4070 Ti SUPER"}
-        command([sys.executable,"benchmarks/compute/gpu_acceptance.py","--model",args.onnx_model,"--runs",str(MIN_RUNS),"--output",gpu_output],env=env,timeout=3600)
+        command([sys.executable,"benchmarks/gpu_acceptance.py","--model",args.onnx_model,"--runs",str(MIN_RUNS),"--output",gpu_output],env=env,timeout=3600)
         gpu=read(gpu_output);gpu_check(gpu,args.onnx_model)
         report["stages"]["actual_gpu_model"]={"sha256":sha(gpu_output),"gpu":gpu["gpu"],"runs":gpu["runs"],"p95_latency_ms":gpu["p95_latency_ms"]}
         require(revision()==commit and research_software()==local,"Source or environment changed during qualification.")

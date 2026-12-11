@@ -12,7 +12,7 @@ every color region is an actual building or airport boundary**.
 3. Obtain a **licensed georeferenced GeoTIFF** with an embedded CRS and
    affine coordinate transform, or generate a reproducible demonstration:
 
-       python examples/demonstrations/create_demo.py
+       python examples/create_demo.py
 
 4. Open **Georeferenced imagery** in the web sidebar, enter the administration
    token and upload the GeoTIFF. Maximum upload: 64 MB.
@@ -71,9 +71,9 @@ Professional references:
   mask-to-GeoJSON polygonization, quality and provenance metadata.
 - `geometry/native/` (C++17): bounded 4-connected seeded RGB segmentation
   and existing geometric kernels, compiled with CMake.
-- `geometry/spatial/mask.py` (Python): typed `ctypes` bridge with a deterministic
+- `geometry/mask.py` (Python): typed `ctypes` bridge with a deterministic
   Python fallback for machines without the compiled native library.
-- `geometry/spatial/measure.py` (Python, PyProj): reference-ellipsoid
+- `geometry/measure.py` (Python, PyProj): reference-ellipsoid
   area and perimeter measurements from WGS84 GeoJSON.
 - `web/`: MapLibre native georeferenced image source + overlay drawing,
   geospatial click prompts, saved project geometries.

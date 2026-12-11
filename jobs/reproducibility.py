@@ -16,7 +16,7 @@ def canonical_hash(value):
 
 
 def source_fingerprint():
-    root=Path(__file__).resolve().parents[2];digest=hashlib.sha256()
+    root=Path(__file__).resolve().parents[1];digest=hashlib.sha256()
     files=[]
     for directory in ('imagery','analysis','terrain','vision','geometry','jobs','core','storage','requirements'):
         files.extend(p for p in (root/directory).rglob('*') if p.is_file() and p.suffix in ('.py','.cpp','.h','.lock'))

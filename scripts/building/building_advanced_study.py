@@ -46,7 +46,7 @@ BASELINE={"augmentation":"flips","fusion_mode":"fixed","secondary_weight":.5,
 def code_identity():
     root=Path(__file__).resolve().parents[2]
     paths=[Path(__file__).resolve(), *sorted((root/"vision").glob("building*.py")),
-           root/"vision/models/semantic.py",root/"vision/execution/tiled.py",root/"vision/execution/tiles.py",root/"core/compute/cuda_environment.py"]
+           root/"vision/models/semantic.py",root/"vision/execution/tiled.py",root/"vision/execution/tiles.py",root/"core/cuda_environment.py"]
     return canonical_sha({str(p.relative_to(root)):file_sha256(p) for p in paths})
 
 

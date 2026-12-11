@@ -119,7 +119,7 @@ C++ source files: \`geometry/native/spatial.cpp\` and
 
 The spatial accelerator builds a balanced bounding-volume hierarchy for up
 to 1,000,000 metric segments and answers repeated nearest-segment queries.
-Python wraps this with \`geometry/spatial/spatial.py\` and validates coordinate
+Python wraps this with \`geometry/spatial.py\` and validates coordinate
 units. A viewport-local spatial hash handles browser dragging without
 resending every pointer position to the backend.
 

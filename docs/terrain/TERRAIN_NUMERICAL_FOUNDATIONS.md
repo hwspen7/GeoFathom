@@ -30,7 +30,7 @@ The separate GitHub Actions workflow is
 [Terrain scientific reference gate](../../.github/workflows/terrain-science.yml).
 To run locally on a machine with gdaldem available:
 
-    python benchmarks/terrain/terrain_reference.py --strict --output build/terrain-reference.json
+    python benchmarks/terrain_reference.py --strict --output build/terrain-reference.json
 
 
 ## Projection-scale numerical integrity

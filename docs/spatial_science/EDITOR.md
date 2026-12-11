@@ -88,7 +88,7 @@ C++17 native kernels in \`geometry/native/editor.cpp\` handle:
 They are compiled via CMake and exercised through both Release and Debug
 CTest runs. C++ assertions remain enabled in Release tests.
 
-The Python package in \`geometry/editing/editing.py\` handles:
+The Python package in \`geometry/editing.py\` handles:
 
 - WGS84 coordinate checks, projection into a local meter-based CRS
 - PyProj geodesic circles, numerical azimuths and metric constructions

@@ -39,7 +39,7 @@ from imagery.store import file_sha256
 
 MODEL="geofathom-dino-lora"
 INFERENCE_FILES=("vision/models/building_prediction.py","vision/models/semantic.py","vision/execution/tiles.py",
-                 "vision/execution/tiled.py","core/compute/cuda_environment.py")
+                 "vision/execution/tiled.py","core/cuda_environment.py")
 EVAL_FILES=("scripts/building/building_four_model_study.py","vision/interfaces/building_four_model.py",
             "vision/models/building_candidate_pool.py","vision/evaluation/building_urban_metrics.py",
             "vision/workflows/building_study.py","vision/evaluation/building_complete_metrics.py")

@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install actual numerical and ONNX runtime dependencies
-        run: python -m pip install -c requirements/locks/linux.lock -e ".[dev,vision,lidar,public-sources]" "onnx>=1.16,<2"
+        run: python -m pip install -c requirements/linux.lock -e ".[dev,vision,lidar,public-sources]" "onnx>=1.16,<2"
       - name: Build and test required native research kernels
         run: |
           cmake -S . -B build/native-research -DCMAKE_BUILD_TYPE=Release
@@ -118,7 +118,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install scientific rendering dependencies
-        run: python -m pip install -c requirements/locks/linux.lock -e ".[dev,vision,lidar]" "onnx>=1.16,<2"
+        run: python -m pip install -c requirements/linux.lock -e ".[dev,vision,lidar]" "onnx>=1.16,<2"
       - name: Exact spatial operator and integration tests
         run: python -m pytest -q tests/visualization/test_research_atlas.py tests/research/test_research_dense_contours.py tests/research/test_research_spatial_publication.py tests/visualization/test_research_atlas_export_budget.py tests/visualization/test_atlas_render_runtime.py tests/visualization/test_research_atlas_local.py tests/visualization/test_research_native_figures.py tests/research/test_research_professional_maps.py tests/visualization/test_research_atlas_collection.py tests/visualization/test_research_atlas_advanced_scene.py
       - name: Qualify every atlas recipe using the production renderer

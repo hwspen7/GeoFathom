@@ -15,7 +15,7 @@ from .research_figure_catalog import public_registry
 from jobs.reproducibility import canonical_hash
 
 VERSION = "geofathom-scientific-research-1"
-SKILL_PATH = Path(__file__).resolve().parents[2] / "intelligence/prompts/research_skill.md"
+SKILL_PATH = (Path(__file__).resolve().parents[2] / "intelligence/research_skill.md")
 
 
 @lru_cache(maxsize=1)

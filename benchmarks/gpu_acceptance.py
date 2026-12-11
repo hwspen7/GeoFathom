@@ -9,7 +9,7 @@ device memory used; nvidia-smi sees all processes on that GPU, not only ours.
 if __package__ in (None, ''):
     import sys as _entry_sys
     from pathlib import Path as _EntryPath
-    _entry_root = str(_EntryPath(__file__).resolve().parents[2])
+    _entry_root = str(_EntryPath(__file__).resolve().parents[1])
     if _entry_root not in _entry_sys.path:
         _entry_sys.path.insert(0, _entry_root)
     del _entry_sys, _EntryPath, _entry_root
@@ -27,7 +27,7 @@ import time
 import numpy as np
 import psutil
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from vision.semantic import _manifest,_predict_tile
 
 
