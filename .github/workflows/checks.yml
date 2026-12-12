@@ -314,7 +314,7 @@ jobs:
           npm run coverage:merge
       - name: Record quality targets without falsely qualifying the release
         run: |
-          python tooling/repository_management/quality_report.py --python combined-coverage.json --native reports/geofathom-native-coverage/native-coverage.xml --web web/coverage/coverage-summary.json --output quality.json --baseline docs/qualification/quality-baseline.json --report-only
+          python tooling/repository_management/quality_report.py --python combined-coverage.json --native reports/geofathom-native-coverage/native-coverage.xml --web web/coverage/coverage-summary.json --output quality.json --baseline tooling/repository_management/quality-baseline.json --report-only
           cat quality.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
@@ -356,7 +356,7 @@ jobs:
           if len(paths)!=1:
               raise RuntimeError("Expected exactly one combined coverage report")
           report=json.loads(paths[0].read_text(encoding="utf-8"))
-          baseline=json.loads(Path("docs/qualification/quality-baseline.json").read_text(encoding="utf-8"))["floors"]
+          baseline=json.loads(Path("tooling/repository_management/quality-baseline.json").read_text(encoding="utf-8"))["floors"]
           result=coverage_gates(report,baseline)
           print(json.dumps(result,indent=2))
           if not result["passed"]:

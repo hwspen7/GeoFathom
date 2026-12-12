@@ -32,7 +32,7 @@ from imagery.remote_windowed import digest
 URL='https://zenodo.org/records/7223446/files/OpenEarthMap.zip?download=1'
 SIZE=9099481727
 ROOT='OpenEarthMap_wo_xBD/'
-DEFAULT=Path(__file__).resolve().parents[2] / "docs/benchmarks/fusion-natural-manifest-v2.json"
+DEFAULT=Path(__file__).resolve().parents[2] / "tooling/remote_sensing/fusion-natural-manifest-v2.json"
 PROTOCOL=dict(training_regions=['austin','chicago','tyrolw','dolnoslaskie','christchurch','daressalaam'],holdout_regions=['kagera','kyoto','vienna'],
               training_tiles_per_region=3,holdout_tiles_per_region=2,stride=12,
               classes=list(range(1,9)),n_estimators=128,max_depth=18,min_samples_leaf=3,seed=20261130,

@@ -23,7 +23,7 @@ import time
 from urllib.error import HTTPError
 import urllib.request
 
-PLAN=Path(__file__).resolve().parents[2] / "docs/qualification/resolved-check-history-plan.json"
+PLAN=Path(__file__).resolve().parents[2] / "tooling/repository_management/resolved-check-history-plan.json"
 ADVERSE={'failure','timed_out','action_required','startup_failure','stale'}
 
 

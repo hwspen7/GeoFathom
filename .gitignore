@@ -54,3 +54,8 @@ htmlcov/
 web/coverage/
 coverage.json
 native-coverage.xml
+
+# Repository documentation exclusion
+**/[Dd][Oo][Cc][Ss]/
+**/[Rr][Ee][Aa][Dd][Mm][Ee]
+**/[Rr][Ee][Aa][Dd][Mm][Ee].*

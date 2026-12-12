@@ -33,7 +33,7 @@ from rasterio.warp import calculate_default_transform,reproject,Resampling
 from analysis.science_raster import require
 from imagery.remote_windowed import digest
 
-DEFAULT_MANIFEST=Path(__file__).resolve().parents[2] / "docs/benchmarks/oscd-manifest.json"
+DEFAULT_MANIFEST=Path(__file__).resolve().parents[2] / "tooling/remote_sensing/oscd-manifest.json"
 
 
 def member_bytes(url,item):

@@ -116,7 +116,7 @@ def run(manifest,cache,work,evaluate_test=False):
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--base',default='docs/benchmarks/fusion-natural-manifest-v2.json');parser.add_argument('--manifest',required=True);parser.add_argument('--cache',required=True);parser.add_argument('--pin',action='store_true');parser.add_argument('--work');parser.add_argument('--evaluate-untouched',action='store_true');a=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--base',default='tooling/remote_sensing/fusion-natural-manifest-v2.json');parser.add_argument('--manifest',required=True);parser.add_argument('--cache',required=True);parser.add_argument('--pin',action='store_true');parser.add_argument('--work');parser.add_argument('--evaluate-untouched',action='store_true');a=parser.parse_args()
     if a.pin:pin(a.base,a.cache,a.manifest)
     else:
         if not a.work:parser.error('--work is required')
