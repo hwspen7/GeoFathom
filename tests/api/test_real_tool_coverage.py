@@ -3,8 +3,8 @@ import json
 import zipfile
 from hashlib import sha256
 import pytest
-from scripts.qualify_real_tool_coverage import reconcile,audit
-from jobs.reproducibility import canonical_hash
+from tooling.qualify_real_tool_coverage import reconcile,audit
+from orchestration.reproducibility import canonical_hash
 from intelligence.research_plan import TOOLS
 
 

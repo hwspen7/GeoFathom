@@ -13,7 +13,7 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 from terrain.studio_data import FigureInputError
-from scripts.remote_oscd_benchmark import member_bytes,prepare_city
+from tooling.remote_oscd_benchmark import member_bytes,prepare_city
 from test_remote_sensing import source
 
 
@@ -57,8 +57,8 @@ def test_oscd_grid_recovery_requires_exact_original_anchor_and_label_legend(tmp_
     assert receipt['crs']=='EPSG:32636' and set(features)=={'red_before','red_after','nir_before','nir_after','red_difference','nir_difference'}
     assert np.isin(values[np.isfinite(values)],[1,2]).all() and np.isfinite(values).any()
     with rasterio.open(features['red_difference']['path']) as ds:assert np.all(ds.read(1,masked=True).compressed()==0)
-    import scripts.remote_oscd_benchmark as oscd
-    from scripts.remote_scene_reference import public_oscd_native
+    import tooling.remote_oscd_benchmark as oscd
+    from tooling.remote_scene_reference import public_oscd_native
     monkeypatch.setattr(oscd,'obtain',lambda root,manifest:None)
     native=public_oscd_native(root,{'training_city':'city','dataset':'Synthetic transport fixture','source':'test'})
     assert native['passed'] and native['native_difference']['maximum_absolute_error']==0
@@ -72,7 +72,7 @@ def test_scene_scale_benchmark_verifies_all_pixels_and_masks(tmp_path):
     # absolute RSS limit and every numerical/mask oracle remain unchanged.
     import subprocess,sys
     output=tmp_path/'scale-result.json'
-    completed=subprocess.run([sys.executable,'-m','scripts.remote_scene_scale','--work',str(tmp_path/'scale'),
+    completed=subprocess.run([sys.executable,'-m','tooling.remote_scene_scale','--work',str(tmp_path/'scale'),
         '--side','128','--tiles','64','128','--maximum-rss-mb','2048','--output',str(output)],
         capture_output=True,text=True,timeout=90)
     assert completed.returncode==0,completed.stdout+completed.stderr
@@ -83,7 +83,7 @@ def test_scene_scale_benchmark_verifies_all_pixels_and_masks(tmp_path):
 
 
 def test_dated_stac_pipeline_preserves_cache_and_matches_independent_trend(tmp_path,monkeypatch):
-    import scripts.remote_stac_pipeline as pipeline
+    import tooling.remote_stac_pipeline as pipeline
     def scene(collection,item,bbox,roles):
         i=pipeline.ITEMS.index(item);bands=[]
         for role in roles:

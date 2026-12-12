@@ -23,7 +23,7 @@ from geometry.spectral import normalized_difference
 from imagery.raster import RasterError,_check
 from imagery.remote_kernels import quality_mask
 from imagery.remote_calibration import stac_reflectance_calibration,apply_reflectance
-from vision.tiled import TilePlan,_scratch,_disk_features,_check_scratch,_transitions,MAX_BOUNDARY_TRANSITIONS
+from geospatial_vision.tiled import TilePlan,_scratch,_disk_features,_check_scratch,_transitions,MAX_BOUNDARY_TRANSITIONS
 
 _CATALOG="https://earth-search.aws.element84.com/v1"
 _COLLECTIONS={"sentinel-2-c1-l2a","sentinel-2-l2a"}

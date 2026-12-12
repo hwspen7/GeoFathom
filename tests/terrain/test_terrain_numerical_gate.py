@@ -2,7 +2,7 @@
 import json
 from xml.etree import ElementTree as ET
 
-from scripts.terrain_numerical_gate import (
+from tooling.terrain_numerical_gate import (
     BENCHMARKS, MANDATORY_INVARIANTS, evaluate
 )
 from terrain.catalog import CORE_OPERATIONS

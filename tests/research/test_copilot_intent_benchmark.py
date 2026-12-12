@@ -1,6 +1,6 @@
 import json
 import pytest
-from scripts.copilot_intent_benchmark import DEFAULT_CASES,validate_cases,score,summarize
+from tooling.copilot_intent_benchmark import DEFAULT_CASES,validate_cases,score,summarize
 from intelligence.research_copilot import TASKS
 
 def test_english_intent_reference_cases_cover_all_workflows():

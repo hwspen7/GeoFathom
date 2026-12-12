@@ -5,7 +5,7 @@ from .research_figure_catalog import REGISTRY, DEFAULTS, PROFESSIONAL_DEFAULTS, 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from geometry.measure import measure_geometry
 from storage.database import _connect, _required_project, StorageError
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
@@ -873,7 +873,7 @@ def freeze_context(project_id, supplied, plan):
             reference_layer=dict(row)
     models = []
     if "building_extraction" in used:
-        from vision.semantic import _manifest, models as installed
+        from geospatial_vision.semantic import _manifest, models as installed
         if not supplied.model_ids or not installed()["runtime_available"]:
             raise ValueError("Choose installed building models and install the vision runtime.")
         for identifier in supplied.model_ids:
@@ -1055,7 +1055,7 @@ def research_software():
     import platform
     from pathlib import Path
     from importlib.metadata import version, PackageNotFoundError
-    from jobs.reproducibility import source_fingerprint
+    from orchestration.reproducibility import source_fingerprint
     digest=hashlib.sha256(source_fingerprint().encode())
     package_root = Path(__file__).resolve().parents[1]
     for path in sorted(package_root.rglob("*.py")):

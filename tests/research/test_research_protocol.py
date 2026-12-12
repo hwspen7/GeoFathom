@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from intelligence.research_plan import Plan, ResearchRequirements, TOOLS
 from intelligence.research_protocol import manifest, typed_schema, instructions, VERSION
 from intelligence.research_requirements import coverage_issues
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 
 def test_protocol_manifest_is_deterministic_and_complete():

@@ -50,7 +50,7 @@ def test_collection_products_production_renderer(kind):
     assert receipt["status"]=="rendered" and len(receipt["data"]["source_layers"])==len(src)
 
 def test_comparable_requires_same_dem_and_nonmethod_params():
-    from scripts.research_collection_atlas import comparable
+    from tooling.research_collection_atlas import comparable
     a=np.arange(64.).reshape(8,8)
     x,y=layer(a),layer(a+1)
     x.source={"assets":{"dem":"a"},"params":{"gradient_method":"horn"},"software":{"x":1}}
@@ -85,7 +85,7 @@ def test_automatic_transect_spans_native_valid_region():
 def test_actual_temporal_animation(tool):
     import io
     from PIL import Image
-    from scripts.qualify_scientific_atlas import fixtures
+    from tooling.qualify_scientific_atlas import fixtures
     from intelligence.research_atlas_animation import render_animation
     area,results=fixtures();r,m=results[tool]
     blob,receipt=render_animation(r,m,area,tool)

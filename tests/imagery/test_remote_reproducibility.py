@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from core.main import app
-from jobs.reproducibility import canonical_hash,compatible
+from orchestration.reproducibility import canonical_hash,compatible
 from test_remote_sensing import source
 
 
@@ -55,7 +55,7 @@ def test_verified_recipe_repeat_and_input_change_rejection(tmp_path,monkeypatch,
 
 
 def test_repeat_checks_execution_snapshots_after_queue_time_mutation(tmp_path,monkeypatch):
-    from jobs import queue
+    from orchestration import queue
     from imagery.remote_managed import result_path
     root,ids,payload=fixture(tmp_path,monkeypatch);headers={'X-GeoFathom-Admin-Token':'recipe-test'}
     with TestClient(app) as client:

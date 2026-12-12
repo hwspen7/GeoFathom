@@ -71,7 +71,7 @@ def test_native_rgb_cache_revalidates_identity_bytes_and_minimum(tmp_path,monkey
     import json
     from imagery import store
     from imagery.research_source_orchestration import cached_native_rgb
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     monkeypatch.setenv("GEOFATHOM_IMAGERY_DIR",str(tmp_path/"library"))
     target=aoi()
     left=raster(tmp_path/"left.tif",500000,17)
@@ -119,7 +119,7 @@ def test_source_availability_keeps_missing_data_and_execution_separate():
 
 @pytest.mark.parametrize("count",[25,50,100])
 def test_global_campaign_is_balanced_deterministic_and_not_a_pass_claim(count):
-    from scripts.generate_global_research_campaign import generate
+    from tooling.generate_global_research_campaign import generate
     from collections import Counter
     from intelligence.research_plan import TOOLS
     a=generate(count,4058400659)

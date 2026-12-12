@@ -53,7 +53,7 @@ def test_place_intent_compaction_preserves_root_fields():
 
 def test_unique_qualified_place_recovery_is_grounded_and_not_model_success(monkeypatch):
     from intelligence.research_mission import locate,MissionRequest,qualified_place_mentions
-    import places.geocoding
+    import geocoding.geocoding
     q="Analyze elevation at Lyon, France, and report results."
     calls=[]
     class Provider:
@@ -62,7 +62,7 @@ def test_unique_qualified_place_recovery_is_grounded_and_not_model_success(monke
     async def search(query,settings,limit=5):
         calls.append(query)
         return [{"id":"osm:node:123","display_name":"Lyon, France","source":"fixture","longitude":4.83,"latitude":45.75}]
-    monkeypatch.setattr(places.geocoding,"search_places",search)
+    monkeypatch.setattr(geocoding.geocoding,"search_places",search)
     result=asyncio.run(locate(MissionRequest(question=q,radius_m=100),Provider()))
     assert result["stage"]=="area_review"
     assert result["location_resolution"]=="explicit_qualified_text_recovery"
@@ -76,14 +76,14 @@ def test_unique_qualified_place_recovery_is_grounded_and_not_model_success(monke
 
 def test_model_place_quote_expands_only_existing_qualifiers(monkeypatch):
     from intelligence.research_mission import locate,MissionRequest
-    import places.geocoding
+    import geocoding.geocoding
     class Provider:
         async def complete_json(self,system,prompt):
             return {"status":"located","place_quote":"Lyon"}
     async def search(query,settings,limit=5):
         assert query=="Lyon, France"
         return []
-    monkeypatch.setattr(places.geocoding,"search_places",search)
+    monkeypatch.setattr(geocoding.geocoding,"search_places",search)
     result=asyncio.run(locate(MissionRequest(question="At Lyon, France, map slopes.",radius_m=100),Provider()))
     assert result["stage"]=="area_unavailable"
     assert result["location_resolution"]=="model_extracted_place"
@@ -132,7 +132,7 @@ def test_frozen_contract_completion_never_guesses_variant_binding():
 
 def test_reviewed_open_water_geometry_evidence_is_not_a_geocoder_guess():
     from intelligence.research_contract_completion import reviewed_area
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     context=ResearchContext(area=mapping(box(-146.5,13.5,-143.5,16.5)))
     result=reviewed_area(context)
     assert result["bounds"]==[-146.5,13.5,-143.5,16.5]

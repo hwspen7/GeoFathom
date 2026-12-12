@@ -188,7 +188,7 @@ def regional_plan(project_id:str,body:RegionalInput,request:Request,
 @router.post('/regional/{job_id}/register',status_code=201)
 def register_region(project_id:str,job_id:str,request:Request,
                     token:str|None=Header(default=None,alias='X-GeoFathom-Admin-Token')):
-    from jobs.queue import get_job
+    from orchestration.queue import get_job
     from storage.database import _connect
     from .fusion_regional_managed import archive_path
     from .remote_windowed import digest
@@ -243,7 +243,7 @@ def register_region(project_id:str,job_id:str,request:Request,
 @router.get('/calibrations')
 def calibration_models(project_id:str,request:Request,
                        token:str|None=Header(default=None,alias='X-GeoFathom-Admin-Token')):
-    from jobs.queue import list_jobs,get_job
+    from orchestration.queue import list_jobs,get_job
     try:
         authorize(project_id,request,token);models=[]
         for row in list_jobs(project_id,100):

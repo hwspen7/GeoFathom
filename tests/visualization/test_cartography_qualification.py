@@ -1,6 +1,6 @@
 """Ensure the unified gate cannot promote partial scientific evidence."""
 import pytest
-from scripts.qualify_cartography import validate_registry,validate_reports,validate_geographic
+from tooling.qualify_cartography import validate_registry,validate_reports,validate_geographic
 from intelligence.research_figure_catalog import LEGACY_REGISTRY
 from intelligence.research_atlas_catalog import ATLAS
 from intelligence.research_native_catalog import NATIVE

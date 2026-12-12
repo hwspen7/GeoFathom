@@ -18,7 +18,7 @@ Requirements: **Windows PowerShell 5.1+**, Python **3.11+**, Node.js **22+**
 (20+ works for app, but CI uses Node 22); `npm` and `npx` on PATH.
 Full testing additionally requires CMake and Visual Studio/MSVC C++ build tools.
 Optional local CUDA/RTX hardware is a separate qualification and is *not* required
-for the research workbench, though `scripts/hardware/Hardware-Acceptance.ps1` exists.
+for the research workbench, though `tooling/compute_validation/Hardware-Acceptance.ps1` exists.
 
 The launchers use a repository-local `.venv` and `npm ci`; they do **not**
 modify or delete the existing project database. Browser acceptance uses

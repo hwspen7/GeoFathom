@@ -23,13 +23,13 @@ new scientific values. NIR and SWIR composites require the actual bands.
 Existing collection (no API restart or scientific rerun):
 
 ```powershell
-python -m scripts.research_professional_maps --input build/xiamen-study/research.zip --output build/xiamen-professional --fetch-osm --assembly-dir build/xiamen-study
+python -m tooling.research_professional_maps --input build/xiamen-study/research.zip --output build/xiamen-professional --fetch-osm --assembly-dir build/xiamen-study
 ```
 
 Offline replay:
 
 ```powershell
-python -m scripts.research_professional_maps --input build/xiamen-study/research.zip --output build/xiamen-professional-replay --basemap-file build/xiamen-professional/osm-context.json
+python -m tooling.research_professional_maps --input build/xiamen-study/research.zip --output build/xiamen-professional-replay --basemap-file build/xiamen-professional/osm-context.json
 ```
 
 For new studies add `--professional` to research_area_publication, optionally

@@ -11,7 +11,7 @@ from rasterio.warp import transform_geom
 from shapely.geometry import shape,box
 from geometry.measure import measure_geometry
 from geometry.research_grid import MAX_RESEARCH_CELLS,plan_tiles,reduce_multiscale
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 from terrain.engine import _check_dem
 from imagery.raster import RasterError
 

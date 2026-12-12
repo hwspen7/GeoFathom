@@ -4,12 +4,12 @@ The maintained real-data protocol catalog partitions all 56 tools into 30
 semantic input profiles. It never manufactures missing physical observations.
 List the required profiles and parameters:
 
-    python -m scripts.research_real_campaign --catalog
+    python -m tooling.research_real_campaign --catalog
 
 With the running API and operator token, reuse the existing verified
 geographic collection and its still-registered inputs:
 
-    python -m scripts.research_real_campaign --archive build/study/research.zip --output build/real-campaign --execute
+    python -m tooling.research_real_campaign --archive build/study/research.zip --output build/real-campaign --execute
 
 This re-executes applicable area, DEM, optical, spatial and legacy spectral
 protocols on the current candidate. Spectral protocols require a stored
@@ -172,7 +172,7 @@ accuracy certification.
 
 For real-geographic per-kind rendering, run:
 
-    python -m scripts.qualify_real_figure_library --campaign build/real-scientific-campaign-... --output build/full-real-figure-qualification
+    python -m tooling.qualify_real_figure_library --campaign build/real-scientific-campaign-... --output build/full-real-figure-qualification
 
 Or use Qualify-RealScience.ps1 with -QualifyAllFigures. Each successful kind
 has an individual PNG/SVG ZIP with its original source and report digests.

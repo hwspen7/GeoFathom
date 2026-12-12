@@ -8,7 +8,7 @@ from datetime import date
 from math import isfinite
 from shapely.geometry import shape
 from shapely.ops import unary_union
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 MAX_TILES=8
 MAX_CELLS=4_000_000

@@ -18,7 +18,7 @@ must include them.
 ## Export existing verified evidence
 
 ```powershell
-python -m scripts.research_atlas_export --input build/xiamen-study/research.zip --output build/xiamen-atlas --profile curated
+python -m tooling.research_atlas_export --input build/xiamen-study/research.zip --output build/xiamen-atlas --profile curated
 ```
 
 Use --profile all to attempt every applicable recipe, or repeat --kind
@@ -41,7 +41,7 @@ represent actual returned representative points, not an inventory.
 
 ```powershell
 python -m pytest -q tests/visualization/test_research_atlas.py
-python -m scripts.qualify_scientific_atlas --output build/scientific-atlas-qualification.json
+python -m tooling.qualify_scientific_atlas --output build/scientific-atlas-qualification.json
 ```
 
 The original 82 actual-kernel renderer acceptance remains a separate
@@ -165,7 +165,7 @@ in addition to verifying all receipts and source hashes.
 
 ```powershell
 python -m pytest -q tests/visualization/test_research_atlas.py tests/visualization/test_research_atlas_collection.py tests/visualization/test_research_atlas_local.py
-python -m scripts.qualify_scientific_atlas --output build/scientific-atlas-qualification.json
+python -m tooling.qualify_scientific_atlas --output build/scientific-atlas-qualification.json
 ```
 
 Independent real-region data and complete CI qualification are still

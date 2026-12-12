@@ -12,7 +12,7 @@ from functools import lru_cache
 from pydantic import Field
 from .research_plan import Plan, ResearchRequirements, Strict
 from .research_requirements import exact_tool_multiset, require_coverage, attach, complete
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 MARKER="Preserve these operation parameters and dependency references:"
 POLICY=re.compile(r"\s*\.\s*Figure policy:\s*(professional|all_steps|selected)\s*\.")

@@ -19,12 +19,12 @@ explicit non-overlapping polygons, five separate projects/cohorts, scientific
 questions, exact tool/parameter/dependency contracts, approved input hashes,
 reference provenance and independent numerical intervals. Source data and
 independent references must exist; unavailable inputs are a failed or blocked
-case, not grounds to silently replace the task. See scripts/research/research_live_acceptance.py
+case, not grounds to silently replace the task. See tooling/research_automation/research_live_acceptance.py
 for the manifest schema. A manifest is not independent merely because it has five entries.
 
 Run:
 
-    python -m scripts.research_live_acceptance --manifest <approved.json> --model-id local-saluki --output <results.json> --blind-five --publication-dir <new-directory> --execute-approved-manifest
+    python -m tooling.research_live_acceptance --manifest <approved.json> --model-id local-saluki --output <results.json> --blind-five --publication-dir <new-directory> --execute-approved-manifest
 
 All five cases must use live planning (no explicit preset), complete the approved
 DAG, verify source/metric/execution identities, and export all approved figures

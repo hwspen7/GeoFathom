@@ -6,7 +6,7 @@ are deliberately different concepts. No LLM writes the observed values.
 from math import isfinite
 from .research_plan import Step
 from .research_tools import verify_result
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 # Primary quantities chosen for interpretability, not cherry-picked by magnitude.
 PRIMARY={
@@ -73,7 +73,7 @@ def finding(tool,m):
 
 def assess(project,run):
     from .research_executor import report,TERMINAL
-    from jobs.queue import get_job
+    from orchestration.queue import get_job
     document=report(project,run)
     if document["status"] not in TERMINAL:raise ValueError("Finish the analysis before assessing its findings.")
     from .research_experiments import recognize,evaluate

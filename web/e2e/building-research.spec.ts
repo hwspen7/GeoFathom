@@ -10,10 +10,10 @@ import json,tempfile,base64
 from pathlib import Path
 import numpy as np,rasterio,torch
 from rasterio.transform import from_origin
-from vision.semantic import model_directory
-from vision.building_training import make_network,export_model
-from vision.building_dataset import freeze_dataset
-from vision.building_research_store import package_dataset
+from geospatial_vision.semantic import model_directory
+from geospatial_vision.building_training import make_network,export_model
+from geospatial_vision.building_dataset import freeze_dataset
+from geospatial_vision.building_research_store import package_dataset
 from imagery.store import file_sha256
 root=model_directory();root.mkdir(parents=True,exist_ok=True);torch.manual_seed(73);torch.set_num_threads(2)
 meta={'task':'building_extraction','architecture':'compact_unet','classes':['background','building'],

@@ -30,7 +30,7 @@ artifact renderer. CUDA accelerates eligible color and semivariance
 work; district quantiles use C++ CPU. GPU hardware acceptance:
 
 ```powershell
-python -m scripts.qualify_atlas_cuda --backend cpp-cuda --side 1024 --output build/native-cuda-qualification.json
+python -m tooling.qualify_atlas_cuda --backend cpp-cuda --side 1024 --output build/native-cuda-qualification.json
 ```
 
 

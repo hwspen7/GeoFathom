@@ -10,7 +10,7 @@ import json
 from uuid import uuid4
 from pydantic import Field,model_validator
 from storage.database import _connect,_now,StorageError
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 from .research_plan import Strict,Step,Plan,ResearchContext,TOOLS,freeze_context,seal,route_models
 from .research_intelligence import capabilities,validate_capability,input_requirements,safe_decisions,safe_optimization
 from .research_tools import payload_for,verify_result
@@ -80,7 +80,7 @@ def _checkpoint(project,step,context,state,expected_run,expected_plan):
         raise ValueError("Checkpoint output missing or changed.")
     kind,payload=payload_for(step,context,state)
     if kind=="building_extraction":
-        from vision.buildings import validate
+        from geospatial_vision.buildings import validate
         payload=validate(payload).model_dump(mode="json")
     submitted=job["payload"].get("_research_receipt",{})
     actual={k:v for k,v in job["payload"].items() if k!="_research_receipt"}

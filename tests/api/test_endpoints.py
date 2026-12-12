@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from places.geocoding import _place
+from geocoding.geocoding import _place
 from core.main import app
 
 client = TestClient(app)
@@ -41,7 +41,7 @@ def test_search_and_assistant_with_stubbed_geocoder(monkeypatch) -> None:
     async def fake_search(query, settings, limit=5):
         return [record]
 
-    monkeypatch.setattr("places.routes.search_places", fake_search)
+    monkeypatch.setattr("geocoding.routes.search_places", fake_search)
     monkeypatch.setattr("intelligence.agent.search_places", fake_search)
     result = client.get("/search?q=Sample")
     assert result.status_code == 200

@@ -67,7 +67,7 @@ def test_research_full_aoi_beyond_old_cap(tmp_path,monkeypatch):
         assert row["tpi_mean_m"]==pytest.approx(0.,abs=1e-12)
     # Original global-mask identity, independent of tile size.
     a,v,_,af,crs,_,_=_window(path,geometry,1024,max_cells=1_000_000)
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     assert result["support_sha256"]==canonical_hash({"shape":list(a.shape),"affine":list(af),
                                         "crs":str(crs),"mask":np.packbits(v).tobytes().hex()})
     payload["memory_mb"]=64

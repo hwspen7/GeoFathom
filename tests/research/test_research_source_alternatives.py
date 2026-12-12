@@ -1,7 +1,7 @@
 import json
 import pytest
-from scripts.review_research_source_alternatives import proposals,revised
-from jobs.reproducibility import canonical_hash
+from tooling.review_research_source_alternatives import proposals,revised
+from orchestration.reproducibility import canonical_hash
 
 def test_alternative_date_review_preserves_original_campaign(tmp_path):
     case={"family":"urban","place":"Example","question":"Use aerial imagery acquired in 2024.",

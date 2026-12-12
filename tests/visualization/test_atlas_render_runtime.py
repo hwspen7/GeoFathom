@@ -2,7 +2,7 @@ import json
 from hashlib import sha256
 import numpy as np
 import pytest
-from scripts import atlas_render_runtime as rt
+from tooling import atlas_render_runtime as rt
 from intelligence.research_figure_acceleration import directional_semivariance
 
 
@@ -59,7 +59,7 @@ def test_ordered_serial_and_cache_lookup():
 
 @pytest.mark.parametrize("backend",["cpu","cpp"])
 def test_spawn_production_worker_parity(tmp_path,monkeypatch,backend):
-    from scripts.qualify_scientific_atlas import fixtures,fixture_document
+    from tooling.qualify_scientific_atlas import fixtures,fixture_document
     from intelligence.research_figures import render
     if backend=="cpp":
         import os
@@ -110,8 +110,8 @@ def test_resume_budget_cannot_shrink(tmp_path):
 
 
 def test_actual_render_export_resume_and_cache(tmp_path,monkeypatch):
-    from scripts import research_atlas_export as exp
-    from scripts.qualify_scientific_atlas import fixtures,fixture_document
+    from tooling import research_atlas_export as exp
+    from tooling.qualify_scientific_atlas import fixtures,fixture_document
     from intelligence.research_figures import render
     area,source=fixtures();result,metrics=source["terrain_morphology"]
     kinds=["spatial_elevation_directional_variation","spatial_elevation_district_mean"]

@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from core.config import Settings
-from places import geocoding as geo, discovery as disc
+from geocoding import geocoding as geo, discovery as disc
 
 
 @pytest.fixture

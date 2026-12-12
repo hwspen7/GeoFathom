@@ -49,9 +49,9 @@ def test_figure_inventory_distinguishes_maps_from_statistical_matrices():
 @pytest.mark.parametrize("tool",["terrain_morphology","hydrology_flow","hydrology_network",
     "optical_profile","sar_coherence","sensor_fusion","raster_kriging","lidar_quality"])
 def test_professional_real_kernel_fixture_render(tool,tmp_path):
-    from scripts.qualify_scientific_atlas import fixtures,fixture_document
+    from tooling.qualify_scientific_atlas import fixtures,fixture_document
     from intelligence.research_figures import render
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     area,source=fixtures()
     result,metrics=source[tool]
     if tool=="hydrology_network":

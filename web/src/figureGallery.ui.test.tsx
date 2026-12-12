@@ -3,7 +3,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import FigureGallery from './FigureGallery';
 import type {PersistedTerrainResult} from './terrainResultStore';
-import {plotFixture} from '../testFixtures/figureData';
+import {plotFixture} from '../fixtures/figureData';
 const mock=vi.hoisted(()=>({getTerrainPlotData:vi.fn(),exportFigurePDF:vi.fn(),saveFigureBlob:vi.fn(),exportScenePNG:vi.fn()}));
 vi.mock('./api',()=>({getTerrainPlotData:mock.getTerrainPlotData,exportFigurePDF:mock.exportFigurePDF}));
 vi.mock('./figureExport',async original=>({...await original<typeof import('./figureExport')>(),saveFigureBlob:mock.saveFigureBlob,exportScenePNG:mock.exportScenePNG}));

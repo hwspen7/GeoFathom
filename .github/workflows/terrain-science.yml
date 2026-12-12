@@ -50,7 +50,7 @@ jobs:
         run: python benchmarks/terrain_scaling.py --output build/terrain-scaling-benchmark.json
       - name: Enforce >=95 foundational synthetic numerical score for every Terrain operation
         run: |
-          python scripts/science/terrain_numerical_gate.py --junit build/terrain-foundation-tests.xml --reference build/terrain-reference.json --output build/terrain-foundation-matrix.json
+          python tooling/scientific_validation/terrain_numerical_gate.py --junit build/terrain-foundation-tests.xml --reference build/terrain-reference.json --output build/terrain-foundation-matrix.json
           python - <<'PY'
           import json
           data=json.load(open("build/terrain-foundation-matrix.json"))
@@ -90,7 +90,7 @@ jobs:
         run: |
           mkdir -p build
           GEOFATHOM_REQUIRE_SPATIAL_GDAL=1 python -m pytest -q --junitxml=build/spatial-science-tests.xml tests/spatial_science/test_spatial_science.py tests/spatial_science/test_spatial_workflows.py
-          python scripts/science/spatial_science_gate.py --junit build/spatial-science-tests.xml --output build/spatial-science-acceptance.json
+          python tooling/scientific_validation/spatial_science_gate.py --junit build/spatial-science-tests.xml --output build/spatial-science-acceptance.json
       - name: Preserve spatial acceptance and failure evidence
         if: always()
         uses: actions/upload-artifact@v4

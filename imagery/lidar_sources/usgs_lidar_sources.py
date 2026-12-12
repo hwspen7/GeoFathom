@@ -17,7 +17,7 @@ from urllib.parse import urlencode,urlsplit,parse_qsl
 from xml.etree import ElementTree as ET
 
 from .research_acquisition import _stream,MAX_METADATA
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 API="https://tnmaccess.nationalmap.gov/api/v1/products"
 WESM_URL="https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/metadata/WESM.csv"

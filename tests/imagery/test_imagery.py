@@ -14,7 +14,7 @@ from core.main import app
 from geometry.mask import seeded_region
 from geometry.measure import measure_geometry
 from imagery.raster import metadata, preview_png
-from vision.trace import trace_raster
+from geospatial_vision.trace import trace_raster
 
 client = TestClient(app)
 

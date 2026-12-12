@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
-import {coveragePlugin,coverageEnabled} from './scripts/instrument.mjs';
-import {resolveFrontendRevision} from './scripts/revision.mjs';
+import {coveragePlugin,coverageEnabled} from './tooling/instrument.mjs';
+import {resolveFrontendRevision} from './tooling/revision.mjs';
 
 // This TS project intentionally omits @types/node; Vite executes this config in Node.
 declare const process:{env:Record<string,string|undefined>};
@@ -20,5 +20,5 @@ export default defineConfig({
   plugins: [...(coverageEnabled?[coveragePlugin()]:[]),react()],
   server: { host: '127.0.0.1', port: 5173, strictPort:true, proxy },
   preview:{host:'127.0.0.1',proxy},
-  test: {env:{VITE_API_URL:'http://localhost:8000'},setupFiles:coverageEnabled?['./scripts/unit-coverage.ts']:[]},
+  test: {env:{VITE_API_URL:'http://localhost:8000'},setupFiles:coverageEnabled?['./tooling/unit-coverage.ts']:[]},
 });

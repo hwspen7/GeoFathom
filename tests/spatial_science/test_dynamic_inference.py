@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 import rasterio
 from rasterio.transform import from_origin
-from vision import semantic
-from vision.tiled import semantic_segmentation_tiled
+from geospatial_vision import semantic
+from geospatial_vision.tiled import semantic_segmentation_tiled
 
 def test_streaming_batch_and_tail(tmp_path,monkeypatch):
     root=tmp_path/"models";root.mkdir()

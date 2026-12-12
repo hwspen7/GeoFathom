@@ -13,7 +13,7 @@ import numpy as np
 import rasterio
 from rasterio.features import geometry_mask
 from rasterio.warp import transform_geom
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 MAX_SCENES=6
 MAX_BYTES=48*1024**2

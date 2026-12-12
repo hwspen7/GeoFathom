@@ -77,11 +77,11 @@ def commit_import(project_id,plans,target_layer=None,separate_layers=True,cancel
             for item in plan['features']:
                 if len(created)%256==0 or len(created)==total-1:
                     if cancelled:cancelled()
-                    from jobs.queue import _ACTIVE_JOB,_ACTIVE_OWNER
+                    from orchestration.queue import _ACTIVE_JOB,_ACTIVE_OWNER
                     uid=_ACTIVE_JOB.get()
                     if uid:
                         import time
-                        from jobs.leases import LEASE_SECONDS
+                        from orchestration.leases import LEASE_SECONDS
                         c.execute('UPDATE gis_jobs SET lease_expires=? WHERE id=? AND lease_owner=?',(time.time()+LEASE_SECONDS,uid,_ACTIVE_OWNER.get()))
                         c.execute('UPDATE gis_job_slots SET expires=? WHERE owner=?',(time.time()+LEASE_SECONDS,_ACTIVE_OWNER.get()))
                 key=(plan.get('file_id',plan['name']),item.get('source_layer','Imported'))
@@ -123,7 +123,7 @@ def execute_import(project_id,payload,progress,cancelled):
         def finalize(result,c):
             report=put_artifact(project_id,dumps(result).encode(),'geofathom-import-report.json','application/json',cleanup=False)
             outcome={**result,'report_id':report,'files':[{k:v for k,v in f.items() if k not in {'errors','schema'}} for f in result['files']]}
-            from jobs.queue import _ACTIVE_JOB,_ACTIVE_OWNER
+            from orchestration.queue import _ACTIVE_JOB,_ACTIVE_OWNER
             uid=_ACTIVE_JOB.get()
             if uid:
                 serialized=dumps(outcome)
@@ -131,7 +131,7 @@ def execute_import(project_id,payload,progress,cancelled):
                 updated=c.execute("""UPDATE gis_jobs SET status='completed',progress=100,result=NULL,
                     lease_owner=NULL,lease_expires=NULL,updated_at=? WHERE id=? AND lease_owner=? AND status='running'""",(_now(),uid,_ACTIVE_OWNER.get()))
                 if updated.rowcount!=1:raise StorageError('Import worker lost its lease before commit.')
-                from jobs.leases import release_slot
+                from orchestration.leases import release_slot
                 release_slot(c,_ACTIVE_OWNER.get())
             return outcome
         return commit_import(project_id,plans,payload.get('layer_id'),payload.get('separate_layers',True),cancelled,finalize)

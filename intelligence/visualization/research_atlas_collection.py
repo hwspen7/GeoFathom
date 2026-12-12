@@ -6,7 +6,7 @@ import numpy as np
 from . import research_atlas as atlas
 from . import research_figure_style as style
 from .research_atlas_composition import mesh_faces,_paired
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 # These are separate collection-level products, not single-step FigureRequests.
 PRODUCTS={

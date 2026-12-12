@@ -3,8 +3,8 @@ import numpy as np
 import pytest
 import rasterio
 from rasterio.transform import from_origin
-from scripts.research_campaign_inputs import stack_rasters,validate_stack
-from scripts.atlas_render_runtime import digest_file
+from tooling.research_campaign_inputs import stack_rasters,validate_stack
+from tooling.atlas_render_runtime import digest_file
 
 
 def make(path,value,dtype="float32",x=500000):

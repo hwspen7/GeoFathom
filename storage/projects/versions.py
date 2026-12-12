@@ -56,7 +56,7 @@ def materialize(root,digest,destination):
 
 def archive_inputs(root,provenance):
     from imagery.store import image_file
-    from vision.semantic import model_directory
+    from geospatial_vision.semantic import model_directory
     for uid,digest in provenance["source_sha256"].items():
         publish(root,image_file(uid),digest)
     for name,digest in provenance["model_files_sha256"].items():

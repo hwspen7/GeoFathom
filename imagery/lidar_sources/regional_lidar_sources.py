@@ -17,7 +17,7 @@ import re
 
 from shapely.geometry import box
 from shapely.ops import unary_union
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 from .cache_integrity import plain
 from .usgs_lidar_sources import observation_interval,NATIVE_LAZ_MAX_BYTES
 from .research_lidar_mosaic import MAX_TILES,MAX_AGGREGATE_BYTES,MAX_NATIVE_POINTS

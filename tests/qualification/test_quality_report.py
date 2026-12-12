@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 spec=importlib.util.spec_from_file_location("quality_report",
-    Path(__file__).resolve().parents[2] / "scripts/repository/quality_report.py")
+    (Path(__file__).resolve().parents[2] / "tooling/repository_management/quality_report.py"))
 quality=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(quality)
 

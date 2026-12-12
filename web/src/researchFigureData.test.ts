@@ -2,7 +2,7 @@ import {expect,it} from 'vitest';
 import {researchFigureData,researchDistributionData} from './researchFigureData';
 import {availableFigures,defaultFigure,figureTable,makeFigure,FIGURES} from './figureLibrary';
 import type {PlotData} from './api';
-import {plotFixture} from '../testFixtures/figureData';
+import {plotFixture} from '../fixtures/figureData';
 import type {ResearchResult} from './api';
 const result={runs:[{label:'Baseline'},{label:'A'},{label:'B'}],products:[],metric_table:[{metric:'cut_m3',values:[100,40,20],deltas:[0,-60,null],relative_pct:[0,-60,null]}],sensitivity:[{parameter:'reference',value:10,metrics:{cut_m3:100},derivatives:{}},{parameter:'reference',value:20,metrics:{cut_m3:40},derivatives:{cut_m3:-6}}],uncertainty:{coverage:.95,warning:'Conditional model',metrics:{cut_m3:{baseline:100,mean:105,low:80,high:120}},realizations:{cut_m3:[80,100,110,120]}}} as unknown as ResearchResult;
 it('preserves undefined deltas and physical units in the same scene and CSV table',()=>{

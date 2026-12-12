@@ -50,7 +50,7 @@ shared content-addressed `GEOFATHOM_VERSION_DIR` on the API and worker.
 The optional `GEOFATHOM_DISTRIBUTED_QUEUE` isolates pools. Run each worker:
 
 ```bash
-python -m jobs.distributed --node distinct-machine-name
+python -m orchestration.distributed --node distinct-machine-name
 ```
 
 PostgreSQL owns queue claims and leases; one slot per named node. Only pure
@@ -96,7 +96,7 @@ The native soak gate measures continuous CPU correctness, throughput and
 RSS growth for 10 seconds. Run hardware qualification independently:
 
 ```powershell
-.\scripts\hardware\Hardware-Acceptance.ps1 -SoakSeconds 600 -Model installed_model
+.\tooling\compute_validation\Hardware-Acceptance.ps1 -SoakSeconds 600 -Model installed_model
 ```
 
 RTX 4070 Ti SUPER CUDA build, GPU parity, 10-minute project-level resource soak,
@@ -139,7 +139,7 @@ for a different production deployment scope.
 ## Repeatable Windows acceptance
 
 Run the file-backed entry point instead of piping Python into stdin:
-`python scripts/acceptance/run_acceptance.py -v -rs --tb=short`.
+`python tooling/system_validation/run_acceptance.py -v -rs --tb=short`.
 Windows multiprocessing spawn must be able to reload the parent entry file.
 The launcher is CPU-only compatible; enable the existing hardware test flags
 and configure a disposable PostGIS DSN explicitly for full qualification.
@@ -160,7 +160,7 @@ After installing the project test dependencies, ONNX, the matching GPU ORT
 package/cuDNN, CUDA Toolkit, CMake/MSVC, Docker and Node.js, run from the root:
 
 ```powershell
-python scripts/hardware/host_acceptance.py --soak-seconds 60
+python tooling/compute_validation/host_acceptance.py --soak-seconds 60
 ```
 
 Use `--docker ABSOLUTE_DOCKER_EXE` if the CLI is outside PATH.
@@ -201,7 +201,7 @@ The strict quality-report utility rejects insufficient coverage rather than
 declaring a general release qualified after a successful smoke run.
 
 ```bash
-python scripts/repository/quality_report.py --python coverage.json --native native-coverage.xml --web web/coverage/coverage-summary.json --output quality.json
+python tooling/repository_management/quality_report.py --python coverage.json --native native-coverage.xml --web web/coverage/coverage-summary.json --output quality.json
 ```
 
 Release coverage targets are 95% Python statements, 90% Python branches,
@@ -221,7 +221,7 @@ are separate from unit coverage.
 For a real operator-provisioned model, set GEOFATHOM_VISION_MODELS_DIR and
 provide a JSON dataset manifest with a dataset_id, model_id and scenes:
 each scene has image, labels, and optional scl paths relative to the manifest.
-Run `python scripts/hardware/model_qualification.py --dataset labels.json --min-iou 0.8 --min-coverage 0.95 --output model-quality.json`.
+Run `python tooling/compute_validation/model_qualification.py --dataset labels.json --min-iou 0.8 --min-coverage 0.95 --output model-quality.json`.
 Choose thresholds for the intended application before evaluating. Synthetic
 acceptance weights are rejected. This reports unfiltered aggregate accuracy,
 confidence retention, per-class support, hashes and scene-level metrics.
@@ -232,13 +232,13 @@ on both. Choose a new acceptance-* queue and distinct compute node name.
 On the compute host run:
 
 ```text
-python scripts/hardware/distributed_acceptance.py worker --queue acceptance-example --archive <shared-directory> --node compute-b
+python tooling/compute_validation/distributed_acceptance.py worker --queue acceptance-example --archive <shared-directory> --node compute-b
 ```
 
 On the coordinator host run:
 
 ```text
-python scripts/hardware/distributed_acceptance.py coordinator --queue acceptance-example --archive <shared-directory> --expected-node compute-b --output broker-quality.json
+python tooling/compute_validation/distributed_acceptance.py coordinator --queue acceptance-example --archive <shared-directory> --expected-node compute-b --output broker-quality.json
 ```
 
 The probe verifies the actual broker-assigned node and real raster counts

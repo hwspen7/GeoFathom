@@ -5,7 +5,7 @@ from intelligence.research_native_catalog import NATIVE,BY_TOOL
 from intelligence.research_plan import TOOLS,Plan
 from intelligence.research_figure_catalog import REGISTRY
 from intelligence.research_figures import render
-from scripts.qualify_scientific_atlas import fixtures,fixture_document
+from tooling.qualify_scientific_atlas import fixtures,fixture_document
 
 
 def test_every_tool_has_native_contract():
@@ -20,7 +20,7 @@ def test_every_tool_has_native_contract():
     "native_kriging_prediction_uncertainty","native_lidar_sample_hexgrid","native_lidar_sample_height_sections",
     "native_routing_pair_plate","native_aoi_geometry","native_building_footprint_sizes"])
 def test_native_production_render(kind):
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     area,source=fixtures();tool=NATIVE[kind][0]
     result,metrics=source.get(tool,({"area":area},{}))
     before=canonical_hash(result)

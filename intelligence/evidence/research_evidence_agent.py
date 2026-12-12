@@ -7,7 +7,7 @@ from pydantic import Field,model_validator
 from .research_plan import Strict,FigureRequest
 from .research_figure_catalog import REGISTRY,resolved_specs,figure_category
 from .research_figure_selection import ranked,semantic_key
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 
 class FigureDecision(Strict):

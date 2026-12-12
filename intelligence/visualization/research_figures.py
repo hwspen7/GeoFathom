@@ -74,7 +74,7 @@ def _native(result, metrics):
     elevation = _unpack(data["elevation"], shape)
     slope = _unpack(data["slope"], shape)
     valid = np.isfinite(elevation)
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     support = canonical_hash({"shape":list(shape),"affine":a,"crs":grid["crs"],
                               "mask":np.packbits(valid).tobytes().hex()})
     if support != result["support_sha256"] or np.any(np.isfinite(slope) & ~valid):
@@ -131,7 +131,7 @@ def render(document, evidence, *, transparent_variants=False):
     """Render approved, completed dependencies; fail closed on missing evidence."""
     from matplotlib.figure import Figure
     from matplotlib import rc_context
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     specs = resolved_specs(document["plan"])
     if not specs:
         return {}, []

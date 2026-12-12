@@ -7,7 +7,7 @@ import pytest
 from intelligence.research_declared_protocol import parse,compile_declared,contract_for,require_exact_graph,constrain_plan_schema
 from intelligence.research_plan import Plan,ResearchRequirements
 from intelligence.research_protocol import typed_schema
-from scripts.research_live_replay import question_for
+from tooling.research_live_replay import question_for
 
 
 def declared(plan):

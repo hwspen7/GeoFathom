@@ -4,7 +4,7 @@ on:
     branches: [feature/ai-research-agent, repository-standardization]
   pull_request:
     branches: [main, develop]
-    paths: ['intelligence/**','imagery/**','terrain/**','analysis/**','tests/**','scripts/acceptance/offline*','.github/workflows/offline-science.yml']
+    paths: ['intelligence/**','imagery/**','terrain/**','analysis/**','tests/**','tooling/system_validation/offline*','.github/workflows/offline-science.yml']
   workflow_dispatch:
 jobs:
   offline-domain-oracles:
@@ -31,8 +31,8 @@ jobs:
           python -m pytest -q tests/spatial_science/test_spatial_science.py tests/spatial_science/test_spatial_workflows.py tests/spatial_science/test_network_science.py tests/spatial_science/test_spacetime_science.py tests/lidar/test_lidar_science.py tests/lidar/test_lidar_advanced.py tests/lidar/test_lidar_geometry.py tests/lidar/test_lidar_disk_uncertainty.py tests/lidar/test_lidar_registration.py tests/lidar/test_lidar_reconstruction.py tests/lidar/test_lidar_inference.py tests/lidar/test_lidar_structures.py tests/lidar/test_lidar_covariance_screen.py tests/lidar/test_lidar_tiles.py tests/terrain/test_terrain_research.py tests/terrain/test_terrain_professional.py tests/terrain/test_terrain_advanced.py tests/terrain/test_terrain_scientific_invariants.py tests/terrain/test_terrain_uncertainty.py tests/terrain/test_terrain_independent_references.py --junitxml=build/offline-oracles.xml
           python - <<'PY'
           from pathlib import Path
-          from scripts.copilot_product_qualification import read_cases
-          from scripts.offline_module_qualification import DOMAINS
+          from tooling.copilot_product_qualification import read_cases
+          from tooling.offline_module_qualification import DOMAINS
           rows,error=read_cases(Path('build/offline-oracles.xml'))
           assert error is None and rows and all(r['status']=='passed' for r in rows),(error,rows)
           for domain,modules in DOMAINS.items():

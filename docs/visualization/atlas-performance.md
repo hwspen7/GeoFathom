@@ -9,7 +9,7 @@ memory limit). At most one image pair per worker is in flight. Existing
 source archives are fully verified on every invocation.
 
 ```powershell
-python -m scripts.research_atlas_export --input build/study/research.zip --output build/study-atlas --profile all --unique-recipes --max-output-gib 8 --workers 4 --cache-dir build/atlas-cache
+python -m tooling.research_atlas_export --input build/study/research.zip --output build/study-atlas --profile all --unique-recipes --max-output-gib 8 --workers 4 --cache-dir build/atlas-cache
 ```
 
 Resume with the identical command plus `--resume`. A sibling
@@ -46,7 +46,7 @@ work beyond a budget stop is reported separately from accepted figures.
 Run the actual-device qualification with:
 
 ```powershell
-python -m scripts.qualify_atlas_cuda --side 1024 --repeats 3 --output build/atlas-cuda-qualification.json
+python -m tooling.qualify_atlas_cuda --side 1024 --repeats 3 --output build/atlas-cuda-qualification.json
 ```
 
 This reports FP64 numerical parity, cold and warm timings including host
@@ -58,7 +58,7 @@ default until the target GPU workload is measured.
 For measured end-to-end CPU performance on an actual archive, run:
 
 ```powershell
-python -m scripts.benchmark_atlas_export --input build/study/research.zip --output build/atlas-performance --workers 4
+python -m tooling.benchmark_atlas_export --input build/study/research.zip --output build/atlas-performance --workers 4
 ```
 
 It performs serial, parallel, persistent cache and resume runs on a

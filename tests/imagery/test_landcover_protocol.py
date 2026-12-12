@@ -1,8 +1,8 @@
 import copy
 import hashlib
 import pytest
-from scripts.landcover_protocol import validate_partition
-from scripts.fusion_natural_benchmark import ROOT
+from tooling.landcover_protocol import validate_partition
+from tooling.fusion_natural_benchmark import ROOT
 
 
 def manifest():

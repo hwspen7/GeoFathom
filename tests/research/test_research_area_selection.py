@@ -2,7 +2,7 @@
 import json
 import pytest
 from shapely.geometry import box,mapping
-from scripts import research_area_publication as study
+from tooling import research_area_publication as study
 
 
 class NoNetwork:

@@ -44,7 +44,7 @@ large array packing still need independently validated memory and disk limits.
 
 ## Geographic result collection
 
-Run `python -m scripts.research_area_publication --place "Xiamen Island, China" --execute --output build/xiamen-study`.
+Run `python -m tooling.research_area_publication --place "Xiamen Island, China" --execute --output build/xiamen-study`.
 If the mapped island polygon is unavailable, a rectangle is only used with
 explicit --bbox and --allow-envelope, and is marked as an envelope study.
 The runner downloads a GLO-30 public DSM and calibrated Sentinel-2 L2A,

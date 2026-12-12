@@ -6,8 +6,8 @@ from rasterio.transform import from_origin
 from shapely import get_num_coordinates
 from shapely.geometry import mapping,shape,box
 from geometry.measure import measure_geometry,measure_generated_polygon,GeometryError
-from vision.tiled import spectral_index_tiled,spectral_change_tiled,_geographic_feature
-from vision.geoai import _vector_features
+from geospatial_vision.tiled import spectral_index_tiled,spectral_change_tiled,_geographic_feature
+from geospatial_vision.geoai import _vector_features
 
 
 def write(path,mask):

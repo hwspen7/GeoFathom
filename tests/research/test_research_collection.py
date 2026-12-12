@@ -3,7 +3,7 @@ from pathlib import Path
 import zipfile
 import pytest
 from intelligence.research_collection import verified_collection,safe_member
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 AREA={"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}
 

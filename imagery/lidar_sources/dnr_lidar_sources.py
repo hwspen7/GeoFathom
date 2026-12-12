@@ -19,7 +19,7 @@ import zipfile
 import httpx
 
 from intelligence.research_discovery import _bbox
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 from .research_acquisition import PublicResponseError, _stream
 
 BASE = "https://lidarportal.dnr.wa.gov/"

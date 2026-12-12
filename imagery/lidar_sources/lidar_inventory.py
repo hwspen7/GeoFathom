@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 import httpx
 from .research_acquisition import _stream
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 from intelligence.research_discovery import _bbox
 from shapely.geometry import shape,box
 

@@ -1,4 +1,4 @@
-from scripts.offline_module_qualification import qualify,DOMAINS
+from tooling.offline_module_qualification import qualify,DOMAINS
 from test_copilot_product_qualification import fixtures
 
 

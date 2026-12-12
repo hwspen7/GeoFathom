@@ -55,7 +55,7 @@ jobs:
         run: |
           mkdir -p build
           GEOFATHOM_REQUIRE_REMOTE_GDAL=1 python -m pytest -q --junitxml=build/remote-sensing-tests.xml tests/imagery/test_remote_sensing.py tests/imagery/test_remote_cog.py tests/imagery/test_remote_cube.py tests/imagery/test_remote_model.py tests/imagery/test_remote_model_validation.py tests/imagery/test_remote_reproducibility.py tests/imagery/test_remote_qa_support.py tests/imagery/test_remote_semantics.py tests/imagery/test_remote_harmonization.py tests/imagery/test_remote_confidence.py tests/imagery/test_remote_samples.py tests/imagery/test_remote_experiments.py tests/imagery/test_remote_benchmarks.py
-          python scripts/remote_sensing/remote_sensing_gate.py --junit build/remote-sensing-tests.xml --output build/remote-sensing-acceptance.json
+          python tooling/remote_sensing/remote_sensing_gate.py --junit build/remote-sensing-tests.xml --output build/remote-sensing-acceptance.json
       - name: Verify scientific figure catalog integration
         run: >-
           python -m pytest -q
@@ -64,7 +64,7 @@ jobs:
           tests/visualization/test_figure_studio.py::test_domain_recipe_counts_and_tiers
           'tests/visualization/test_figure_studio.py::test_every_recipe_renders_actual_data[remote_selective_accuracy]'
       - name: Verify scene-scale bounded memory and exact raster arithmetic
-        run: python scripts/remote_sensing/remote_scene_scale.py --work build/scene-scale --output build/remote-scene-scale.json
+        run: python tooling/remote_sensing/remote_scene_scale.py --work build/scene-scale --output build/remote-scene-scale.json
       - name: Preserve numerical evidence
         if: always()
         uses: actions/upload-artifact@v4

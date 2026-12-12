@@ -3,8 +3,8 @@ from pathlib import Path
 from types import SimpleNamespace,ModuleType
 import sys
 import pytest
-from jobs import hard_limits
-from vision import sam
+from orchestration import hard_limits
+from geospatial_vision import sam
 
 
 @pytest.fixture

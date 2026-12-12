@@ -9,7 +9,7 @@ from rasterio.transform import from_origin
 
 from imagery import remote
 from imagery.raster import RasterError
-from vision.quality import (confusion_matrix,metrics_from_matrix,
+from geospatial_vision.quality import (confusion_matrix,metrics_from_matrix,
                             sentinel2_clear_mask)
 
 HOST="e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com"

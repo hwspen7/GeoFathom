@@ -55,7 +55,7 @@ def copy_verified(source,destination):
 def analysis_snapshot(kind,payload):
     """Snapshot only local inputs; remote assets need versioned object IDs."""
     from imagery.store import image_file
-    from vision.semantic import model_directory,_manifest
+    from geospatial_vision.semantic import model_directory,_manifest
     from storage.database import StorageError
     identifiers=[payload["image_id"]]
     if kind=="spectral_change" or (kind in ("research_optical","research_raster") and payload.get("after_image_id")):
@@ -102,7 +102,7 @@ def analysis_snapshot(kind,payload):
             # retain file handles. Evict only this job's private sessions, before
             # TemporaryDirectory cleanup, including on cancellation or failure.
             if models:
-                from vision.runtime import snapshot_session_scope
+                from geospatial_vision.runtime import snapshot_session_scope
                 scope = snapshot_session_scope(base)
             else:
                 scope = nullcontext()

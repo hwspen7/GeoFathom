@@ -46,7 +46,7 @@ queries per request.
 cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
 cmake --build build/native --config Release --parallel
 ctest --test-dir build/native --build-config Release --output-on-failure
-python -m pytest -q tests/geometry/test_spectral_native.py tests/vision/test_geoai.py tests/spatial_science/test_spatial.py
+python -m pytest -q tests/geometry/test_spectral_native.py tests/geospatial_vision/test_geoai.py tests/spatial_science/test_spatial.py
 ```
 
 Run native sanitizers on GCC/Clang:
@@ -183,7 +183,7 @@ process. Results and terminal states are committed only by the current
 lease owner. Expired workers cannot publish stale results. Raster/inference
 slots are shared in SQLite, so all processes on the same host and database
 observe the same slot limits. Queued tasks may be claimed by the optional
-`python -m jobs.worker` polling service; stale work is marked interrupted
+`python -m orchestration.worker` polling service; stale work is marked interrupted
 rather than automatically replaying side effects.
 
 Long-running full-resolution raster tasks use an isolated spawned Python

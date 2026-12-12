@@ -3,7 +3,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 from .research_plan import Strict, Plan
 from .research_intelligence import capabilities, input_requirements
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 
 class Design(Strict):

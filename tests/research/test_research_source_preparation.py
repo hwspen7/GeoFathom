@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 from intelligence.research_source_preparation import schedule,discover_optical,SourceRequest,SourceApproval,approved_selection,preview
 from intelligence.research_plan import Plan,ResearchContext,TOOLS
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 AREA={"type":"Polygon","coordinates":[[[-83.1,40.1],[-83.,40.1],[-83.,40.2],[-83.1,40.2],[-83.1,40.1]]]}
 def plan(*rows):

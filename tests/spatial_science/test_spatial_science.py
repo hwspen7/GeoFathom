@@ -258,7 +258,7 @@ def test_spatial_medium_grid_mass_and_mask_conservation():
 
 
 def test_spatial_gate_rejects_missing_or_skipped_method_evidence(tmp_path):
-    from scripts.spatial_science_gate import expected_tests,required_tests,evaluate
+    from tooling.spatial_science_gate import expected_tests,required_tests,evaluate
     from xml.etree import ElementTree as ET
     root=ET.Element('testsuite')
     names=expected_tests()

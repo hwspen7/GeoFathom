@@ -20,7 +20,7 @@ from typing import Literal
 
 from .research_plan import Strict, ResearchRequirements, TOOLS, catalog
 from .research_figure_catalog import planning_registry, resolved_specs
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 
 class IntentAssessment(Strict):

@@ -63,7 +63,7 @@ local references use `path`, managed jobs use `image_id`, and both require
 
 ```bash
 python -m imagery.fusion_cube cube-config.json new-cube.tif > new-cube.receipt.json
-python -m scripts.fusion_source_smoke --collection cop-dem-glo-30 \
+python -m tooling.fusion_source_smoke --collection cop-dem-glo-30 \
   --item Copernicus_DSM_COG_10_N40_00_W084_00_DEM --role data \
   --byte-budget-mb 128 --output new-dem.tif
 ```
@@ -106,7 +106,7 @@ Prepare a JSON configuration matching
 `imagery.fusion_validation.ValidationConfig`, then run:
 
 ```bash
-python -m scripts.fusion_holdout independent-holdouts.json \
+python -m tooling.fusion_holdout independent-holdouts.json \
   --output new-independent-holdout-report.json
 ```
 

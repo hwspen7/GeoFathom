@@ -53,7 +53,7 @@ surface. Reference values are derived by algebra and explicit graph/geometry
 identities, never by calling GeoFathom to generate expected answers. A
 duplicate terminal cross-section near an interval multiple was corrected.
 
-Run: `python scripts/science/terrain_numerical_gate.py --junit build/terrain-foundation-tests.xml --reference build/terrain-reference.json --output build/terrain-foundation-matrix.json`
+Run: `python tooling/scientific_validation/terrain_numerical_gate.py --junit build/terrain-foundation-tests.xml --reference build/terrain-reference.json --output build/terrain-foundation-matrix.json`
 
 | Evidence enforced by CI | Score |
 | --- | ---: |

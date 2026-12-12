@@ -17,7 +17,7 @@ def reviewed_area(context):
     if context.area is None:
         return None
     from shapely.geometry import shape
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     geometry=shape(context.area)
     if geometry.geom_type not in ("Polygon","MultiPolygon") or geometry.is_empty or not geometry.is_valid:
         return None

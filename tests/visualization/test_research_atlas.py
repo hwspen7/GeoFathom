@@ -5,7 +5,7 @@ import pytest
 from intelligence.research_atlas import analyze,SpatialSupportError
 from intelligence.research_atlas_catalog import ATLAS,FIELDS,OPERATORS,CURATED
 from intelligence.research_figure_catalog import LEGACY_REGISTRY,REGISTRY,DEFAULTS,resolved_specs,planning_registry
-from scripts.qualify_scientific_atlas import fixtures,fixture_document
+from tooling.qualify_scientific_atlas import fixtures,fixture_document
 
 
 def grid(a):
@@ -86,7 +86,7 @@ def test_multiscale_masks_and_window_seam():
 ])
 def test_real_renderer_atlas_png_svg_and_evidence_binding(tool,kinds):
     from intelligence.research_figures import render
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     area,all_results=fixtures();result,metrics=all_results[tool]
     doc=fixture_document(tool,area,result,metrics,kinds)
     before=canonical_hash(result)
@@ -137,7 +137,7 @@ def test_composite_mesh_never_bridges_invalid_cells():
 def test_composite_recipes_render_verified_spatial_fields(tool):
     from intelligence.research_atlas_catalog import COMPOSITE
     from intelligence.research_figures import render
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     area,all_results=fixtures();result,metrics=all_results[tool]
     kinds=[k for k,v in COMPOSITE.items() if v[0]==tool]
     doc=fixture_document(tool,area,result,metrics,kinds)

@@ -12,7 +12,7 @@ import rasterio
 from rasterio.transform import from_origin
 from rasterio.windows import Window
 
-from vision.tiled import spectral_index_tiled
+from geospatial_vision.tiled import spectral_index_tiled
 
 
 @pytest.mark.parametrize("width", [4096, 8192, 16384])

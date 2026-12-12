@@ -1,7 +1,7 @@
 """Coverage, edge alignment and seam rejection with context-aware inference."""
 import numpy as np
 import pytest
-from vision.tiles import context_tiles
+from geospatial_vision.tiles import context_tiles
 
 @pytest.mark.parametrize("width,height,halo",[(1,1,0),(257,139,16),(512,512,32),(128,256,0),(9,145,31)])
 def test_context_cores_cover_every_pixel_once(width,height,halo):
@@ -26,7 +26,7 @@ def test_streamed_inference_discards_artificial_tile_edge_predictions(tmp_path,m
     import json
     import rasterio
     from rasterio.transform import from_origin
-    from vision.tiled import semantic_segmentation_tiled
+    from geospatial_vision.tiled import semantic_segmentation_tiled
     root=tmp_path/"models";root.mkdir()
     (root/"demo.onnx").write_bytes(b"mock")
     (root/"demo.json").write_text(json.dumps({
@@ -43,7 +43,7 @@ def test_streamed_inference_discards_artificial_tile_edge_predictions(tmp_path,m
         labels=np.ones((128,128),np.uint8)
         labels[:16]=0;labels[-16:]=0;labels[:,:16]=0;labels[:,-16:]=0
         return labels,np.ones_like(labels,dtype=np.float32)
-    monkeypatch.setattr("vision.semantic._predict_tile",predict)
+    monkeypatch.setattr("geospatial_vision.semantic._predict_tile",predict)
     result=semantic_segmentation_tiled(scene,"test","demo",memory_mb=8)
     assert result["classified_pixels"]==203*117
     assert result["tile_count"]==6
@@ -53,7 +53,7 @@ def test_streamed_inference_discards_artificial_tile_edge_predictions(tmp_path,m
 
 @pytest.mark.parametrize("window", [(11, 17, 110, 91), (95, 96, 100, 43), (0, 0, 257, 139), (256, 138, 1, 1)])
 def test_window_tiles_match_full_scene_context_and_cover_once(window):
-    from vision.tiles import context_tiles_for_window
+    from geospatial_vision.tiles import context_tiles_for_window
     left, top, width, height = window
     coverage = np.zeros((height, width), np.uint8)
     full = list(context_tiles(257, 139, 128, 16))
@@ -70,6 +70,6 @@ def test_window_tiles_match_full_scene_context_and_cover_once(window):
 
 
 def test_source_anchored_context_rejects_out_of_bounds_window():
-    from vision.tiles import context_tiles_for_window
+    from geospatial_vision.tiles import context_tiles_for_window
     with pytest.raises(ValueError, match="Invalid source-anchored context window"):
         list(context_tiles_for_window(257, 139, 128, 16, 95, 96, 100, 60))

@@ -101,7 +101,7 @@ The Research Agent Evidence tab supports an explicit AI review. Only step labels
 Run from the repository root against a running backend using an explicitly authorized real project and a JSON ResearchContext fixture containing the approved AOI, rasters, model IDs and vector layer IDs. Set the operator token in the environment. Example:
 
 ```text
-python -m scripts.research_ai_benchmark --project PROJECT_UUID --context research-context.json --model-id MODEL_ID --output build/research-ai-benchmark.json
+python -m tooling.research_ai_benchmark --project PROJECT_UUID --context research-context.json --model-id MODEL_ID --output build/research-ai-benchmark.json
 ```
 
 The 25 English-language and adversarial cases check tool selection, required DAG edges, exact conditional thresholds, explicit ensemble selection and refusal of impossible tasks. Missing fixture inputs and provider failures count as failures, not successful abstentions. This sends planning requests only; no jobs are approved or executed. CI tests the scoring oracle using controlled cases. A genuine online/local LLM benchmark result requires a configured provider and approved data; it is not inferred from fixture tests.
@@ -153,9 +153,9 @@ for full-resolution output. Evidence is rechecked before visualization.
 
 ## Live and independent acceptance
 
-Use scripts/research/research_ai_benchmark.py for planner-only intent tests and
-scripts/research/research_revision_benchmark.py for preview-only revision validation.
-The additional scripts/research/research_live_acceptance.py executes a strictly
+Use tooling/research_automation/research_ai_benchmark.py for planner-only intent tests and
+tooling/research_automation/research_revision_benchmark.py for preview-only revision validation.
+The additional tooling/research_automation/research_live_acceptance.py executes a strictly
 preregistered manifest against a running backend and the configured real
 provider. Use a dedicated project, approved actual region assets and
 externally established numeric reference tolerances. It fails on missing
@@ -171,7 +171,7 @@ attested, not automatically proven by byte inequality.
 
 Run from the repo root (configured live service required):
 
-    python -m scripts.research_live_acceptance --manifest data/real-acceptance.json --output data/real-acceptance-results.json --execute-approved-manifest
+    python -m tooling.research_live_acceptance --manifest data/real-acceptance.json --output data/real-acceptance-results.json --execute-approved-manifest
 
 The harness does not fabricate real datasets, credentials, reference values
 or pass results. Synthetic fixture CI is separate from real-region qualification.
@@ -260,13 +260,13 @@ package workflow includes the LiDAR extra.
 With interactive API/Web servers stopped, run Windows host acceptance using
 the same commit and Python environment that will serve the candidate:
 
-    python scripts/hardware/host_acceptance.py --soak-seconds 300 --require-coverage-targets
+    python tooling/compute_validation/host_acceptance.py --soak-seconds 300 --require-coverage-targets
 
 Preserve the resulting build/host-acceptance/<run>/ directory. Start a dedicated
 local service, configure a real language model and the operator token, and
 create an empty intent-test project. Supply separately approved real-region
 projects and a reference manifest. The separately authored English-only
-intent set uses the schema of scripts/research/copilot_intent_cases.json (language en):
+intent set uses the schema of tooling/research_automation/copilot_intent_cases.json (language en):
 at least 100 recommendation, 50 unsupported, and 50 clarification cases,
 at least three cases for each of the 16 tasks, and no duplicated bundled
 questions. The bundled 66 reference cases are also English-only.
@@ -283,7 +283,7 @@ alone cannot prove statistical or geographic independence.
 
 PowerShell (replace placeholders with approved local values):
 
-    python -m scripts.copilot_rc --host-report "build/host-acceptance/<run>" --intent-cases "data/rc-intent.json" --manifest "data/rc-regions.json" --project-id "<empty-intent-project-uuid>" --model-id "<configured-llm-id>" --onnx-model "<installed-onnx-model-id>" --output "build/copilot-rc/rc-1" --execute-approved-benchmarks
+    python -m tooling.copilot_rc --host-report "build/host-acceptance/<run>" --intent-cases "data/rc-intent.json" --manifest "data/rc-regions.json" --project-id "<empty-intent-project-uuid>" --model-id "<configured-llm-id>" --onnx-model "<installed-onnx-model-id>" --output "build/copilot-rc/rc-1" --execute-approved-benchmarks
 
 Use an authenticated GitHub CLI (gh) and set GEOFATHOM_MODEL_ADMIN_TOKEN
 through the normal local environment. Do not write credentials into
@@ -606,7 +606,7 @@ structured provider fixture is not live LLM qualification.
 Live illustrated export qualification (running local API, operator token, real provider and public USGS data access required):
 
 ```powershell
-python -m scripts.illustrated_research_acceptance --model-id local-saluki --output build/illustrated-live-acceptance --execute
+python -m tooling.illustrated_research_acceptance --model-id local-saluki --output build/illustrated-live-acceptance --execute
 ```
 
 The command creates a new project, requires all five scientific tool types and all six figure kinds, executes only the bounded approved plan, and checks the exported Markdown links, both image formats, data support and manifest hashes. Use a fresh output directory per attempt. Failures are not counted as acceptance.

@@ -116,7 +116,7 @@ native/model call remains noninterruptible until it returns. A local
 synchronized ONNX session pool bounds cached sessions and simultaneous
 inference. Neither the queue nor the pool is a distributed GPU scheduler.
 
-The regression suite in `tests/vision/test_geoai.py` covers known synthetic
+The regression suite in `tests/geospatial_vision/test_geoai.py` covers known synthetic
 spectral masks, geodesic polygon outputs, temporal gain/loss, invalid band
 mapping, nonoverlapping rasters, project access isolation, model manifest
 validation and a mocked semantic ONNX inference contract. The browser test
@@ -242,7 +242,7 @@ Operators should review dataset terms and quality metadata.
 Accuracy requires real images and labeled target rasters. Evaluate using:
 
 ```bash
-python -m vision.evaluate --image data/scene.tif \
+python -m geospatial_vision.evaluate --image data/scene.tif \
   --labels data/landcover_labels.tif --model installed_model \
   --scl data/scene_classification.tif --output data/metrics.json
 ```

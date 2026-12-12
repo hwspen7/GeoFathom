@@ -11,7 +11,7 @@ from . import research_atlas as atlas
 from . import research_figure_style as style
 from .research_atlas_collection import Layer
 from .research_basemap import project,ATTRIBUTION
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 LAYOUTS={"a4-landscape":(11.69,8.27),"a3-landscape":(16.54,11.69),"a4-portrait":(8.27,11.69)}
 THEMES={

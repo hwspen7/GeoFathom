@@ -59,7 +59,7 @@ def test_artifact_gate_rejects_blank_and_corrupt_files():
 
 def test_render_multiple_figures_cannot_mutate_cloud_evidence():
     from copy import deepcopy
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     from intelligence.research_figures import render
     cloud={"cloud_figure_data":{"elevation":{"counts":[4],"edges":[11.9,12.1],"population":4},
             "point_map":{"points":[[500000,4500000,12],[500001,4500000,12],[500000,4500001,12],[500001,4500001,12]],
@@ -91,7 +91,7 @@ def test_save_default_dpi_preserves_existing_callers():
 def test_blind_five_rejects_reused_geography_and_tasks():
     from copy import deepcopy
     from uuid import UUID
-    from scripts.research_live_acceptance import validate_blind_five
+    from tooling.research_live_acceptance import validate_blind_five
     tools=["terrain_summary","hydrology_flow","optical_profile","lidar_quality","building_extraction"]
     cases=[]
     for i,tool in enumerate(tools):

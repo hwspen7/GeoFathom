@@ -110,7 +110,7 @@ def assemble(template,bindings,qa,output,*,bbox,minimum_valid_fraction=.5,acquis
             from shapely.geometry import shape as geometry_shape,box
             from rasterio.features import geometry_mask
             from rasterio.warp import transform_geom
-            from jobs.reproducibility import canonical_hash
+            from orchestration.reproducibility import canonical_hash
             from geometry.measure import measure_geometry
             if not isinstance(area,dict) or area.get("type") not in ("Polygon","MultiPolygon"):
                 raise ValueError("Assembly AOI must be a WGS84 polygon.")

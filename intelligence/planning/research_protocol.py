@@ -12,7 +12,7 @@ from copy import deepcopy
 
 from .research_plan import Plan, ResearchRequirements, ResearchContext, TOOLS, catalog
 from .research_figure_catalog import public_registry
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 VERSION = "geofathom-scientific-research-1"
 SKILL_PATH = (Path(__file__).resolve().parents[2] / "intelligence/research_skill.md")

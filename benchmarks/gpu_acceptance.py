@@ -28,7 +28,7 @@ import numpy as np
 import psutil
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from vision.semantic import _manifest,_predict_tile
+from geospatial_vision.semantic import _manifest,_predict_tile
 
 
 def gpu_stats():

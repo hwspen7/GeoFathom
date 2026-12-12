@@ -68,7 +68,7 @@ def _validate(data,document):
             if hashlib.sha256(archive.read(name)).hexdigest()!=digest:
                 raise ValueError("Publication member checksum mismatch.")
         report=json.loads(archive.read("report.json"))
-        from jobs.reproducibility import canonical_hash
+        from orchestration.reproducibility import canonical_hash
         if canonical_hash(report)!=canonical_hash(document):
             raise ValueError("Publication report identity mismatch.")
         receipts=json.loads(archive.read("figures/receipts.json"))

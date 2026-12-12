@@ -7,11 +7,11 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "preview": "vite preview",
-    "test": "vitest run src && node --test scripts/revision.test.mjs",
+    "test": "vitest run src && node --test tooling/revision.test.mjs",
     "test:e2e": "playwright test",
-    "test:coverage": "node scripts/coverage.mjs unit",
-    "test:e2e:coverage": "node scripts/coverage.mjs browser",
-    "coverage:merge": "node scripts/coverage.mjs merge"
+    "test:coverage": "node tooling/coverage.mjs unit",
+    "test:e2e:coverage": "node tooling/coverage.mjs browser",
+    "coverage:merge": "node tooling/coverage.mjs merge"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",

@@ -6,8 +6,8 @@ New grammars include exact cell-edge thematic zones, directed drainage, native s
 
 ```powershell
 python -m pytest -q tests/visualization/test_research_native_figures.py
-python -m scripts.qualify_research_figures --native --output build/native-figure-qualification.json
-python -m scripts.research_atlas_export --input build/xiamen-study/research.zip --output build/xiamen-native-atlas --profile all
+python -m tooling.qualify_research_figures --native --output build/native-figure-qualification.json
+python -m tooling.research_atlas_export --input build/xiamen-study/research.zip --output build/xiamen-native-atlas --profile all
 ```
 
 The all-profile export reports unique native recipe coverage by source tool, including missing source inputs. A prior immutable collection may omit new native evidence, notably conditioning and Moran permutation data; rerun the corresponding source tool. The separate actual-kernel qualification fails on missing recipes. No claim of independent geographic accuracy or exhaustive coverage of every non-research application endpoint is made.

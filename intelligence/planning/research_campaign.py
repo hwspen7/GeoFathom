@@ -114,7 +114,7 @@ def preview(project,run_id):
     from . import research_executor as engine
     from .research_plan import Plan
     from .research_preflight import check
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     parent=engine.get(project,run_id)
     if parent["status"] not in ("completed","failed","cancelled"):
         raise ValueError("Finish the current campaign round before review.")

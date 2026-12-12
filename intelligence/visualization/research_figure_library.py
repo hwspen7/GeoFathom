@@ -11,7 +11,7 @@ import zipfile
 from .research_figure_catalog import REGISTRY
 from .research_figures import render
 from .research_figure_transparency import FORMATS
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 
 def render_supplement(document,verified,kind,format):

@@ -38,7 +38,7 @@ def test_regional_registry_rejects_unregistered_origin_and_publication_time(tmp_
 
 
 def test_pslc_probe_resolves_actual_links_and_never_guesses_tile_urls(monkeypatch):
-    from scripts import probe_regional_lidar_catalog as p
+    from tooling import probe_regional_lidar_catalog as p
     base="https://"+p.HOST+"/lidardata/restricted/nonpslc/example/"
     project=base+"project.html";directory=base+"las/";index=base+"LAS_index.zip"
     data={project:b'<a href="las/">LAS files</a><a href="LAS_index.zip">Index</a><a href="https://evil.invalid/tiles.zip">Other</a>',
@@ -60,7 +60,7 @@ def test_pslc_actual_shapefile_index_selects_covering_tiles(tmp_path):
     import numpy as np
     import pyogrio.raw
     from shapely.geometry import box
-    from scripts import probe_regional_lidar_catalog as p
+    from tooling import probe_regional_lidar_catalog as p
     import zipfile
     from io import BytesIO
     source=tmp_path/"source";source.mkdir()

@@ -5,9 +5,9 @@ import pytest
 from intelligence.research_spatial_publication import districts,scale_decomposition,pair
 from intelligence.research_atlas_catalog import PUBLICATION
 from intelligence.research_figure_catalog import REGISTRY
-from scripts.qualify_scientific_atlas import fixtures,fixture_document
+from tooling.qualify_scientific_atlas import fixtures,fixture_document
 from intelligence.research_figures import render
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 
 def test_district_support_and_exact_population_variance():

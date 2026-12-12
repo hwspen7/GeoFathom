@@ -280,14 +280,14 @@ multi-tenant identity system. Do not expose an unauthenticated API.
 Queued jobs use cross-process SQLite claims, unique worker leases, heartbeats
 and shared raster/inference slots. For independent background workers on
 the same machine, set `GEOFATHOM_EXTERNAL_WORKER=1` on the API and run
-`python -m jobs.worker --workers 2` separately. Do not share SQLite on
+`python -m orchestration.worker --workers 2` separately. Do not share SQLite on
 NFS or across separate hosts. Raster/ONNX background jobs run in a killable
 subprocess by default with configurable CPU RSS and wall-clock budgets.
 
 ```bash
 python -m storage.maintenance --verify --audit-imagery
 python -m storage.maintenance --repair-index --backup data/backup.sqlite
-python -m jobs.worker --cleanup-days 30
+python -m orchestration.worker --cleanup-days 30
 ```
 
 For cloud-native Sentinel-2 COGs, the **Remote STAC/COG NDVI** GeoAI operation
@@ -298,16 +298,16 @@ See [GeoAI data and model validation](docs/research/GEOAI.md).
 
 For native-resolution AI building candidates, editable geographic footprints,
 probability/mask GeoTIFFs and scientific figures, see
-[Building extraction setup and measured public-data results](docs/building/BUILDING_EXTRACTION.md).
+[Building extraction setup and measured public-data results](docs/building_extraction/BUILDING_EXTRACTION.md).
 Frozen cross-city datasets, local model adaptation, model/instance evaluation,
 learning figures and CPU/CUDA acceptance are described in
-[Building model research](docs/building/BUILDING_RESEARCH.md).
+[Building model research](docs/building_extraction/BUILDING_RESEARCH.md).
 For physical-scale SAM/Pix inference, shared instance stitching, courtyard
 reconstruction and resumable eight-scene/full48 runs, see
-[Incremental urban reconstruction](docs/building/BUILDING_URBAN_UPGRADE.md).
+[Incremental urban reconstruction](docs/building_extraction/BUILDING_URBAN_UPGRADE.md).
 Complete disk-backed 8192 fusion, learned risk routing, CUDA kernel evidence,
 threshold studies and frozen geographic validation are described in
-[Large-scene reconstruction and validation](docs/building/BUILDING_URBAN_DEEP.md).
+[Large-scene reconstruction and validation](docs/building_extraction/BUILDING_URBAN_DEEP.md).
 
 ## Compute runtime qualification
 

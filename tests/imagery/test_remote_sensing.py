@@ -306,7 +306,7 @@ def test_remote_medium_grid_and_undefined_ratio():
 
 
 def test_remote_acceptance_gate_rejects_missing_and_skipped(tmp_path):
-    from scripts.remote_sensing_gate import expected_tests,required_tests,evaluate
+    from tooling.remote_sensing_gate import expected_tests,required_tests,evaluate
     from xml.etree import ElementTree as ET
     root=ET.Element('testsuite')
     for name in [*expected_tests().values(),*required_tests()]:ET.SubElement(root,'testcase',name=name)
@@ -723,7 +723,7 @@ def test_sar_complex_cloud_reference(kind):
 
 
 def test_external_reference_comparison(tmp_path):
-    from scripts.remote_scene_reference import compare
+    from tooling.remote_scene_reference import compare
     a=tmp_path/'actual.tif';b=tmp_path/'reference.tif'
     z=np.arange(12,dtype=float).reshape(3,4);z[0,0]=np.nan
     a.write_bytes(base64.b64decode(source(z)['data']));b.write_bytes(base64.b64decode(source(z+.01)['data']))
@@ -899,7 +899,7 @@ def test_disk_per_role_qa_and_calibration(tmp_path):
 def test_public_fixture_transport_fallback_and_checksum(tmp_path,monkeypatch):
     import io
     import urllib.error
-    from scripts import remote_scene_reference as scene
+    from tooling import remote_scene_reference as scene
     data=b'example fixture bytes';expected=hashlib.md5(data).hexdigest();calls=[]
     def request(req,timeout):
         calls.append(req.full_url)
@@ -987,7 +987,7 @@ def test_resolution_and_reference_accuracy(kind):
 
 
 def test_external_reference_streaming_across_windows(tmp_path):
-    from scripts.remote_scene_reference import compare
+    from tooling.remote_scene_reference import compare
     z=np.arange(519*521,dtype=float).reshape(519,521)/1000
     ref=z.copy();ref[510:515,510:515]=np.nan;z[510:515,510:515]=np.nan
     z[-1,-1]+=.5
@@ -1117,7 +1117,7 @@ def test_anchored_phase_reference(kind):
 
 
 def test_prosail_library_response_integration():
-    from scripts.build_prosail_library import simulate,WAVELENGTH,BOUNDS
+    from tooling.build_prosail_library import simulate,WAVELENGTH,BOUNDS
     responses={r:[[w-10,0],[w,1],[w+10,0]] for r,w in zip(('blue','green','red','nir'),(480,550,660,840))}
     sample={name:(lo+hi)/2 for name,(lo,hi) in BOUNDS.items()}
     config={'sensor':'synthetic response fixture','responses':responses,'samples':[{**sample,'lai':1,'prior':2},{**sample,'lai':3,'prior':1}]}
@@ -1207,7 +1207,7 @@ def test_joint_ambiguity_and_nonzero_anchor_disagreement():
 
 
 def test_joint_prosail_adapter_retains_cab():
-    from scripts.build_prosail_library import simulate,WAVELENGTH,BOUNDS
+    from tooling.build_prosail_library import simulate,WAVELENGTH,BOUNDS
     responses={r:[[w-10,0],[w,1],[w+10,0]] for r,w in zip(('blue','green','red','nir'),(480,550,660,840))}
     sample={name:(lo+hi)/2 for name,(lo,hi) in BOUNDS.items()}
     config={'sensor':'synthetic response fixture','responses':responses,'samples':[{**sample,'lai':1,'cab':20,'prior':2},{**sample,'lai':3,'cab':60,'prior':1}]}

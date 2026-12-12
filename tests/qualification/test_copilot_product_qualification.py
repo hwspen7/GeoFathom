@@ -1,4 +1,4 @@
-from scripts.copilot_product_qualification import REQUIRED,BROWSER,REQUIRED_CASE_COUNTS,evaluate,read_cases
+from tooling.copilot_product_qualification import REQUIRED,BROWSER,REQUIRED_CASE_COUNTS,evaluate,read_cases
 
 def fixtures():
     py=[{"name":n if n not in REQUIRED_CASE_COUNTS else f"{n}[{i}]","class":"tests.test_research_agent","status":"passed","seconds":.2}

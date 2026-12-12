@@ -2,8 +2,8 @@
 import json
 import pytest
 from shapely.geometry import shape
-from scripts import research_public_sources as p
-from scripts.research_real_campaign import validate_source
+from tooling import research_public_sources as p
+from tooling.research_real_campaign import validate_source
 
 
 def test_fixed_metric_study_area():
@@ -55,7 +55,7 @@ def test_shared_landcover_legend_does_not_promote_unknown_classes(tmp_path):
 
 
 def test_opera_pair_requires_same_burst_and_distinct_dates():
-    from scripts.research_public_specialty import choose_opera_pair
+    from tooling.research_public_specialty import choose_opera_pair
     def item(burst,day):
         name=f"OPERA_L2_CSLC-S1_{burst}_{day}T123456Z_20250101T000000Z_S1A_VV_v1.1"
         return {"producer_granule_id":name,"id":name,
@@ -68,7 +68,7 @@ def test_opera_pair_requires_same_burst_and_distinct_dates():
 
 
 def test_erddap_grid_validates_date_and_uncertainty_units():
-    from scripts.research_public_specialty import csv_grid
+    from tooling.research_public_specialty import csv_grid
     from datetime import date
     raw="time,latitude,longitude,sst,err\nUTC,degrees_north,degrees_east,degree_C,degree_C\n"
     raw+="".join(f"2024-07-15T12:00:00Z,{y},{x},25,0.3\n" for y in (1.125,1.375,1.625) for x in (2.125,2.375,2.625))
@@ -92,7 +92,7 @@ def test_public_registry_exact_remaining_targets():
 
 
 def test_blocked_source_is_visible_in_coverage():
-    from scripts.research_real_campaign import aggregate
+    from tooling.research_real_campaign import aggregate
     event={"group":"sar","status":"ACQUISITION_BLOCKED","tools":["sar_coherence"],"detail":"Authorization required"}
     report=aggregate([], [event])
     row=next(r for r in report["coverage"] if r["tool"]=="sar_coherence")
@@ -120,7 +120,7 @@ def test_modis_reciprocal_encoding_and_annual_identity():
 
 def test_neon_rgb_weather_mask():
     import numpy as np
-    from scripts.research_public_specialty import neon_clear_weather
+    from tooling.research_public_specialty import neon_clear_weather
     rgb=np.array([[[0,255,0],[255,255,0]],[[255,0,0],[0,0,0]]])
     np.testing.assert_array_equal(neon_clear_weather(rgb,(2,2)),[[True,False],[False,False]])
     np.testing.assert_array_equal(neon_clear_weather(np.array([[1,2],[3,0]]),(2,2)),[[True,False],[False,False]])
@@ -129,7 +129,7 @@ def test_neon_rgb_weather_mask():
 
 def test_nasa_redirect_only_explicit_auth_origins_and_no_token_on_cdn():
     import httpx
-    from scripts.research_public_specialty import resolve_range
+    from tooling.research_public_specialty import resolve_range
     calls=[]
     urls=["https://datapool.asf.alaska.edu/file.h5","https://cumulus.asf.alaska.edu/file.h5",
           "https://urs.earthdata.nasa.gov/oauth/authorize","https://example.cloudfront.net/file.h5?signature=example"]
@@ -142,7 +142,7 @@ def test_nasa_redirect_only_explicit_auth_origins_and_no_token_on_cdn():
         url,headers=resolve_range(client,urls[0],"test-token")
     assert url==urls[-1] and headers=={}
     assert all(v=="Bearer test-token" for _,v in calls[:3]) and calls[-1][1] is None
-    from scripts.research_public_specialty import nasa_redirect
+    from tooling.research_public_specialty import nasa_redirect
     with pytest.raises(ValueError,match="Unapproved"):nasa_redirect("https://urs.earthdata.nasa.gov.example.org/path")
 
 
@@ -199,7 +199,7 @@ def test_modland_projection_and_strict_source_contract(tmp_path):
 
 def test_cookie_only_nasa_range_never_emits_bearer():
     import httpx
-    from scripts.research_public_specialty import resolve_range
+    from tooling.research_public_specialty import resolve_range
     def handler(req):
         assert "authorization" not in req.headers
         return httpx.Response(206,headers={"Content-Range":"bytes 0-0/10"},content=b"x")
@@ -210,7 +210,7 @@ def test_cookie_only_nasa_range_never_emits_bearer():
 
 def test_opera_identity_checks_internal_observation(tmp_path):
     import h5py
-    from scripts.research_public_specialty import opera_identity
+    from tooling.research_public_specialty import opera_identity
     item={"name":"OPERA_L2_CSLC-S1_T034-071121-IW2_20240711T123456Z_20250101T000000Z_S1A_VV_v1.1",
           "date":"20240711T123456Z"}
     with h5py.File(tmp_path/"identity.h5","w") as h:
@@ -244,7 +244,7 @@ def test_metadata_retry_and_safe_http_diagnostics(monkeypatch):
 
 def test_oisst_actual_dates_and_missing_frame_rejection():
     from datetime import date,timedelta
-    from scripts.research_public_temporal import dates_for,query_for,parse_series
+    from tooling.research_public_temporal import dates_for,query_for,parse_series
     import numpy as np
     dates=dates_for("regular")
     assert len(dates)==16 and all((b-a).days==16 for a,b in zip(dates,dates[1:]))
@@ -262,7 +262,7 @@ def test_oisst_actual_dates_and_missing_frame_rejection():
 
 
 def test_temporal_fallback_only_unprepared_tools(monkeypatch,tmp_path):
-    import scripts.research_public_temporal as alt
+    import tooling.research_public_temporal as alt
     def modis(client,folder,identity):
         yield {"name":"modis-trend","profile":"temporal","tools":["raster_trend"]}
         raise ValueError("catalog unavailable")
@@ -282,11 +282,11 @@ def test_temporal_fallback_only_unprepared_tools(monkeypatch,tmp_path):
 def test_sst_multiscale_admission_uses_larger_extent_not_finer_cells(tmp_path):
     import numpy as np
     from rasterio.transform import from_origin
-    from scripts.research_public_specialty import (
+    from tooling.research_public_specialty import (
         SST_CENTER,SST_SIDE,SST_CELL,SST_EPSG,SST_QUERY_BOUNDS,
         write_grid,project_bands,complete_multiscale_support,
     )
-    from scripts.research_public_temporal import dates_for,query_for
+    from tooling.research_public_temporal import dates_for,query_for
     from intelligence.research_atlas import analyze
     import rasterio
     assert SST_SIDE/SST_CELL==12 and SST_CELL==28000

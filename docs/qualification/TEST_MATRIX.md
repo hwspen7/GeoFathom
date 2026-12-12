@@ -20,7 +20,7 @@ a production multi-user deployment.
 | Notes & security | WGS84 validation, Unicode text, locks, cross-project access, XSS-like input | \`tests/visualization/test_cartography.py\`, \`web/e2e/labels.spec.ts\` |
 | Vector interchange | GeoJSON, GeoPackage CRS, KML, GPX, Shapefile ZIP, ZIP traversal defense | \`tests/storage/test_vectorio.py\` |
 | Raster terrain | Synthetic known-incline DEM, height statistics, profile | \`tests/terrain/test_terrain.py\` |
-| Vision prompt correction | Georeferenced SAM inputs, bounds, mocked masks, unavailable model handling | \`tests/vision/test_refine.py\` |
+| Vision prompt correction | Georeferenced SAM inputs, bounds, mocked masks, unavailable model handling | \`tests/geospatial_vision/test_refine.py\` |
 | Project scaling | 200 saved features, batched writes, map style and class persistence | \`tests/api/test_robustness.py\` |
 | Concurrency | Simultaneous stale-revision attempts accept one writer | \`tests/api/test_robustness.py\` |
 | Browser E2E | Actual drawing, vertices/undo, project save, import and attribute table | \`web/e2e/survey.spec.ts\` |
@@ -98,7 +98,7 @@ scale/performance guarantees.
   transformations, graticules, style validation.
 - \`tests/api/test_ogc_services.py\`: WMS GetMap, WMTS GetTile, WFS and OGC API
   Features providers, HTTPS allowlist security and permission boundaries.
-- \`tests/runtime/test_background_jobs.py\`: persistent job execution, cancellation,
+- \`tests/compute_runtime/test_background_jobs.py\`: persistent job execution, cancellation,
   progress, error, JSON export and administrator-only operations.
 - \`tests/storage/test_postgis.py\`: optional real PostGIS query and geometry sync,
   with a dedicated \`postgis\` GitHub Actions service job.
@@ -112,7 +112,7 @@ scale/performance guarantees.
 
 ## GeoAI raster acceptance coverage
 
-- `tests/vision/test_geoai.py`: known synthetic NDVI mask, WGS84 area/provenance,
+- `tests/geospatial_vision/test_geoai.py`: known synthetic NDVI mask, WGS84 area/provenance,
   reprojected two-date gain/loss, invalid bands, nonoverlap, admin-only
   persistent analysis jobs, project isolation, local vision model manifest,
   simulated ONNX segmentation output and malformed-output rejection.
@@ -138,10 +138,10 @@ scale/performance guarantees.
 
 ## Streaming and runtime safety coverage
 
-- `tests/vision/test_tiled_raster.py`: per-tile memory/pixel budgets, exact
+- `tests/geospatial_vision/test_tiled_raster.py`: per-tile memory/pixel budgets, exact
   geographic tile coverage, cross-tile contiguous polygons, nodata masks,
   temporal gain/loss, partial cancellation and authenticated background jobs.
-- `tests/vision/test_vision_runtime.py`: model LRU reuse, preventing active model
+- `tests/geospatial_vision/test_vision_runtime.py`: model LRU reuse, preventing active model
   eviction, concurrency caps, release after initialization failure,
   malformed ONNX class/logit validation and tensor budgets.
 - `tests/spatial_science/test_spatial.py`: shared-index close/query races and exact
@@ -153,15 +153,15 @@ scale/performance guarantees.
 - Linux CI sets `GEOFATHOM_STRESS_8K=1`: both synthetic 4K² and 8K²
   full-resolution GeoTIFF analysis must preserve every classified pixel
   across tile seams. Windows CI runs 4K and skips the optional 8K case.
-- `tests/vision/test_tiled_raster.py`: diagonal-only pixel contact produces
+- `tests/geospatial_vision/test_tiled_raster.py`: diagonal-only pixel contact produces
   separate valid polygons, and aborted scratch-budget tasks clean up.
-- `tests/runtime/test_background_jobs.py`: 1 MB results remain in a separate
+- `tests/compute_runtime/test_background_jobs.py`: 1 MB results remain in a separate
   SQLite result table; list polling is lightweight and job detail restores
   the complete JSON. Progress writes are throttled.
 - `tests/spatial_science/test_spatial.py`: native readers can overlap safely with a
   concurrent close; `GEOFATHOM_STRESS_MILLION_SEGMENTS=1` enables the
   optional 1-million-segment / 10,000-query native stress test.
-- `tests/vision/test_vision_runtime.py`: mocked CUDA I/O Binding API contract
+- `tests/geospatial_vision/test_vision_runtime.py`: mocked CUDA I/O Binding API contract
   plus operator-only real GPU acceptance if `GEOFATHOM_GPU_ACCEPTANCE_MODEL`
   and configured model weights and CUDA hardware are available.
 - `benchmarks/native_pipeline.py`: repeatable per-hardware native vs
@@ -172,7 +172,7 @@ scale/performance guarantees.
 - `tests/storage/test_storage_engine.py`: schema migration happens once, new
   connections retain functional R-tree triggers, and legacy spatial
   records are backfilled.
-- `tests/vision/test_geoai.py`: four-band ONNX manifest validation and dynamic
+- `tests/geospatial_vision/test_geoai.py`: four-band ONNX manifest validation and dynamic
   NCHW tensor channels without deploying real weights.
 - `tests/imagery/test_imagery.py`: operator-only local tiled GeoTIFF/COG import,
   overview and block metadata, checksums and immutability.
@@ -190,17 +190,17 @@ GitHub runner, with no fixed speedup threshold.
 
 ## Cross-process, security, remote imagery and GPU acceptance
 
-- `tests/runtime/test_job_leases.py`: atomic claims, live-vs-expired lease recovery,
+- `tests/compute_runtime/test_job_leases.py`: atomic claims, live-vs-expired lease recovery,
   raster and model slots, ownership fencing, history retention, and external
   polling-worker execution.
-- `tests/runtime/test_isolation.py`: spawned child-process IPC, owner preservation
+- `tests/compute_runtime/test_isolation.py`: spawned child-process IPC, owner preservation
   and resource configuration validation; full GeoTIFF background analysis
   continues through the existing integration test.
 - `tests/api/test_api_security.py`: loopback-only local mode, enforced token
   for all project APIs, fail-closed configuration, and CORS preflight.
 - `tests/imagery/test_remote_cog.py`: vetted HTTPS host/asset contract, STAC
   metadata bounds, mocked remote COG windows and SCL cloud exclusion.
-- `tests/vision/test_model_evaluation.py`: confusion-matrix correctness, labelled
+- `tests/geospatial_vision/test_model_evaluation.py`: confusion-matrix correctness, labelled
   multiband grid alignment, SHA-256 attribution and cloud-exclusion metrics.
 - `tests/storage/test_maintenance.py`: SQLite online backup, partial R-tree loss
   detection and operator repair.

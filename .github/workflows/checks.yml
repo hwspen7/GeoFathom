@@ -58,7 +58,7 @@ jobs:
           GEOFATHOM_STRESS_16K: '1'
           GEOFATHOM_STRESS_MILLION_SEGMENTS: '1'
           GEOFATHOM_REQUIRE_REAL_ONNX: '1'
-        run: python scripts/acceptance/run_acceptance.py -q --cov --cov-branch --cov-report=term-missing --cov-report=xml:coverage.xml --cov-report=json:coverage.json --junitxml=build/python-junit.xml
+        run: python tooling/system_validation/run_acceptance.py -q --cov --cov-branch --cov-report=term-missing --cov-report=xml:coverage.xml --cov-report=json:coverage.json --junitxml=build/python-junit.xml
       - name: Preserve raw Python coverage data
         run: cp .coverage coverage-data.bin
       - name: Native compute soak and performance smoke gate
@@ -197,7 +197,7 @@ jobs:
           $tokens = $null
           $parseErrors = $null
           [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path scripts/launchers/Local-Research.ps1).Path,
+            (Resolve-Path tooling/launchers/Local-Research.ps1).Path,
             [ref]$tokens, [ref]$parseErrors) | Out-Null
           if ($parseErrors.Count -gt 0) {
             $parseErrors | Format-List | Out-Host
@@ -212,7 +212,7 @@ jobs:
           }
       - name: Execute Windows launcher success and failure contracts
         shell: pwsh
-        run: ./scripts/launchers/Test-WindowsLaunchers.ps1
+        run: ./tooling/launchers/Test-WindowsLaunchers.ps1
       - name: Install Windows GIS and test dependencies
         run: python -m pip install -c requirements/windows.lock -e ".[dev,vision,lidar]" "onnx>=1.16,<2"
       - name: Install CPU building training for Windows acceptance
@@ -228,7 +228,7 @@ jobs:
       - name: Execute Python tests using Windows DLL
         env:
           GEOFATHOM_REQUIRE_NATIVE: '1'
-        run: python scripts/acceptance/run_acceptance.py -q --durations=30 --cov --cov-branch --cov-report=xml:coverage.xml --cov-report=json:coverage.json --junitxml=build/windows-junit.xml
+        run: python tooling/system_validation/run_acceptance.py -q --durations=30 --cov --cov-branch --cov-report=xml:coverage.xml --cov-report=json:coverage.json --junitxml=build/windows-junit.xml
       - name: Preserve raw Windows coverage data
         run: Copy-Item .coverage coverage-data.bin
       - uses: actions/upload-artifact@v4
@@ -269,7 +269,7 @@ jobs:
       - name: Install PostGIS integration dependencies
         run: python -m pip install -c requirements/postgis.lock -e ".[dev,postgis]"
       - name: Test real PostGIS sync, GiST indexed query and revision
-        run: python scripts/acceptance/run_acceptance.py -v --cov --cov-branch --cov-report=xml:coverage.xml --cov-report=json:coverage.json --junitxml=postgis-junit.xml tests/storage/test_postgis.py tests/runtime/test_distributed.py
+        run: python tooling/system_validation/run_acceptance.py -v --cov --cov-branch --cov-report=xml:coverage.xml --cov-report=json:coverage.json --junitxml=postgis-junit.xml tests/storage/test_postgis.py tests/compute_runtime/test_distributed.py
       - name: Preserve raw PostGIS coverage data
         run: cp .coverage coverage-data.bin
       - uses: actions/upload-artifact@v4
@@ -314,7 +314,7 @@ jobs:
           npm run coverage:merge
       - name: Record quality targets without falsely qualifying the release
         run: |
-          python scripts/repository/quality_report.py --python combined-coverage.json --native reports/geofathom-native-coverage/native-coverage.xml --web web/coverage/coverage-summary.json --output quality.json --baseline docs/qualification/quality-baseline.json --report-only
+          python tooling/repository_management/quality_report.py --python combined-coverage.json --native reports/geofathom-native-coverage/native-coverage.xml --web web/coverage/coverage-summary.json --output quality.json --baseline docs/qualification/quality-baseline.json --report-only
           cat quality.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
@@ -351,7 +351,7 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
-          from scripts.quality_report import coverage_gates
+          from tooling.quality_report import coverage_gates
           paths=list(Path("combined").rglob("quality.json"))
           if len(paths)!=1:
               raise RuntimeError("Expected exactly one combined coverage report")

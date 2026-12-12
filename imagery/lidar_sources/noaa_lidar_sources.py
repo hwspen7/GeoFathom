@@ -14,7 +14,7 @@ from urllib.parse import urlsplit,urljoin
 from pathlib import Path
 import httpx
 from shapely.geometry import box,shape
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 from .research_acquisition import _stream
 from .trusted_sources import instant,validate_file
 

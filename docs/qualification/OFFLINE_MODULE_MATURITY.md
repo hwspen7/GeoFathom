@@ -84,7 +84,7 @@ The exact scientific suites are in `.github/workflows/research-agent.yml` and
 with isolated project storage and do not reuse an existing server by default.
 
 ```sh
-python -m scripts.offline_module_qualification \
+python -m tooling.offline_module_qualification \
   --research build/acceptance-next/offline-research-upgraded.xml \
   --oracles build/acceptance-next/offline-oracles-upgraded.xml \
   --browser build/acceptance-next/offline-browser-upgraded.xml \
@@ -99,7 +99,7 @@ OpenEarthMap segmentation checkpoint whose validation lineage could overlap the
 reserved test cohort. Work directories must be new to preserve prior failures.
 
 ```sh
-python -m scripts.landcover_neural_upgrade \
+python -m tooling.landcover_neural_upgrade \
   --manifest docs/benchmarks/landcover-expanded-protocol.json \
   --cache build/fusion-natural-cache --work build/new-neural-experiment --metric
 ```

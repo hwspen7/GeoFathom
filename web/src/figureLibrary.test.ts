@@ -3,7 +3,7 @@ import {availableFigures,defaultFigure,figureTable,localPlotData,makeFigure,tabl
 import {pythonFigure,withPNGDpi} from './figureExport';
 import type {PlotData} from './api';
 import type {PersistedTerrainResult} from './terrainResultStore';
-import {plotFixture} from '../testFixtures/figureData';
+import {plotFixture} from '../fixtures/figureData';
 
 
 describe('scientific figure recipes',()=>{

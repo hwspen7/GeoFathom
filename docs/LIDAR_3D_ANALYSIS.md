@@ -30,7 +30,7 @@ The common-cell change operation estimates conditional volume uncertainty by com
 
 The PMF operation uses bounded multiscale grayscale openings and a progressive slope-related tolerance. Its nearest-filled intermediate surface is not an observed DEM; final ground estimates use supported TIN interpolation. Coarse PCA orientation initialization evaluates all 24 proper axis permutations and reports the best and second scores, but does not guarantee arbitrary partial-overlap alignment. GICP uses source and reference neighborhood covariances, positive noise floors, rotating covariances, whitened rigid least squares and six-dimensional rank validation.
 
-For real-scene validation, acquire a classified LAS/LAZ tile from USGS 3DEP (https://www.usgs.gov/the-national-map-data-delivery/gis-data-download). Run scripts/science/lidar_scene_reference.py with an explicit metre EPSG, projected bounding box and output JSON. The script reports confusion matrices, coverage and F1 against existing LAS labels; those labels are not independent survey truth. The operator must select the crop before evaluation. No real-scene result is asserted by the code alone.
+For real-scene validation, acquire a classified LAS/LAZ tile from USGS 3DEP (https://www.usgs.gov/the-national-map-data-delivery/gis-data-download). Run tooling/scientific_validation/lidar_scene_reference.py with an explicit metre EPSG, projected bounding box and output JSON. The script reports confusion matrices, coverage and F1 against existing LAS labels; those labels are not independent survey truth. The operator must select the crop before evaluation. No real-scene result is asserted by the code alone.
 
 ## Reconstruction and scientific exports
 

@@ -68,8 +68,8 @@ Place candidates are not guaranteed matches. A name lookup is not evidence of a 
 ## FastAPI service boundaries
 
 The FastAPI application in `core/main.py` assembles independent routers
-from `places/routes.py`, `geometry/routes.py`, `analysis/routes.py`,
-`storage/routes.py` and `intelligence/interfaces/routes.py`.
+from `geocoding/routes.py`, `geometry/routes.py`, `analysis/routes.py`,
+`storage/routes.py` and `intelligence/integration/routes.py`.
 Projects and saved features persist to a configurable SQLite database
 (default `data/geofathom.sqlite`), while area and distance operators remain
 stateless. Data contracts use standard GeoJSON WGS84 geometry.
@@ -98,17 +98,17 @@ The example is intended for local development. Do not expose the unprotected API
 - \`storage/vectorio.py\`: GDAL/OGR interchange and CRS transformation.
 - \`terrain/\` and \`geometry/native/terrain.cpp\`: projected DEM analysis and
   native slope/aspect calculations.
-- \`vision/reconstruction/refine.py\`: optional local SAM 2 georeferenced correction prompts.
+- \`geospatial_vision/reconstruction/refine.py\`: optional local SAM 2 georeferenced correction prompts.
 - \`web/src/spatialIndex.ts\`: pixel-space cache for interactive snapping;
   separate from C++ service-side spatial indexing.
 - \`web/e2e/\`: real Playwright Chromium GIS workspace integration tests.
 
 ## Streamed local raster computation
 
-`vision/execution/tiled.py` bounds full-resolution raster work with fixed-size
+`geospatial_vision/inference/tiled.py` bounds full-resolution raster work with fixed-size
 `rasterio.windows.Window` reads, native spectral kernels, a compressed
 temporary GeoTIFF classification mask, and GDAL connected polygonization
-across source tile boundaries. `vision/execution/runtime.py` owns a reference-counted
+across source tile boundaries. `geospatial_vision/inference/runtime.py` owns a reference-counted
 ONNX session cache and bounds concurrent model inference without replacing
 the existing Python/C++ raster and geometry ownership boundaries.
 `geometry.spatial.SegmentIndex` serializes query and close across threads
@@ -135,17 +135,17 @@ for all routes, except public liveness and CORS preflight. In default
 local mode the HTTP boundary denies remote clients. Browser credentials
 are session-only. This is not multi-user authorization.
 
-`jobs/leases.py` fences workers with a database lease, heartbeat and
-cross-process raster/inference slots; `jobs/isolation.py` executes
+`orchestration/leases.py` fences workers with a database lease, heartbeat and
+cross-process raster/inference slots; `orchestration/isolation.py` executes
 full-resolution heavy tasks in a monitored, terminable subprocess.
-`jobs/worker.py` starts a separately scheduled local worker or prunes
+`orchestration/worker.py` starts a separately scheduled local worker or prunes
 terminal jobs. No network filesystem SQLite or multi-host leasing is
 supported.
 
 `imagery/remote_sensing/remote.py` resolves a curated Earth Search STAC item and
-uses allowlisted HTTPS COG range reads. `vision/evaluation/quality.py` handles
+uses allowlisted HTTPS COG range reads. `geospatial_vision/evaluation/quality.py` handles
 Sentinel-2 scene-classification masks and exact confusion statistics.
-`vision/evaluation/evaluate.py` compares real installed ONNX model predictions
+`geospatial_vision/evaluation/evaluate.py` compares real installed ONNX model predictions
 against independently supplied georeferenced labels. Separate operator
 GPU acceptance observes the actual model and GPU rather than mocking
 device inference.

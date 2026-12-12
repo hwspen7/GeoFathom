@@ -4,8 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 from core.main import app
 from core import access
-from places import routes as places
-from vision import routes as vision
+from geocoding import routes as places
+from geospatial_vision import routes as vision
 from terrain import routes as terrain
 from imagery.raster import RasterError
 

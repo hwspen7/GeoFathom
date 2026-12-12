@@ -8,8 +8,8 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from intelligence.research_atlas import _contours
 from intelligence.research_figures import render
 from intelligence.research_preview import make_preview
-from scripts.qualify_scientific_atlas import fixture_document
-from jobs.reproducibility import canonical_hash
+from tooling.qualify_scientific_atlas import fixture_document
+from orchestration.reproducibility import canonical_hash
 
 
 def grid(a):

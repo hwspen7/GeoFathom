@@ -50,9 +50,9 @@ def test_all_968_can_be_explicitly_selected_without_default_exclusion():
 
 
 def test_supplement_preserves_sealed_report_and_source(tmp_path):
-    from scripts.qualify_scientific_atlas import fixtures,fixture_document
+    from tooling.qualify_scientific_atlas import fixtures,fixture_document
     from intelligence.research_figure_library import render_supplement
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     area,source=fixtures();result,metrics=source["terrain_morphology"]
     doc=fixture_document("terrain_morphology",area,result,metrics,[])
     doc.update(run_id="run",project_id="project",report_sha256="a"*64,plan_sha256="b"*64)
@@ -76,10 +76,10 @@ def test_supplement_preserves_sealed_report_and_source(tmp_path):
 
 
 def test_resume_verifies_prior_source_and_artifact_before_skipping_render(tmp_path,monkeypatch):
-    from scripts import qualify_real_figure_library as q
-    from scripts.qualify_scientific_atlas import fixtures,fixture_document
+    from tooling import qualify_real_figure_library as q
+    from tooling.qualify_scientific_atlas import fixtures,fixture_document
     from intelligence.research_figure_library import render_supplement
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     area,source=fixtures()
     result,metrics=source["terrain_morphology"]
     doc=fixture_document("terrain_morphology",area,result,metrics,[])

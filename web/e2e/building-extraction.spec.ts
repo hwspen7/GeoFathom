@@ -13,7 +13,7 @@ import numpy as np,rasterio,onnx
 from onnx import helper,numpy_helper,TensorProto
 from rasterio.transform import from_origin
 from imagery.store import store_upload
-from vision.semantic import model_directory
+from geospatial_vision.semantic import model_directory
 root=model_directory();root.mkdir(parents=True,exist_ok=True)
 w=np.zeros((1,3,1,1),np.float32);w[0,0,0,0]=20
 g=helper.make_graph([helper.make_node('Conv',['x','w','b'],['y'])],'numerical-browser-fixture',
@@ -75,8 +75,8 @@ from pathlib import Path
 import numpy as np,rasterio
 from rasterio.transform import from_origin
 from imagery.store import store_upload,file_sha256
-from vision.building_geo_export import export_footprints
-from vision.building_dataset import canonical_sha
+from geospatial_vision.building_geo_export import export_footprints
+from geospatial_vision.building_dataset import canonical_sha
 with tempfile.TemporaryDirectory() as temp:
  root=Path(temp);source=root/'local-buildings.tif'
  with rasterio.open(source,'w',driver='GTiff',width=64,height=64,count=3,dtype='uint8',

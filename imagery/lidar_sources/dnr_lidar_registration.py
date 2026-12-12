@@ -15,7 +15,7 @@ from . import dnr_lidar_sources as dnr
 from . import regional_lidar_sources as regional
 from .research_acquisition import client
 from .research_lidar_mosaic import MAX_TILES,MAX_AGGREGATE_BYTES,MAX_NATIVE_POINTS
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 import httpx
 from pyproj.exceptions import ProjError
 

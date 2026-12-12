@@ -4,7 +4,7 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 from imagery.raster import RasterError
-from vision import tiled
+from geospatial_vision import tiled
 
 def test_fragmentation_at_row_band_boundary(tmp_path,monkeypatch):
     path=tmp_path/"mask.tif"

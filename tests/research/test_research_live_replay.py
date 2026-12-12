@@ -1,7 +1,7 @@
 from collections import Counter
 import pytest
 from intelligence.research_plan import Plan
-from scripts.research_live_replay import signatures,question_for,select_cases,bindings
+from tooling.research_live_replay import signatures,question_for,select_cases,bindings
 from intelligence.research_requirements import exact_tool_multiset
 
 

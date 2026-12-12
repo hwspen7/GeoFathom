@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from .vectorio import MAX_BYTES,VectorIOError,read_vector,dumps
 from .database import StorageError,_connect,_required_project
 from .exchange import (stage_path,inspect_staged,commit_import,perform_export,preflight,get_artifact,discard_stage)
-from jobs.queue import queue_job,get_job
+from orchestration.queue import queue_job,get_job
 
 router=APIRouter(prefix='/projects',tags=['vector-io'])
 

@@ -1,5 +1,5 @@
 import pytest
-from scripts.copilot_rc import exact_ci,WORKFLOWS,gpu_check,manifest_check,intent_check
+from tooling.copilot_rc import exact_ci,WORKFLOWS,gpu_check,manifest_check,intent_check
 
 def test_rc_requires_exact_successful_commit_and_latest_attempt():
     rows=[{"workflowName":name,"headSha":"a","status":"completed","conclusion":"success","databaseId":i+1,"event":"push"} for i,name in enumerate(WORKFLOWS)]
@@ -17,6 +17,6 @@ def test_rc_gpu_cannot_substitute_short_or_invalid_run():
 
 def test_rc_rejects_bundled_intent_examples_and_empty_regions():
     import json
-    from scripts.copilot_intent_benchmark import DEFAULT_CASES
+    from tooling.copilot_intent_benchmark import DEFAULT_CASES
     with pytest.raises(ValueError,match="separately authored"):intent_check(json.loads(DEFAULT_CASES.read_text(encoding="utf-8")))
     with pytest.raises(ValueError):manifest_check([])

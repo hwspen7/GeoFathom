@@ -48,7 +48,7 @@ def test_snapshot_checksum_and_failed_task_cleanup(tmp_path,monkeypatch):
 
 
 def test_model_snapshot_canonicalizes_relative_directory(tmp_path,monkeypatch):
-    from vision.semantic import _manifest,model_directory
+    from geospatial_vision.semantic import _manifest,model_directory
     from storage.snapshots import model_override
     library=tmp_path/'imagery'
     library.mkdir()

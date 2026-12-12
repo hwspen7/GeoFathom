@@ -6,7 +6,7 @@ import pytest
 
 
 def load_script(name):
-    from scripts import repository_script_path
+    from tooling import repository_script_path
     script = repository_script_path(name + ".py")
     spec = importlib.util.spec_from_file_location(name, script)
     module = importlib.util.module_from_spec(spec)

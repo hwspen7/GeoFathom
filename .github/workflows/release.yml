@@ -56,8 +56,8 @@ jobs:
           npm run build
       - name: Assemble immutable release bundle
         run: |
-          python scripts/repository/package_release.py
-          python scripts/repository/verify_release.py
+          python tooling/repository_management/package_release.py
+          python tooling/repository_management/verify_release.py
       - uses: actions/upload-artifact@v4
         with:
           name: geofathom-${{ runner.os }}

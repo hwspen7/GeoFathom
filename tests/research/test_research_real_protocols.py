@@ -5,7 +5,7 @@ import pytest
 from intelligence.research_real_protocols import PROFILES, catalog, plan_for
 from intelligence.research_plan import TOOLS,ResearchContext
 from intelligence.research_intelligence import capabilities,input_requirements
-from scripts.research_real_campaign import ROLES,aggregate,copy_stream,load_manifest
+from tooling.research_real_campaign import ROLES,aggregate,copy_stream,load_manifest
 
 AREA={"type":"Polygon","coordinates":[[[0.,0.],[.01,0.],[.01,.01],[0.,.01],[0.,0.]]]}
 PARAMS={"lidar_covariance_change":{"horizontal_sigma_m":.1,"vertical_sigma_m":.1,"registration_sigma_m":.1},
@@ -85,7 +85,7 @@ def test_aggregate_requires_all_attempts_and_all_tools():
 
 
 def test_alignment_requires_reviewed_registered_sources():
-    from scripts.research_real_campaign import validate_source
+    from tooling.research_real_campaign import validate_source
     a={"kind":"raster","asset_id":"00000000-0000-4000-8000-000000000001",
        "sha256":"a"*64,"provenance":"Reviewed elevation source"}
     b={**a,"asset_id":"00000000-0000-4000-8000-000000000002","sha256":"b"*64}

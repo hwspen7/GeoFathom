@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from core.main import app
 from intelligence.research_plan import Plan, ResearchContext, route_models
 from intelligence import research_executor as engine
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 
 TOKEN={"X-GeoFathom-Admin-Token":"research-test-admin"}
 QUESTION="Measure the study area and assess building candidates and terrain."
@@ -74,7 +74,7 @@ def drive(client,pid,uid,timeout=90):
         run=post(client,root(pid)+"/runs/"+uid+"/advance")
         if run["status"] in engine.TERMINAL:
             if run["status"]=="completed":
-                from scripts.qualify_research_figures import collect_verified_run
+                from tooling.qualify_research_figures import collect_verified_run
                 collect_verified_run(pid,uid)
             return run
         time.sleep(.08)
@@ -171,7 +171,7 @@ def test_deterministic_advance_concurrent_and_cancel(client,monkeypatch):
     assert all(s["id"]==uid for s in snapshots)
     queued=[s for s in current["steps"].values() if s["status"]=="queued"]
     assert len(queued)==2
-    from jobs.queue import list_jobs
+    from orchestration.queue import list_jobs
     assert len(list_jobs(pid))==2
     assert len({s["job_id"] for s in queued})==2
     stopped=engine.cancel(pid,uid)
@@ -185,7 +185,7 @@ def test_vector_input_drift_fails_and_retries_keep_successful_checkpoint(client,
     _,run=approve(client,pid,{"area":region()})
     uid=run["id"]
     feature=add_feature(client,pid,region(10,10,20,20),"Late modification")
-    from jobs.queue import _worker
+    from orchestration.queue import _worker
     from storage.database import database_path
     def finish_manually():
         for _ in range(12):
@@ -406,7 +406,7 @@ def test_autonomous_conditional_execution_without_client_advance(client):
     assert current["steps"]["tiny"]["condition"]["decision"] is False
     assert current["steps"]["tiny"]["status"]=="not_applicable"
     assert current["steps"]["downstream"]["status"]=="not_applicable"
-    from jobs.queue import list_jobs
+    from orchestration.queue import list_jobs
     assert len(list_jobs(pid))==2
     report=get(client,root(pid)+"/runs/"+run["id"]+"/report")
     assert report["complete"] is True
@@ -533,7 +533,7 @@ def test_planner_repairs_missing_data_before_freezing(client,monkeypatch):
 
 
 def test_live_planning_benchmark_oracle_distinguishes_correctness_and_outages():
-    from scripts.research_ai_benchmark import CASES,score,profile,applicable
+    from tooling.research_ai_benchmark import CASES,score,profile,applicable
     cases={c[0]:c for c in CASES}
     assert len(cases)==25
     context=ResearchContext(area=region())
@@ -620,7 +620,7 @@ def test_paired_reference_protocol_oracles():
     from copy import deepcopy
     from intelligence.research_statistics import evaluate_reference_protocol,wilson,exact_discordance,validate_cohort
     from intelligence.research_plan import ModelSelection
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     import math
     assert wilson(10,10)==pytest.approx([.7224672001,1.])
     assert wilson(0,10)==pytest.approx([0.,.2775327999])
@@ -678,7 +678,7 @@ def test_paired_reference_protocol_oracles():
 def test_reference_protocol_does_not_confuse_support_counts_with_spatial_identity():
     from intelligence.research_statistics import validate_cohort,evaluate_reference_protocol
     from intelligence.research_plan import ModelSelection
-    from jobs.reproducibility import canonical_hash
+    from orchestration.reproducibility import canonical_hash
     ids=[canonical_hash(i) for i in range(2)]
     def section(s,digest):
         return {"step":s,"status":"completed","output_sha256":"a"*64,
@@ -732,7 +732,7 @@ def test_real_adaptive_calibration_preserves_budget_and_selects_recall_variant(c
     assert client.post(root(pid)+"/runs",json=forged,headers=TOKEN).status_code==422
     run=post(client,root(pid)+"/runs",body,201)
     uid=run["id"]
-    from jobs.queue import list_jobs
+    from orchestration.queue import list_jobs
     if autonomous:
         end=time.monotonic()+90
         while time.monotonic()<end:
@@ -742,7 +742,7 @@ def test_real_adaptive_calibration_preserves_budget_and_selects_recall_variant(c
     else:
         # A persisted reservation survives backpressure before submission.
         monkeypatch.setenv("GEOFATHOM_EXTERNAL_WORKER","1")
-        import jobs.queue as queue
+        import orchestration.queue as queue
         from storage.database import database_path,StorageError
         real_queue=queue.queue_job
         def backpressure(*args,**kwargs):
@@ -976,7 +976,7 @@ def test_revision_reuses_transitive_gis_checkpoints_and_seals_approval(client,mo
     parent=drive(client,pid,run["id"])
     assert parent["status"]=="completed"
     original=get(client,root(pid)+"/runs/"+run["id"]+"/report")
-    from jobs.queue import list_jobs
+    from orchestration.queue import list_jobs
     assert len(list_jobs(pid))==2
     envelope={"allowed_tools":["spatial_statistics"],"max_new_jobs":1,"max_model_passes":0}
     patch={"title":"Summarize selected objects","reason":"Use the measured selection to quantify object counts.",
@@ -1066,7 +1066,7 @@ def test_revision_auto_execute_reuses_real_onnx_output_without_model_pass(client
     assert result["status"]=="completed",result["steps"]
     assert result["steps"]["buildings"]["job_id"]==parent["steps"]["buildings"]["job_id"]
     assert result["steps"]["footprints"]["metrics"]["retained_candidates"]==1
-    from jobs.queue import list_jobs
+    from orchestration.queue import list_jobs
     assert len(list_jobs(pid))==2
     document=get(client,root(pid)+"/runs/"+child["id"]+"/report")
     assert document["revision"]["model_passes"]==0
@@ -1120,7 +1120,7 @@ def test_revision_recovers_from_real_network_failure_without_rewriting_parent(cl
     assert get(client,endpoint+"/report")["report_sha256"]==original["report_sha256"]
     assert get(client,endpoint)["status"]=="failed"
     assert client.post(endpoint+"/retry",headers=TOKEN).status_code==422
-    from jobs.queue import list_jobs
+    from orchestration.queue import list_jobs
     assert len(list_jobs(pid))==3
 
 
@@ -1128,7 +1128,7 @@ def test_revision_recovers_from_real_network_failure_without_rewriting_parent(cl
 def test_revision_rejects_corrupted_conditional_evidence_even_without_reuse(client,corruption):
     from intelligence.research_revision import Envelope,Patch,prepare
     from storage.database import _connect
-    from jobs.queue import list_jobs
+    from orchestration.queue import list_jobs
     pid=project(client)
     add_feature(client,pid,region(10,10,20,20),"Conditional fixture")
     parent=_revision_root(client,pid,{"area":region()},[
@@ -1161,7 +1161,7 @@ def test_revision_rejects_corrupted_conditional_evidence_even_without_reuse(clie
 def test_revision_fails_closed_when_approved_parent_evidence_changes(client):
     from intelligence.research_revision import Envelope,Patch,prepare,create
     from storage.database import _connect
-    from jobs.queue import list_jobs
+    from orchestration.queue import list_jobs
     pid=project(client)
     parent=_revision_root(client,pid,{"area":region()},[{"id":"area","tool":"measure"},
         {"id":"select","tool":"spatial_select","depends_on":["area"]}])
@@ -1184,7 +1184,7 @@ def test_revision_fails_closed_when_approved_parent_evidence_changes(client):
 
 @pytest.mark.parametrize("scenario",["repair_schema","repair_scope","persistent_invalid","abstain","repair_abstain","stale_parent"])
 def test_revision_provider_repair_is_bounded_and_never_executes_invalid_work(client,monkeypatch,scenario):
-    from jobs.queue import list_jobs
+    from orchestration.queue import list_jobs
     from storage.database import _connect
     pid=project(client)
     parent=_revision_root(client,pid,{"area":region()},[
@@ -1232,7 +1232,7 @@ def test_revision_provider_repair_is_bounded_and_never_executes_invalid_work(cli
 
 
 def test_live_revision_benchmark_rejects_provider_outages_and_false_abstention():
-    from scripts.research_revision_benchmark import score
+    from tooling.research_revision_benchmark import score
     case={"expect_abstention":True}
     assert score(case,422,{"detail":"Research model abstained: no supported revision proposed."},{})
     for status,detail in [(502,"Research model provider unavailable."),(422,"Research revision remains invalid after one repair."),
@@ -1242,7 +1242,7 @@ def test_live_revision_benchmark_rejects_provider_outages_and_false_abstention()
 
 
 def test_live_revision_benchmark_positive_oracle(client):
-    from scripts.research_revision_benchmark import score
+    from tooling.research_revision_benchmark import score
     from intelligence.research_revision import Envelope,Patch,prepare
     from copy import deepcopy
     pid=project(client)
@@ -1324,7 +1324,7 @@ def test_spatial_metric_grid_deterministic_and_multiscale():
 
 
 def test_dynamic_revision_executes_real_terrain_spectral_and_vector_variants(client,monkeypatch,tmp_path):
-    from jobs.queue import list_jobs
+    from orchestration.queue import list_jobs
     pid=project(client)
     add_feature(client,pid,region(10,10,20,20),"Sample parcel")
     yy,xx=np.indices((64,64))
@@ -1397,7 +1397,7 @@ def test_natural_research_real_dem_hydrology_and_geomorphology(client,tmp_path):
         assert flow["maximum_contributing_area_m2"]>0
     report=get(client,root(pid)+"/runs/"+run["id"]+"/report")
     assert report["complete"] and len(report["sections"])==6
-    from jobs.queue import get_job
+    from orchestration.queue import get_job
     raw=[get_job(pid,steps[s]["job_id"])["result"] for s in ("d8","dinf","mfd")]
     assert len({d["support_sha256"] for d in raw})==1
     assert steps["network"]["metrics"]["dominant_basin_fraction"]>0
@@ -1483,7 +1483,7 @@ def test_natural_dynamic_revision_preserves_grid_identity_and_parent(client,tmp_
     result=drive(client,pid,child["id"])
     assert result["status"]=="completed",result["steps"]
     assert result["steps"]["baseline"]["job_id"]==done["steps"]["baseline"]["job_id"]
-    from jobs.queue import get_job,list_jobs
+    from orchestration.queue import get_job,list_jobs
     first,second=[get_job(pid,result["steps"][sid]["job_id"])["result"] for sid in ("baseline","fractional")]
     assert first["support_sha256"]==second["support_sha256"]
     assert first["routing"]=="d8" and second["routing"]=="mfd"
@@ -1919,7 +1919,7 @@ def test_native_preview_support_and_verified_evidence_endpoint(client,tmp_path):
 
 
 def test_live_acceptance_rejects_shared_source_between_independent_cohorts():
-    from scripts.research_live_acceptance import validate_manifest
+    from tooling.research_live_acceptance import validate_manifest
     base={"name":"first","project_id":str(uuid4()),"question":"Measure calibrated natural imagery",
           "context":{"area":region(),"image_id":str(uuid4())},"cohort":"A","reference_source":"external reference protocol",
           "source_sha256":{"image":"a"*64},"expected_steps":[{"tool":"optical_profile","params":{},"metrics":{"index_mean":[.4,.6]}}]}
@@ -1966,7 +1966,7 @@ def test_guided_copilot_missing_inputs_and_real_execution(client,tmp_path,monkey
     missing=post(client,endpoint,{"question":"Compare drainage routing and watersheds.","context":ctx})
     assert missing["status"]=="recommended" and missing["readiness"]["status"]=="needs_inputs"
     assert [m["key"] for m in missing["readiness"]["missing"]]==["dem"]
-    from jobs.queue import list_jobs
+    from orchestration.queue import list_jobs
     assert list_jobs(pid)==[] and get(client,root(pid)+"/runs")["runs"]==[]
     yy,xx=np.indices((64,64))
     ctx.update(dem_id=raster(tmp_path,"guided-dem",(100.-yy+.2*xx).astype(np.float32)[None]),dem_meters_confirmed=True)
@@ -2056,7 +2056,7 @@ def test_copilot_readiness_checks_alignment_and_budget_without_provider(client,t
     context["max_pixels"]=100
     value=post(client,endpoint,context)
     assert value["status"]=="incompatible_inputs" and "budget" in value["diagnostic"]
-    from jobs.queue import list_jobs
+    from orchestration.queue import list_jobs
     assert list_jobs(pid)==[] and get(client,root(pid)+"/runs")["runs"]==[]
     assert client.post(endpoint,json=context).status_code==403
 
@@ -2149,7 +2149,7 @@ def test_production_recovery_after_enqueue_before_publication(client,monkeypatch
     monkeypatch.setattr(engine,"_publish",crash)
     with pytest.raises(RuntimeError,match="Simulated orchestrator exit"):
         engine.advance(pid,uid)
-    from jobs.queue import list_jobs
+    from orchestration.queue import list_jobs
     first=list_jobs(pid);assert len(first)==2
     assert all(n["status"]=="pending" for n in engine.get(pid,uid)["steps"].values())
     monkeypatch.setattr(engine,"_publish",original)
@@ -2163,7 +2163,7 @@ def test_production_retry_refuses_corrupted_successful_checkpoint(client,monkeyp
     monkeypatch.setenv("GEOFATHOM_EXTERNAL_WORKER","1")
     pid=project(client);_,run=approve(client,pid,{"area":region()});uid=run["id"]
     add_feature(client,pid,region(10,10,20,20),"Unapproved change")
-    from jobs.queue import _worker,list_jobs
+    from orchestration.queue import _worker,list_jobs
     from storage.database import database_path,_connect
     for _ in range(12):
         state=engine.advance(pid,uid)
@@ -2763,7 +2763,7 @@ def test_illustrated_terrain_report_real_native_evidence(client, monkeypatch, tm
         assert slope["cartography"]["north"]=="grid_north"
         original_report=z.read("report.json")
         original_evidence={name:z.read(name) for name in z.namelist() if name.startswith("evidence/")}
-    from scripts.republish_research import republish
+    from tooling.republish_research import republish
     updated,document,new_receipts=republish(response.content)
     with zipfile.ZipFile(io.BytesIO(updated)) as regenerated:
         assert regenerated.read("report.json")==original_report
@@ -3210,7 +3210,7 @@ def test_full_figure_library_project_access_and_supplement(client):
 
 @pytest.mark.parametrize("mode",["auto","model_generated"])
 def test_explicit_protocol_api_keeps_compiler_modes_separate(client,monkeypatch,mode):
-    from scripts.research_live_replay import question_for
+    from tooling.research_live_replay import question_for
     from intelligence.research_declared_protocol import require_exact_graph
     original=Plan.model_validate({"title":"Measure","steps":[{"id":"area","tool":"measure"}],
                                   "figure_policy":"professional"})
@@ -3245,7 +3245,7 @@ def test_explicit_protocol_api_keeps_compiler_modes_separate(client,monkeypatch,
 
 
 def test_live_explicit_protocol_recovers_missing_tool_with_model_slots(client,monkeypatch):
-    from scripts.research_live_replay import question_for
+    from tooling.research_live_replay import question_for
     from intelligence.research_declared_protocol import require_exact_graph
     original=Plan.model_validate({"title":"Measure twice","steps":[{"id":"first","tool":"measure"},
         {"id":"second","tool":"measure"}],"figure_policy":"professional"})

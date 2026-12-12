@@ -16,7 +16,7 @@ independent products. Some views share a layout but measure different
 quantities; the registry count is not a count of visually unique layouts.
 
 A complete fixture-renderer qualification uses
-`python -m scripts.qualify_scientific_atlas` (774 products). Actual
+`python -m tooling.qualify_scientific_atlas` (774 products). Actual
 kernel-backed native figure qualification remains separate. Real-data
 availability and independent physical accuracy must also be verified.
 Unique-recipe export is recommended for broad qualification, with an

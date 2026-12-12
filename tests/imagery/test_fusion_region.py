@@ -104,7 +104,7 @@ def test_partial_crop_decodes_actual_ranges_calibrates_and_never_requests_auxili
 
 def test_regional_register_is_atomic_idempotent_and_project_scoped(tmp_path,monkeypatch):
     from core.main import app
-    from jobs import queue
+    from orchestration import queue
     monkeypatch.setenv('GEOFATHOM_DATABASE_PATH',str(tmp_path/'db.sqlite'));monkeypatch.setenv('GEOFATHOM_IMAGERY_DIR',str(tmp_path/'imagery'));monkeypatch.setenv('GEOFATHOM_MODEL_ADMIN_TOKEN','test-region')
     monkeypatch.setenv('GEOFATHOM_EXTERNAL_WORKER','1')
     with catalog_client(scenes()) as c:plan=p.plan(c,request())

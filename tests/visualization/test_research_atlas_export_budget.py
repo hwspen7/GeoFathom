@@ -1,7 +1,7 @@
 """Export limits must stop rendering and preserve complete evidence pairs."""
 import json
 from hashlib import sha256
-from scripts import research_atlas_export as exporter
+from tooling import research_atlas_export as exporter
 
 
 def fixture(monkeypatch):

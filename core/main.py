@@ -17,7 +17,7 @@ from analysis.classification_routes import router as classification_router, proj
 from storage.crs_routes import router as crs_router
 from storage.postgis_routes import router as postgis_router
 from services.routes import router as ogc_router
-from jobs.routes import router as jobs_router
+from orchestration.routes import router as jobs_router
 from cartography.routes import router as print_router
 from storage.routes import router as storage_router
 from storage.workspace_routes import router as workspace_router
@@ -34,12 +34,12 @@ from terrain.research_routes import router as terrain_research_router
 from terrain.figure_routes import router as terrain_figure_router
 from terrain.studio_routes import router as terrain_studio_router
 from terrain.resource_routes import router as terrain_resource_router
-from vision.routes import router as vision_router
-from vision.research_routes import router as building_research_router
+from geospatial_vision.routes import router as vision_router
+from geospatial_vision.research_routes import router as building_research_router
 from geometry.routes import router as geometry_router
 from geometry.edit_routes import router as edit_router
 from geometry.topology import native_available
-from places.routes import router as places_router
+from geocoding.routes import router as places_router
 from intelligence.routes import router as intelligence_router
 from intelligence.research_routes import router as research_agent_router
 from intelligence.llm import get_provider

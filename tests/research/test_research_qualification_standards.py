@@ -2,8 +2,8 @@ import json
 from hashlib import sha256
 import pytest
 from imagery.store import catalog_limits,cached_acquisition
-from scripts.research_area_publication import load_protocols
-from scripts.audit_english import CJK
+from tooling.research_area_publication import load_protocols
+from tooling.audit_english import CJK
 
 
 def test_configurable_catalog_budget(monkeypatch):

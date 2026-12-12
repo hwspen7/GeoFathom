@@ -68,7 +68,7 @@ part of the regression suite, with zero retries.
 Run:
 
 ```sh
-python scripts/acceptance/run_acceptance.py -q
+python tooling/system_validation/run_acceptance.py -q
 cd web
 npm run build
 npm test

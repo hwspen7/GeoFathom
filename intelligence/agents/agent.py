@@ -13,8 +13,8 @@ import httpx
 
 from core.config import Settings
 from geometry.measure import GeometryError, measure_geometry
-from places.discovery import DiscoveryError, discover_features
-from places.geocoding import search_places
+from geocoding.discovery import DiscoveryError, discover_features
+from geocoding.geocoding import search_places
 from .intent import fallback_intent
 from .llm import get_provider
 from .catalog import model_spec, provider_for_spec

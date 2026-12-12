@@ -45,7 +45,7 @@ def test_native_window_geographic_bbox():
     from types import SimpleNamespace
     from rasterio.transform import from_origin
     from rasterio.crs import CRS
-    from scripts.geofathom_five_region_qualification import native_window
+    from tooling.geofathom_five_region_qualification import native_window
     src=SimpleNamespace(crs=CRS.from_epsg(4326),transform=from_origin(-75,42,.001,.001),width=2000,height=2000)
     win=native_window(src,[-74.8,41.2,-74.7,41.3])
     assert 99<=win.width<=102 and 99<=win.height<=102

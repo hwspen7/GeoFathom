@@ -6,7 +6,7 @@ import json
 import time
 from uuid import UUID, uuid4, uuid5
 from storage.database import _connect, _required_project, _now, StorageError
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 from .research_plan import Plan, freeze_context, seal
 from .research_tools import payload_for, verify_result
 
@@ -177,7 +177,7 @@ def _release(project,run,owner):
                   (run,project,owner))
 
 def _read_child(project,job_id):
-    from jobs.queue import get_job
+    from orchestration.queue import get_job
     try:
         return get_job(project,job_id)
     except StorageError as error:
@@ -253,8 +253,8 @@ def _optimization_sections(project,plan,context,state):
 
 
 def advance(project,run):
-    from jobs.queue import queue_job, cancel_job, _ensure
-    from jobs.leases import recover_expired
+    from orchestration.queue import queue_job, cancel_job, _ensure
+    from orchestration.leases import recover_expired
     _ensure()
     with _connect() as c:
         c.execute("BEGIN IMMEDIATE")

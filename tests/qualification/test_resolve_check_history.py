@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import pytest
-from scripts.resolve_check_history import readiness,eligible,prepare,remove
+from tooling.resolve_check_history import readiness,eligible,prepare,remove
 
 
 def scenario():

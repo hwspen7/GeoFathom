@@ -15,7 +15,7 @@ from pyproj import Geod
 from shapely.geometry import Polygon, shape, mapping
 from starlette.concurrency import run_in_threadpool
 
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 from .research_plan import Strict, ResearchContext, Plan, freeze_context
 from .research_requirements import complete
 
@@ -109,7 +109,7 @@ def area_candidate(place,radius_m=None):
 
 
 async def locate_candidates(quote,question,radius_m):
-    from places.geocoding import search_places
+    from geocoding.geocoding import search_places
     from core.config import get_settings
     if not quote.strip() or quote not in question:
         raise ValueError("Geographic search must be grounded in the original question.")

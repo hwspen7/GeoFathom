@@ -70,7 +70,7 @@ def test_actual_scalar_color_pipeline(backend,monkeypatch):
 
 def test_production_native_map_png_svg_and_receipt(monkeypatch):
     native()
-    from scripts.qualify_scientific_atlas import fixtures,fixture_document
+    from tooling.qualify_scientific_atlas import fixtures,fixture_document
     from intelligence.research_figures import render
     area,source=fixtures();result,metrics=source["terrain_morphology"]
     kind="spatial_elevation_district_mean"

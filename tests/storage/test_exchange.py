@@ -214,7 +214,7 @@ def test_project_package_roundtrip_styles_crs_history_and_rejects_tampering():
 def test_real_running_import_can_be_cancelled_inside_sql_transaction(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from storage import exchange
-    from jobs import queue
+    from orchestration import queue
     entered=Event();release=Event();reached=0;original=exchange._record_feature
     def slow(*args,**kwargs):
         nonlocal reached
@@ -238,7 +238,7 @@ def test_real_running_import_can_be_cancelled_inside_sql_transaction(monkeypatch
     assert len(snapshot(pid)['layers'])==1
 
 def test_import_receipt_and_features_commit_together_even_if_worker_exits_after_commit(monkeypatch):
-    from jobs import queue
+    from orchestration import queue
     original=queue._execute
     def exiting(kind,*args):
         result=original(kind,*args)

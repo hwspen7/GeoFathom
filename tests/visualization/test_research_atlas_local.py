@@ -63,8 +63,8 @@ def test_new_recipes_render_production_png_svg(field,op):
     import xml.etree.ElementTree as ET
     from PIL import Image
     from intelligence.research_figures import render
-    from jobs.reproducibility import canonical_hash
-    from scripts.qualify_scientific_atlas import fixtures,fixture_document
+    from orchestration.reproducibility import canonical_hash
+    from tooling.qualify_scientific_atlas import fixtures,fixture_document
     area,results=fixtures();tool=FIELDS[field][0];result,metrics=results[tool]
     kind='atlas_'+field+'_'+op;before=canonical_hash(result)
     files,receipts=render(fixture_document(tool,area,result,metrics,[kind]),{'atlas':result})

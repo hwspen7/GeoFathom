@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from shapely.geometry import box,shape
 from shapely.ops import unary_union
-from jobs.reproducibility import canonical_hash
+from orchestration.reproducibility import canonical_hash
 from intelligence.research_discovery import _bbox
 
 MAX_TILES=4
