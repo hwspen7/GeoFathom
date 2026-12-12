@@ -1,35 +1,66 @@
 """Self-contained offline scientific scene with a bounded, verified display mesh."""
+
 import json
 from hashlib import sha256
 import numpy as np
-from .research_atlas import _digest,SpatialSupportError
+from .research_atlas import _digest, SpatialSupportError
 from .research_atlas_composition import mesh_faces
 from .research_atlas_collection import display_align
 
-def scene_payload(terrain,optical=None):
-    z=terrain.values;grid=terrain.grid
-    faces,stride=mesh_faces(z,grid,max_faces=12000)
-    center=(faces.min(axis=(0,1))+faces.max(axis=(0,1)))/2
-    scale=float(max(np.ptp(faces[:,:,0]),np.ptp(faces[:,:,1]),np.ptp(faces[:,:,2]),1.))
-    vertices=((faces-center)/scale).tolist()
-    colors={"Elevation (m)":faces[:,:,2].mean(axis=1).tolist()}
-    alignment=None
+
+def scene_payload(terrain, optical=None):
+    z = terrain.values
+    grid = terrain.grid
+    faces, stride = mesh_faces(z, grid, max_faces=12000)
+    center = (faces.min(axis=(0, 1)) + faces.max(axis=(0, 1))) / 2
+    scale = float(
+        max(
+            np.ptp(faces[:, :, 0]),
+            np.ptp(faces[:, :, 1]),
+            np.ptp(faces[:, :, 2]),
+            1.0,
+        )
+    )
+    vertices = ((faces - center) / scale).tolist()
+    colors = {"Elevation (m)": faces[:, :, 2].mean(axis=1).tolist()}
+    alignment = None
     if optical is not None:
-        data,alignment=display_align(optical,grid);f=grid["affine"]
-        r=np.rint((faces[:,:,1]-f[5])/f[4]-.5).astype(int);c=np.rint((faces[:,:,0]-f[2])/f[0]-.5).astype(int)
+        data, alignment = display_align(optical, grid)
+        f = grid["affine"]
+        r = np.rint((faces[:, :, 1] - f[5]) / f[4] - 0.5).astype(int)
+        c = np.rint((faces[:, :, 0] - f[2]) / f[0] - 0.5).astype(int)
         # A face with any unsupported optical vertex is not colored with
         # an inferred value. Elevation mesh remains independent of optics.
-        a=data[r,c]
-        bad=np.pad((~np.isfinite(data)).astype(np.int64),((1,0),(1,0))).cumsum(0).cumsum(1)
-        y0,y1=r.min(axis=1),r.max(axis=1)+1;x0,x1=c.min(axis=1),c.max(axis=1)+1
-        finite=(bad[y1,x1]-bad[y0,x1]-bad[y1,x0]+bad[y0,x0])==0
-        if finite.any():colors[optical.quantity+" ("+optical.unit+")"]=[float(v.mean()) if ok else None for v,ok in zip(a,finite)]
-    return {"vertices":vertices,"colors":colors,"origin_m":center.tolist(),"normalization_m":scale,
-            "grid":grid,"display_stride_cells":stride,"face_count":len(faces),"mesh_digest":_digest(faces),
-            "sources":[terrain.receipt()]+([optical.receipt()] if optical else []),"alignment":alignment,
-            "qualification":"Sampled native terrain faces, physical XYZ scale, no NoData bridging. Optical coloring is display-only; not RGB imagery or a continuous measured surface."}
+        a = data[r, c]
+        bad = (
+            np.pad((~np.isfinite(data)).astype(np.int64), ((1, 0), (1, 0)))
+            .cumsum(0)
+            .cumsum(1)
+        )
+        y0, y1 = r.min(axis=1), r.max(axis=1) + 1
+        x0, x1 = c.min(axis=1), c.max(axis=1) + 1
+        finite = (bad[y1, x1] - bad[y0, x1] - bad[y1, x0] + bad[y0, x0]) == 0
+        if finite.any():
+            colors[optical.quantity + " (" + optical.unit + ")"] = [
+                float(v.mean()) if ok else None for v, ok in zip(a, finite)
+            ]
+    return {
+        "vertices": vertices,
+        "colors": colors,
+        "origin_m": center.tolist(),
+        "normalization_m": scale,
+        "grid": grid,
+        "display_stride_cells": stride,
+        "face_count": len(faces),
+        "mesh_digest": _digest(faces),
+        "sources": [terrain.receipt()]
+        + ([optical.receipt()] if optical else []),
+        "alignment": alignment,
+        "qualification": "Sampled native terrain faces, physical XYZ scale, no NoData bridging. Optical coloring is display-only; not RGB imagery or a continuous measured surface.",
+    }
 
-HTML="""<!doctype html>
+
+HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'">
 <title>GeoFathom | Scientific scene</title>
@@ -70,14 +101,29 @@ cv.addEventListener("pointercancel",()=>{drag=null});
 new ResizeObserver(draw).observe(cv);draw();
 </script></body></html>"""
 
-def render_scene(terrain,optical=None):
-    payload=scene_payload(terrain,optical)
-    data=json.dumps(payload,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+
+def render_scene(terrain, optical=None):
+    payload = scene_payload(terrain, optical)
+    data = json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    )
     # JSON data never becomes executable markup, even for untrusted source titles.
-    safe=data.replace("&","\\u0026").replace("<","\\u003c").replace(">","\\u003e")
-    html=HTML.replace("__PAYLOAD__",safe).encode("utf-8")
-    if len(html)>12_000_000:raise SpatialSupportError("Interactive scene byte budget exceeded")
-    return html,{"kind":"interactive_terrain_scene","status":"rendered","face_count":payload["face_count"],
-                 "mesh_digest":payload["mesh_digest"],"sources":payload["sources"],"alignment":payload["alignment"],
-                 "payload_sha256":sha256(data.encode("utf-8")).hexdigest(),"html_sha256":sha256(html).hexdigest(),
-                 "qualification":payload["qualification"]}
+    safe = (
+        data.replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+    )
+    html = HTML.replace("__PAYLOAD__", safe).encode("utf-8")
+    if len(html) > 12_000_000:
+        raise SpatialSupportError("Interactive scene byte budget exceeded")
+    return html, {
+        "kind": "interactive_terrain_scene",
+        "status": "rendered",
+        "face_count": payload["face_count"],
+        "mesh_digest": payload["mesh_digest"],
+        "sources": payload["sources"],
+        "alignment": payload["alignment"],
+        "payload_sha256": sha256(data.encode("utf-8")).hexdigest(),
+        "html_sha256": sha256(html).hexdigest(),
+        "qualification": payload["qualification"],
+    }

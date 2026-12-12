@@ -47,6 +47,8 @@ async def test_filtering_uses_real_way_areas(monkeypatch):
     bbox = (0, 0, 0.01, 0.01)
     result = await discover_features(bbox, "building", 5000, None, Settings())
     assert len(result["results"]) == 1
-    filtered = await discover_features(bbox, "building", 1_000_000, None, Settings())
+    filtered = await discover_features(
+        bbox, "building", 1_000_000, None, Settings()
+    )
     assert filtered["results"] == []
     assert result["truncated"] is False

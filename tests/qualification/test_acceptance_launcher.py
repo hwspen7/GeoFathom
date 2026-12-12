@@ -1,4 +1,5 @@
 """Test the official host report gate without running hardware or Docker."""
+
 import importlib.util
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import pytest
 
 def load_script(name):
     from tooling import repository_script_path
+
     script = repository_script_path(name + ".py")
     spec = importlib.util.spec_from_file_location(name, script)
     module = importlib.util.module_from_spec(spec)
@@ -14,12 +16,15 @@ def load_script(name):
     return module
 
 
-@pytest.mark.parametrize("counts", [
-    'tests="1" failures="1" errors="0" skipped="0"',
-    'tests="2" failures="0" errors="1" skipped="0"',
-    'tests="2" failures="0" errors="0" skipped="1"',
-    'tests="0" failures="0" errors="0" skipped="0"',
-])
+@pytest.mark.parametrize(
+    "counts",
+    [
+        'tests="1" failures="1" errors="0" skipped="0"',
+        'tests="2" failures="0" errors="1" skipped="0"',
+        'tests="2" failures="0" errors="0" skipped="1"',
+        'tests="0" failures="0" errors="0" skipped="0"',
+    ],
+)
 def test_acceptance_rejects_incomplete_junit(tmp_path, counts):
     host = load_script("host_acceptance")
     path = tmp_path / "report.xml"
@@ -31,9 +36,16 @@ def test_acceptance_rejects_incomplete_junit(tmp_path, counts):
 def test_acceptance_counts_all_suites(tmp_path):
     host = load_script("host_acceptance")
     path = tmp_path / "report.xml"
-    path.write_text('<testsuites><testsuite tests="2" failures="0" errors="0" skipped="0"/>'
-                    '<testsuite tests="3" failures="0" errors="0" skipped="0"/></testsuites>')
-    assert host.check_junit(path) == {"tests": 5, "failures": 0, "errors": 0, "skipped": 0}
+    path.write_text(
+        '<testsuites><testsuite tests="2" failures="0" errors="0" skipped="0"/>'
+        '<testsuite tests="3" failures="0" errors="0" skipped="0"/></testsuites>'
+    )
+    assert host.check_junit(path) == {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+    }
 
 
 def test_acceptance_generator_creates_valid_manifest(tmp_path):
@@ -41,6 +53,7 @@ def test_acceptance_generator_creates_valid_manifest(tmp_path):
     # hardware acceptance both install it, so exercise generation when present.
     import os
     import json
+
     if os.getenv("GEOFATHOM_REQUIRE_REAL_ONNX") == "1":
         import onnx
     else:

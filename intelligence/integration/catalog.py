@@ -24,27 +24,37 @@ _ROOT = Path(__file__).resolve().parents[2]
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{1,62}$")
 _CREDENTIAL = re.compile(r"^GEOFATHOM_MODEL_KEY_[A-Z0-9_]{1,60}$")
 _ALLOWED_KEYS = {
-    "GEOFATHOM_GROQ_API_KEY", "GEOFATHOM_GEMINI_API_KEY",
+    "GEOFATHOM_GROQ_API_KEY",
+    "GEOFATHOM_GEMINI_API_KEY",
     "GEOFATHOM_OPENAI_API_KEY",
 }
 
 _DEFAULT_MODELS = (
     {
-        "id": "local-saluki", "name": "Saluki 27B (local)",
-        "provider": "ollama", "model": "saluki",
-        "base_url": "http://127.0.0.1:11434", "credential_env": "",
+        "id": "local-saluki",
+        "name": "Saluki 27B (local)",
+        "provider": "ollama",
+        "model": "saluki",
+        "base_url": "http://127.0.0.1:11434",
+        "credential_env": "",
         "enabled": True,
     },
     {
-        "id": "cloud-groq", "name": "GPT-OSS 120B (Groq)",
-        "provider": "groq", "model": "openai/gpt-oss-120b",
-        "base_url": "", "credential_env": "GEOFATHOM_GROQ_API_KEY",
+        "id": "cloud-groq",
+        "name": "GPT-OSS 120B (Groq)",
+        "provider": "groq",
+        "model": "openai/gpt-oss-120b",
+        "base_url": "",
+        "credential_env": "GEOFATHOM_GROQ_API_KEY",
         "enabled": True,
     },
     {
-        "id": "cloud-gemini", "name": "Gemini 3.8 Flash (Google)",
-        "provider": "gemini", "model": "gemini-3.8-flash",
-        "base_url": "", "credential_env": "GEOFATHOM_GEMINI_API_KEY",
+        "id": "cloud-gemini",
+        "name": "Gemini 3.8 Flash (Google)",
+        "provider": "gemini",
+        "model": "gemini-3.8-flash",
+        "base_url": "",
+        "credential_env": "GEOFATHOM_GEMINI_API_KEY",
         "enabled": True,
     },
 )
@@ -68,21 +78,31 @@ class ModelSpec(BaseModel):
     @classmethod
     def valid_id(cls, value: str) -> str:
         if not _SLUG.fullmatch(value):
-            raise ValueError("Model ID requires lowercase letters, digits, - or _.")
+            raise ValueError(
+                "Model ID requires lowercase letters, digits, - or _."
+            )
         return value
 
     @field_validator("provider")
     @classmethod
     def valid_provider(cls, value: str) -> str:
         if value not in {"ollama", "openai-compatible", "groq", "gemini"}:
-            raise ValueError("Provider must be ollama, openai-compatible, groq, or gemini.")
+            raise ValueError(
+                "Provider must be ollama, openai-compatible, groq, or gemini."
+            )
         return value
 
     @field_validator("credential_env")
     @classmethod
     def valid_env(cls, value: str) -> str:
-        if value and value not in _ALLOWED_KEYS and not _CREDENTIAL.fullmatch(value):
-            raise ValueError("Use a GEOFATHOM_MODEL_KEY_* variable or an approved provider key.")
+        if (
+            value
+            and value not in _ALLOWED_KEYS
+            and not _CREDENTIAL.fullmatch(value)
+        ):
+            raise ValueError(
+                "Use a GEOFATHOM_MODEL_KEY_* variable or an approved provider key."
+            )
         return value
 
     @field_validator("base_url")
@@ -92,35 +112,48 @@ class ModelSpec(BaseModel):
             return ""
         parsed = urlsplit(value)
         if (
-            parsed.scheme not in {"http", "https"} or not parsed.hostname
-            or parsed.username is not None or parsed.password is not None
-            or parsed.query or parsed.fragment
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
         ):
-            raise ValueError("Use an HTTP(S) base URL without credentials or query parameters.")
+            raise ValueError(
+                "Use an HTTP(S) base URL without credentials or query parameters."
+            )
         host = parsed.hostname.lower()
         loopback = host in {"localhost", "127.0.0.1", "::1"}
         try:
             ip = ipaddress.ip_address(host)
             if not ip.is_global and not ip.is_loopback:
-                raise ValueError("Private, link-local and reserved IP endpoints are disallowed.")
+                raise ValueError(
+                    "Private, link-local and reserved IP endpoints are disallowed."
+                )
         except ValueError as error:
             if "disallowed" in str(error):
                 raise
         if parsed.scheme == "http" and not loopback:
-            raise ValueError("Unencrypted HTTP is allowed only for loopback model servers.")
+            raise ValueError(
+                "Unencrypted HTTP is allowed only for loopback model servers."
+            )
         return value.rstrip("/")
 
 
 def validate_spec(spec: ModelSpec) -> None:
     if spec.provider in {"ollama", "openai-compatible"} and not spec.base_url:
-        raise CatalogError("A local or OpenAI-compatible model requires a base URL.")
+        raise CatalogError(
+            "A local or OpenAI-compatible model requires a base URL."
+        )
     if spec.provider in {"groq", "gemini"} and spec.base_url:
         raise CatalogError("Groq and Gemini use fixed official API endpoints.")
 
 
 def catalog_path() -> Path:
-    return Path(os.getenv("GEOFATHOM_MODEL_CATALOG_PATH") or
-                _ROOT / "data" / "model-catalog.json")
+    return Path(
+        os.getenv("GEOFATHOM_MODEL_CATALOG_PATH")
+        or _ROOT / "data" / "model-catalog.json"
+    )
 
 
 def _load() -> dict:
@@ -129,7 +162,9 @@ def _load() -> dict:
         return {"default_id": _DEFAULT_ID, "models": {}}
     try:
         loaded = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(loaded, dict) or not isinstance(loaded.get("models"), dict):
+        if not isinstance(loaded, dict) or not isinstance(
+            loaded.get("models"), dict
+        ):
             raise CatalogError("Invalid model catalog format.")
         return loaded
     except (OSError, json.JSONDecodeError) as error:
@@ -158,7 +193,9 @@ def list_specs() -> tuple[str, list[ModelSpec]]:
     for identifier, item in saved["models"].items():
         spec = ModelSpec.model_validate(item)
         if identifier != spec.id:
-            raise CatalogError("Catalog contains an inconsistent model identifier.")
+            raise CatalogError(
+                "Catalog contains an inconsistent model identifier."
+            )
         validate_spec(spec)
         merged[identifier] = spec.model_dump()
     models = [ModelSpec.model_validate(value) for value in merged.values()]
@@ -193,18 +230,31 @@ def provider_for_spec(spec: ModelSpec, settings: Settings):
     secret = _secret(spec, settings)
     if spec.provider in {"groq", "gemini"} and not secret:
         return None
-    if spec.provider == "openai-compatible" and spec.credential_env and not secret:
+    if (
+        spec.provider == "openai-compatible"
+        and spec.credential_env
+        and not secret
+    ):
         return None
     config = replace(
         settings,
         llm_provider=spec.provider,
         llm_model=spec.model,
-        ollama_url=spec.base_url if spec.provider == "ollama" else settings.ollama_url,
-        openai_base_url=(spec.base_url if spec.provider == "openai-compatible"
-                         else settings.openai_base_url),
+        ollama_url=spec.base_url
+        if spec.provider == "ollama"
+        else settings.ollama_url,
+        openai_base_url=(
+            spec.base_url
+            if spec.provider == "openai-compatible"
+            else settings.openai_base_url
+        ),
         openai_api_key=secret if spec.provider == "openai-compatible" else "",
-        groq_api_key=secret if spec.provider == "groq" else settings.groq_api_key,
-        gemini_api_key=secret if spec.provider == "gemini" else settings.gemini_api_key,
+        groq_api_key=secret
+        if spec.provider == "groq"
+        else settings.groq_api_key,
+        gemini_api_key=secret
+        if spec.provider == "gemini"
+        else settings.gemini_api_key,
     )
     return get_provider(config)
 
@@ -239,7 +289,9 @@ def save_spec(spec: ModelSpec) -> None:
 def remove_spec(identifier: str) -> None:
     data = _load()
     if identifier in {item["id"] for item in _DEFAULT_MODELS}:
-        raise CatalogError("Preset models cannot be removed. Disable or customize them instead.")
+        raise CatalogError(
+            "Preset models cannot be removed. Disable or customize them instead."
+        )
     if identifier not in data["models"]:
         raise CatalogError("Model not found.")
     del data["models"][identifier]
@@ -260,6 +312,8 @@ def select_default(identifier: str) -> None:
 def require_admin(value: str | None) -> None:
     expected = os.getenv("GEOFATHOM_MODEL_ADMIN_TOKEN", "")
     if not expected:
-        raise PermissionError("Set GEOFATHOM_MODEL_ADMIN_TOKEN on the FastAPI server to edit models.")
+        raise PermissionError(
+            "Set GEOFATHOM_MODEL_ADMIN_TOKEN on the FastAPI server to edit models."
+        )
     if not value or not hmac.compare_digest(value, expected):
         raise PermissionError("Invalid model configuration token.")

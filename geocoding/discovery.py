@@ -36,16 +36,26 @@ def _validate_bounds(bbox: tuple[float, float, float, float]) -> None:
     if not all(math.isfinite(value) for value in bbox):
         raise DiscoveryError("Bounding coordinates must be finite.")
     if (
-        west < -180 or east > 180 or south < -90 or north > 90
-        or east <= west or north <= south
+        west < -180
+        or east > 180
+        or south < -90
+        or north > 90
+        or east <= west
+        or north <= south
     ):
-        raise DiscoveryError("Use a valid bounding box in west, south, east, north order.")
+        raise DiscoveryError(
+            "Use a valid bounding box in west, south, east, north order."
+        )
     if (east - west) > 0.055 or (north - south) > 0.055:
-        raise DiscoveryError("Zoom in to a neighborhood (about 5 km across) before searching.")
+        raise DiscoveryError(
+            "Zoom in to a neighborhood (about 5 km across) before searching."
+        )
 
 
 def _from_way(element: dict[str, Any], category: str) -> dict[str, Any] | None:
-    if element.get("type") != "way" or not isinstance(element.get("geometry"), list):
+    if element.get("type") != "way" or not isinstance(
+        element.get("geometry"), list
+    ):
         return None
     positions = [
         [point["lon"], point["lat"]]
@@ -66,7 +76,9 @@ def _from_way(element: dict[str, Any], category: str) -> dict[str, Any] | None:
     return {
         "id": f"osm:way:{identifier}",
         "name": label,
-        "display_name": str(tags.get("name") or tags.get(category) or category.capitalize()),
+        "display_name": str(
+            tags.get("name") or tags.get(category) or category.capitalize()
+        ),
         "longitude": (west + east) / 2,
         "latitude": (south + north) / 2,
         "bbox": [west, south, east, north],
@@ -80,7 +92,9 @@ def _from_way(element: dict[str, Any], category: str) -> dict[str, Any] | None:
 
 
 async def _query_overpass(
-    bbox: tuple[float, float, float, float], category: str, settings: Settings,
+    bbox: tuple[float, float, float, float],
+    category: str,
+    settings: Settings,
 ) -> list[dict[str, Any]]:
     global _LAST_REQUEST
     key = f"{settings.overpass_url}|{category}|{','.join(f'{v:.6f}' for v in bbox)}"
@@ -135,7 +149,9 @@ async def discover_features(
     if maximum_area_m2 is not None and (
         not math.isfinite(maximum_area_m2) or maximum_area_m2 < minimum_area_m2
     ):
-        raise DiscoveryError("Maximum area must be finite and not below minimum area.")
+        raise DiscoveryError(
+            "Maximum area must be finite and not below minimum area."
+        )
     elements = await _query_overpass(bbox, category, settings)
     results = []
     for element in elements:
@@ -143,7 +159,9 @@ async def discover_features(
         if not item:
             continue
         area = item["measurement"]["area_m2"]
-        if area >= minimum_area_m2 and (maximum_area_m2 is None or area <= maximum_area_m2):
+        if area >= minimum_area_m2 and (
+            maximum_area_m2 is None or area <= maximum_area_m2
+        ):
             results.append(item)
     results.sort(key=lambda item: item["measurement"]["area_m2"], reverse=True)
     truncated = len(elements) >= _MAX_WAYS or len(results) > _MAX_RESULTS

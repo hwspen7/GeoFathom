@@ -16,17 +16,21 @@ from .sam import sam_mask
 
 
 def _vectorize(
-    mask: np.ndarray, affine, source_crs: str,
+    mask: np.ndarray,
+    affine,
+    source_crs: str,
 ) -> dict:
     if int(mask.sum()) < 4:
         raise RasterError("Selection is smaller than four source pixels.")
     polygons = [
-        shape(geom) for geom, value in shapes(
+        shape(geom)
+        for geom, value in shapes(
             mask.astype(np.uint8),
             mask=mask.astype(bool),
             transform=affine,
             connectivity=4,
-        ) if value == 1
+        )
+        if value == 1
     ]
     if not polygons:
         raise RasterError("Segmentation did not produce a usable polygon.")
@@ -37,14 +41,22 @@ def _vectorize(
     if chosen.is_empty:
         raise RasterError("Segmentation produced invalid geometry.")
     converted = transform_geom(
-        source_crs, "EPSG:4326", mapping(chosen), antimeridian_cutting=True, precision=8,
+        source_crs,
+        "EPSG:4326",
+        mapping(chosen),
+        antimeridian_cutting=True,
+        precision=8,
     )
     if converted.get("type") not in {"Polygon", "MultiPolygon"}:
-        raise RasterError("No polygon could be derived from the selected pixels.")
+        raise RasterError(
+            "No polygon could be derived from the selected pixels."
+        )
     try:
         measurement = measure_geometry(converted)
     except GeometryError as error:
-        raise RasterError(f"Vectorized polygon could not be measured: {error}") from error
+        raise RasterError(
+            f"Vectorized polygon could not be measured: {error}"
+        ) from error
     return {"geometry": converted, "measurement": measurement}
 
 
@@ -62,7 +74,10 @@ def trace_raster(
     if not (-180 <= longitude <= 180 and -90 <= latitude <= 90):
         raise RasterError("Click is outside WGS84 coordinate bounds.")
     image, seed_x, seed_y, affine, crs = read_rgb_window(
-        path, longitude, latitude, window_size,
+        path,
+        longitude,
+        latitude,
+        window_size,
     )
     confidence = None
     if method == "color":
@@ -80,8 +95,10 @@ def trace_raster(
         raise RasterError("No mask was found around the selected point.")
     output = _vectorize(mask, affine, crs)
     touches_edge = bool(
-        np.any(mask[0, :]) or np.any(mask[-1, :])
-        or np.any(mask[:, 0]) or np.any(mask[:, -1])
+        np.any(mask[0, :])
+        or np.any(mask[-1, :])
+        or np.any(mask[:, 0])
+        or np.any(mask[:, -1])
     )
     return {
         **output,
@@ -100,7 +117,7 @@ def trace_raster(
         "warning": (
             "Segmentation touches the analysis-window edge; the feature may be incomplete. "
             "Increase the window size and verify the outline."
-            if touches_edge else
-            "Image-derived boundary is an estimate. Review and edit before relying on its area."
+            if touches_edge
+            else "Image-derived boundary is an estimate. Review and edit before relying on its area."
         ),
     }

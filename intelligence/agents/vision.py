@@ -4,7 +4,9 @@ from typing import Protocol
 
 
 class VisionProvider(Protocol):
-    async def segment(self, image_reference: str, prompt: str) -> dict: ...
+
+    async def segment(self, image_reference: str, prompt: str) -> dict:
+        ...
 
 
 class VisionUnavailable(RuntimeError):

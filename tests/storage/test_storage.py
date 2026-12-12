@@ -16,7 +16,9 @@ def sample_polygon():
 
 @pytest.fixture(autouse=True)
 def isolated_db(monkeypatch, tmp_path):
-    monkeypatch.setenv("GEOFATHOM_DATABASE_PATH", str(tmp_path / "projects.sqlite"))
+    monkeypatch.setenv(
+        "GEOFATHOM_DATABASE_PATH", str(tmp_path / "projects.sqlite")
+    )
 
 
 def test_project_lifecycle():
@@ -25,7 +27,11 @@ def test_project_lifecycle():
     assert client.get("/projects").json()["total"] == 1
     feature = client.post(
         f"/projects/{project['id']}/features",
-        json={"name": "Terminal", "geometry": sample_polygon(), "source": "User drawn"},
+        json={
+            "name": "Terminal",
+            "geometry": sample_polygon(),
+            "source": "User drawn",
+        },
     )
     assert feature.status_code == 201
     assert feature.json()["measurement"]["area_m2"] > 1000
@@ -35,16 +41,29 @@ def test_project_lifecycle():
     assert exported["type"] == "FeatureCollection"
     assert exported["features"][0]["properties"]["source"] == "User drawn"
     fid = feature.json()["id"]
-    assert client.delete(f"/projects/{project['id']}/features/{fid}").status_code == 204
-    assert client.get(f"/projects/{project['id']}/features").json()["total"] == 0
+    assert (
+        client.delete(f"/projects/{project['id']}/features/{fid}").status_code
+        == 204
+    )
+    assert (
+        client.get(f"/projects/{project['id']}/features").json()["total"] == 0
+    )
     assert client.delete(f"/projects/{project['id']}").status_code == 204
     assert client.get(f"/projects/{project['id']}").status_code == 404
 
 
 def test_invalid_import_is_transactional():
     project = create_project("Test project")
-    valid = {"type": "Feature", "geometry": sample_polygon(), "properties": {"name": "Valid"}}
-    invalid = {"type": "Feature", "geometry": {"type": "Point", "coordinates": [300, 0]}, "properties": {}}
+    valid = {
+        "type": "Feature",
+        "geometry": sample_polygon(),
+        "properties": {"name": "Valid"},
+    }
+    invalid = {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [300, 0]},
+        "properties": {},
+    }
     response = client.post(
         f"/projects/{project['id']}/import",
         json={"type": "FeatureCollection", "features": [valid, invalid]},
@@ -68,11 +87,24 @@ def test_geojson_import_and_export():
     payload = {
         "type": "FeatureCollection",
         "features": [
-            {"type": "Feature", "geometry": sample_polygon(), "properties": {"name": "One"}},
-            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [3, 1]}, "properties": {"name": "Two"}},
+            {
+                "type": "Feature",
+                "geometry": sample_polygon(),
+                "properties": {"name": "One"},
+            },
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [3, 1]},
+                "properties": {"name": "Two"},
+            },
         ],
     }
-    assert client.post(f"/projects/{project['id']}/import", json=payload).status_code == 201
+    assert (
+        client.post(
+            f"/projects/{project['id']}/import", json=payload
+        ).status_code
+        == 201
+    )
     exported = export_project(project["id"])
     assert len(exported["features"]) == 2
 
@@ -80,4 +112,12 @@ def test_geojson_import_and_export():
 def test_storage_handles_invalid_feature_shape():
     project = create_project("Test project")
     with pytest.raises(StorageError):
-        add_features(project["id"], [{"geometry": {"type": "Point", "coordinates": [181, 0]}, "properties": {}}])
+        add_features(
+            project["id"],
+            [
+                {
+                    "geometry": {"type": "Point", "coordinates": [181, 0]},
+                    "properties": {},
+                }
+            ],
+        )

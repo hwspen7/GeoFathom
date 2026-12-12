@@ -19,7 +19,9 @@ from uuid import uuid4
 from geometry.measure import GeometryError, measure_geometry
 
 _ROOT = Path(__file__).resolve().parents[2]
-job_database_override:ContextVar[str|None]=ContextVar("geofathom_job_database",default=None)
+job_database_override: ContextVar[str | None] = ContextVar(
+    "geofathom_job_database", default=None
+)
 _bootstrap_lock = RLock()
 
 
@@ -32,9 +34,14 @@ def _now() -> str:
 
 
 def database_path() -> Path:
-    override=job_database_override.get()
-    if override:return Path(override)
-    return Path(os.getenv("GEOFATHOM_DATABASE_PATH", str(_ROOT / "data" / "geofathom.sqlite"))).expanduser()
+    override = job_database_override.get()
+    if override:
+        return Path(override)
+    return Path(
+        os.getenv(
+            "GEOFATHOM_DATABASE_PATH", str(_ROOT / "data" / "geofathom.sqlite")
+        )
+    ).expanduser()
 
 
 @contextmanager
@@ -49,7 +56,8 @@ def _connect() -> Iterator[sqlite3.Connection]:
         # user_version=1 means the base schema, R-tree and triggers were
         # installed. Avoid expensive DDL and feature-count scans on every
         # short-lived read connection. Version 0 databases are migrated.
-        from .paging import register_rtree_functions,prepare_rtree
+        from .paging import register_rtree_functions, prepare_rtree
+
         register_rtree_functions(connection)
         if connection.execute("PRAGMA user_version").fetchone()[0] < 1:
             # Multiple first requests may reach a fresh database concurrently.
@@ -60,21 +68,34 @@ def _connect() -> Iterator[sqlite3.Connection]:
                     deadline = time.monotonic() + 10
                     while True:
                         try:
-                            mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+                            mode = connection.execute(
+                                "PRAGMA journal_mode = WAL"
+                            ).fetchone()[0]
                             if mode.lower() != "wal":
-                                raise RuntimeError("SQLite WAL initialization failed.")
+                                raise RuntimeError(
+                                    "SQLite WAL initialization failed."
+                                )
                             break
                         except sqlite3.OperationalError as error:
                             # SQLite may reject a journal-mode transition
                             # immediately, despite the configured busy timeout.
-                            if (getattr(error, "sqlite_errorcode", 0) & 255
-                                    not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
-                                    or time.monotonic() >= deadline):
+                            if (
+                                getattr(error, "sqlite_errorcode", 0) & 255
+                                not in (
+                                    sqlite3.SQLITE_BUSY,
+                                    sqlite3.SQLITE_LOCKED,
+                                )
+                                or time.monotonic() >= deadline
+                            ):
                                 raise
-                            time.sleep(.025)
+                            time.sleep(0.025)
                     connection.execute("BEGIN IMMEDIATE")
-                    if connection.execute("PRAGMA user_version").fetchone()[0] < 1:
-                        connection.execute("""
+                    if (
+                        connection.execute("PRAGMA user_version").fetchone()[0]
+                        < 1
+                    ):
+                        connection.execute(
+                            """
                             CREATE TABLE IF NOT EXISTS projects (
                                 id TEXT PRIMARY KEY,
                                 name TEXT NOT NULL,
@@ -82,8 +103,10 @@ def _connect() -> Iterator[sqlite3.Connection]:
                                 created_at TEXT NOT NULL,
                                 updated_at TEXT NOT NULL
                             )
-                        """)
-                        connection.execute("""
+                        """
+                        )
+                        connection.execute(
+                            """
                             CREATE TABLE IF NOT EXISTS features (
                                 id TEXT PRIMARY KEY,
                                 project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -93,12 +116,16 @@ def _connect() -> Iterator[sqlite3.Connection]:
                                 source TEXT NOT NULL,
                                 created_at TEXT NOT NULL
                             )
-                        """)
-                        connection.execute("CREATE INDEX IF NOT EXISTS features_project_id_idx ON features(project_id)")
+                        """
+                        )
+                        connection.execute(
+                            "CREATE INDEX IF NOT EXISTS features_project_id_idx ON features(project_id)"
+                        )
                         prepare_rtree(connection)
                         connection.execute("PRAGMA user_version = 1")
                     connection.commit()
         from .migrations import migrate
+
         migrate(connection)
         yield connection
         connection.commit()
@@ -110,7 +137,9 @@ def _connect() -> Iterator[sqlite3.Connection]:
 
 
 def _required_project(connection: sqlite3.Connection, project_id: str) -> dict:
-    row = connection.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    row = connection.execute(
+        "SELECT * FROM projects WHERE id = ?", (project_id,)
+    ).fetchone()
     if row is None:
         raise StorageError("Project not found.")
     return dict(row)
@@ -119,8 +148,10 @@ def _required_project(connection: sqlite3.Connection, project_id: str) -> dict:
 def create_project(name: str, description: str = "") -> dict:
     timestamp = _now()
     record = {
-        "id": str(uuid4()), "name": name.strip(),
-        "description": description.strip(), "created_at": timestamp,
+        "id": str(uuid4()),
+        "name": name.strip(),
+        "description": description.strip(),
+        "created_at": timestamp,
         "updated_at": timestamp,
     }
     with _connect() as connection:
@@ -133,13 +164,21 @@ def create_project(name: str, description: str = "") -> dict:
 
 def list_projects(limit: int = 100, offset: int = 0, user_id=None) -> dict:
     # Membership filtering occurs inside SQL before pagination.
-    where=" WHERE id IN (SELECT project_id FROM project_access WHERE user_id=?)" if user_id else ""
-    args=(user_id,) if user_id else ()
+    where = (
+        " WHERE id IN (SELECT project_id FROM project_access WHERE user_id=?)"
+        if user_id
+        else ""
+    )
+    args = (user_id,) if user_id else ()
     with _connect() as connection:
-        total = connection.execute("SELECT count(*) FROM projects"+where,args).fetchone()[0]
+        total = connection.execute(
+            "SELECT count(*) FROM projects" + where, args
+        ).fetchone()[0]
         rows = connection.execute(
-            "SELECT * FROM projects"+where+" ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
-            (*args,limit,offset),
+            "SELECT * FROM projects"
+            + where
+            + " ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
+            (*args, limit, offset),
         ).fetchall()
     return {"results": [dict(row) for row in rows], "total": total}
 
@@ -156,8 +195,12 @@ def delete_project(project_id: str) -> None:
 
 
 def _record_feature(
-    connection: sqlite3.Connection, project_id: str, geometry: dict,
-    name: str, source: str, properties: dict,
+    connection: sqlite3.Connection,
+    project_id: str,
+    geometry: dict,
+    name: str,
+    source: str,
+    properties: dict,
 ) -> dict:
     measurement = measure_geometry(geometry)
     feature_id = str(uuid4())
@@ -166,14 +209,24 @@ def _record_feature(
         """INSERT INTO features (id, project_id, name, geometry, properties, source, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)""",
         (
-            feature_id, project_id, name, json.dumps(geometry, allow_nan=False),
-            json.dumps(properties, allow_nan=False), source, timestamp,
+            feature_id,
+            project_id,
+            name,
+            json.dumps(geometry, allow_nan=False),
+            json.dumps(properties, allow_nan=False),
+            source,
+            timestamp,
         ),
     )
     return {
-        "id": feature_id, "project_id": project_id, "name": name,
-        "geometry": geometry, "properties": properties,
-        "source": source, "created_at": timestamp, "measurement": measurement,
+        "id": feature_id,
+        "project_id": project_id,
+        "name": name,
+        "geometry": geometry,
+        "properties": properties,
+        "source": source,
+        "created_at": timestamp,
+        "measurement": measurement,
     }
 
 
@@ -194,12 +247,20 @@ def add_features(project_id: str, inputs: list[dict[str, Any]]) -> dict:
                 raise StorageError("Feature properties are too large.")
             try:
                 results.append(
-                    _record_feature(connection, project_id, geometry, name, source, properties)
+                    _record_feature(
+                        connection,
+                        project_id,
+                        geometry,
+                        name,
+                        source,
+                        properties,
+                    )
                 )
             except (GeometryError, ValueError, TypeError) as error:
                 raise StorageError(str(error)) from error
         connection.execute(
-            "UPDATE projects SET updated_at = ? WHERE id = ?", (_now(), project_id)
+            "UPDATE projects SET updated_at = ? WHERE id = ?",
+            (_now(), project_id),
         )
     return {"results": results, "created": len(results)}
 
@@ -229,11 +290,15 @@ def delete_feature(project_id: str, feature_id: str) -> None:
     with _connect() as connection:
         _required_project(connection, project_id)
         result = connection.execute(
-            "DELETE FROM features WHERE id = ? AND project_id = ?", (feature_id, project_id)
+            "DELETE FROM features WHERE id = ? AND project_id = ?",
+            (feature_id, project_id),
         )
         if not result.rowcount:
             raise StorageError("Feature not found.")
-        connection.execute("UPDATE projects SET updated_at = ? WHERE id = ?", (_now(), project_id))
+        connection.execute(
+            "UPDATE projects SET updated_at = ? WHERE id = ?",
+            (_now(), project_id),
+        )
 
 
 def export_project(project_id: str) -> dict:

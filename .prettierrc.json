@@ -1,0 +1,14 @@
+{
+  "printWidth": 80,
+  "tabWidth": 2,
+  "useTabs": false,
+  "singleQuote": true,
+  "semi": true,
+  "bracketSpacing": false,
+  "trailingComma": "all",
+  "arrowParens": "always",
+  "quoteProps": "preserve",
+  "endOfLine": "lf",
+  "embeddedLanguageFormatting": "off",
+  "htmlWhitespaceSensitivity": "strict"
+}

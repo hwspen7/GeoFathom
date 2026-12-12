@@ -55,3 +55,9 @@ source = [".", "*/GeoFathom", '*\GeoFathom']
 terrain = ["fonts/*.ttf", "fonts/*.txt"]
 geospatial_vision = ["model_catalog/*.json"]
 intelligence = ["research_skill.md"]
+
+[tool.pyink]
+line-length = 80
+pyink-indentation = 4
+skip-string-normalization = true
+force-exclude = '(standardize_repository|resolve_check_history)\.py$'

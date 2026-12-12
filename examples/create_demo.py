@@ -8,6 +8,7 @@ Run: python examples/create_demo.py
 if __package__ in (None, ''):
     import sys as _entry_sys
     from pathlib import Path as _EntryPath
+
     _entry_root = str(_EntryPath(__file__).resolve().parents[1])
     if _entry_root not in _entry_sys.path:
         _entry_sys.path.insert(0, _entry_root)
@@ -25,11 +26,21 @@ def make_demo(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     image = np.zeros((3, 384, 384), dtype=np.uint8)
     image[:] = np.array([42, 62, 55], dtype=np.uint8)[:, None, None]
-    image[:, 60:205, 80:240] = np.array([190, 134, 94], dtype=np.uint8)[:, None, None]
-    image[:, 235:340, 255:352] = np.array([60, 126, 172], dtype=np.uint8)[:, None, None]
+    image[:, 60:205, 80:240] = np.array([190, 134, 94], dtype=np.uint8)[
+        :, None, None
+    ]
+    image[:, 235:340, 255:352] = np.array([60, 126, 172], dtype=np.uint8)[
+        :, None, None
+    ]
     with rasterio.open(
-        path, "w", driver="GTiff", width=384, height=384,
-        count=3, dtype="uint8", crs="EPSG:4326",
+        path,
+        "w",
+        driver="GTiff",
+        width=384,
+        height=384,
+        count=3,
+        dtype="uint8",
+        crs="EPSG:4326",
         transform=from_origin(0.0, 0.005, 0.00001, 0.00001),
         compress="deflate",
     ) as out:

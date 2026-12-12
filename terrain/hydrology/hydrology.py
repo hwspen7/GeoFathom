@@ -3,6 +3,7 @@
 A representable downhill gradient resolves flats and filled depressions without
 modifying the original DEM asset. NoData is never replaced with invented heights.
 """
+
 from heapq import heappop, heappush
 from math import inf, nextafter
 
@@ -10,8 +11,16 @@ import numpy as np
 
 from .cancellation import checkpoint
 
-_NEIGHBORS = ((-1, -1), (-1, 0), (-1, 1), (0, -1),
-              (0, 1), (1, -1), (1, 0), (1, 1))
+_NEIGHBORS = (
+    (-1, -1),
+    (-1, 0),
+    (-1, 1),
+    (0, -1),
+    (0, 1),
+    (1, -1),
+    (1, 0),
+    (1, 1),
+)
 
 
 def condition_dem(elevations, valid, cancel=None):
@@ -21,8 +30,14 @@ def condition_dem(elevations, valid, cancel=None):
     sinks; a one-ULP gradient resolves flats for strict-downhill D8 routing.
     This is a screening model: disconnected source coverage remains unknown.
     """
-    if elevations.ndim != 2 or elevations.shape != valid.shape or not valid.any():
-        raise ValueError("Conditioning requires a nonempty, aligned 2-D DEM mask.")
+    if (
+        elevations.ndim != 2
+        or elevations.shape != valid.shape
+        or not valid.any()
+    ):
+        raise ValueError(
+            "Conditioning requires a nonempty, aligned 2-D DEM mask."
+        )
     if not np.isfinite(elevations[valid]).all():
         raise ValueError("Valid DEM cells must contain finite elevations.")
     height, width = elevations.shape
@@ -42,8 +57,7 @@ def condition_dem(elevations, valid, cancel=None):
         r0, r1 = max(0, -dr), min(height, height - dr)
         c0, c1 = max(0, -dc), min(width, width - dc)
         outlets[r0:r1, c0:c1] |= (
-            valid[r0:r1, c0:c1]
-            & ~valid[r0+dr:r1+dr, c0+dc:c1+dc]
+            valid[r0:r1, c0:c1] & ~valid[r0 + dr : r1 + dr, c0 + dc : c1 + dc]
         )
     heap = []
     for r, c in zip(*np.nonzero(outlets)):
@@ -62,7 +76,9 @@ def condition_dem(elevations, valid, cancel=None):
             visited[rr, cc] = True
             if not valid[rr, cc]:
                 continue
-            physical[rr, cc] = max(float(physical[rr, cc]),float(physical[r, c]))
+            physical[rr, cc] = max(
+                float(physical[rr, cc]), float(physical[r, c])
+            )
             next_height = max(float(working[rr, cc]), nextafter(elevation, inf))
             working[rr, cc] = next_height
             heappush(heap, (next_height, rr, cc))

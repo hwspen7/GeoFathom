@@ -19,10 +19,18 @@ def _place(item: dict[str, Any]) -> dict[str, Any]:
     bounds = None
     if len(bbox) == 4:
         # Nominatim returns south, north, west, east.
-        bounds = [float(bbox[2]), float(bbox[0]), float(bbox[3]), float(bbox[1])]
+        bounds = [
+            float(bbox[2]),
+            float(bbox[0]),
+            float(bbox[3]),
+            float(bbox[1]),
+        ]
     geometry = item.get("geojson")
     usable = isinstance(geometry, dict) and geometry.get("type") in {
-        "Polygon", "MultiPolygon", "LineString", "MultiLineString"
+        "Polygon",
+        "MultiPolygon",
+        "LineString",
+        "MultiLineString",
     }
     return {
         "id": f"osm:{item.get('osm_type', 'unknown')}:{item.get('osm_id', 'unknown')}",
@@ -39,7 +47,9 @@ def _place(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def search_places(query: str, settings: Settings, limit: int = 5) -> list[dict[str, Any]]:
+async def search_places(
+    query: str, settings: Settings, limit: int = 5
+) -> list[dict[str, Any]]:
     """Limit uncached requests to one per second in a single service process."""
     global _last_request
     key = f"{settings.nominatim_url}|{query.strip().casefold()}|{limit}"
@@ -56,15 +66,23 @@ async def search_places(query: str, settings: Settings, limit: int = 5) -> list[
         headers = {
             "User-Agent": (
                 f"GeoFathom-geospatial-workspace ({settings.contact_email})"
-                if settings.contact_email else "GeoFathom-local-development (set GEOFATHOM_CONTACT_EMAIL)"
+                if settings.contact_email
+                else "GeoFathom-local-development (set GEOFATHOM_CONTACT_EMAIL)"
             ),
             "Accept": "application/json",
         }
         _last_request = time.monotonic()
-        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+        async with httpx.AsyncClient(
+            timeout=20, follow_redirects=False
+        ) as client:
             response = await client.get(
                 f"{settings.nominatim_url}/search",
-                params={"q": query, "format": "jsonv2", "polygon_geojson": 1, "limit": limit},
+                params={
+                    "q": query,
+                    "format": "jsonv2",
+                    "polygon_geojson": 1,
+                    "limit": limit,
+                },
                 headers=headers,
             )
             response.raise_for_status()

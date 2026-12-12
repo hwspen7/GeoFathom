@@ -33,7 +33,8 @@ async def search(
     except (httpx.HTTPError, ValueError) as error:
         logger.warning("Geocoder unavailable: %s", error)
         raise HTTPException(
-            status_code=503, detail="Geocoding provider unavailable. Try again later."
+            status_code=503,
+            detail="Geocoding provider unavailable. Try again later.",
         ) from error
 
 
@@ -53,5 +54,6 @@ async def discover(body: DiscoverRequest) -> dict:
     except (httpx.HTTPError, ValueError) as error:
         logger.warning("Spatial discovery provider failed: %s", error)
         raise HTTPException(
-            status_code=503, detail="Spatial discovery provider unavailable. Try again later."
+            status_code=503,
+            detail="Spatial discovery provider unavailable. Try again later.",
         ) from error

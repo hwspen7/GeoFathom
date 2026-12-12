@@ -45,19 +45,28 @@ from intelligence.research_routes import router as research_agent_router
 from intelligence.llm import get_provider
 
 settings = get_settings()
+
+
 @asynccontextmanager
 async def lifespan(app):
     from intelligence.research_scheduler import start_scheduler
-    stop,thread=start_scheduler()
+
+    stop, thread = start_scheduler()
     try:
         yield
     finally:
         stop.set()
         if thread is not None:
             import asyncio
+
             await asyncio.to_thread(thread.join)
 
-app = FastAPI(title="GeoFathom", description="Local-first geospatial intelligence",lifespan=lifespan)
+
+app = FastAPI(
+    title="GeoFathom",
+    description="Local-first geospatial intelligence",
+    lifespan=lifespan,
+)
 # Add auth before CORS so CORS remains the outer middleware and browser
 # clients can receive correctly labeled access-denied responses.
 app.add_middleware(APIBoundaryMiddleware)
@@ -66,8 +75,13 @@ app.add_middleware(
     allow_origins=list(settings.cors_origins),
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Content-Type", "Authorization", "X-GeoFathom-API-Key",
-                   "X-GeoFathom-Admin-Token", "X-GeoFathom-Local-Import"],
+    allow_headers=[
+        "Content-Type",
+        "Authorization",
+        "X-GeoFathom-API-Key",
+        "X-GeoFathom-Admin-Token",
+        "X-GeoFathom-Local-Import",
+    ],
 )
 app.include_router(health_router)
 app.include_router(geometry_router)
@@ -119,10 +133,14 @@ def capabilities() -> dict:
         "geocoding": "nominatim",
         "geodesic_measurement": True,
         "geojson_export": True,
-        "llm_provider": settings.llm_provider if get_provider(settings) else None,
+        "llm_provider": settings.llm_provider
+        if get_provider(settings)
+        else None,
         "llm_model": settings.llm_model,
         "llm_configured": get_provider(settings) is not None,
-        "analysis_model": settings.analysis_model if settings.analysis_provider != "none" else None,
+        "analysis_model": settings.analysis_model
+        if settings.analysis_provider != "none"
+        else None,
         "analysis_configured": get_provider(settings, "analysis") is not None,
         "vision_segmentation": True,
         "vision_methods": ["color", "sam2_optional"],
@@ -133,5 +151,11 @@ def capabilities() -> dict:
         "imagery": "local_geotiff_and_public_stac_metadata",
         "native_geometry": native_available(),
         "persistent_projects": True,
-        "spatial_analysis": ["buffer", "overlay", "compare", "distance", "scientific_catalog"],
+        "spatial_analysis": [
+            "buffer",
+            "overlay",
+            "compare",
+            "distance",
+            "scientific_catalog",
+        ],
     }

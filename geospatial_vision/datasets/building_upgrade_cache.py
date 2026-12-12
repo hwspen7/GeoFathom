@@ -1,4 +1,5 @@
 """Content-addressed, atomic prediction caches independent of reference labels."""
+
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,34 +34,56 @@ class PredictionCache:
             self.misses += 1
             return None
         receipt = read_sealed(path / "receipt.json")
-        if receipt["identity"] != identity or file_sha256(path / "values.npy") != receipt["array_sha256"]:
-            raise ValueError("Prediction cache integrity mismatch: " + str(path))
+        if (
+            receipt["identity"] != identity
+            or file_sha256(path / "values.npy") != receipt["array_sha256"]
+        ):
+            raise ValueError(
+                "Prediction cache integrity mismatch: " + str(path)
+            )
         values = np.load(path / "values.npy", allow_pickle=False)
-        if list(values.shape) != receipt["shape"] or str(values.dtype) != receipt["dtype"]:
+        if (
+            list(values.shape) != receipt["shape"]
+            or str(values.dtype) != receipt["dtype"]
+        ):
             raise ValueError("Prediction cache array layout differs.")
         self.hits += 1
         return values, receipt["diagnostics"]
 
     def put(self, identity, values, diagnostics=None):
         values = np.asarray(values)
-        if values.dtype.hasobject or values.dtype.kind not in "biuf" or not np.isfinite(values).all():
+        if (
+            values.dtype.hasobject
+            or values.dtype.kind not in "biuf"
+            or not np.isfinite(values).all()
+        ):
             raise ValueError("Cache requires finite numeric arrays.")
         path = self.path(identity)
         diagnostics = diagnostics or {}
         if path.exists():
             previous = self.get(identity)
             if not np.array_equal(previous[0], values):
-                raise ValueError("Immutable prediction cache already contains different values.")
+                raise ValueError(
+                    "Immutable prediction cache already contains different values."
+                )
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix=".prediction-", dir=path.parent) as temp:
             stage = Path(temp) / "entry"
             stage.mkdir()
             np.save(stage / "values.npy", values, allow_pickle=False)
-            receipt = sealed({"identity": identity, "shape": list(values.shape),
-                              "dtype": str(values.dtype), "diagnostics": diagnostics,
-                              "array_sha256": file_sha256(stage / "values.npy")})
-            (stage / "receipt.json").write_text(json.dumps(receipt, allow_nan=False), encoding="utf-8")
+            receipt = sealed(
+                {
+                    "identity": identity,
+                    "shape": list(values.shape),
+                    "dtype": str(values.dtype),
+                    "diagnostics": diagnostics,
+                    "array_sha256": file_sha256(stage / "values.npy"),
+                }
+            )
+            (stage / "receipt.json").write_text(
+                json.dumps(receipt, allow_nan=False), encoding="utf-8"
+            )
             stage.replace(path)
         self.writes += 1
 

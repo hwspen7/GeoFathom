@@ -1,9 +1,17 @@
 """Bounded, deterministic STAC metadata screening; never an asset approval."""
+
 from datetime import date, datetime, timezone
 import math
 
-COLLECTIONS = frozenset({"sentinel-2-l2a", "sentinel-2-l1c", "sentinel-1-grd",
-                         "sentinel-2-c1-l2a", "landsat-c2-l2"})
+COLLECTIONS = frozenset(
+    {
+        "sentinel-2-l2a",
+        "sentinel-2-l1c",
+        "sentinel-1-grd",
+        "sentinel-2-c1-l2a",
+        "landsat-c2-l2",
+    }
+)
 
 
 def _number(value):
@@ -14,12 +22,16 @@ def _number(value):
 
 
 def _bbox(value):
-    if not isinstance(value, (tuple, list)) or len(value) != 4 or not all(map(_number, value)):
+    if (
+        not isinstance(value, (tuple, list))
+        or len(value) != 4
+        or not all(map(_number, value))
+    ):
         raise ValueError("Expected four finite WGS84 bounding coordinates.")
     w, s, e, n = value
     if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
         raise ValueError("Invalid or antimeridian-crossing WGS84 bounding box.")
-    if (e-w)*(n-s) <= 0:
+    if (e - w) * (n - s) <= 0:
         raise ValueError("Bounding-box area is numerically zero.")
     return w, s, e, n
 
@@ -33,17 +45,26 @@ def _day(value):
     return instant.astimezone(timezone.utc).date()
 
 
-def screen(items, bbox, collection, start, end, min_coverage=0.95, max_cloud=20.0):
+def screen(
+    items, bbox, collection, start, end, min_coverage=0.95, max_cloud=20.0
+):
     """Rank single scenes by bounding-box overlap, then reported cloud cover.
 
     The overlap is a planar degree-space proxy, not actual AOI coverage.
     No candidate becomes an approved asset, even if all metadata gates pass.
     """
     w, s, e, n = _bbox(bbox)
-    if e-w > 3 or n-s > 3 or collection not in COLLECTIONS:
+    if e - w > 3 or n - s > 3 or collection not in COLLECTIONS:
         raise ValueError("Unsupported or unbounded catalog request.")
-    if type(start) is not date or type(end) is not date or start > end or (end-start).days > 366:
-        raise ValueError("Choose an ordered acquisition interval of at most 366 days.")
+    if (
+        type(start) is not date
+        or type(end) is not date
+        or start > end
+        or (end - start).days > 366
+    ):
+        raise ValueError(
+            "Choose an ordered acquisition interval of at most 366 days."
+        )
     if not _number(min_coverage) or not 0 < min_coverage <= 1:
         raise ValueError("Minimum bounding-box coverage must be in (0, 1].")
     if not _number(max_cloud) or not 0 <= max_cloud <= 100:
@@ -79,7 +100,11 @@ def screen(items, bbox, collection, start, end, min_coverage=0.95, max_cloud=20.
             reasons.append("invalid_timestamp")
         try:
             a, b, c, d = _bbox(item.get("bbox"))
-            overlap = max(0, min(e,c)-max(w,a))*max(0,min(n,d)-max(s,b))/((e-w)*(n-s))
+            overlap = (
+                max(0, min(e, c) - max(w, a))
+                * max(0, min(n, d) - max(s, b))
+                / ((e - w) * (n - s))
+            )
             if overlap < min_coverage:
                 reasons.append("insufficient_bbox_overlap")
         except ValueError:
@@ -92,22 +117,43 @@ def screen(items, bbox, collection, start, end, min_coverage=0.95, max_cloud=20.
             reasons.append("unknown_cloud_cover")
         elif optical and cloud > max_cloud:
             reasons.append("excessive_cloud_cover")
-        row = {"id": key, "collection": collection,
-               "acquisition_day_utc": acquired.isoformat() if acquired else None,
-               "bbox_overlap_fraction": overlap, "reported_cloud_percent": cloud if optical else None}
+        row = {
+            "id": key,
+            "collection": collection,
+            "acquisition_day_utc": acquired.isoformat() if acquired else None,
+            "bbox_overlap_fraction": overlap,
+            "reported_cloud_percent": cloud if optical else None,
+        }
         if reasons:
             rejected.append({**row, "reasons": reasons})
         else:
             eligible.append(row)
-    eligible.sort(key=lambda r: (-r["bbox_overlap_fraction"], r["reported_cloud_percent"] or 0,
-                                 -date.fromisoformat(r["acquisition_day_utc"]).toordinal(), r["id"]))
-    return {"status": "candidates_found" if eligible else "no_qualified_metadata",
-            "candidates": eligible, "rejected": rejected, "scenes_examined": len(items),
-            "policy": {"collection": collection, "bbox": list(bbox), "start_utc": start.isoformat(),
-                       "end_utc": end.isoformat(), "min_bbox_overlap": min_coverage,
-                       "max_reported_cloud_percent": max_cloud if optical else None},
-            "asset_approval": False,
-            "limitations": ["Bounded catalog page, not exhaustive discovery.",
-                            "Bounding-box overlap is not true footprint or valid pixel coverage.",
-                            "Scene cloud metadata is not AOI cloud or QA evidence.",
-                            "Resolution, bands, licensing and source bytes require independent verification."]}
+    eligible.sort(
+        key=lambda r: (
+            -r["bbox_overlap_fraction"],
+            r["reported_cloud_percent"] or 0,
+            -date.fromisoformat(r["acquisition_day_utc"]).toordinal(),
+            r["id"],
+        )
+    )
+    return {
+        "status": "candidates_found" if eligible else "no_qualified_metadata",
+        "candidates": eligible,
+        "rejected": rejected,
+        "scenes_examined": len(items),
+        "policy": {
+            "collection": collection,
+            "bbox": list(bbox),
+            "start_utc": start.isoformat(),
+            "end_utc": end.isoformat(),
+            "min_bbox_overlap": min_coverage,
+            "max_reported_cloud_percent": max_cloud if optical else None,
+        },
+        "asset_approval": False,
+        "limitations": [
+            "Bounded catalog page, not exhaustive discovery.",
+            "Bounding-box overlap is not true footprint or valid pixel coverage.",
+            "Scene cloud metadata is not AOI cloud or QA evidence.",
+            "Resolution, bands, licensing and source bytes require independent verification.",
+        ],
+    }

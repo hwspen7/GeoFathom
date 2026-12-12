@@ -1,4 +1,5 @@
 """Closed request contracts for operator building experiments."""
+
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -25,12 +26,20 @@ class CompareRequest(BaseModel):
 
 
 def validate_research(kind, payload):
-    request = TrainRequest.model_validate(payload) if kind == "building_train" else CompareRequest.model_validate(payload)
+    request = (
+        TrainRequest.model_validate(payload)
+        if kind == "building_train"
+        else CompareRequest.model_validate(payload)
+    )
     try:
         dataset_path(request.dataset_id)
     except FileNotFoundError as error:
         raise RasterError("Frozen building dataset not found.") from error
-    ids = [request.training.initial_model_id] if kind == "building_train" else request.model_ids
+    ids = (
+        [request.training.initial_model_id]
+        if kind == "building_train"
+        else request.model_ids
+    )
     if len(set(ids)) != len(ids):
         raise RasterError("Compare distinct building model identifiers.")
     for identifier in ids:

@@ -5,6 +5,7 @@ claim to be an OS memory boundary or a distributed scheduler. Full-grid
 algorithms retain explicit engineering ceilings until independently validated
 out-of-core implementations exist.
 """
+
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
@@ -23,13 +24,38 @@ from typing import Literal
 
 MiB = 1024**2
 GiB = 1024**3
-CEILINGS = {"slope": 256_000_000, "surface": 32_000_000,
-            "global": 8_000_000, "visibility": 1_048_576, "least_cost": 2_097_152}
+CEILINGS = {
+    "slope": 256_000_000,
+    "surface": 32_000_000,
+    "global": 8_000_000,
+    "visibility": 1_048_576,
+    "least_cost": 2_097_152,
+}
 # Conservative admission estimates, not measured peak RSS guarantees.
-CELL_BYTES = {"surface": 512, "global": 1024, "visibility": 768, "least_cost": 1024}
-LOCAL_OPERATIONS = frozenset({"dem_difference", "elevation", "slope_map", "aspect_map",
-    "hillshade", "tri", "tpi", "curvature", "plan_curvature", "profile_curvature",
-    "cutfill_map", "suitability", "volume", "distribution"})
+CELL_BYTES = {
+    "surface": 512,
+    "global": 1024,
+    "visibility": 768,
+    "least_cost": 1024,
+}
+LOCAL_OPERATIONS = frozenset(
+    {
+        "dem_difference",
+        "elevation",
+        "slope_map",
+        "aspect_map",
+        "hillshade",
+        "tri",
+        "tpi",
+        "curvature",
+        "plan_curvature",
+        "profile_curvature",
+        "cutfill_map",
+        "suitability",
+        "volume",
+        "distribution",
+    }
+)
 
 
 class ComputePolicy(BaseModel):
@@ -77,21 +103,47 @@ class Limits:
     hard_memory: bool = False
 
     def grid(self, operation):
-        group = ("surface" if operation in LOCAL_OPERATIONS else
-                 "visibility" if operation in {"visibility", "viewshed_multi"} else
-                 "least_cost" if operation == "least_cost" else "global")
+        group = (
+            "surface"
+            if operation in LOCAL_OPERATIONS
+            else "visibility"
+            if operation in {"visibility", "viewshed_multi"}
+            else "least_cost"
+            if operation == "least_cost"
+            else "global"
+        )
         cells = getattr(self, group + "_cells")
         # Do not arbitrarily reject narrow grids at sqrt(cell budget).
-        side = min({"surface": 8192, "global": 4096, "visibility": 2048,
-                    "least_cost": 4096}[group], max(2, cells))
+        side = min(
+            {
+                "surface": 8192,
+                "global": 4096,
+                "visibility": 2048,
+                "least_cost": 4096,
+            }[group],
+            max(2, cells),
+        )
         return side, cells
 
 
 # Direct library calls retain the established reference contract unless an
 # explicit task context is supplied. API calls always take a host snapshot.
-_REFERENCE = Limits(2*GiB, 1, 512, 32_000_000, 8_000_000, 1_000_000,
-                    262_144, 262_144, 10000, 100_000_000, 8_000_000)
-_active: ContextVar[Limits | None] = ContextVar("terrain_compute_limits", default=None)
+_REFERENCE = Limits(
+    2 * GiB,
+    1,
+    512,
+    32_000_000,
+    8_000_000,
+    1_000_000,
+    262_144,
+    262_144,
+    10000,
+    100_000_000,
+    8_000_000,
+)
+_active: ContextVar[Limits | None] = ContextVar(
+    "terrain_compute_limits", default=None
+)
 _lock = RLock()
 _running = 0
 _waiting = 0
@@ -105,6 +157,7 @@ class ResourceBusy(RuntimeError):
 
 def _settings_path():
     from storage.database import database_path
+
     path = database_path()
     return path.with_name(path.name + ".terrain-compute.json")
 
@@ -112,7 +165,9 @@ def _settings_path():
 def load_policy():
     path = _settings_path()
     try:
-        return ComputePolicy.model_validate_json(path.read_text(encoding="utf-8"))
+        return ComputePolicy.model_validate_json(
+            path.read_text(encoding="utf-8")
+        )
     except FileNotFoundError:
         return ComputePolicy()
 
@@ -120,11 +175,16 @@ def load_policy():
 def save_policy(policy):
     if policy.hard_memory:
         from .isolated_worker import hard_memory_available
+
         if not hard_memory_available():
-            raise ResourceBusy("Hard memory mode requires a Windows Job Object or a delegated Linux cgroup v2.")
+            raise ResourceBusy(
+                "Hard memory mode requires a Windows Job Object or a delegated Linux cgroup v2."
+            )
     with _lock:
         if _running or _waiting:
-            raise ResourceBusy("Finish or cancel active terrain tasks before changing resource settings.")
+            raise ResourceBusy(
+                "Finish or cancel active terrain tasks before changing resource settings."
+            )
         path = _settings_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(path.name + "." + uuid4().hex + ".tmp")
@@ -139,7 +199,9 @@ def _cgroup_memory(total, available, root=Path("/sys/fs/cgroup")):
     # Respect every ancestor of the current cgroup, not only the host total.
     try:
         lines = Path("/proc/self/cgroup").read_text().splitlines()
-        relative = next(line.split(":", 2)[2] for line in lines if line.startswith("0::"))
+        relative = next(
+            line.split(":", 2)[2] for line in lines if line.startswith("0::")
+        )
         directory = (root / relative.lstrip("/")).resolve()
         root = root.resolve()
         if directory != root and root not in directory.parents:
@@ -153,7 +215,7 @@ def _cgroup_memory(total, available, root=Path("/sys/fs/cgroup")):
                     limit = int(maximum)
                     used = int((group / "memory.current").read_text())
                     total = min(total, limit)
-                    available = min(available, max(0, limit-used))
+                    available = min(available, max(0, limit - used))
             except (OSError, ValueError):
                 continue
     except (OSError, ValueError, StopIteration):
@@ -163,9 +225,11 @@ def _cgroup_memory(total, available, root=Path("/sys/fs/cgroup")):
 
 def _cgroup_cpus(cpus):
     try:
-        relative = next(line.split(":", 2)[2] for line in
-                        Path("/proc/self/cgroup").read_text().splitlines()
-                        if line.startswith("0::"))
+        relative = next(
+            line.split(":", 2)[2]
+            for line in Path("/proc/self/cgroup").read_text().splitlines()
+            if line.startswith("0::")
+        )
         root = Path("/sys/fs/cgroup").resolve()
         directory = (root / relative.lstrip("/")).resolve()
         for group in (directory, *directory.parents):
@@ -174,7 +238,7 @@ def _cgroup_cpus(cpus):
             try:
                 quota, period = (group / "cpu.max").read_text().split()
                 if quota != "max":
-                    cpus = min(cpus, max(1, int(quota)//int(period)))
+                    cpus = min(cpus, max(1, int(quota) // int(period)))
             except (OSError, ValueError, ZeroDivisionError):
                 continue
     except (OSError, ValueError, StopIteration):
@@ -193,39 +257,84 @@ def detect_host():
     while not path.exists() and path != path.parent:
         path = path.parent
     from .cuda_terrain import device_memory
-    gpu_free,gpu_total=device_memory()
-    return Host(total, available, max(1, _cgroup_cpus(cpus)), int(shutil.disk_usage(path).free),gpu_free,gpu_total)
+
+    gpu_free, gpu_total = device_memory()
+    return Host(
+        total,
+        available,
+        max(1, _cgroup_cpus(cpus)),
+        int(shutil.disk_usage(path).free),
+        gpu_free,
+        gpu_total,
+    )
 
 
 def resolve_limits(policy, host, reserved=0):
     manual = policy.mode == "manual"
-    concurrency = min(host.logical_cpus, policy.concurrent_tasks if manual else 2)
+    concurrency = min(
+        host.logical_cpus, policy.concurrent_tasks if manual else 2
+    )
     concurrency = max(1, concurrency)
     percent = policy.memory_percent if manual else 65
     # Reserve host headroom and divide the aggregate budget among admitted tasks.
-    aggregate = min(host.total_bytes*percent//100, host.available_bytes*3//4,
-                    64*GiB)
-    budget = max(0, min(aggregate//concurrency, aggregate-reserved))
+    aggregate = min(
+        host.total_bytes * percent // 100,
+        host.available_bytes * 3 // 4,
+        64 * GiB,
+    )
+    budget = max(0, min(aggregate // concurrency, aggregate - reserved))
     # At least 128 MiB is required for the API, GDAL and minimum tile working set.
-    usable = max(0, budget-128*MiB)
-    tile_ceiling = math.isqrt(usable//256) - 2
-    desired = policy.tile_size if manual else (1024 if usable>=2*GiB else 512)
-    tile = max((size for size in (128,256,512,1024)
-                if size<=desired and size<=tile_ceiling), default=0)
+    usable = max(0, budget - 128 * MiB)
+    tile_ceiling = math.isqrt(usable // 256) - 2
+    desired = (
+        policy.tile_size if manual else (1024 if usable >= 2 * GiB else 512)
+    )
+    tile = max(
+        (
+            size
+            for size in (128, 256, 512, 1024)
+            if size <= desired and size <= tile_ceiling
+        ),
+        default=0,
+    )
     caps = {}
     for group, maximum in CEILINGS.items():
-        requested = getattr(policy, group+"_cells") if manual else maximum
+        requested = getattr(policy, group + "_cells") if manual else maximum
         if group == "slope":
             # Streaming slope is a work budget, not a whole-array allocation.
-            work = max(0, min(maximum, (usable//MiB)*100_000)) if tile else 0
+            work = (
+                max(0, min(maximum, (usable // MiB) * 100_000)) if tile else 0
+            )
         else:
-            work = usable//CELL_BYTES[group] if tile else 0
-        caps[group+"_cells"] = min(maximum, requested, work)
-    distance = policy.viewshed_distance_m if manual else min(100000, max(10000, 10000*(usable//GiB)))
-    rays = policy.ray_samples if manual else min(500_000_000, max(100_000_000, 25_000_000*host.logical_cpus))
-    return Limits(budget, concurrency, tile, **caps, viewshed_distance_m=distance,
-                  ray_samples=rays, native_slope_cells=min(8_000_000, usable//128),
-                  gpu_memory_bytes=0 if policy.backend=='cpu' else min(host.gpu_free_bytes//2,host.gpu_total_bytes*policy.gpu_memory_percent//100,512*MiB), hard_memory=policy.hard_memory)
+            work = usable // CELL_BYTES[group] if tile else 0
+        caps[group + "_cells"] = min(maximum, requested, work)
+    distance = (
+        policy.viewshed_distance_m
+        if manual
+        else min(100000, max(10000, 10000 * (usable // GiB)))
+    )
+    rays = (
+        policy.ray_samples
+        if manual
+        else min(500_000_000, max(100_000_000, 25_000_000 * host.logical_cpus))
+    )
+    return Limits(
+        budget,
+        concurrency,
+        tile,
+        **caps,
+        viewshed_distance_m=distance,
+        ray_samples=rays,
+        native_slope_cells=min(8_000_000, usable // 128),
+        gpu_memory_bytes=0
+        if policy.backend == 'cpu'
+        else min(
+            host.gpu_free_bytes // 2,
+            host.gpu_total_bytes * policy.gpu_memory_percent // 100,
+            512 * MiB,
+        ),
+        hard_memory=policy.hard_memory,
+    )
 
 
 def current_limits():
@@ -248,25 +357,32 @@ def task_resources(cancel=None):
                 checkpoint(cancel)
                 limits = resolve_limits(load_policy(), detect_host(), _reserved)
                 if not limits.tile_size and not _running:
-                    raise ResourceBusy("Insufficient available terrain memory. Free memory or reduce concurrent tasks.")
+                    raise ResourceBusy(
+                        "Insufficient available terrain memory. Free memory or reduce concurrent tasks."
+                    )
                 if limits.tile_size and _running < limits.concurrent_tasks:
                     _running += 1
                     _reserved += limits.memory_bytes
                     break
-                _condition.wait(timeout=.1)
+                _condition.wait(timeout=0.1)
         finally:
             _waiting -= 1
     token = _active.set(limits)
-    last_check = 0.
+    last_check = 0.0
+
     def guard():
         nonlocal last_check
-        now=time.monotonic()
-        if now-last_check<.5:return
-        last_check=now
-        host=detect_host()
-        if host.available_bytes<128*MiB:
-            raise ResourceBusy("Terrain calculation stopped at a safe checkpoint because host memory is critically low.")
-    guard_token=runtime_guard.set(guard)
+        now = time.monotonic()
+        if now - last_check < 0.5:
+            return
+        last_check = now
+        host = detect_host()
+        if host.available_bytes < 128 * MiB:
+            raise ResourceBusy(
+                "Terrain calculation stopped at a safe checkpoint because host memory is critically low."
+            )
+
+    guard_token = runtime_guard.set(guard)
     try:
         checkpoint(cancel)
         yield limits
@@ -281,13 +397,24 @@ def task_resources(cancel=None):
 
 def resource_status():
     from .isolated_worker import hard_memory_available
+
     with _lock:
         policy = load_policy()
         host = detect_host()
         limits = resolve_limits(policy, host, _reserved)
-        return {"policy": policy.model_dump(), "hardware": asdict(host),
-                "effective": asdict(limits), "active_tasks": _running, "queued_tasks": _waiting, "reserved_bytes": _reserved,
-                "scope": "local_backend_process",
-                "terrain_gpu": "available" if host.gpu_total_bytes else "not_available",
-                "hard_memory_available": hard_memory_available(),
-                "memory_protection": "isolated_os_boundary" if policy.hard_memory else "admission_and_cooperative_pressure_guard"}
+        return {
+            "policy": policy.model_dump(),
+            "hardware": asdict(host),
+            "effective": asdict(limits),
+            "active_tasks": _running,
+            "queued_tasks": _waiting,
+            "reserved_bytes": _reserved,
+            "scope": "local_backend_process",
+            "terrain_gpu": "available"
+            if host.gpu_total_bytes
+            else "not_available",
+            "hard_memory_available": hard_memory_available(),
+            "memory_protection": "isolated_os_boundary"
+            if policy.hard_memory
+            else "admission_and_cooperative_pressure_guard",
+        }

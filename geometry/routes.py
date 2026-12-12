@@ -44,7 +44,9 @@ def contains(body: ContainsRequest) -> dict:
         )
         return {
             "inside": inside,
-            "method": "native-cpp" if native_available() and simple else "shapely",
+            "method": "native-cpp"
+            if native_available() and simple
+            else "shapely",
             "boundary_included": False,
         }
     except GeometryError as error:

@@ -1,0 +1,10 @@
+build/
+data/
+**/node_modules/
+**/dist/
+**/coverage/
+**/*.json
+**/*.lock
+**/*.yaml
+**/*.yml
+**/*.md

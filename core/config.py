@@ -16,7 +16,10 @@ class Settings:
     contact_email: str = ""
     nominatim_url: str = "https://nominatim.openstreetmap.org"
     overpass_url: str = "https://overpass-api.de/api/interpreter"
-    cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
+    cors_origins: tuple[str, ...] = (
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    )
     llm_provider: str = "groq"
     llm_model: str = "openai/gpt-oss-120b"
     ollama_url: str = "http://localhost:11434"
@@ -31,25 +34,43 @@ class Settings:
 
 
 def get_settings() -> Settings:
-    origins = os.getenv("GEOFATHOM_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+    origins = os.getenv(
+        "GEOFATHOM_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+    )
     return Settings(
         contact_email=os.getenv("GEOFATHOM_CONTACT_EMAIL", ""),
         nominatim_url=os.getenv(
             "GEOFATHOM_NOMINATIM_URL", "https://nominatim.openstreetmap.org"
         ).rstrip("/"),
-        overpass_url=os.getenv("GEOFATHOM_OVERPASS_URL", "https://overpass-api.de/api/interpreter").rstrip("/"),
-        cors_origins=tuple(part.strip() for part in origins.split(",") if part.strip()),
+        overpass_url=os.getenv(
+            "GEOFATHOM_OVERPASS_URL", "https://overpass-api.de/api/interpreter"
+        ).rstrip("/"),
+        cors_origins=tuple(
+            part.strip() for part in origins.split(",") if part.strip()
+        ),
         llm_provider=os.getenv("GEOFATHOM_LLM_PROVIDER", "groq").lower(),
         llm_model=os.getenv("GEOFATHOM_LLM_MODEL", "openai/gpt-oss-120b"),
-        ollama_url=os.getenv("GEOFATHOM_OLLAMA_URL", "http://localhost:11434").rstrip("/"),
+        ollama_url=os.getenv(
+            "GEOFATHOM_OLLAMA_URL", "http://localhost:11434"
+        ).rstrip("/"),
         openai_base_url=os.getenv(
             "GEOFATHOM_OPENAI_BASE_URL", "http://localhost:8001/v1"
         ).rstrip("/"),
         openai_api_key=os.getenv("GEOFATHOM_OPENAI_API_KEY", ""),
-        analysis_provider=os.getenv("GEOFATHOM_ANALYSIS_PROVIDER", "gemini").lower(),
-        analysis_model=os.getenv("GEOFATHOM_ANALYSIS_MODEL", "gemini-3.8-flash"),
-        analysis_base_url=os.getenv("GEOFATHOM_ANALYSIS_BASE_URL", "http://localhost:8081/v1").rstrip("/"),
-        analysis_ollama_url=os.getenv("GEOFATHOM_ANALYSIS_OLLAMA_URL", "http://localhost:11434").rstrip("/"),
-        groq_api_key=os.getenv("GEOFATHOM_GROQ_API_KEY") or os.getenv("GROQ_API_KEY", ""),
-        gemini_api_key=os.getenv("GEOFATHOM_GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY", ""),
+        analysis_provider=os.getenv(
+            "GEOFATHOM_ANALYSIS_PROVIDER", "gemini"
+        ).lower(),
+        analysis_model=os.getenv(
+            "GEOFATHOM_ANALYSIS_MODEL", "gemini-3.8-flash"
+        ),
+        analysis_base_url=os.getenv(
+            "GEOFATHOM_ANALYSIS_BASE_URL", "http://localhost:8081/v1"
+        ).rstrip("/"),
+        analysis_ollama_url=os.getenv(
+            "GEOFATHOM_ANALYSIS_OLLAMA_URL", "http://localhost:11434"
+        ).rstrip("/"),
+        groq_api_key=os.getenv("GEOFATHOM_GROQ_API_KEY")
+        or os.getenv("GROQ_API_KEY", ""),
+        gemini_api_key=os.getenv("GEOFATHOM_GEMINI_API_KEY")
+        or os.getenv("GEMINI_API_KEY", ""),
     )

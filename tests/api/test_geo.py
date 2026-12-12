@@ -23,7 +23,9 @@ def test_equatorial_square_is_geodesic() -> None:
 
 
 def test_line_length() -> None:
-    value = measure_geometry({"type": "LineString", "coordinates": [[0, 0], [0, 1]]})
+    value = measure_geometry(
+        {"type": "LineString", "coordinates": [[0, 0], [0, 1]]}
+    )
     assert 110_000 < value["length_m"] < 112_000
     assert value["area_m2"] is None
 
@@ -39,7 +41,10 @@ def test_holes_reduce_area() -> None:
 @pytest.mark.parametrize(
     "geometry",
     [
-        {"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [1, 0], [0, 1], [0, 0]]]},
+        {
+            "type": "Polygon",
+            "coordinates": [[[0, 0], [1, 1], [1, 0], [0, 1], [0, 0]]],
+        },
         {"type": "Point", "coordinates": [181, 22]},
         {"type": "GeometryCollection", "geometries": []},
         {"type": "Point", "coordinates": [float("nan"), 2]},
@@ -65,6 +70,7 @@ def test_api_measure_and_capabilities() -> None:
 
 def test_api_invalid_geometry() -> None:
     response = client.post(
-        "/measure", json={"geometry": {"type": "Point", "coordinates": [999, 0]}}
+        "/measure",
+        json={"geometry": {"type": "Point", "coordinates": [999, 0]}},
     )
     assert response.status_code == 422

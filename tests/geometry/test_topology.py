@@ -7,9 +7,7 @@ from geometry.topology import bbox_overlaps, contains_point, native_available
 def square():
     return {
         "type": "Polygon",
-        "coordinates": [
-            [[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]
-        ],
+        "coordinates": [[[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]],
     }
 
 
@@ -43,6 +41,7 @@ def test_invalid_input_is_rejected():
 def test_native_capability_is_explicit():
     assert isinstance(native_available(), bool)
 
+
 import os
 from fastapi.testclient import TestClient
 from core.main import app
@@ -56,10 +55,13 @@ def test_spatial_api_contains_and_bbox():
     )
     assert result.status_code == 200
     assert result.json()["inside"] is True
-    assert client.post(
-        "/spatial/bbox-overlap",
-        json={"first": [0, 0, 1, 1], "second": [2, 2, 3, 3]},
-    ).json()["overlaps"] is False
+    assert (
+        client.post(
+            "/spatial/bbox-overlap",
+            json={"first": [0, 0, 1, 1], "second": [2, 2, 3, 3]},
+        ).json()["overlaps"]
+        is False
+    )
 
 
 def test_native_is_loaded_in_compiled_ci():

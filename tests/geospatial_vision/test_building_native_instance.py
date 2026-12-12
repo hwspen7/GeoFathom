@@ -1,4 +1,5 @@
 """Native instance learning software contracts; no pretrained accuracy claims."""
+
 import numpy as np
 import torch
 from geospatial_vision.building_native_instance import native_targets, native_loss, decode_native
@@ -54,6 +55,7 @@ def test_clipped_instance_has_no_center_supervision():
 def test_native_candidates_compatible_with_existing_oracle():
     from geospatial_vision.building_native_instance import native_candidates
     from geospatial_vision.building_candidate_pool import validate_pool, oracle
+
     ids = np.zeros((32, 32), np.int32)
     ids[5:17, 4:12] = 1
     raw = np.full((10, 32, 32), -8, np.float32)
@@ -64,5 +66,5 @@ def test_native_candidates_compatible_with_existing_oracle():
     pool, trace = native_candidates(raw, valid, offset_scale=32)
     assert trace["instances"] == 1
     assert validate_pool(pool, ids.shape) > 0
-    report, _ = oracle(pool, ids, valid, (1., 1.))
+    report, _ = oracle(pool, ids, valid, (1.0, 1.0))
     assert report["thresholds"]["0.75"]["matched"] == 1

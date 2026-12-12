@@ -8,6 +8,7 @@ selection. Uses separate safetensors artifacts; legacy ONNX remains unchanged.
 if __package__ in (None, ''):
     import sys as _entry_sys
     from pathlib import Path as _EntryPath
+
     _entry_root = str(_EntryPath(__file__).resolve().parents[2])
     if _entry_root not in _entry_sys.path:
         _entry_sys.path.insert(0, _entry_root)
@@ -38,6 +39,7 @@ def main():
     p.add_argument("--authorized", action="store_true")
     a = p.parse_args()
     from geospatial_vision.building_native_experiment import run
+
     result = run(a)
     print(json.dumps(result, indent=2, allow_nan=False))
 

@@ -1,0 +1,13 @@
+BasedOnStyle: Google
+ColumnLimit: 80
+IndentWidth: 2
+UseTab: Never
+SortIncludes: Never
+SortUsingDeclarations: Never
+ReflowComments: Never
+BreakStringLiterals: false
+FixNamespaceComments: false
+SkipMacroDefinitionBody: true
+QualifierAlignment: Leave
+InsertBraces: false
+RemoveBracesLLVM: false

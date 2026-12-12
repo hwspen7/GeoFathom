@@ -1,4 +1,5 @@
 """Windows DLL discovery and ONNX initialization without NVIDIA hardware."""
+
 from types import SimpleNamespace
 import pytest
 from core import cuda_environment as env
@@ -43,8 +44,12 @@ def test_preload_once_and_keep_directory_handle(monkeypatch, tmp_path):
     monkeypatch.setattr(env, "_is_windows", lambda: True)
     calls = []
     handle = object()
-    monkeypatch.setattr(env.os, "add_dll_directory",
-                        lambda path: calls.append(path) or handle, raising=False)
+    monkeypatch.setattr(
+        env.os,
+        "add_dll_directory",
+        lambda path: calls.append(path) or handle,
+        raising=False,
+    )
     ort = SimpleNamespace(preload_dlls=lambda **kw: calls.append(kw))
     env.prepare_onnx_cuda(ort)
     env.prepare_onnx_cuda(ort)
@@ -69,39 +74,53 @@ def test_no_toolkit_and_non_windows(monkeypatch):
     env.prepare_onnx_cuda(SimpleNamespace())  # Older supported ORT versions.
 
 
-def test_conflicting_runtime_versions_are_rejected(monkeypatch,tmp_path):
-    (tmp_path/"cudart64_12.dll").touch()
-    (tmp_path/"cudart64_13.dll").touch()
-    monkeypatch.setenv("GEOFATHOM_CUDA_BIN",str(tmp_path))
-    with pytest.raises(RuntimeError,match="Conflicting CUDA"):
+def test_conflicting_runtime_versions_are_rejected(monkeypatch, tmp_path):
+    (tmp_path / "cudart64_12.dll").touch()
+    (tmp_path / "cudart64_13.dll").touch()
+    monkeypatch.setenv("GEOFATHOM_CUDA_BIN", str(tmp_path))
+    with pytest.raises(RuntimeError, match="Conflicting CUDA"):
         env.cuda_bin_directory()
 
 
-def test_loaded_toolkit_cannot_be_switched_in_place(monkeypatch,tmp_path):
-    first=tmp_path/"first";second=tmp_path/"second"
-    for path in (first,second):
+def test_loaded_toolkit_cannot_be_switched_in_place(monkeypatch, tmp_path):
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    for path in (first, second):
         path.mkdir()
-        (path/"cudart64_13.dll").touch()
-    monkeypatch.setattr(env,"_is_windows",lambda:True)
-    monkeypatch.setattr(env.os,"add_dll_directory",lambda path:object(),raising=False)
-    monkeypatch.setenv("GEOFATHOM_CUDA_BIN",str(first))
+        (path / "cudart64_13.dll").touch()
+    monkeypatch.setattr(env, "_is_windows", lambda: True)
+    monkeypatch.setattr(
+        env.os, "add_dll_directory", lambda path: object(), raising=False
+    )
+    monkeypatch.setenv("GEOFATHOM_CUDA_BIN", str(first))
     env.prepare_native_cuda()
-    monkeypatch.setenv("GEOFATHOM_CUDA_BIN",str(second))
-    with pytest.raises(RuntimeError,match="restart"):
+    monkeypatch.setenv("GEOFATHOM_CUDA_BIN", str(second))
+    with pytest.raises(RuntimeError, match="restart"):
         env.prepare_native_cuda()
 
 
-def test_active_wheel_dlls_registered_before_preload(monkeypatch,tmp_path):
-    a=tmp_path/"cuda"; b=tmp_path/"cudnn"
-    a.mkdir(); b.mkdir()
-    monkeypatch.setattr(env, "_wheel_directories", lambda: (a,b))
+def test_active_wheel_dlls_registered_before_preload(monkeypatch, tmp_path):
+    a = tmp_path / "cuda"
+    b = tmp_path / "cudnn"
+    a.mkdir()
+    b.mkdir()
+    monkeypatch.setattr(env, "_wheel_directories", lambda: (a, b))
     monkeypatch.setattr(env, "_is_windows", lambda: True)
     monkeypatch.setenv("PATH", "original")
-    calls=[]
-    monkeypatch.setattr(env.os, "add_dll_directory", lambda path: calls.append(path) or object(), raising=False)
-    ort=SimpleNamespace(preload_dlls=lambda **kw: calls.append(kw))
+    calls = []
+    monkeypatch.setattr(
+        env.os,
+        "add_dll_directory",
+        lambda path: calls.append(path) or object(),
+        raising=False,
+    )
+    ort = SimpleNamespace(preload_dlls=lambda **kw: calls.append(kw))
     env.prepare_onnx_cuda(ort)
     env.prepare_onnx_cuda(ort)
     assert calls == [str(a), str(b), {"directory": ""}]
-    assert env.os.environ["PATH"].split(env.os.pathsep) == [str(a), str(b), "original"]
-    assert set(env._wheel_handles)=={a,b}
+    assert env.os.environ["PATH"].split(env.os.pathsep) == [
+        str(a),
+        str(b),
+        "original",
+    ]
+    assert set(env._wheel_handles) == {a, b}

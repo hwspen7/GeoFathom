@@ -7,7 +7,10 @@ from pydantic import BaseModel, Field
 
 from geometry.measure import GeometryError
 from .operations import (
-    buffer_geometry, compare_areas, distance_between_points, overlay_geometries,
+    buffer_geometry,
+    compare_areas,
+    distance_between_points,
+    overlay_geometries,
 )
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
